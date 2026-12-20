@@ -1,0 +1,3108 @@
+{
+  "registry": [
+    {
+      "name": "default",
+      "host": "127.0.0.1"
+    },
+    {
+      "name": "example-site-openwrt",
+      "host": "127.0.0.1",
+      "port": 2222,
+      "username": "fixture"
+    },
+    {
+      "name": "limited",
+      "host": "127.0.0.1",
+      "readFilePolicy": {
+        "allow": [
+          "/safe/**"
+        ]
+      }
+    },
+    {
+      "name": "null-fields",
+      "host": null,
+      "username": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "tools-list",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/list\"}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "tools": [
+            {
+              "name": "upload",
+              "description": "Upload a local file to a remote path (WRITE, elevated; not whitelist-gated).",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "localPath": {
+                    "description": "Local source path",
+                    "type": "string"
+                  },
+                  "remotePath": {
+                    "description": "Remote destination path",
+                    "type": "string"
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "localPath",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "execute-command",
+              "description": "Run a (read-only, capability-authorized) command on a configured server and return its output.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "cmdString": {
+                    "description": "Command to execute (must authorize as a read under the server's capability model). The wire contract is 'cmdString'; 'command' and 'cmd' are accepted as aliases.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "command": {
+                    "description": "Alias for cmdString. cmdString wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "cmd": {
+                    "description": "Alias for cmdString. cmdString and command both win over this.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "directory": {
+                    "description": "Optional absolute working directory to run the command in (no shell metacharacters)",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "timeout": {
+                    "description": "Optional per-call timeout in ms (clamped to the server hard cap)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "authz": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                }
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Read a remote file's contents and return the bytes to the caller (UTF-8, or base64 if binary). Path-bounded: secret files are refused.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; one of the two is REQUIRED.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "remotePath": {
+                    "description": "Absolute path to the remote file",
+                    "type": "string"
+                  },
+                  "max_bytes": {
+                    "description": "Max bytes to return (capped at the server hard limit)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "connectionName",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "list-servers",
+              "description": "List the configured SSH servers reachable through the gateway.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "list-servers",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"list-servers\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"servers\":[{\"name\":\"default\",\"host\":\"127.0.0.1\",\"port\":22,\"username\":\"root\",\"readonly\":true,\"authz_mode\":\"enforce\"},{\"name\":\"example-site-openwrt\",\"host\":\"127.0.0.1\",\"port\":2222,\"username\":\"fixture\",\"readonly\":true,\"authz_mode\":\"enforce\"},{\"name\":\"limited\",\"host\":\"127.0.0.1\",\"port\":22,\"username\":\"root\",\"readonly\":true,\"authz_mode\":\"enforce\"},{\"name\":\"null-fields\",\"host\":null,\"port\":22,\"username\":null,\"readonly\":true,\"authz_mode\":\"enforce\"}],\"count\":4}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "forwarded-session",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/list\"}",
+      "headers": {
+        "Mcp-Session-Id": "gateway-session",
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "status": 200,
+      "response": {
+        "result": {
+          "tools": [
+            {
+              "name": "upload",
+              "description": "Upload a local file to a remote path (WRITE, elevated; not whitelist-gated).",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "localPath": {
+                    "description": "Local source path",
+                    "type": "string"
+                  },
+                  "remotePath": {
+                    "description": "Remote destination path",
+                    "type": "string"
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "localPath",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "execute-command",
+              "description": "Run a (read-only, capability-authorized) command on a configured server and return its output.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "cmdString": {
+                    "description": "Command to execute (must authorize as a read under the server's capability model). The wire contract is 'cmdString'; 'command' and 'cmd' are accepted as aliases.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "command": {
+                    "description": "Alias for cmdString. cmdString wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "cmd": {
+                    "description": "Alias for cmdString. cmdString and command both win over this.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "directory": {
+                    "description": "Optional absolute working directory to run the command in (no shell metacharacters)",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "timeout": {
+                    "description": "Optional per-call timeout in ms (clamped to the server hard cap)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "authz": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                }
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Read a remote file's contents and return the bytes to the caller (UTF-8, or base64 if binary). Path-bounded: secret files are refused.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; one of the two is REQUIRED.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "remotePath": {
+                    "description": "Absolute path to the remote file",
+                    "type": "string"
+                  },
+                  "max_bytes": {
+                    "description": "Max bytes to return (capped at the server hard limit)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "connectionName",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "list-servers",
+              "description": "List the configured SSH servers reachable through the gateway.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "batch",
+      "mode": "enforce",
+      "request": "[{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"},{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}]",
+      "headers": {},
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "unknown-tool",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"absent\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32602,
+          "message": "Unknown tool: 'absent'"
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "json-only-accept",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "sse-only-accept",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "text/event-stream"
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "wildcard-accept",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "*/*"
+      },
+      "status": 200,
+      "response": {
+        "result": {},
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-accept",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": ""
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "text-content-type",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "status": 415,
+      "response": null
+    },
+    {
+      "name": "blank-content-type",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Content-Type": ""
+      },
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "case-sensitive-params",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"cat /fixture/config.env\"},\"Arguments\":{\"cmdString\":\"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive-method",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"Method\":\"ping\"}",
+      "headers": {},
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "duplicate-arguments",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\"},\"arguments\":{\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "tool-task",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\"}, \"task\": {\"ttl\": 5000}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32600,
+          "message": "Task-augmented requests are not supported. No task store configured."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2024-11-05",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2024-11-05\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2024-11-05",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-03-26",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-03-26\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-06-18",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-11-25",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2099-01-01",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2099-01-01\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "unknown-protocol-header",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "MCP-Protocol-Version": "2099-01-01"
+      },
+      "status": 400,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Bad Request: The MCP-Protocol-Version header value '2099-01-01' is not supported."
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "01-unknown-server.request.json",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"nonexistent-server-zzz\", \"cmdString\": \"systemctl status\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027nonexistent-server-zzz\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "02-non-whitelisted-destructive.request.json",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"systemctl stop nginx\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"\\u0027systemctl stop\\u0027 is a write/mutating operation, requires operator approval\",\"requiresApproval\":true}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "03-leading-dash.request.json",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"-rf /tmp/should-never-run\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"\\u0027-rf\\u0027 is not a recognised read command\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "04-shell-metachar.request.json",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"systemctl status sshd;reboot\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"command contains a shell control character (\\u0027;\\u0027), chaining, redirection, subshell, and expansion are not allowed on a read surface; use a single read pipeline\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "empty",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "aliased-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"command\": \"frobnicate\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"\\u0027frobnicate\\u0027 is not a recognised read command\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "aliased-server-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"server\": \"unknown\", \"cmd\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027unknown\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "alias-precedence",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"first\", \"server\": \"second\", \"cmdString\": \"ls\", \"command\": \"\", \"cmd\": \"\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027first\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-server",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"\", \"server\": \"default\", \"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"connectionName is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "null-selector",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": null, \"server\": \"unknown\", \"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027unknown\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"\", \"command\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"cmdString is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "null-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": null, \"command\": \"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "control-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\\ndate\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"cmdString contains control characters or newlines\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "directory",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"directory\": \"/a;b\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"directory must not contain shell metacharacters (found \\u0027;\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "secret-command",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "allowed-without-key",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"CmdString\": \"ls\", \"ConnectionName\": \"unknown\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive-alias",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"connectionname\": \"unknown\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-string",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": 123, \"command\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-unused-alias",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"command\": 123}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-timeout",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": \"123\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "float-timeout",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": 1.0}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "overflow-timeout",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": 2147483648}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "unknown-arg",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"unrelated\": true}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\",\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate-invalid-first",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":2,\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate-invalid-last",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\",\"cmdString\":2}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "leading-surrogate",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls \\ud800\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "trailing-surrogate",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls \\udc00\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "surrogate-pair",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"cat /fixture/\\ud83d\\ude00.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/\\uD83D\\uDE00.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "arguments-null",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":null}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "arguments-array",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":[]}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-selector",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-path",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-selector-null",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": null, \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no server specified: pass connectionName (or server)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-alias",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": null, \"server\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path blocked by read_file secret denylist\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-alias-missing-primary",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"server\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-null-path",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": null}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"remotePath is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-relative",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": \"log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"remotePath must be an absolute path\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-secret",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path blocked by read_file secret denylist\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-allowlist",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"limited\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path not in read_file allowlist for this server\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-no-paths",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'upload'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-null-path",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": null, \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"localPath is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-leading-dash",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": \"-x\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"localPath must not start with \\u0027-\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-missing",
+      "mode": "enforce",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": \"/dev/null/sshgw-missing\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"local file not found: /dev/null/sshgw-missing\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "tools-list",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/list\"}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "tools": [
+            {
+              "name": "upload",
+              "description": "Upload a local file to a remote path (WRITE, elevated; not whitelist-gated).",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "localPath": {
+                    "description": "Local source path",
+                    "type": "string"
+                  },
+                  "remotePath": {
+                    "description": "Remote destination path",
+                    "type": "string"
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "localPath",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "execute-command",
+              "description": "Run a (read-only, capability-authorized) command on a configured server and return its output.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "cmdString": {
+                    "description": "Command to execute (must authorize as a read under the server's capability model). The wire contract is 'cmdString'; 'command' and 'cmd' are accepted as aliases.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "command": {
+                    "description": "Alias for cmdString. cmdString wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "cmd": {
+                    "description": "Alias for cmdString. cmdString and command both win over this.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "directory": {
+                    "description": "Optional absolute working directory to run the command in (no shell metacharacters)",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "timeout": {
+                    "description": "Optional per-call timeout in ms (clamped to the server hard cap)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "authz": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                }
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Read a remote file's contents and return the bytes to the caller (UTF-8, or base64 if binary). Path-bounded: secret files are refused.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; one of the two is REQUIRED.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "remotePath": {
+                    "description": "Absolute path to the remote file",
+                    "type": "string"
+                  },
+                  "max_bytes": {
+                    "description": "Max bytes to return (capped at the server hard limit)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "connectionName",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "list-servers",
+              "description": "List the configured SSH servers reachable through the gateway.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "list-servers",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"list-servers\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"servers\":[{\"name\":\"default\",\"host\":\"127.0.0.1\",\"port\":22,\"username\":\"root\",\"readonly\":false,\"authz_mode\":\"shadow\"},{\"name\":\"example-site-openwrt\",\"host\":\"127.0.0.1\",\"port\":2222,\"username\":\"fixture\",\"readonly\":false,\"authz_mode\":\"shadow\"},{\"name\":\"limited\",\"host\":\"127.0.0.1\",\"port\":22,\"username\":\"root\",\"readonly\":false,\"authz_mode\":\"shadow\"},{\"name\":\"null-fields\",\"host\":null,\"port\":22,\"username\":null,\"readonly\":false,\"authz_mode\":\"shadow\"}],\"count\":4}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "forwarded-session",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/list\"}",
+      "headers": {
+        "Mcp-Session-Id": "gateway-session",
+        "MCP-Protocol-Version": "2025-11-25"
+      },
+      "status": 200,
+      "response": {
+        "result": {
+          "tools": [
+            {
+              "name": "upload",
+              "description": "Upload a local file to a remote path (WRITE, elevated; not whitelist-gated).",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "localPath": {
+                    "description": "Local source path",
+                    "type": "string"
+                  },
+                  "remotePath": {
+                    "description": "Remote destination path",
+                    "type": "string"
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "localPath",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "execute-command",
+              "description": "Run a (read-only, capability-authorized) command on a configured server and return its output.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "cmdString": {
+                    "description": "Command to execute (must authorize as a read under the server's capability model). The wire contract is 'cmdString'; 'command' and 'cmd' are accepted as aliases.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; when both are absent this defaults to the 'default' server.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "command": {
+                    "description": "Alias for cmdString. cmdString wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "cmd": {
+                    "description": "Alias for cmdString. cmdString and command both win over this.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "directory": {
+                    "description": "Optional absolute working directory to run the command in (no shell metacharacters)",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "timeout": {
+                    "description": "Optional per-call timeout in ms (clamped to the server hard cap)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "authz": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                }
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Read a remote file's contents and return the bytes to the caller (UTF-8, or base64 if binary). Path-bounded: secret files are refused.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "connectionName": {
+                    "description": "Server name from list-servers. The wire contract is 'connectionName'; 'server' is accepted as an alias. connectionName wins when both are given; one of the two is REQUIRED.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "remotePath": {
+                    "description": "Absolute path to the remote file",
+                    "type": "string"
+                  },
+                  "max_bytes": {
+                    "description": "Max bytes to return (capped at the server hard limit)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "server": {
+                    "description": "Alias for connectionName (the harness may send the selector under this name). connectionName wins when both are given.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "required": [
+                  "connectionName",
+                  "remotePath"
+                ]
+              },
+              "execution": {
+                "taskSupport": "optional"
+              }
+            },
+            {
+              "name": "list-servers",
+              "description": "List the configured SSH servers reachable through the gateway.",
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "batch",
+      "mode": "shadow",
+      "request": "[{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"},{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}]",
+      "headers": {},
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "unknown-tool",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"absent\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32602,
+          "message": "Unknown tool: 'absent'"
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "json-only-accept",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "sse-only-accept",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "text/event-stream"
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "wildcard-accept",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": "*/*"
+      },
+      "status": 200,
+      "response": {
+        "result": {},
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-accept",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Accept": ""
+      },
+      "status": 406,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "text-content-type",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "status": 415,
+      "response": null
+    },
+    {
+      "name": "blank-content-type",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "Content-Type": ""
+      },
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "case-sensitive-params",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"cat /fixture/config.env\"},\"Arguments\":{\"cmdString\":\"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive-method",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"Method\":\"ping\"}",
+      "headers": {},
+      "status": 500,
+      "response": null
+    },
+    {
+      "name": "duplicate-arguments",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\"},\"arguments\":{\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "tool-task",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\"}, \"task\": {\"ttl\": 5000}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32600,
+          "message": "Task-augmented requests are not supported. No task store configured."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2024-11-05",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2024-11-05\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2024-11-05",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-03-26",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-03-26\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-06-18",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2025-11-25",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "initialize-2099-01-01",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2099-01-01\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"fixture\", \"version\": \"1\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "logging": {},
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "sshgw-mcp",
+            "version": "0.1.0"
+          }
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "unknown-protocol-header",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}",
+      "headers": {
+        "MCP-Protocol-Version": "2099-01-01"
+      },
+      "status": 400,
+      "response": {
+        "error": {
+          "code": -32000,
+          "message": "Bad Request: The MCP-Protocol-Version header value '2099-01-01' is not supported."
+        },
+        "id": "",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "01-unknown-server.request.json",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"nonexistent-server-zzz\", \"cmdString\": \"systemctl status\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027nonexistent-server-zzz\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "02-non-whitelisted-destructive.request.json",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"systemctl stop nginx\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "03-leading-dash.request.json",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"-rf /tmp/should-never-run\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "04-shell-metachar.request.json",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"example-site-openwrt\", \"cmdString\": \"systemctl status sshd;reboot\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "empty",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "aliased-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"command\": \"frobnicate\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "aliased-server-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"server\": \"unknown\", \"cmd\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027unknown\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "alias-precedence",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"first\", \"server\": \"second\", \"cmdString\": \"ls\", \"command\": \"\", \"cmd\": \"\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027first\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-server",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": \"\", \"server\": \"default\", \"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"connectionName is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "null-selector",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"connectionName\": null, \"server\": \"unknown\", \"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"unknown server \\u0027unknown\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "blank-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"\", \"command\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"cmdString is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "null-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": null, \"command\": \"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "control-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\\ndate\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"cmdString contains control characters or newlines\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "directory",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"directory\": \"/a;b\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"directory must not contain shell metacharacters (found \\u0027;\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "secret-command",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "allowed-without-key",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"CmdString\": \"ls\", \"ConnectionName\": \"unknown\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "case-sensitive-alias",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"connectionname\": \"unknown\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-string",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": 123, \"command\": \"ls\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-unused-alias",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"command\": 123}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "type-timeout",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": \"123\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "float-timeout",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": 1.0}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "overflow-timeout",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"timeout\": 2147483648}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "unknown-arg",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"execute-command\", \"arguments\": {\"cmdString\": \"ls\", \"unrelated\": true}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\",\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate-invalid-first",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":2,\"cmdString\":\"cat /fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/config.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "duplicate-invalid-last",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls\",\"cmdString\":2}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'execute-command'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "leading-surrogate",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls \\ud800\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "trailing-surrogate",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"ls \\udc00\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "surrogate-pair",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":{\"cmdString\":\"cat /fixture/\\ud83d\\ude00.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"reads a secret-policy-blocked path (\\u0027/fixture/\\uD83D\\uDE00.env\\u0027)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "arguments-null",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":null}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no command specified: pass cmdString (aliases: command, cmd)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "arguments-array",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"execute-command\",\"arguments\":[]}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "error": {
+          "code": -32603,
+          "message": "An error occurred."
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-selector",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-path",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-no-selector-null",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": null, \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"no server specified: pass connectionName (or server)\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-alias",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": null, \"server\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path blocked by read_file secret denylist\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-alias-missing-primary",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"server\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'read_file'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-null-path",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": null}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"remotePath is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-relative",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": \"log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"remotePath must be an absolute path\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-secret",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"default\", \"remotePath\": \"/fixture/config.env\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path blocked by read_file secret denylist\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "read-allowlist",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"read_file\", \"arguments\": {\"connectionName\": \"limited\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"path not in read_file allowlist for this server\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-no-paths",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "An error occurred invoking 'upload'."
+            }
+          ],
+          "isError": true
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-null-path",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": null, \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"localPath is required\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-leading-dash",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": \"-x\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"localPath must not start with \\u0027-\\u0027\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "name": "upload-missing",
+      "mode": "shadow",
+      "request": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"upload\", \"arguments\": {\"localPath\": \"/dev/null/sshgw-missing\", \"remotePath\": \"/fixture/log\"}}}",
+      "headers": {},
+      "status": 200,
+      "response": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"ok\":false,\"error\":\"local file not found: /dev/null/sshgw-missing\"}"
+            }
+          ]
+        },
+        "id": 1,
+        "jsonrpc": "2.0"
+      }
+    }
+  ]
+}
