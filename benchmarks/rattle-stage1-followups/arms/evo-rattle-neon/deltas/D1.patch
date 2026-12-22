@@ -1,0 +1,590 @@
+diff --git a/glob/proofs/GlobProofs.antt b/glob/proofs/GlobProofs.antt
+index 5c2581f..c067427 100644
+--- a/glob/proofs/GlobProofs.antt
++++ b/glob/proofs/GlobProofs.antt
+@@ -1,7 +1,7 @@
+ from Prim.Native.Nat use suc, zero
+ from Rattle.glob.specs use
+-    AnyGlobMatchKeySpec, MatchGlobKeySpec, MatchesTokens, StepRel, all_b, mt-cons,
+-    mt-nil, token_matches
++    AcceptsTokens, AnyGlobMatchKeySpec, HasSubtreePrefix, MatchGlobKeySpec, MatchTokensSpec,
++    MatchesTokens, StepRel, all_b, mt-cons, mt-nil, token_matches
+ from Rattle.glob.types use DStar, GlobToken, Lit, QMark, Star
+ from RattleGenerated.Prelude use
+     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, take,
+@@ -350,3 +350,158 @@ matches_tokens_take_snoc toks tok key j hj = (fwd, bwd)
+         ap (λ w. w ++ drop i (take j key)) (sym (take_take_le key i j ile)) ∙ take_drop_id (take j key) i
+       in
+       subst (MatchesTokens (toks ++ [ tok ])) eq (matches_tokens_snoc_bwd toks tok (take i key) (drop i (take j key)) mp ms)
++
++-- D1 subtree-root suffix lemmas.
++pub has_subtree_prefix_parts :
++    (toks u : List GlobToken)
++    → HasSubtreePrefix toks u
++    → (3 ≤ length toks)
++      × (u ≡ take (length toks - 2) toks)
++      × (get_elem? toks (length toks - 2) ≡ Some (Lit 47))
++      × (get_elem? toks (length toks - 1) ≡ Some DStar)
++has_subtree_prefix_parts toks u (hge1, heq) =
++  let ltok : length toks ≡ length u + 2 = grind only (heq, lengths) in
++  let ls2 : length toks - 2 ≡ length u = omega in
++  let ls1 : length toks - 1 ≡ length u + 1 = omega in
++  let u_eq : take (length toks - 2) toks ≡ u =
++    ap (λ k. take k toks) ls2 ∙ ap (take (length u)) heq ∙ take_append_len u [ Lit 47, DStar ]
++  in
++  let z0 : length u - length u ≡ 0 = omega in
++  let z1 : (length u + 1) - length u ≡ 1 = omega in
++  let g2 : get_elem? toks (length toks - 2) ≡ Some (Lit 47) =
++    ap (λ k. get_elem? toks k) ls2
++      ∙ ap (λ ys. get_elem? ys (length u)) heq
++      ∙ get_elem?_append_right u [ Lit 47, DStar ] (length u) omega
++      ∙ ap (λ k. get_elem? [ Lit 47, DStar ] k) z0
++  in
++  let g1 : get_elem? toks (length toks - 1) ≡ Some DStar =
++    ap (λ k. get_elem? toks k) ls1
++      ∙ ap (λ ys. get_elem? ys (length u + 1)) heq
++      ∙ get_elem?_append_right u [ Lit 47, DStar ] (length u + 1) omega
++      ∙ ap (λ k. get_elem? [ Lit 47, DStar ] k) z1
++  in
++  (omega, sym u_eq, g2, g1)
++
++pub mk_has_subtree_prefix :
++    (toks : List GlobToken)
++    → 3 ≤ length toks
++    → get_elem? toks (length toks - 2) ≡ Some (Lit 47)
++    → get_elem? toks (length toks - 1) ≡ Some DStar
++    → HasSubtreePrefix toks (take (length toks - 2) toks)
++mk_has_subtree_prefix toks h3 g2 g1 =
++  let u = take (length toks - 2) toks in
++  let lu : length u ≡ length toks - 2 = length_take_le toks (length toks - 2) omega in
++  let t1 : take (length toks - 1) toks ≡ u ++ [ Lit 47 ] =
++    ap (λ k. take k toks) omega ∙ take_snoc toks (length toks - 2) (Lit 47) g2
++  in
++  let t2 : take (length toks) toks ≡ take (length toks - 1) toks ++ [ DStar ] =
++    ap (λ k. take k toks) omega ∙ take_snoc toks (length toks - 1) DStar g1
++  in
++  let tall : take (length toks) toks ≡ toks = take_all toks (length toks) omega in
++  let eq : toks ≡ u ++ [ Lit 47, DStar ] =
++    sym tall ∙ t2 ∙ ap (λ w. w ++ [ DStar ]) t1 ∙ append_assoc u [ Lit 47 ] [ DStar ]
++  in
++  (omega, eq)
++
++abbrev pub DpRowSpec : List Bool → List GlobToken → List ℕ → Type 0
++DpRowSpec dp ts key =
++  (j : ℕ) → j ≤ length key → (get_elem? dp j ≡ Some true) ↔ MatchesTokens ts (take j key)
++
++abbrev pub DpAcceptsCond : List Bool → List ℕ → Type 0
++DpAcceptsCond dp key =
++  (get_elem? dp (length key) ≡ Some true)
++  ⊎ ((0 < length key)
++     × (get_elem? key (length key - 1) ≡ Some 10)
++     × (get_elem? dp (length key - 1) ≡ Some true))
++
++abbrev pub MatchesWithOptLf : List GlobToken → List ℕ → Type 0
++MatchesWithOptLf ts key =
++  MatchesTokens ts key
++  ⊎ ((prefix : List ℕ) × (key ≡ prefix ++ [ 10 ]) × MatchesTokens ts prefix)
++
++pub dp_step_preserves_row :
++    (dp dp2 : List Bool) (ts : List GlobToken) (tok : GlobToken) (key : List ℕ)
++    → DpRowSpec dp ts key
++    → ((j : ℕ) → j ≤ length key → (get_elem? dp2 j ≡ Some true) ↔ StepRel tok dp key j)
++    → DpRowSpec dp2 (ts ++ [ tok ]) key
++dp_step_preserves_row dp dp2 ts tok key hrow hstep j hj =
++  let sn = matches_tokens_take_snoc ts tok key j hj in
++  let dp_iff = hstep j hj in
++  (λ h.
++     let (i, ile, hdp, htm) = dp_iff.0 h in
++     sn.1 (i, ile, (hrow i omega).0 hdp, htm),
++   λ hm.
++     let (i, ile, mi, htm) = sn.0 hm in
++     dp_iff.1 (i, ile, (hrow i omega).1 mi, htm))
++
++pub dp_accepts_iff_matches :
++    (dp : List Bool) (ts : List GlobToken) (key : List ℕ)
++    → DpRowSpec dp ts key
++    → DpAcceptsCond dp key ↔ MatchesWithOptLf ts key
++dp_accepts_iff_matches dp ts key hrow = (fwd, bwd)
++  where
++    fwd : DpAcceptsCond dp key → MatchesWithOptLf ts key
++    fwd (inl hn) =
++      let ka : take (length key) key ≡ key = take_all key (length key) omega in
++      inl (subst (MatchesTokens ts) ka ((hrow (length key) omega).0 hn))
++    fwd (inr (hpos, hlast, hprev)) =
++      let pref = take (length key - 1) key in
++      let hm : MatchesTokens ts pref = (hrow (length key - 1) omega).0 hprev in
++      let keq : key ≡ pref ++ [ 10 ] =
++        sym (take_all key (length key) omega)
++          ∙ ap (λ m. take m key) omega
++          ∙ take_snoc key (length key - 1) 10 hlast
++      in
++      inr (pref, keq, hm)
++
++    bwd : MatchesWithOptLf ts key → DpAcceptsCond dp key
++    bwd (inl hm) =
++      let ka : take (length key) key ≡ key = take_all key (length key) omega in
++      inl ((hrow (length key) omega).1 (subst (MatchesTokens ts) (sym ka) hm))
++    bwd (inr (pref, keq, mp)) =
++      let (hpos, hlast, hpref) = snoc_tail_eq key pref 10 keq in
++      let hdp = (hrow (length key - 1) omega).1 (subst (MatchesTokens ts) hpref mp) in
++      inr (hpos, hlast, hdp)
++
++pub match_spec_from_full :
++    (toks : List GlobToken) (key : List ℕ)
++    → MatchesWithOptLf toks key
++    → MatchTokensSpec toks key
++match_spec_from_full _ _ (inl hm) = inl (inl hm)
++match_spec_from_full _ _ (inr (pref, keq, hm)) = inr (pref, keq, inl hm)
++
++pub match_spec_from_sub :
++    (toks u : List GlobToken) (key : List ℕ)
++    → HasSubtreePrefix toks u
++    → MatchesWithOptLf u key
++    → MatchTokensSpec toks key
++match_spec_from_sub _ u _ hsub (inl hm) = inl (inr (u, hsub, hm))
++match_spec_from_sub _ u _ hsub (inr (pref, keq, hm)) = inr (pref, keq, inr (u, hsub, hm))
++
++pub match_spec_to_no_sub :
++    (toks : List GlobToken) (key : List ℕ)
++    → ¬ ((u : List GlobToken) × HasSubtreePrefix toks u)
++    → MatchTokensSpec toks key
++    → MatchesWithOptLf toks key
++match_spec_to_no_sub _ _ _ (inl (inl hm)) = inl hm
++match_spec_to_no_sub _ _ hnosub (inl (inr (u, hsub, _))) = absurd (hnosub (u, hsub))
++match_spec_to_no_sub _ _ _ (inr (pref, keq, inl hm)) = inr (pref, keq, hm)
++match_spec_to_no_sub _ _ hnosub (inr (_, _, inr (u, hsub, _))) = absurd (hnosub (u, hsub))
++
++pub match_spec_to_with_sub :
++    (toks u : List GlobToken) (key : List ℕ)
++    → HasSubtreePrefix toks u
++    → MatchTokensSpec toks key
++    → MatchesWithOptLf u key ⊎ MatchesWithOptLf toks key
++match_spec_to_with_sub toks u key hsub hm =
++  let (_, ue, _, _) = has_subtree_prefix_parts toks u hsub in
++  elim hm [
++    | inl (inl m) ↦ inr (inl m)
++    | inl (inr (u', hsub', m)) ↦
++        let (_, ue', _, _) = has_subtree_prefix_parts toks u' hsub' in
++        inl (inl (subst (λ ts. MatchesTokens ts key) (ue' ∙ sym ue) m))
++    | inr (pref, keq, inl m) ↦ inr (inr (pref, keq, m))
++    | inr (pref, keq, inr (u', hsub', m)) ↦
++        let (_, ue', _, _) = has_subtree_prefix_parts toks u' hsub' in
++        inl (inr (pref, keq, subst (λ ts. MatchesTokens ts pref) (ue' ∙ sym ue) m))
++  ]
+diff --git a/glob/proofs/Invariants.antt b/glob/proofs/Invariants.antt
+index 14196a8..0913e55 100644
+--- a/glob/proofs/Invariants.antt
++++ b/glob/proofs/Invariants.antt
+@@ -50,10 +50,10 @@ match_tokens = record {
+     × ((j : ℕ) → j ≤ now.k → (get_elem? now.dp j ≡ Some true) ↔ MatchesTokens [] (take j now.key.now));
+   init-measure = λ now. length now.key - now.k;
+   toks = λ now.
+-    (now.t ≤ length now.tokens.now)
++    (now.t ≤ now.prefix_len)
+     × (length now.dp ≡ length now.key.now + 1)
+     × ((j : ℕ) → j ≤ length now.key.now → (get_elem? now.dp j ≡ Some true) ↔ MatchesTokens (take now.t now.tokens.now) (take j now.key.now));
+-  toks-measure = λ now. length now.tokens - now.t;
++  toks-measure = λ now. now.prefix_len - now.t;
+ }
+ 
+ abbrev pub any_glob_match_key {𝓁} : any_glob_match_key-given {𝓁, _}
+diff --git a/glob/proofs/Lib.antt b/glob/proofs/Lib.antt
+index 01b1817..687bfb0 100644
+--- a/glob/proofs/Lib.antt
++++ b/glob/proofs/Lib.antt
+@@ -6,18 +6,27 @@ pub mod GlobProofs
+ 
+ from Rattle.core.specs.Lemmas.Auto use auto
+ from Rattle.glob.crate.needs use
+-    any_glob_match_key-returns-goal, match_tokens-init-init-goal, match_tokens-init-preserved-goal,
+-    match_tokens-returns-goal, match_tokens-returns-then-deref-2-goal,
+-    match_tokens-returns-then-deref-goal, match_tokens-toks-preserved-goal,
++    any_glob_match_key-returns-goal,
++    has_subtree_suffix-returns-clause-exact-goal,
++    has_subtree_suffix-returns-in-DStar-clause-exact-goal,
++    has_subtree_suffix-returns-in-QMark-clause-exact-goal,
++    has_subtree_suffix-returns-in-Star-clause-exact-goal,
++    has_subtree_suffix-returns-then-u-ne47-clause-exact-goal,
++    match_tokens-init-init-goal, match_tokens-init-preserved-goal,
++    match_tokens-returns-goal, match_tokens-returns-then-dp_accepts-goal,
++    match_tokens-returns-then-not-has_sub-goal, match_tokens-toks-preserved-goal,
+     step_dp-dstar-preserved-goal, step_dp-lit-preserved-goal, step_dp-qmark-preserved-goal,
+     step_dp-star-preserved-goal, tokenize_glob-returns-goal, tokenize_glob-scan-preserved-goal
+ from Rattle.glob.crate.proofs.GlobProofs use
++    DpAcceptsCond, DpRowSpec, MatchesWithOptLf, dp_accepts_iff_matches, dp_step_preserves_row,
+     drop_all_nil, drop_next_eq, get_elem?_append_left, get_elem?_lt, get_elem?_snoc_last,
+-    length_take_le, matches_tokens_nil_inv, matches_tokens_take_snoc, snoc_tail_eq,
++    has_subtree_prefix_parts, length_take_le, match_spec_from_full, match_spec_from_sub,
++    match_spec_to_no_sub, match_spec_to_with_sub, matches_tokens_nil_inv,
++    matches_tokens_take_snoc, mk_has_subtree_prefix, snoc_tail_eq,
+     step_rel_dstar_suc, step_rel_dstar_zero, step_rel_lit_suc, step_rel_lit_zero,
+     step_rel_qmark_suc, step_rel_qmark_zero, step_rel_star_suc, step_rel_star_zero, take_all,
+     take_snoc
+-from Rattle.glob.specs use MatchesTokens, StepRel, mt-nil, tokenize_glob_spec
++from Rattle.glob.specs use HasSubtreePrefix, MatchesTokens, StepRel, mt-nil, tokenize_glob_spec
+ from Rattle.glob.types use DStar, Lit, QMark, Star
+ from Prim.Native.Nat use suc, zero
+ from RattleGenerated.Prelude use
+@@ -331,50 +340,195 @@ match_tokens-toks-preserved known =
+         in
+         dp_iff.1 (i, ile, hdp, htm)))
+ 
+-pub match_tokens-returns-then-deref {𝓁} : match_tokens-returns-then-deref-goal {𝓁}
+-match_tokens-returns-then-deref known =
+-  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+-  let ka : take (length known.args.key.now) known.args.key.now ≡ known.args.key.now = take_all known.args.key.now (length known.args.key.now) omega in
+-  let hm : MatchesTokens known.args.tokens.now known.args.key.now =
+-    subst (MatchesTokens known.args.tokens.now) ka
+-      (subst (λ tk. MatchesTokens tk (take (length known.args.key.now) known.args.key.now)) ta
+-        ((known.toks.invariant.2 (length known.args.key.now) omega).0 (grind)))
+-  in
+-  (λ _. inl hm, λ _. refl)
++pub has_subtree_suffix-returns-then-u-ne47-clause-exact {𝓁} : has_subtree_suffix-returns-then-u-ne47-clause-exact-goal {𝓁}
++has_subtree_suffix-returns-then-u-ne47-clause-exact known =
++  (λ h. absurd cc,
++   λ (u, hsub).
++     let (_, _, g2, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++     absurd (grind only (g2, known.len-m.ensures.value, known.element-tokens.is, known.in-Lit.is, known.if-u-ne47.is)))
++
++pub has_subtree_suffix-returns-in-DStar-clause-exact {𝓁} : has_subtree_suffix-returns-in-DStar-clause-exact-goal {𝓁}
++has_subtree_suffix-returns-in-DStar-clause-exact known =
++  (λ h. absurd cc,
++   λ (u, hsub).
++     let (_, _, g2, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++     absurd (grind only (g2, known.len-m.ensures.value, known.element-tokens.is, known.in-DStar.is)))
++
++pub has_subtree_suffix-returns-in-Star-clause-exact {𝓁} : has_subtree_suffix-returns-in-Star-clause-exact-goal {𝓁}
++has_subtree_suffix-returns-in-Star-clause-exact known =
++  (λ h. absurd cc,
++   λ (u, hsub).
++     let (_, _, g2, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++     absurd (grind only (g2, known.len-m.ensures.value, known.element-tokens.is, known.in-Star.is)))
++
++pub has_subtree_suffix-returns-in-QMark-clause-exact {𝓁} : has_subtree_suffix-returns-in-QMark-clause-exact-goal {𝓁}
++has_subtree_suffix-returns-in-QMark-clause-exact known =
++  (λ h. absurd cc,
++   λ (u, hsub).
++     let (_, _, g2, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++     absurd (grind only (g2, known.len-m.ensures.value, known.element-tokens.is, known.in-QMark.is)))
++
++pub has_subtree_suffix-returns-clause-exact {𝓁} : has_subtree_suffix-returns-clause-exact-goal {𝓁}
++has_subtree_suffix-returns-clause-exact known =
++  elim known.match-tokens-2.branch [
++    | inl w ↦
++        let g2 : get_elem? known.args.tokens.now (length known.args.tokens.now - 2) ≡ Some (Lit 47) =
++          grind only (known.len-m.ensures.value, known.element-tokens.is, known.in-Lit.is, known.if-u-ne47.is)
++        in
++        let g1 : get_elem? known.args.tokens.now (length known.args.tokens.now - 1) ≡ Some DStar =
++          grind only (known.len-m.ensures.value, known.element-tokens-2.is, w.in-DStar-tokens.is)
++        in
++        (λ _. (take (length known.args.tokens.now - 2) known.args.tokens.now,
++               mk_has_subtree_prefix known.args.tokens.now omega g2 g1),
++         λ _. w.value-is)
++    | inr (inl w) ↦
++        (λ h. absurd (grind only (h, w.value-is)),
++         λ (u, hsub).
++           let (_, _, _, g1) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++           absurd (grind only (g1, known.len-m.ensures.value, known.element-tokens-2.is, w.in-Star-tokens.is)))
++    | inr (inr (inl w)) ↦
++        (λ h. absurd (grind only (h, w.value-is)),
++         λ (u, hsub).
++           let (_, _, _, g1) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++           absurd (grind only (g1, known.len-m.ensures.value, known.element-tokens-2.is, w.in-QMark-tokens.is)))
++    | inr (inr (inr w)) ↦
++        (λ h. absurd (grind only (h, w.value-is)),
++         λ (u, hsub).
++           let (_, _, _, g1) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++           absurd (grind only (g1, known.len-m.ensures.value, known.element-tokens-2.is, w.in-Lit-tokens.is)))
++  ]
+ 
+-pub match_tokens-returns-then-deref-2 {𝓁} : match_tokens-returns-then-deref-2-goal {𝓁}
+-match_tokens-returns-then-deref-2 known =
+-  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+-  let pref = take (length known.args.key.now - 1) known.args.key.now in
+-  let hm : MatchesTokens known.args.tokens.now pref =
+-    subst (λ tk. MatchesTokens tk pref) ta
+-      ((known.toks.invariant.2 (length known.args.key.now - 1) omega).0 (grind))
++pub match_tokens-returns-then-dp_accepts {𝓁} : match_tokens-returns-then-dp_accepts-goal {𝓁}
++match_tokens-returns-then-dp_accepts known =
++  let hacc_d : DpAcceptsCond known.deref-2.result.now known.args.key.now =
++    known.dp_accepts.ensures.value.0 known.if-dp_accepts.is
++  in
++  let hacc : DpAcceptsCond known.toks.dp known.args.key.now =
++    subst (λ d. DpAcceptsCond d known.args.key.now) known.deref-2.ensures.value hacc_d
+   in
+-  let keq : known.args.key.now ≡ pref ++ [ 10 ] =
+-    sym (take_all known.args.key.now (length known.args.key.now) omega)
+-      ∙ ap (λ m. take m known.args.key.now) omega
+-      ∙ take_snoc known.args.key.now (length known.args.key.now - 1) 10 (grind)
++  let hm : MatchesWithOptLf (take known.toks.t known.args.tokens.now) known.args.key.now =
++    (dp_accepts_iff_matches known.toks.dp (take known.toks.t known.args.tokens.now) known.args.key.now known.toks.invariant.2).0 hacc
+   in
+-  (λ _. inr (pref, keq, hm), λ _. refl)
++  (λ _.
++     elim known.if-has_sub.branch [
++       | inl w ↦
++           let (u, hsub) = known.has_subtree_suffix-has_sub.ensures.exact.0 w.if-has_sub.is in
++           let (_, ue, _, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++           let teq : known.toks.t ≡ length known.args.tokens.now - 2 =
++             omega (w.prefix_len.is, w.prefix_len-is, known.len-m.ensures.value)
++           in
++           let tu : take known.toks.t known.args.tokens.now ≡ u =
++             ap (λ k. take k known.args.tokens.now) teq ∙ sym ue
++           in
++           match_spec_from_sub known.args.tokens.now u known.args.key.now hsub
++             (subst (λ ts. MatchesWithOptLf ts known.args.key.now) tu hm)
++       | inr w ↦
++           let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now =
++             take_all known.args.tokens.now known.toks.t (omega (w.prefix_len-is, known.len-m.ensures.value))
++           in
++           match_spec_from_full known.args.tokens.now known.args.key.now
++             (subst (λ ts. MatchesWithOptLf ts known.args.key.now) ta hm)
++     ],
++   λ _. refl)
++
++pub match_tokens-returns-then-not-has_sub {𝓁} : match_tokens-returns-then-not-has_sub-goal {𝓁}
++match_tokens-returns-then-not-has_sub known =
++  (λ h. absurd cc,
++   λ hm.
++     let hnosub : ¬ ((u : _) × HasSubtreePrefix known.args.tokens.now u) =
++       λ ex. absurd (grind only (known.has_subtree_suffix-has_sub.ensures.exact.1 ex, known.if-not-has_sub.is))
++     in
++     let mfull = match_spec_to_no_sub known.args.tokens.now known.args.key.now hnosub hm in
++     elim known.if-has_sub.branch [
++       | inl w ↦ absurd (grind only (w.if-has_sub.is, known.if-not-has_sub.is))
++       | inr w ↦
++           let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now =
++             take_all known.args.tokens.now known.toks.t (omega (w.prefix_len-is, known.len-m.ensures.value))
++           in
++           let m' = subst (λ ts. MatchesWithOptLf ts known.args.key.now) (sym ta) mfull in
++           let hacc : DpAcceptsCond known.toks.dp known.args.key.now =
++             (dp_accepts_iff_matches known.toks.dp (take known.toks.t known.args.tokens.now) known.args.key.now known.toks.invariant.2).1 m'
++           in
++           let hacc_d : DpAcceptsCond known.deref-2.result.now known.args.key.now =
++             subst (λ d. DpAcceptsCond d known.args.key.now) (sym known.deref-2.ensures.value) hacc
++           in
++           absurd (grind only (known.dp_accepts.ensures.value.1 hacc_d, known.if-dp_accepts.is))
++     ])
+ 
+ pub match_tokens-returns {𝓁} : match_tokens-returns-goal {𝓁}
+ match_tokens-returns known =
+-  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+-  let ka : take (length known.args.key.now) known.args.key.now ≡ known.args.key.now = take_all known.args.key.now (length known.args.key.now) omega in
+-  (λ h. absurd cc,
+-   λ hm. elim hm [
+-     | inl m1 ↦
+-         let m' = subst (MatchesTokens (take known.toks.t known.args.tokens.now)) (sym ka)
+-                    (subst (λ tk. MatchesTokens tk known.args.key.now) (sym ta) m1) in
+-         let hdp = (known.toks.invariant.2 (length known.args.key.now) omega).1 m' in
+-         absurd (grind only (hdp, known.element-value.is, known.if-deref.is, known.deref-2.ensures.value, known.len-n.ensures.value))
+-     | inr (pref, keq, mp) ↦
+-         let (hpos, hlast, hpref) = snoc_tail_eq known.args.key.now pref 10 keq in
+-         let m' = subst (MatchesTokens (take known.toks.t known.args.tokens.now)) hpref
+-                    (subst (λ tk. MatchesTokens tk pref) (sym ta) mp) in
+-         let hdp = (known.toks.invariant.2 (length known.args.key.now - 1) omega).1 m' in
+-         absurd (grind (hpos, hlast, hdp))
+-   ])
++  elim known.if-has_sub.branch [
++    | inr w ↦ absurd (grind only (w.if-has_sub.is, known.if-not-has_sub.is))
++    | inl w ↦
++        let (u, hsub) = known.has_subtree_suffix-has_sub.ensures.exact.0 w.if-has_sub.is in
++        let (hge3, ue, _, _) = has_subtree_prefix_parts known.args.tokens.now u hsub in
++        let teq : known.toks.t ≡ length known.args.tokens.now - 2 =
++          omega (w.prefix_len.is, w.prefix_len-is, known.len-m.ensures.value)
++        in
++        let row0 : DpRowSpec known.toks.dp (take (length known.args.tokens.now - 2) known.args.tokens.now) known.args.key.now =
++          subst (λ k. DpRowSpec known.toks.dp (take k known.args.tokens.now) known.args.key.now) teq known.toks.invariant.2
++        in
++        let row0_d3 : DpRowSpec known.deref-3.result.now (take (length known.args.tokens.now - 2) known.args.tokens.now) known.args.key.now =
++          subst (λ d. DpRowSpec d (take (length known.args.tokens.now - 2) known.args.tokens.now) known.args.key.now)
++            (sym known.deref-3.ensures.value) row0
++        in
++        let row1_raw : DpRowSpec known.step_dp-dp-2.result (take (length known.args.tokens.now - 2) known.args.tokens.now ++ [ known.element-tokens.value ]) known.args.key.now =
++          dp_step_preserves_row known.deref-3.result.now known.step_dp-dp-2.result
++            (take (length known.args.tokens.now - 2) known.args.tokens.now) known.element-tokens.value known.args.key.now
++            row0_d3 known.step_dp-dp-2.ensures.exact
++        in
++        let g1_idx : get_elem? known.args.tokens.now (length known.args.tokens.now - 2) ≡ Some known.element-tokens.value =
++          grind only (known.element-tokens.is, known.len-m.ensures.value)
++        in
++        let s1 : length known.args.tokens.now - 1 ≡ (length known.args.tokens.now - 2) + 1 = omega in
++        let t1 : take (length known.args.tokens.now - 1) known.args.tokens.now ≡ take (length known.args.tokens.now - 2) known.args.tokens.now ++ [ known.element-tokens.value ] =
++          ap (λ k. take k known.args.tokens.now) s1
++            ∙ take_snoc known.args.tokens.now (length known.args.tokens.now - 2) known.element-tokens.value g1_idx
++        in
++        let row1 : DpRowSpec known.step_dp-dp-2.result (take (length known.args.tokens.now - 1) known.args.tokens.now) known.args.key.now =
++          subst (λ ts. DpRowSpec known.step_dp-dp-2.result ts known.args.key.now) (sym t1) row1_raw
++        in
++        let row1_d4 : DpRowSpec known.deref-4.result.now (take (length known.args.tokens.now - 1) known.args.tokens.now) known.args.key.now =
++          subst (λ d. DpRowSpec d (take (length known.args.tokens.now - 1) known.args.tokens.now) known.args.key.now)
++            (sym known.deref-4.ensures.value) row1
++        in
++        let row2_raw : DpRowSpec known.step_dp-dp-3.result (take (length known.args.tokens.now - 1) known.args.tokens.now ++ [ known.element-tokens-2.value ]) known.args.key.now =
++          dp_step_preserves_row known.deref-4.result.now known.step_dp-dp-3.result
++            (take (length known.args.tokens.now - 1) known.args.tokens.now) known.element-tokens-2.value known.args.key.now
++            row1_d4 known.step_dp-dp-3.ensures.exact
++        in
++        let g2_idx : get_elem? known.args.tokens.now (length known.args.tokens.now - 1) ≡ Some known.element-tokens-2.value =
++          grind only (known.element-tokens-2.is, known.len-m.ensures.value)
++        in
++        let s2 : length known.args.tokens.now ≡ (length known.args.tokens.now - 1) + 1 = omega in
++        let t2 : take (length known.args.tokens.now) known.args.tokens.now ≡ take (length known.args.tokens.now - 1) known.args.tokens.now ++ [ known.element-tokens-2.value ] =
++          ap (λ k. take k known.args.tokens.now) s2
++            ∙ take_snoc known.args.tokens.now (length known.args.tokens.now - 1) known.element-tokens-2.value g2_idx
++        in
++        let tall : take (length known.args.tokens.now) known.args.tokens.now ≡ known.args.tokens.now =
++          take_all known.args.tokens.now (length known.args.tokens.now) omega
++        in
++        let row2 : DpRowSpec known.step_dp-dp-3.result known.args.tokens.now known.args.key.now =
++          subst (λ ts. DpRowSpec known.step_dp-dp-3.result ts known.args.key.now) (sym t2 ∙ tall) row2_raw
++        in
++        let row2_d5 : DpRowSpec known.deref-5.result.now known.args.tokens.now known.args.key.now =
++          subst (λ d. DpRowSpec d known.args.tokens.now known.args.key.now) (sym known.deref-5.ensures.value) row2
++        in
++        let iff2 = dp_accepts_iff_matches known.deref-5.result.now known.args.tokens.now known.args.key.now row2_d5 in
++        (λ h. match_spec_from_full known.args.tokens.now known.args.key.now (iff2.0 (known.dp_accepts-2.ensures.value.0 h)),
++         λ hm. elim (match_spec_to_with_sub known.args.tokens.now u known.args.key.now hsub hm) [
++           | inl mu ↦
++               let mu' = subst (λ ts. MatchesWithOptLf ts known.args.key.now) ue mu in
++               let hacc : DpAcceptsCond known.toks.dp known.args.key.now =
++                 (dp_accepts_iff_matches known.toks.dp (take (length known.args.tokens.now - 2) known.args.tokens.now) known.args.key.now row0).1 mu'
++               in
++               let hacc_d : DpAcceptsCond known.deref-2.result.now known.args.key.now =
++                 subst (λ d. DpAcceptsCond d known.args.key.now) (sym known.deref-2.ensures.value) hacc
++               in
++               absurd (grind only (known.dp_accepts.ensures.value.1 hacc_d, known.if-dp_accepts.is))
++           | inr mfull ↦ known.dp_accepts-2.ensures.value.1 (iff2.1 mfull)
++         ])
++  ]
+ 
+ pub any_glob_match_key-returns {𝓁} : any_glob_match_key-returns-goal {𝓁}
+ any_glob_match_key-returns known =
+diff --git a/glob/specs/Lib.antt b/glob/specs/Lib.antt
+index c906b33..774dd29 100644
+--- a/glob/specs/Lib.antt
++++ b/glob/specs/Lib.antt
+@@ -44,7 +44,7 @@ token_matches QMark xs =
+ token_matches Star xs = all_b (λ x. not (eqb x 47)) xs
+ token_matches DStar xs = all_b (λ x. not (eqb x 10)) xs
+ 
+--- Section 4 Match Rule 1: K is the concatenation of one sequence from each token's language, in token order.
++-- Section 4 Match Rule 1 (L(T)): K is the concatenation of one sequence from each token's language, in token order.
+ pub data MatchesTokens : List GlobToken → List ℕ → Type 0 where
+   mt-nil : MatchesTokens [] []
+   mt-cons : (tok : GlobToken) (toks : List GlobToken) (xs ys : List ℕ)
+@@ -52,11 +52,22 @@ pub data MatchesTokens : List GlobToken → List ℕ → Type 0 where
+     → MatchesTokens toks ys
+     → MatchesTokens (tok ∷ toks) (xs ++ ys)
+ 
+--- Section 4 Match (Rule 1 or Rule 2 with one extra trailing LF).
++-- D1: Eligible subtree-root suffix: T = U ++ [LIT(0x002F), DSTAR] with at least one token in U.
++abbrev pub HasSubtreePrefix : List GlobToken → List GlobToken → Type 0
++HasSubtreePrefix toks u =
++  (1 ≤ length u) × (toks ≡ u ++ [ Lit 47, DStar ])
++
++-- D1: A(T) = L(T) ∪ L(U) when T = U ++ [LIT(0x002F), DSTAR] with |U| >= 1, else L(T). Non-recursive.
++abbrev pub AcceptsTokens : List GlobToken → List ℕ → Type 0
++AcceptsTokens toks key =
++  MatchesTokens toks key
++  ⊎ ((u : List GlobToken) × HasSubtreePrefix toks u × MatchesTokens u key)
++
++-- Section 4 + D1 Match: KEY(s) ∈ A(T), or KEY(s) = x ++ [LF] for some x ∈ A(T).
+ abbrev pub MatchTokensSpec : List GlobToken → List ℕ → Type 0
+ MatchTokensSpec toks key =
+-  MatchesTokens toks key
+-  ⊎ ((prefix : List ℕ) × (key ≡ prefix ++ [ 10 ]) × MatchesTokens toks prefix)
++  AcceptsTokens toks key
++  ⊎ ((prefix : List ℕ) × (key ≡ prefix ++ [ 10 ]) × AcceptsTokens toks prefix)
+ 
+ -- Single DP step relation: does there exist i <= j such that dp[i] = true and tok matches key[i..j]?
+ abbrev pub StepRel : GlobToken → List Bool → List ℕ → ℕ → Type 0
+diff --git a/glob/src/lib.rt b/glob/src/lib.rt
+index 12507d6..93bc857 100644
+--- a/glob/src/lib.rt
++++ b/glob/src/lib.rt
+@@ -100,6 +100,52 @@ pub fn step_dp(tok: GlobToken, dp: &[bool], key: &[u16]) -> Vec<bool>
+     next
+ }
+ 
++pub fn has_subtree_suffix(tokens: &[GlobToken]) -> bool
++    ensures len_ge3 { result ≡ true → 3 ≤ length tokens.now }
++    ensures exact { (result ≡ true) ↔ ((u : _) × specs.HasSubtreePrefix tokens.now u) }
++{
++    let m = tokens.len();
++    if m < 3 {
++        return false;
++    }
++    match tokens[m - 2] {
++        GlobToken::Lit(u) => {
++            if u != 0x002F {
++                return false;
++            }
++        }
++        GlobToken::DStar => return false,
++        GlobToken::Star => return false,
++        GlobToken::QMark => return false,
++    }
++    match tokens[m - 1] {
++        GlobToken::DStar => true,
++        GlobToken::Star => false,
++        GlobToken::QMark => false,
++        GlobToken::Lit(_) => false,
++    }
++}
++
++pub fn dp_accepts(dp: &[bool], key: &[u16]) -> bool
++    requires { (length key.now ≤ 65536) × (length dp.now ≡ length key.now + 1) }
++    ensures {
++        (result ≡ true)
++            ↔ (  (get_elem? dp.now (length key.now) ≡ Some true)
++               ⊎ ((0 < length key.now)
++                  × (get_elem? key.now (length key.now - 1) ≡ Some 10)
++                  × (get_elem? dp.now (length key.now - 1) ≡ Some true)))
++    }
++{
++    let n = key.len();
++    if dp[n] {
++        return true;
++    }
++    if n > 0 && key[n - 1] == 0x000A && dp[n - 1] {
++        return true;
++    }
++    false
++}
++
+ pub fn match_tokens(tokens: &[GlobToken], key: &[u16]) -> bool
+     requires { length key.now ≤ 65536 }
+     ensures { (result ≡ true) ↔ specs.MatchTokensSpec tokens.now key.now }
+@@ -114,19 +160,27 @@ pub fn match_tokens(tokens: &[GlobToken], key: &[u16]) -> bool
+     }
+ 
+     let m = tokens.len();
++    let has_sub = has_subtree_suffix(tokens);
++    let prefix_len = if has_sub { m - 2 } else { m };
++
+     let mut t: usize = 0;
+-    'toks: while t < m {
++    'toks: while t < prefix_len {
+         dp = step_dp(tokens[t], &dp, key);
+         t += 1;
+     }
+ 
+-    if dp[n] {
++    if dp_accepts(&dp, key) {
+         return true;
+     }
+-    if n > 0 && key[n - 1] == 0x000A && dp[n - 1] {
+-        return true;
++
++    if !has_sub {
++        return false;
+     }
+-    false
++
++    dp = step_dp(tokens[m - 2], &dp, key);
++    dp = step_dp(tokens[m - 1], &dp, key);
++
++    dp_accepts(&dp, key)
+ }
+ 
+ pub fn match_glob_key(glob_bytes: &[u8], key: &[u16]) -> bool

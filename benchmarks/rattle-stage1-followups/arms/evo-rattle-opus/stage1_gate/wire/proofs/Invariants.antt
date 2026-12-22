@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_wire.crate.given use all_classes-given, all_plain-given, all_short-given, all_utf8-given,
+    combine-given, first_secret-given, is_plain-given, list_at-given, put_bytes-given, put_segments-given, slice-given, within_output-given
+use Rattle.gate_wire.specs as specs
+
+abbrev pub slice {𝓁} : slice-given {𝓁, _}
+slice = record {
+  loop-i = λ now. (now.out ≡ take now.i (drop now.p now.b.now)) × (now.i ≤ now.n);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub list_at {𝓁} : list_at-given {𝓁, _}
+list_at = record {
+  loop-left = λ now. (specs.items_at now.b.now now.left now.items now.at ≡ specs.list_at now.b.now now.args.p)
+    × (now.at ≤ length now.b.now);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub all_short {𝓁} : all_short-given {𝓁, _}
+all_short = record { loop-item = λ now. specs.all_short now.item-iterator ≡ specs.all_short now.items.now }
+
+abbrev pub all_utf8 {𝓁} : all_utf8-given {𝓁, _}
+all_utf8 = record { loop-item = λ now. specs.all_utf8 now.item-iterator ≡ specs.all_utf8 now.items.now }
+
+abbrev pub all_plain {𝓁} : all_plain-given {𝓁, _}
+all_plain = record { loop-item = λ now. specs.all_plain now.item-iterator ≡ specs.all_plain now.items.now }
+
+abbrev pub is_plain {𝓁} : is_plain-given {𝓁, _}
+is_plain = record { loop-b = λ now. specs.is_plain now.b-iterator ≡ specs.is_plain now.entry.now }
+
+abbrev pub all_classes {𝓁} : all_classes-given {𝓁, _}
+all_classes = record { loop-class = λ now. specs.all_classes now.class-iterator ≡ specs.all_classes now.classes.now }
+
+abbrev pub put_bytes {𝓁} : put_bytes-given {𝓁, _}
+put_bytes = record { loop-b = λ now. now.out.old ++ now.b-iterator ≡ now.args.out.old ++ specs.put_bytes now.bytes.now }
+
+abbrev pub put_segments {𝓁} : put_segments-given {𝓁, _}
+put_segments = record {
+  loop-seg = λ now. now.out.old ++ specs.put_lists now.seg-iterator ≡ now.args.out.old ++ specs.put_segments now.segs.now;
+  loop-tok = λ now. now.out.old ++ specs.put_items now.tok-iterator ++ specs.put_lists now.seg-iterator
+    ≡ now.args.out.old ++ specs.put_segments now.segs.now;
+}
+
+abbrev pub within_output {𝓁} : within_output-given {𝓁, _}
+within_output = record {
+  loop-seg = λ now. (specs.count_tokens now.seg-iterator + 512 ≡ specs.count_tokens now.segs.now + now.left)
+    × (now.left ≤ 512) × (length now.segs.now ≤ 64);
+}
+
+abbrev pub first_secret {𝓁} : first_secret-given {𝓁, _}
+first_secret = record {
+  loop-k = λ now. specs.first_secret now.k (drop now.k now.classes.now) ≡ specs.first_secret 0 now.classes.now;
+  loop-k-measure = λ now. length now.classes - now.k;
+}
+
+abbrev pub combine {𝓁} : combine-given {𝓁, _}
+combine = record {
+  loop-k = λ now.
+    specs.combine now.k now.decision now.tier now.kind now.decisive (drop now.k now.classes.now)
+      ≡ specs.combine 0 2 0 0 65535 now.classes.now;
+  loop-k-measure = λ now. length now.classes - now.k;
+}

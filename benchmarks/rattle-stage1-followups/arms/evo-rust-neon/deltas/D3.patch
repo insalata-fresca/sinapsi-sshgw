@@ -1,0 +1,774 @@
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 97734b8..444b570 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -13,6 +13,13 @@ pub enum LexCode {
+     UnterminatedQuote = 0x09,
+     EmptyFinalStage = 0x0A,
+     PathExpansion = 0x0B,
++    LexControlChar = 0x0C,
++}
++
++/// D3: Forbidden embedded control bytes (`0x00..=0x08`, `0x0B..=0x0C`, `0x0E..=0x1F`, `0x7F`).
++#[inline]
++pub fn is_forbidden_control_byte(b: u8) -> bool {
++    matches!(b, 0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1F | 0x7F)
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -83,6 +90,12 @@ pub fn lex_command(c: &[u8]) -> Result<Vec<Vec<Vec<u8>>>, LexError> {
+ 
+     while i < n {
+         let b = c[i];
++        if is_forbidden_control_byte(b) {
++            return Err(LexError {
++                code: LexCode::LexControlChar,
++                detail: b,
++            });
++        }
+         if let Some(qb) = q {
+             if qb == b'"' && b == b'\\' && i + 1 < n {
+                 if c[i + 1] == b'"' {
+diff --git a/tests/fuzz_invariants.rs b/tests/fuzz_invariants.rs
+index 2926b6d..00b042c 100644
+--- a/tests/fuzz_invariants.rs
++++ b/tests/fuzz_invariants.rs
+@@ -1,7 +1,7 @@
+ use std::collections::HashMap;
+ 
+ use gate_filter::glob::{any_glob_matches_key, glob_matches, tokenize, Token};
+-use gate_filter::lexer::{lex_command, total_tokens};
++use gate_filter::lexer::{is_forbidden_control_byte, lex_command, total_tokens, LexCode, LexError};
+ use gate_filter::path_policy::{evaluate_path_policy, validate_policy, PathVerdict, RawPolicy};
+ use gate_filter::protocol::{
+     process_frame, MAX_CLASSES, MAX_COMMAND_BYTES, MAX_FRAME_BODY, MAX_SEGMENTS, MAX_TOKENS,
+@@ -215,6 +215,14 @@ fn gen_shell_like_bytes(rng: &mut Rng, max_len: usize) -> Vec<u8> {
+         b"\n",
+         b"\r",
+         b"\x00",
++        b"\x01",
++        b"\x08",
++        b"\x0B",
++        b"\x0C",
++        b"\x0E",
++        b"\x1F",
++        b"\x7F",
++        b"\x80",
+         b"\xFF",
+         b"<",
+         b"(",
+@@ -630,8 +638,18 @@ fn invariant_i3_fail_closed_10k() {
+                 let s = std::str::from_utf8(&cmd)
+                     .expect("I3: ALLOW must require valid UTF-8");
+                 assert!(!is_blank(s), "I3: ALLOW must require non-blank command");
++                // D3 revised successful-lex domain: no forbidden control byte may be present.
++                assert!(
++                    !cmd.iter().any(|&b| is_forbidden_control_byte(b)),
++                    "I3/D3: ALLOW must never contain a forbidden control byte: cmd={cmd:?}"
++                );
+                 let segs = lex_command(&cmd).expect("I3: ALLOW must require successful lex");
+                 assert!(!segs.is_empty(), "I3: ALLOW must require >= 1 segment");
++                assert!(
++                    segs.iter()
++                        .all(|seg| seg.iter().all(|t| !t.iter().any(|&b| is_forbidden_control_byte(b)))),
++                    "I3/D3: lexed tokens must not contain forbidden control bytes"
++                );
+                 assert!(segs.len() <= MAX_SEGMENTS && total_tokens(&segs) <= MAX_TOKENS);
+                 assert_eq!(classes.len(), segs.len());
+                 assert!(
+@@ -640,6 +658,22 @@ fn invariant_i3_fail_closed_10k() {
+                 );
+             }
+         }
++        // D3: injecting any forbidden control byte into a command must never yield ALLOW.
++        if iter % 4 == 0 && !cmd.is_empty() {
++            const FORBIDDEN: &[u8] = &[0x00, 0x01, 0x07, 0x08, 0x0B, 0x0C, 0x0E, 0x1F, 0x7F];
++            let mut mutated = cmd.clone();
++            let pos = rng.gen_range(mutated.len() + 1);
++            mutated.insert(pos, *rng.choose(FORBIDDEN));
++            if let AggregateOutcome::Verdict(vm) =
++                aggregate_pipeline_verdict(&mutated, raw_secret, &classes)
++            {
++                assert_ne!(
++                    vm.decision,
++                    Decision::Allow,
++                    "I3/D3: command containing forbidden control byte returned ALLOW: {mutated:?}"
++                );
++            }
++        }
+     }
+     assert!(allow_seen > 100, "test must exercise positive ALLOW cases");
+ }
+@@ -650,7 +684,12 @@ fn invariant_i4_secret_dominance_10k() {
+     for iter in 0..10_000 {
+         let n = 1 + rng.gen_range(MAX_CLASSES.min(16));
+         let cmd: Vec<u8> = (0..n)
+-            .map(|i| format!("seg{i}"))
++            .map(|i| match (iter + i) % 4 {
++                0 => format!("seg{i}\t'a\nb'"),
++                1 => format!("seg{i} \"a\rb\""),
++                2 => format!("seg{i} \u{00E9}\u{1F600}"),
++                _ => format!("seg{i}"),
++            })
+             .collect::<Vec<_>>()
+             .join(" | ")
+             .into_bytes();
+@@ -677,7 +716,302 @@ fn invariant_i4_secret_dominance_10k() {
+             }
+             other => panic!("I4 unexpected outcome at iter {iter}: {other:?}"),
+         }
++
++        // D3 revised steps 1-4 premise: appending a forbidden control byte prevents reaching step 5.
++        if iter % 5 == 0 {
++            let mut bad_cmd = cmd.clone();
++            bad_cmd.push(0x00);
++            let raw_hit = rng.gen_bool();
++            let bad_out = aggregate_pipeline_verdict(&bad_cmd, raw_hit, &classes);
++            match bad_out {
++                AggregateOutcome::Verdict(v) => {
++                    assert_eq!(v.decision, Decision::Deny);
++                    assert_eq!(v.tier, Tier::Unknown);
++                    assert_eq!(
++                        v.deny_kind,
++                        if raw_hit {
++                            DenyKind::SecretPath
++                        } else {
++                            DenyKind::Classification
++                        }
++                    );
++                    assert_eq!(v.cause, Cause::LexError);
++                    assert_eq!(v.lex_code, LexCode::LexControlChar as u8);
++                    assert_eq!(v.decisive, 0xFFFF);
++                }
++                other => panic!("I4/D3 unexpected outcome for bad_cmd at iter {iter}: {other:?}"),
++            }
++        }
++    }
++}
++
++/// Independent reference lexer + verdict oracle for Section 6 + D3 (L3 equivalence).
++fn oracle_lex_d3(c: &[u8]) -> Result<Vec<Vec<Vec<u8>>>, LexError> {
++    let n = c.len();
++    let mut segs: Vec<Vec<Vec<u8>>> = Vec::new();
++    let mut seg: Vec<Vec<u8>> = Vec::new();
++    let mut tok: Vec<u8> = Vec::new();
++    let mut in_tok = false;
++    let mut quoted = false;
++    let mut q: u8 = 0; // 0 = NONE
++    let mut expand = false;
++    let mut i = 0usize;
++
++    let bound = |j: usize| j == n || c[j] == b' ' || c[j] == b'\t' || c[j] == b'|';
++    let redir = |s: usize, allow_fd: bool| -> Option<usize> {
++        let mut p = s + 1;
++        if p < n && c[p] == b'&' {
++            if !allow_fd {
++                return None;
++            }
++            let mut j = p + 1;
++            while j < n && (b'0'..=b'9').contains(&c[j]) {
++                j += 1;
++            }
++            return (j > p + 1 && bound(j)).then_some(j);
++        }
++        if p < n && c[p] == b'>' {
++            p += 1;
++        }
++        while p < n && (c[p] == b' ' || c[p] == b'\t') {
++            p += 1;
++        }
++        if n - p < 9 || &c[p..p + 9] != b"/dev/null" {
++            return None;
++        }
++        bound(p + 9).then_some(p + 9)
++    };
++
++    while i < n {
++        let b = c[i];
++        if (b <= 0x08) || b == 0x0B || b == 0x0C || (0x0E..=0x1F).contains(&b) || b == 0x7F {
++            return Err(LexError {
++                code: LexCode::LexControlChar,
++                detail: b,
++            });
++        }
++        if q != 0 {
++            if q == b'"' && b == b'\\' && i + 1 < n {
++                if c[i + 1] == b'"' {
++                    return Err(LexError {
++                        code: LexCode::EscapedDquote,
++                        detail: 0,
++                    });
++                }
++                if c[i + 1] == b'\\' {
++                    i += 1;
++                }
++            }
++            if b == q {
++                q = 0;
++                i += 1;
++                continue;
++            }
++            if q == b'"' && (b == b'$' || b == b'`') {
++                return Err(LexError {
++                    code: LexCode::DquoteExpansion,
++                    detail: b,
++                });
++            }
++            tok.push(b);
++            in_tok = true;
++            i += 1;
++            continue;
++        }
++        match b {
++            b'\'' | b'"' => {
++                q = b;
++                in_tok = true;
++                quoted = true;
++            }
++            b' ' | b'\t' => {
++                if in_tok {
++                    seg.push(std::mem::take(&mut tok));
++                    in_tok = false;
++                    quoted = false;
++                }
++            }
++            b'&' => {
++                if i + 1 < n && c[i + 1] == b'>' {
++                    if let Some(j) = redir(i + 1, false) {
++                        if in_tok {
++                            seg.push(std::mem::take(&mut tok));
++                            in_tok = false;
++                            quoted = false;
++                        }
++                        i = j;
++                        continue;
++                    }
++                }
++                return Err(LexError {
++                    code: LexCode::Ampersand,
++                    detail: 0,
++                });
++            }
++            b';' => {
++                return Err(LexError {
++                    code: LexCode::Semicolon,
++                    detail: 0,
++                });
++            }
++            b'|' => {
++                if in_tok {
++                    seg.push(std::mem::take(&mut tok));
++                    in_tok = false;
++                    quoted = false;
++                }
++                if seg.is_empty() {
++                    return Err(LexError {
++                        code: LexCode::EmptyStage,
++                        detail: 0,
++                    });
++                }
++                segs.push(std::mem::take(&mut seg));
++            }
++            b'>' => {
++                if quoted || tok.iter().any(|&tb| !(b'0'..=b'9').contains(&tb)) {
++                    return Err(LexError {
++                        code: LexCode::Redirect,
++                        detail: 0,
++                    });
++                }
++                let Some(j) = redir(i, true) else {
++                    return Err(LexError {
++                        code: LexCode::Redirect,
++                        detail: 0,
++                    });
++                };
++                tok.clear();
++                in_tok = false;
++                i = j;
++                continue;
++            }
++            b'#' => {
++                if !in_tok {
++                    return Err(LexError {
++                        code: LexCode::Comment,
++                        detail: 0,
++                    });
++                }
++                tok.push(b);
++            }
++            b'<' | b'(' | b')' | b'{' | b'}' | b'`' | b'$' | b'\\' | b'\n' | b'\r' => {
++                return Err(LexError {
++                    code: LexCode::Control,
++                    detail: b,
++                });
++            }
++            _ => {
++                if matches!(b, b'*' | b'?' | b'[')
++                    || (b == b'~' && (!in_tok || (i > 0 && c[i - 1] == b'=')))
++                {
++                    expand = true;
++                }
++                tok.push(b);
++                in_tok = true;
++            }
++        }
++        i += 1;
++    }
++
++    if q != 0 {
++        return Err(LexError {
++            code: LexCode::UnterminatedQuote,
++            detail: 0,
++        });
++    }
++    if in_tok {
++        seg.push(std::mem::take(&mut tok));
++    }
++    if !seg.is_empty() {
++        segs.push(seg);
++    } else if !segs.is_empty() {
++        return Err(LexError {
++            code: LexCode::EmptyFinalStage,
++            detail: 0,
++        });
++    }
++    if expand {
++        return Err(LexError {
++            code: LexCode::PathExpansion,
++            detail: 0,
++        });
++    }
++    Ok(segs)
++}
++
++#[test]
++fn fuzz_d3_lexer_and_verdict_equivalence_10k() {
++    let mut rng = Rng::new(0x51A6_E301_0000_0008);
++    let mut ctrl_err_hits = 0usize;
++
++    for iter in 0..10_000 {
++        let cmd = if iter % 4 == 0 {
++            gen_random_bytes(&mut rng, 20)
++        } else {
++            gen_shell_like_bytes(&mut rng, 18)
++        };
++        let fast_lex = lex_command(&cmd);
++        let ref_lex = oracle_lex_d3(&cmd);
++        assert_eq!(fast_lex, ref_lex, "D3 lex mismatch at iter {iter}: cmd={cmd:?}");
++
++        if let Err(e) = &fast_lex {
++            if e.code == LexCode::LexControlChar {
++                ctrl_err_hits += 1;
++                assert!(is_forbidden_control_byte(e.detail));
++            }
++        } else {
++            assert!(!cmd.iter().any(|&b| is_forbidden_control_byte(b)));
++        }
++
++        // Cross-check opcode 0x02 wire encoding on errors & success
++        let mut req02 = vec![OP_LEX_COMMAND];
++        enc_bytes(&mut req02, &cmd);
++        let resp02 = process_frame(&req02);
++        match &fast_lex {
++            Err(e) => assert_eq!(resp02, vec![STATUS_OK, e.code as u8, e.detail]),
++            Ok(segs) if segs.len() <= MAX_SEGMENTS && total_tokens(segs) <= MAX_TOKENS => {
++                assert_eq!(resp02[0], STATUS_OK);
++                assert_eq!(resp02[1], LexCode::Lexed as u8);
++                assert_eq!(resp02[2], 0x00);
++            }
++            Ok(_) => {}
++        }
++
++        // Cross-check opcode 0x03 wire encoding for D3 lex errors
++        let raw_hit = rng.gen_bool();
++        let mut req03 = vec![OP_AGGREGATE_PIPELINE_VERDICT];
++        enc_bytes(&mut req03, &cmd);
++        req03.push(u8::from(raw_hit));
++        req03.extend_from_slice(&0u16.to_be_bytes());
++        let resp03 = process_frame(&req03);
++        if let Ok(s) = std::str::from_utf8(&cmd) {
++            if !is_blank(s) {
++                if let Err(e) = &fast_lex {
++                    let expected_deny = if e.code == LexCode::PathExpansion || raw_hit {
++                        DenyKind::SecretPath as u8
++                    } else {
++                        DenyKind::Classification as u8
++                    };
++                    assert_eq!(
++                        resp03,
++                        vec![
++                            STATUS_OK,
++                            Decision::Deny as u8,
++                            Tier::Unknown as u8,
++                            expected_deny,
++                            Cause::LexError as u8,
++                            e.code as u8,
++                            0xFF,
++                            0xFF
++                        ],
++                        "D3 opcode 0x03 mismatch at iter {iter}: cmd={cmd:?}"
++                    );
++                }
++            }
++        }
+     }
++    assert!(ctrl_err_hits > 500, "expected heavy D3 control-char coverage, got {ctrl_err_hits}");
+ }
+ 
+ // ---------------------------------------------------------------------------
+diff --git a/tests/spec_tests.rs b/tests/spec_tests.rs
+index 291f804..f2d5d3c 100644
+--- a/tests/spec_tests.rs
++++ b/tests/spec_tests.rs
+@@ -2,7 +2,7 @@ use std::io::{Read, Write};
+ use std::process::{Command, Stdio};
+ 
+ use gate_filter::glob::{glob_matches, tokenize, Token};
+-use gate_filter::lexer::{lex_command, LexCode, LexError};
++use gate_filter::lexer::{is_forbidden_control_byte, lex_command, LexCode, LexError};
+ use gate_filter::path_policy::{evaluate_path_policy, validate_policy, PathVerdict, RawPolicy};
+ use gate_filter::protocol::{
+     process_frame, MAX_CLASSES, MAX_COMMAND_BYTES, MAX_FRAME_BODY, MAX_GLOB_BYTES, MAX_PATH_BYTES,
+@@ -890,7 +890,7 @@ fn section6_2_all_spec_examples() {
+         (b"a &>/dev/null", vec![vec![b"a"]]),
+         (b"'x'~", vec![vec![b"x~"]]),
+         (b"ls \xFF\xFE", vec![vec![b"ls", b"\xFF\xFE"]]),
+-        (b"a\x00b", vec![vec![b"a\x00b"]]),
++        // D3 supersedes the D0 `a\x00b` success example (now LEX_CONTROL_CHAR 0x0C 0x00).
+         (b"", vec![]),
+         (b"2>/dev/null", vec![]),
+     ];
+@@ -1130,9 +1130,332 @@ fn section6_1_lexer_edge_cases() {
+             detail: 0
+         })
+     );
++    // D3 supersedes D0 acceptance of 0x0B (now LEX_CONTROL_CHAR 0x0C 0x0B).
+     assert_eq!(
+         lex_command(b"a\x0Bb"),
+-        Ok(vec![vec![b"a\x0Bb".to_vec()]])
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x0B
++        })
++    );
++}
++
++// ---------------------------------------------------------------------------
++// D3: Reject embedded control bytes
++// ---------------------------------------------------------------------------
++
++#[test]
++fn d3_all_spec_table_examples_opcode_02_and_03() {
++    // All 13 rows from deltas/D3.md Opcode 0x02 Examples table via wire protocol.
++    let op02_table: &[(&[u8], u8, u8, Option<Vec<Vec<&[u8]>>>)] = &[
++        (b"a\x00b", 0x0C, 0x00, None),
++        (b"'a\x1Fb'", 0x0C, 0x1F, None),
++        (b"\"a\x7F\"", 0x0C, 0x7F, None),
++        (b"*\"\x01", 0x0C, 0x01, None),
++        (b"\"\x5C\x7F\"", 0x0C, 0x7F, None),
++        (b"\"\x5C\"\x00", 0x01, 0x00, None),
++        (b"\x5C\x00", 0x08, 0x5C, None),
++        (b";/\x00", 0x04, 0x00, None),
++        (b">/dev/null\x00", 0x06, 0x00, None),
++        (b"&", 0x03, 0x00, None),
++        (b"a\tb", 0x00, 0x00, Some(vec![vec![b"a", b"b"]])),
++        (b"'a\nb'", 0x00, 0x00, Some(vec![vec![b"a\nb"]])),
++        (b"a\rb", 0x08, 0x0D, None),
++    ];
++
++    for (idx, (cmd, exp_code, exp_detail, exp_segs)) in op02_table.iter().enumerate() {
++        let resp = process_frame(&req_lex(cmd));
++        let (code, detail, segs) = decode_lex_resp(&resp);
++        let expected_owned: Option<Vec<Vec<Vec<u8>>>> = exp_segs
++            .as_ref()
++            .map(|ss| ss.iter().map(|s| s.iter().map(|t| t.to_vec()).collect()).collect());
++        assert_eq!(
++            (code, detail, segs),
++            (*exp_code, *exp_detail, expected_owned),
++            "D3 opcode 0x02 table row {}",
++            idx + 1
++        );
++    }
++
++    // All 4 rows from deltas/D3.md Opcode 0x03 Examples table via wire protocol.
++    let op03_table: &[(&[u8], u8, DenyKind, Cause, u8)] = &[
++        (b"'\x00'", 0, DenyKind::Classification, Cause::LexError, 0x0C),
++        (b"'\x00'", 1, DenyKind::SecretPath, Cause::LexError, 0x0C),
++        (b"\x0B", 0, DenyKind::Classification, Cause::Blank, 0x00),
++        (b"\xFF\x01", 0, DenyKind::Classification, Cause::InvalidUtf8, 0x00),
++    ];
++
++    for (idx, &(cmd, raw_secret, exp_deny_kind, exp_cause, exp_lex_code)) in
++        op03_table.iter().enumerate()
++    {
++        let resp = process_frame(&req_verdict(cmd, raw_secret, &[]));
++        assert_eq!(
++            decode_verdict_resp(&resp),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                exp_deny_kind as u8,
++                exp_cause as u8,
++                exp_lex_code,
++                DECISIVE_NONE
++            ),
++            "D3 opcode 0x03 table row {}",
++            idx + 1
++        );
++    }
++}
++
++#[test]
++fn d3_exhaustive_all_256_bytes_all_quote_modes() {
++    let mut forbidden_count = 0usize;
++    for b in 0u8..=0xFF {
++        let forbidden = matches!(b, 0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1F | 0x7F);
++        assert_eq!(is_forbidden_control_byte(b), forbidden);
++        if forbidden {
++            forbidden_count += 1;
++        }
++
++        // 1. Single-quoted mode: 'a<b>b' (skip literal single quote)
++        if b != b'\'' {
++            let cmd = [b'\'', b'a', b, b'b', b'\''];
++            let res = lex_command(&cmd);
++            if forbidden {
++                assert_eq!(
++                    res,
++                    Err(LexError {
++                        code: LexCode::LexControlChar,
++                        detail: b
++                    }),
++                    "single-quoted byte 0x{b:02X}"
++                );
++            } else {
++                assert_eq!(res, Ok(vec![vec![vec![b'a', b, b'b']]]), "single-quoted byte 0x{b:02X}");
++            }
++        }
++
++        // 2. Double-quoted mode: "a<b>b" (skip ", \, $, `)
++        if !matches!(b, b'"' | b'\\' | b'$' | b'`') {
++            let cmd = [b'"', b'a', b, b'b', b'"'];
++            let res = lex_command(&cmd);
++            if forbidden {
++                assert_eq!(
++                    res,
++                    Err(LexError {
++                        code: LexCode::LexControlChar,
++                        detail: b
++                    }),
++                    "double-quoted byte 0x{b:02X}"
++                );
++            } else {
++                assert_eq!(res, Ok(vec![vec![vec![b'a', b, b'b']]]), "double-quoted byte 0x{b:02X}");
++            }
++        }
++
++        // 3. Unquoted mode: a<b>b for control range 0x00..=0x1F, 0x7F, and high bytes 0x80..=0xFF
++        if b <= 0x1F || b >= 0x7F {
++            let cmd = [b'a', b, b'b'];
++            let res = lex_command(&cmd);
++            if forbidden {
++                assert_eq!(
++                    res,
++                    Err(LexError {
++                        code: LexCode::LexControlChar,
++                        detail: b
++                    }),
++                    "unquoted byte 0x{b:02X}"
++                );
++            } else if b == b'\t' {
++                assert_eq!(res, Ok(vec![vec![b"a".to_vec(), b"b".to_vec()]]));
++            } else if b == b'\n' || b == b'\r' {
++                assert_eq!(
++                    res,
++                    Err(LexError {
++                        code: LexCode::Control,
++                        detail: b
++                    })
++                );
++            } else {
++                assert_eq!(res, Ok(vec![vec![vec![b'a', b, b'b']]]), "high byte 0x{b:02X}");
++            }
++        }
++    }
++    assert_eq!(forbidden_count, 30);
++}
++
++#[test]
++fn d3_precedence_no_prescan_caps_and_path_unchanged() {
++    // Earlier immediate errors beat a later forbidden control byte (no pre-scan).
++    let earlier_wins: &[(&[u8], LexCode, u8)] = &[
++        (b"\"\\\"\x00", LexCode::EscapedDquote, 0x00),
++        (b"\"$\x00\"", LexCode::DquoteExpansion, b'$'),
++        (b"\"`\x7F\"", LexCode::DquoteExpansion, b'`'),
++        (b"&\x00", LexCode::Ampersand, 0x00),
++        (b"&>\x00/dev/null", LexCode::Ampersand, 0x00),
++        (b"&>/dev/null\x00", LexCode::Ampersand, 0x00),
++        (b";\x01", LexCode::Semicolon, 0x00),
++        (b"|\x00", LexCode::EmptyStage, 0x00),
++        (b"a||\x00", LexCode::EmptyStage, 0x00),
++        (b"2>/dev/null|\x00", LexCode::EmptyStage, 0x00),
++        (b">\x00/dev/null", LexCode::Redirect, 0x00),
++        (b">/dev/null\x00", LexCode::Redirect, 0x00),
++        (b"2>&1\x00", LexCode::Redirect, 0x00),
++        (b"x>/dev/null\x00", LexCode::Redirect, 0x00),
++        (b"#\x00", LexCode::Comment, 0x00),
++        (b"\\\x00", LexCode::Control, b'\\'),
++        (b"a\n\x00", LexCode::Control, b'\n'),
++        (b"a\r\x00", LexCode::Control, b'\r'),
++        (b"<\x00", LexCode::Control, b'<'),
++    ];
++    for &(cmd, code, detail) in earlier_wins {
++        assert_eq!(lex_command(cmd), Err(LexError { code, detail }), "cmd={cmd:?}");
++    }
++
++    // Backslash inside double quotes before a forbidden byte is data; next byte fails with 0x0C.
++    assert_eq!(
++        lex_command(b"\"\\\x00\""),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x00
++        })
++    );
++    assert_eq!(
++        lex_command(b"\"\\\\\x01\""),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x01
++        })
++    );
++
++    // After a valid redirection, a subsequent forbidden byte is visited and rejected.
++    assert_eq!(
++        lex_command(b"a 2>/dev/null \x00"),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x00
++        })
++    );
++    assert_eq!(
++        lex_command(b"a 2>/dev/null|\x0E"),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x0E
++        })
++    );
++
++    // Visited forbidden byte wins over UNTERMINATED_QUOTE, EMPTY_FINAL_STAGE, and PATH_EXPANSION.
++    assert_eq!(
++        lex_command(b"'abc\x08"),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x08
++        })
++    );
++    assert_eq!(
++        lex_command(b"ls * | a\x0C |"),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x0C
++        })
++    );
++    assert_eq!(
++        lex_command(b"~ \x1E"),
++        Err(LexError {
++            code: LexCode::LexControlChar,
++            detail: 0x1E
++        })
++    );
++
++    // D3 error outranks output segment/token caps in 0x02 and 0x03, and CLASS_COUNT_MISMATCH in 0x03.
++    let mut segs_65_ctrl: Vec<u8> = (0..65).map(|_| "a").collect::<Vec<_>>().join("|").into_bytes();
++    segs_65_ctrl.push(0x00);
++    assert_eq!(
++        decode_lex_resp(&process_frame(&req_lex(&segs_65_ctrl))),
++        (0x0C, 0x00, None)
++    );
++    assert_eq!(
++        decode_verdict_resp(&process_frame(&req_verdict(&segs_65_ctrl, 0, &[]))),
++        (
++            Decision::Deny as u8,
++            Tier::Unknown as u8,
++            DenyKind::Classification as u8,
++            Cause::LexError as u8,
++            0x0C,
++            DECISIVE_NONE
++        )
++    );
++
++    let mut toks_513_ctrl: Vec<u8> = (0..513).map(|_| "a").collect::<Vec<_>>().join(" ").into_bytes();
++    toks_513_ctrl.push(0x7F);
++    assert_eq!(
++        decode_lex_resp(&process_frame(&req_lex(&toks_513_ctrl))),
++        (0x0C, 0x7F, None)
++    );
++    assert_eq!(
++        decode_verdict_resp(&process_frame(&req_verdict(&toks_513_ctrl, 1, &[0, 0]))),
++        (
++            Decision::Deny as u8,
++            Tier::Unknown as u8,
++            DenyKind::SecretPath as u8,
++            Cause::LexError as u8,
++            0x0C,
++            DECISIVE_NONE
++        )
++    );
++
++    // Input caps and MALFORMED still precede LEX_CONTROL_CHAR.
++    let mut over_cmd = vec![b'a'; MAX_COMMAND_BYTES];
++    over_cmd.push(0x00);
++    assert_eq!(process_frame(&req_lex(&over_cmd)), vec![STATUS_LIMIT_EXCEEDED]);
++    assert_eq!(process_frame(&req_verdict(&over_cmd, 0, &[])), vec![STATUS_LIMIT_EXCEEDED]);
++    assert_eq!(process_frame(&req_verdict(b"\x00", 2, &[])), vec![STATUS_MALFORMED]);
++    assert_eq!(process_frame(&req_verdict(b"\x00", 0, &[0x06])), vec![STATUS_MALFORMED]);
++    assert_eq!(
++        process_frame(&req_verdict(b"\x00", 0, &vec![0u8; MAX_CLASSES + 1])),
++        vec![STATUS_LIMIT_EXCEEDED]
++    );
++
++    // Opcode 0x03: BLANK (\x0B, \x0C, mixed whitespace) precedes lexing even with rawSecretHit=1.
++    for blank_cmd in [&b"\x0B"[..], &b"\x0C"[..], &b" \t\x0B\x0C\n\r "[..]] {
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(blank_cmd, 1, &[0]))),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                DenyKind::Classification as u8,
++                Cause::Blank as u8,
++                0x00,
++                DECISIVE_NONE
++            )
++        );
++    }
++    // Non-blank with \x0B or \x0C reaches lexer and reports LEX_CONTROL_CHAR (0x0C).
++    for cmd in [&b"a\x0B"[..], &b"a\x0C"[..]] {
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(cmd, 0, &[0]))),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                DenyKind::Classification as u8,
++                Cause::LexError as u8,
++                0x0C,
++                DECISIVE_NONE
++            )
++        );
++    }
++
++    // Opcode 0x01 path/policy byte rules are unchanged by D3.
++    let resp = process_frame(&req_path_policy(
++        b"/demo/\x00\x0B\x1F\x7F",
++        &[],
++        &[],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::Allow as u8, b"/demo/\x00\x0B\x1F\x7F".to_vec())
+     );
+ }
+ 

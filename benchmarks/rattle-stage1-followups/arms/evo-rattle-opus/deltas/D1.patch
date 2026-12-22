@@ -1,0 +1,330 @@
+diff --git a/README.md b/README.md
+index 811a265..2e49c98 100644
+--- a/README.md
++++ b/README.md
+@@ -1,11 +1,12 @@
+ # SSH filter, Stage 1
+ 
+-The verified filter of `rattle-stage1-spec.md` v1.2. `//stage1_gate/filter:gate_filter` is the executable.
++The verified filter of `rattle-stage1-spec.md` v1.2 with delta D1 (`U/**` also matches what `U` does).
++`//stage1_gate/filter:gate_filter` is the executable.
+ 
+ | Crate | Specification section | Read its `specs/Lib.antt` for |
+ |---|---|---|
+ | `text` | 3 | `decode`, `lower`, `key`, `is_blank`, and `encode`, which `decode` inverts. `Table.antt` is the lowercase table. |
+-| `glob` | 4 | `matches`, and `Match`, the same as languages of tokens |
++| `glob` | 4, by D1 | `matches`, and `Match`, the same as languages of tokens, where `Accepted` is D1's `A(T)` |
+ | `path` | 5 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
+ | `lex` | 6.1 | `lex` |
+ | `wire` | 6.4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
+diff --git a/glob/proofs/Invariants.antt b/glob/proofs/Invariants.antt
+index 75ea193..488bac2 100644
+--- a/glob/proofs/Invariants.antt
++++ b/glob/proofs/Invariants.antt
+@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
+     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+ from native.List use get_elem?, get_or
+ from std.List use map
+-from Rattle.gate_glob.crate.given use advance-given, any-given, matches-given, start-given, tokenize-given
++from Rattle.gate_glob.crate.given use advance-given, any-given, rows-given, start-given, tokenize-given
+ use Rattle.gate_glob.specs as specs
+ 
+ abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
+@@ -28,10 +28,10 @@ advance = record {
+ abbrev pub start {𝓁} : start-given {𝓁, _}
+ start = record { loop-_x = λ now. now.row ++ specs.blank_row now._x-iterator ≡ specs.start now.key.now }
+ 
+-abbrev pub matches {𝓁} : matches-given {𝓁, _}
+-matches = record {
++abbrev pub rows {𝓁} : rows-given {𝓁, _}
++rows = record {
+   loop-tok = λ now.
+-    (specs.rows now.tok-iterator now.key.now now.row ≡ specs.rows now.toks.now now.key.now (specs.start now.key.now))
++    (specs.rows now.tok-iterator now.key.now now.row ≡ specs.rows now.toks.now now.key.now now.args.from)
+     × (length now.row ≡ length now.key.now + 1);
+ }
+ 
+diff --git a/glob/proofs/Lib.antt b/glob/proofs/Lib.antt
+index faccdb4..b11aee7 100644
+--- a/glob/proofs/Lib.antt
++++ b/glob/proofs/Lib.antt
+@@ -11,7 +11,7 @@ from native.List use get_elem?, get_or
+ from std.List use map
+ from Rattle.core.specs.Lemmas.Auto use auto
+ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+-from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
++from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths, take-append-drop
+ from std.List use append-nil, append_assoc
+ from std.Path use ap, subst, sym, ◌∙◌
+ use Rattle.gate_glob.specs as specs
+@@ -43,5 +43,16 @@ pub advance_step : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool)
+ advance_step tok last key old j x before here kx ob oh =
+   rw (drop_next key j kx, drop_next old j ob, drop_next old (j + 1) oh) refl
+ 
++pub rows-append : (some more : List Tok) (key : List ℕ) (row : List Bool) →
++  specs.rows more key (specs.rows some key row) ≡ specs.rows (some ++ more) key row
++rows-append [] more key row = refl
++rows-append (tok ∷ some) more key row = rows-append some more key (specs.advance tok key row)
++
++-- The row after all the tokens, from the row after the first `n`.
++pub rows_split : (n : ℕ) (toks : List Tok) (key : List ℕ) (row : List Bool) →
++  specs.rows (drop n toks) key (specs.rows (take n toks) key row) ≡ specs.rows toks key row
++rows_split n toks key row =
++  rows-append (take n toks) (drop n toks) key row ∙ ap (λ l. specs.rows l key row) (take-append-drop n toks)
++
+ pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le,
+-  length-advance, length-blank_row, advance_step, get_elem?-eq-get_or)
++  length-advance, length-blank_row, rows_split, advance_step, get_elem?-eq-get_or)
+diff --git a/glob/proofs/Meaning.antt b/glob/proofs/Meaning.antt
+index 4c96189..60e5f8d 100644
+--- a/glob/proofs/Meaning.antt
++++ b/glob/proofs/Meaning.antt
+@@ -1,4 +1,4 @@
+--- The rows decide the concatenation of the tokens' languages.
++-- The rows decide the concatenation of the tokens' languages, and `matches` decides `Match`.
+ from RattleGenerated.Prelude use ThisTarget
+ mod Meaning ⦃this_target : ThisTarget⦄ where
+ 
+@@ -11,7 +11,9 @@ from native.List use get_elem?, get_or
+ from std.List use map
+ from Rattle.core.specs.Lemmas.Auto use auto
+ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+-from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
++from native.List use
++    drop_left, drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, length-take_of_le, lengths,
++    take-append-drop, take_left
+ from std.List use append-nil, append_assoc
+ from std.Path use ap, subst, sym, ◌∙◌
+ 
+@@ -167,8 +169,8 @@ accepts_total (x ∷ y ∷ xs) (r ∷ s ∷ t ∷ row) same =
+       let some' : ltb 0 (suc n) ≡ true = grind in
+       rw (one, two, some, some', rows (suc n) false, rows n false, keys n 0) refl
+ 
+-pub matches_left : (toks : List Tok) (key : List ℕ) → specs.matches toks key ≡ left toks key
+-matches_left toks key =
++reaches_left : (toks : List Tok) (key : List ℕ) → specs.reaches toks key ≡ left toks key
++reaches_left toks key =
+   let long : length (specs.start key) ≡ length key + 1 = omega (length-blank_row key) in
+   accepts_total key (specs.rows toks key (specs.start key)) (length-rows toks key (specs.start key) long)
+   ∙ rows_total toks key (specs.start key) long ∙ start_total (left toks) key
+@@ -242,7 +244,12 @@ ends_sound [] is = inl refl
+ ends_sound (x ∷ []) is = inr grind_qf
+ ends_sound (x ∷ y ∷ rest) is = absurd grind_qf
+ 
+-left_sound : (toks : List Tok) (key : List ℕ) → left toks key ≡ true → specs.Match toks key
++-- `L(T)`, and one more LF or not.
++abbrev Whole : List Tok → List ℕ → Type 0
++Whole toks key =
++  (word : List ℕ) × (more : List ℕ) × (word ++ more ≡ key) × specs.Tokens toks word × ((more ≡ []) ⊎ (more ≡ [ 10 ]))
++
++left_sound : (toks : List Tok) (key : List ℕ) → left toks key ≡ true → Whole toks key
+ left_sound [] key is = ([], key, refl, refl, ends_sound key is)
+ left_sound (tok ∷ toks) key is =
+   let it = open_spreads (spread_sound tok (left toks) key is) in
+@@ -263,7 +270,66 @@ left_complete (tok ∷ toks) word more it is =
+   ap (spread tok (left toks)) (ap (λ l. l ++ more) (sym it.2) ∙ append_assoc it.0 it.1 more)
+   ∙ spread_complete tok (left toks) it.0 (it.1 ++ more) it.3 rest
+ 
++reaches_sound : (toks : List Tok) (key : List ℕ) → specs.reaches toks key ≡ true → Whole toks key
++reaches_sound toks key is = left_sound toks key (sym (reaches_left toks key) ∙ is)
++
++reaches_complete : (toks : List Tok) (key : List ℕ) → Whole toks key → specs.reaches toks key ≡ true
++reaches_complete toks key it =
++  reaches_left toks key ∙ ap (left toks) (sym it.2) ∙ left_complete toks it.0 it.1 it.3 it.4
++
++-- ---- The row before a final `/**`
++
++subtree_is : (end : List Tok) → specs.is_subtree end ≡ true → end ≡ [ Lit 47, DStar ]
++subtree_is [] is = absurd grind_qf
++subtree_is (_ ∷ []) is = absurd grind_qf
++subtree_is (Lit u ∷ DStar ∷ []) is = grind_qf
++subtree_is (Lit u ∷ Lit _ ∷ []) is = absurd grind_qf
++subtree_is (Lit u ∷ QMark ∷ []) is = absurd grind_qf
++subtree_is (Lit u ∷ Star ∷ []) is = absurd grind_qf
++subtree_is (QMark ∷ _ ∷ []) is = absurd grind_qf
++subtree_is (Star ∷ _ ∷ []) is = absurd grind_qf
++subtree_is (DStar ∷ _ ∷ []) is = absurd grind_qf
++subtree_is (_ ∷ _ ∷ _ ∷ _) is = absurd grind_qf
++
++abbrev root_reaches : List Tok → List ℕ → Bool
++root_reaches toks key =
++  ltb 2 (length toks) && specs.is_subtree (drop (length toks - 2) toks) && specs.reaches (take (length toks - 2) toks) key
++
++root_sound : (toks : List Tok) (key : List ℕ) → root_reaches toks key ≡ true → specs.Match toks key
++root_sound toks key is =
++  let n = length toks - 2 in
++  let it = both (ltb 2 (length toks) && specs.is_subtree (drop n toks)) (specs.reaches (take n toks) key) is in
++  let shape = both (ltb 2 (length toks)) (specs.is_subtree (drop n toks)) it.0 in
++  let whole = reaches_sound (take n toks) key it.1 in
++  let many : 2 < length toks = grind only (shape.0) in
++  let split : toks ≡ take n toks ++ [ Lit 47, DStar ] =
++    sym (take-append-drop n toks) ∙ ap (λ l. take n toks ++ l) (subtree_is (drop n toks) shape.1) in
++  let some : 1 ≤ length (take n toks) = omega only (many, length-take_of_le n toks omega) in
++  (whole.0, whole.1, whole.2, inr (take n toks, split, some, whole.3), whole.4)
++
++root_complete : (before : List Tok) (key : List ℕ) → 1 ≤ length before → Whole before key →
++  root_reaches (before ++ [ Lit 47, DStar ]) key ≡ true
++root_complete before key some it =
++  let long : length (before ++ [ Lit 47, DStar ]) ≡ length before + 2 = length-append before [ Lit 47, DStar ] in
++  let less : length before + 2 - 2 ≡ length before = omega in
++  let many : ltb 2 (length before + 2) ≡ true = grind only (some) in
++  rw (long, less, many, drop_left before [ Lit 47, DStar ], take_left before [ Lit 47, DStar ], reaches_complete before key it) refl
++
+ pub matches_means_match : specs.MatchesMeansMatch
+-matches_means_match toks key =
+-  ((λ is. left_sound toks key (sym (matches_left toks key) ∙ is)),
+-    (λ it. matches_left toks key ∙ ap (left toks) (sym it.2) ∙ left_complete toks it.0 it.1 it.3 it.4))
++matches_means_match toks key = (sound, complete)
++  where
++    or_true : (b : Bool) → (b || true) ≡ true
++    or_true true = refl
++    or_true false = refl
++    sound : specs.matches toks key ≡ true → specs.Match toks key
++    sound is = elim (either (specs.reaches toks key) (root_reaches toks key) is) [
++      | inl all ↦ let it = reaches_sound toks key all in (it.0, it.1, it.2, inl it.3, it.4)
++      | inr root ↦ root_sound toks key root
++    ]
++    complete : specs.Match toks key → specs.matches toks key ≡ true
++    complete (word, more, is, inl it, ends) =
++      ap (λ b. b || root_reaches toks key) (reaches_complete toks key (word, more, is, it, ends))
++    complete (word, more, is, inr (before, split, some, it), ends) =
++      ap (λ b. specs.reaches toks key || b)
++        (ap (λ l. root_reaches l key) split ∙ root_complete before key some (word, more, is, it, ends))
++      ∙ or_true (specs.reaches toks key)
+diff --git a/glob/specs/Lib.antt b/glob/specs/Lib.antt
+index a4130cb..9f0f9da 100644
+--- a/glob/specs/Lib.antt
++++ b/glob/specs/Lib.antt
+@@ -63,14 +63,40 @@ accepts key row =
+   get_or row (length key) false
+   || (ltb 0 (length key) && eqb (get_or key (length key - 1) 0) 10 && get_or row (length key - 1) false)
+ 
++-- Whether the row after all these tokens accepts.
++abbrev pub reaches : List Tok → List ℕ → Bool
++reaches toks key = accepts key (rows toks key (start key))
++
++abbrev pub is_slash : Tok → Bool
++is_slash (Lit u) = eqb u 47
++is_slash QMark = false
++is_slash Star = false
++is_slash DStar = false
++
++abbrev pub is_deep : Tok → Bool
++is_deep (Lit _) = false
++is_deep QMark = false
++is_deep Star = false
++is_deep DStar = true
++
++-- `/**`
++abbrev pub is_subtree : List Tok → Bool
++is_subtree [] = false
++is_subtree (_ ∷ []) = false
++is_subtree (slash ∷ deep ∷ []) = is_slash slash && is_deep deep
++is_subtree (_ ∷ _ ∷ _ ∷ _) = false
++
++-- Row `|T|`, or row `|T| - 2` where `T` is some tokens and then `/**`.
+ abbrev pub matches : List Tok → List ℕ → Bool
+-matches toks key = accepts key (rows toks key (start key))
++matches toks key =
++  reaches toks key
++  || (ltb 2 (length toks) && is_subtree (drop (length toks - 2) toks) && reaches (take (length toks - 2) toks) key)
+ 
+ abbrev pub any : List (List ℕ) → List ℕ → Bool
+ any [] key = false
+ any (glob ∷ globs) key = matches (tokenize (text.key glob)) key || any globs key
+ 
+--- ---- Section 4 as it is written: languages of tokens, and their concatenation
++-- ---- Section 4 as it is written, with delta D1: languages of tokens, and their concatenation
+ 
+ -- No unit is `stop`.
+ abbrev pub Free : (stop : ℕ) → List ℕ → Type 0
+@@ -87,9 +113,15 @@ abbrev pub Tokens : List Tok → List ℕ → Type 0
+ Tokens [] word = word ≡ []
+ Tokens (tok ∷ toks) word = (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ word) × Token tok first × Tokens toks rest
+ 
++-- `A(T)` of delta D1: `L(T)`, and `L(U)` too where `T` is `U ++ [LIT(0x002F), DSTAR]` and `U` has a token.
++abbrev pub Accepted : List Tok → List ℕ → Type 0
++Accepted toks word =
++  Tokens toks word
++  ⊎ ((before : List Tok) × (toks ≡ before ++ [ Lit 47, DStar ]) × (1 ≤ length before) × Tokens before word)
++
+ -- Rule 1, where nothing follows the word, or rule 2, where one LF does.
+ abbrev pub Match : List Tok → (key : List ℕ) → Type 0
+-Match toks key = (word : List ℕ) × (more : List ℕ) × (word ++ more ≡ key) × Tokens toks word × ((more ≡ []) ⊎ (more ≡ [ 10 ]))
++Match toks key = (word : List ℕ) × (more : List ℕ) × (word ++ more ≡ key) × Accepted toks word × ((more ≡ []) ⊎ (more ≡ [ 10 ]))
+ 
+ -- `matches` decides it.
+ abbrev pub MatchesMeansMatch : Type 0
+diff --git a/glob/src/lib.rt b/glob/src/lib.rt
+index 06402a5..269f95a 100644
+--- a/glob/src/lib.rt
++++ b/glob/src/lib.rt
+@@ -1,4 +1,4 @@
+-//! Glob matching over folded UTF-16 units (specification section 4).
++//! Glob matching over folded UTF-16 units (specification section 4, as delta D1 changes it).
+ 
+ #![targets("x86_64-linux")]
+ #![total]
+@@ -127,15 +127,57 @@ fn accepts(key: &[u16], row: &[bool]) -> bool
+     row[n - 1]
+ }
+ 
+-/// `MATCH`, on tokens and a key.
+-pub fn matches(toks: &[Tok], key: &[u16]) -> bool
+-    ensures { result ≡ specs.matches toks.now key.now }
++/// The row after the tokens, from the row before them.
++fn rows(toks: &[Tok], key: &[u16], from: Vec<bool>) -> Vec<bool>
++    requires { length from ≡ length key.now + 1 }
++    ensures { result ≡ specs.rows toks.now key.now from }
++    ensures same_length { length result ≡ length key.now + 1 }
+ {
+-    let mut row = start(key);
++    let mut row = from;
+     for &tok in toks {
+         row = advance(tok, key, &row);
+     }
+-    accepts(key, &row)
++    row
++}
++
++/// Whether these tokens are `/**`.
++fn is_subtree(end: &[Tok]) -> bool
++    ensures { result ≡ specs.is_subtree end.now }
++{
++    if end.len() != 2 {
++        return false;
++    }
++    let slash = match end[0] {
++        Tok::Lit(u) => u == 47,
++        Tok::QMark => false,
++        Tok::Star => false,
++        Tok::DStar => false,
++    };
++    let any_depth = match end[1] {
++        Tok::Lit(_) => false,
++        Tok::QMark => false,
++        Tok::Star => false,
++        Tok::DStar => true,
++    };
++    slash && any_depth
++}
++
++/// `MATCH`, on tokens and a key. `U/**` also matches what `U` does, if `U` has a token.
++pub fn matches(toks: &[Tok], key: &[u16]) -> bool
++    ensures { result ≡ specs.matches toks.now key.now }
++{
++    let first = start(key);
++    if toks.len() < 3 {
++        return accepts(key, &rows(toks, key, first));
++    }
++    let (before, end) = toks.split_at(toks.len() - 2);
++    let root = rows(before, key, first);
++    if is_subtree(end) {
++        if accepts(key, &root) {
++            return true;
++        }
++    }
++    accepts(key, &rows(end, key, root))
+ }
+ 
+ /// `ANY`, given the input's key.

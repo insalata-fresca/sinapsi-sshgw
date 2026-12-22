@@ -1,0 +1,180 @@
+diff --git a/src/path.rs b/src/path.rs
+index 321a1dc..57db5b1 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -21,12 +21,20 @@ fn matches(glob: &[u16], s: &[u16]) -> bool {
+     // previous row, so update it backward. No recursion or backtracking.
+     let mut reachable = vec![false; s.len() + 1];
+     reachable[0] = true;
+-    let mut units = glob.iter().copied().peekable();
++    let accepts = |row: &[bool]| row[s.len()] || (s.last() == Some(&LF) && row[s.len() - 1]);
++    let mut units = glob;
+     let mut min = 0;
+     let mut max = 0;
+-    while let Some(u) = units.next() {
++    while let Some((&u, rest)) = units.split_first() {
++        // Only the final slash + DSTAR can be omitted, after at least one
++        // token. Test the ordinary prefix row without changing the full row.
++        if units.len() < glob.len() && units == [SLASH, STAR, STAR] && accepts(&reachable) {
++            return true;
++        }
++        units = rest;
+         if u == STAR {
+-            let stop = if units.next_if_eq(&STAR).is_some() {
++            let stop = if let Some(tail) = units.strip_prefix(&[STAR]) {
++                units = tail;
+                 LF
+             } else {
+                 SLASH
+@@ -63,7 +71,7 @@ fn matches(glob: &[u16], s: &[u16]) -> bool {
+             }
+         }
+     }
+-    reachable[s.len()] || (s.last() == Some(&LF) && reachable[s.len() - 1])
++    accepts(&reachable)
+ }
+ 
+ fn canonical(raw: &[u8]) -> Result<(&str, String), u8> {
+diff --git a/tests/spec.rs b/tests/spec.rs
+index bd14a57..24aaf55 100644
+--- a/tests/spec.rs
++++ b/tests/spec.rs
+@@ -83,6 +83,39 @@ fn policy_examples() {
+     }
+ }
+ 
++#[test]
++fn subtree_root_policy() {
++    let mut r = empty();
++    r[0].push(b"/demo/**");
++    for (raw, verdict, clean) in [
++        ("/demo", 5, "/demo"),
++        ("/demo/", 5, "/demo"),
++        ("/a/../demo", 5, "/demo"),
++        ("/demo\n\n", 0, "/demo\n\n"),
++        ("/demo/a\nb", 0, "/demo/a\nb"),
++        ("/demonstration", 0, "/demonstration"),
++    ] {
++        check(raw.as_bytes(), &r, verdict, clean.as_bytes());
++    }
++    r[1].push(b"/demo");
++    check(b"/DEMO", &r, 0, b"/DEMO");
++    check(b"/demo/", &r, 5, b"/demo");
++    check(b"/demo\n", &r, 5, b"/demo\n");
++
++    let mut r = empty();
++    r[2].push(b"/demo/**");
++    check(b"/demo", &r, 8, b"/demo");
++    r[3].push(b"/D?mo/**");
++    check(b"/demo", &r, 0, b"/demo");
++    r[5].push(b"/demo/**");
++    check(b"/demo", &r, 0, b"/demo");
++    r[4].push(b"/demo/**");
++    check(b"/demo", &r, 7, b"/demo");
++    r[5].clear();
++    check(b"/demo", &r, 0, b"/demo");
++    check(b"/demo2", &r, 6, b"/demo2");
++}
++
+ #[test]
+ fn policy_precedence_and_bytes() {
+     let mut r = empty();
+diff --git a/tests/support/glob.rs b/tests/support/glob.rs
+index 2a4c1b3..577aa09 100644
+--- a/tests/support/glob.rs
++++ b/tests/support/glob.rs
+@@ -3,7 +3,23 @@ use super::*;
+ #[test]
+ fn spec_globs() {
+     for (g, s, want) in [
++        ("/demo/**", "/demo", true),
++        ("/demo/**", "/demo/", true),
++        ("/D?mo/**", "/demo\n", true),
++        ("/demo/**", "/demo\n\n", false),
+         ("/demo/**", "/demo/a\nb", false),
++        ("/demo/**/**", "/demo", false),
++        ("/demo/**/**", "/demo/x", true),
++        ("/demo/***", "/demo", false),
++        ("/demo/****", "/demo", false),
++        ("/demo/**/x", "/demo/x", false),
++        ("/**", "", false),
++        ("/**", "\n", false),
++        ("*/**", "", true),
++        ("**/**", "\n\n", false),
++        ("?/**", "\n\n", true),
++        ("/K??/**", "/k😀", true),
++        ("/K?/**", "/k😀", false),
+         ("/demo/*", "/demo/a\nb", true),
+         ("/demo/**", "/demo/a\n", true),
+         ("/demo/**", "/demo/a\n\n", false),
+@@ -90,8 +106,12 @@ fn small_globs_against_partition_search() {
+     }
+     let texts = strings(&[SLASH, LF, 97], 4);
+     for g in strings(&[STAR, QUESTION, SLASH, LF, 97], 5) {
++        let root = g
++            .strip_suffix(&[SLASH, STAR, STAR])
++            .filter(|u| !u.is_empty());
++        let language = |t: &[u16]| accepts(&g, t) || root.is_some_and(|u| accepts(u, t));
+         for s in &texts {
+-            let expected = accepts(&g, s) || s.strip_suffix(&[LF]).is_some_and(|t| accepts(&g, t));
++            let expected = language(s) || s.strip_suffix(&[LF]).is_some_and(language);
+             assert_eq!(matches(&g, s), expected, "{g:?} {s:?}");
+         }
+     }
+diff --git a/tests/support/properties.rs b/tests/support/properties.rs
+index 8d66970..90aece6 100644
+--- a/tests/support/properties.rs
++++ b/tests/support/properties.rs
+@@ -74,6 +74,52 @@ fn i1_i2_seeded_paths() {
+     assert!(protected > 5000 && allowed > 5000);
+ }
+ 
++// Each protected glob matches only one spelling via the D1 prefix row.
++// Vary exact exemptions independently, along with all other list matches.
++#[test]
++fn i1_i2_subtree_roots() {
++    let raw = b"/./Demo";
++    let clean = b"/Demo";
++    for mask in 0..256 {
++        let mut r = empty();
++        let [raw_hit, clean_hit, raw_safe, clean_safe, global, exempt, allow, deny] =
++            std::array::from_fn(|bit| mask & (1 << bit) != 0);
++        for (enabled, slot, rule) in [
++            (raw_hit, 0, b"/./demo/**".as_slice()),
++            (clean_hit, 0, b"/d?mo/**"),
++            (raw_safe, 1, b"/./demo"),
++            (clean_safe, 1, b"/demo"),
++            (global, 2, b"/demo/**"),
++            (exempt, 3, b"/demo/**"),
++            (allow, 4, b"/demo/**"),
++            (deny, 5, b"/demo/**"),
++        ] {
++            if enabled {
++                r[slot].push(rule);
++            }
++        }
++        let verdict = if (raw_hit && !raw_safe) || (clean_hit && !clean_safe) {
++            5
++        } else if allow && deny {
++            7
++        } else if !allow && (global || deny) && !exempt {
++            8
++        } else {
++            0
++        };
++        check(raw, &r, verdict, clean);
++        for slot in [0, 2, 5] {
++            r[slot].push(b"/demo/**");
++            let after = filter(&path(raw, &r));
++            assert_eq!(after[0], 0);
++            if after[1] == 0 {
++                assert_eq!(verdict, 0);
++            }
++            r[slot].pop();
++        }
++    }
++}
++
+ fn expected_classes(cls: &[u8]) -> [u8; 8] {
+     if let Some(i) = cls.iter().position(|&k| k == 5) {
+         return [0, 0, 3, 1, 0, 0, 0, i as u8];

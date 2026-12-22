@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_glob.crate.given use advance-given, any-given, rows-given, start-given, tokenize-given
+use Rattle.gate_glob.specs as specs
+
+abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
+tokenize = record {
+  loop-i = λ now. now.out ++ specs.tokenize (drop now.i now.key.now) ≡ specs.tokenize now.key.now;
+  loop-i-measure = λ now. length now.key - now.i;
+}
+
+abbrev pub advance {𝓁} : advance-given {𝓁, _}
+advance = record {
+  loop-j = λ now.
+    (now.new ++ specs.advance_from now.tok now.last (drop now.j now.key.now) (drop now.j now.old.now)
+      ≡ specs.advance now.tok now.key.now now.old.now)
+    × (length now.old.now ≡ length now.key.now + 1);
+  loop-j-measure = λ now. length now.key - now.j;
+}
+
+abbrev pub start {𝓁} : start-given {𝓁, _}
+start = record { loop-_x = λ now. now.row ++ specs.blank_row now._x-iterator ≡ specs.start now.key.now }
+
+abbrev pub rows {𝓁} : rows-given {𝓁, _}
+rows = record {
+  loop-tok = λ now.
+    (specs.rows now.tok-iterator now.key.now now.row ≡ specs.rows now.toks.now now.key.now now.args.from)
+    × (length now.row ≡ length now.key.now + 1);
+}
+
+abbrev pub any {𝓁} : any-given {𝓁, _}
+any = record { loop-glob = λ now. specs.any now.glob-iterator now.key.now ≡ specs.any now.globs.now now.key.now }

@@ -1,0 +1,20 @@
+--- a/src/verdict.rs
++++ b/src/verdict.rs
+@@ -160,7 +160,7 @@
+ 
+     for (k, &cls) in classes.iter().enumerate() {
+         match cls {
+-            SegmentClass::Secret => {
++            SegmentClass::Secret if decision != Decision::RequiresApproval => {
+                 return AggregateOutcome::Verdict(PipelineVerdict {
+                     decision: Decision::Deny,
+                     tier: Tier::Unknown,
+@@ -194,7 +194,7 @@
+                     decisive = k as u16;
+                 }
+             }
+-            SegmentClass::Read => {}
++            SegmentClass::Read | SegmentClass::Secret => {}
+         }
+     }
+ 

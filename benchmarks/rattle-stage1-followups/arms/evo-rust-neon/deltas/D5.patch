@@ -1,0 +1,574 @@
+diff --git a/src/path_policy.rs b/src/path_policy.rs
+index 146566f..89f9249 100644
+--- a/src/path_policy.rs
++++ b/src/path_policy.rs
+@@ -80,7 +80,7 @@ fn is_protected_key(key: &[u16], policy: &ValidatedPolicy<'_>) -> bool {
+     !is_safe && any_glob_matches_key(&policy.protected, key)
+ }
+ 
+-/// Section 5.2: `EVAL(p, policy) -> (verdict, canonical)`.
++/// Section 5.2 (amended by D1, D2, and D5): `EVAL(p, policy) -> (verdict, canonical)`.
+ pub fn evaluate_path_policy(p: &[u8], policy: &ValidatedPolicy<'_>) -> (PathVerdict, Vec<u8>) {
+     // Step 1: relative or empty check precedes UTF-8 validation.
+     if p.is_empty() || p[0] != b'/' {
+@@ -139,31 +139,21 @@ pub fn evaluate_path_policy(p: &[u8], policy: &ValidatedPolicy<'_>) -> (PathVerd
+         return (PathVerdict::DenyProtected, c.into_bytes());
+     }
+ 
+-    // Step 7 (D2): allowlist mode enforces globalDeny (exempted only by globalAllowOverride)
+-    // before allowlist membership and per-server deny, using D1 matching on canonical `c`.
+-    if !policy.allow.is_empty() {
+-        if any_glob_matches_key(&policy.global_deny, &key_c)
+-            && !any_glob_matches_key(&policy.global_allow_override, &key_c)
+-        {
+-            return (PathVerdict::DenyDenylist, c.into_bytes());
+-        }
+-        if !any_glob_matches_key(&policy.allow, &key_c) {
+-            return (PathVerdict::DenyNotAllowlisted, c.into_bytes());
+-        }
+-        if any_glob_matches_key(&policy.deny, &key_c) {
++    // Steps 7-9 (D5): explicit server denials take priority over globalDeny,
++    // globalAllowOverride, and allow membership; all matching uses D1 on canonical `c`.
++    if any_glob_matches_key(&policy.deny, &key_c) {
++        if !policy.allow.is_empty() {
+             return (PathVerdict::DenyRule, c.into_bytes());
+         }
+-        return (PathVerdict::Allow, c.into_bytes());
++        return (PathVerdict::DenyDenylist, c.into_bytes());
+     }
+-
+-    // Step 8: default denylist mode.
+-    if (any_glob_matches_key(&policy.global_deny, &key_c)
+-        || any_glob_matches_key(&policy.deny, &key_c))
++    if any_glob_matches_key(&policy.global_deny, &key_c)
+         && !any_glob_matches_key(&policy.global_allow_override, &key_c)
+     {
+         return (PathVerdict::DenyDenylist, c.into_bytes());
+     }
+-
+-    // Step 9: allow.
++    if !policy.allow.is_empty() && !any_glob_matches_key(&policy.allow, &key_c) {
++        return (PathVerdict::DenyNotAllowlisted, c.into_bytes());
++    }
+     (PathVerdict::Allow, c.into_bytes())
+ }
+diff --git a/tests/fuzz_invariants.rs b/tests/fuzz_invariants.rs
+index e7dabea..8af9638 100644
+--- a/tests/fuzz_invariants.rs
++++ b/tests/fuzz_invariants.rs
+@@ -430,7 +430,7 @@ fn oracle_any(globs: &[&str], s: &str) -> bool {
+     globs.iter().any(|&g| oracle_glob_matches(g, s))
+ }
+ 
+-/// Independent reference evaluator for Section 5 + D1 + D2 (L3 equivalence oracle).
++/// Independent reference evaluator for Section 5 + D1 + D2 + D5 (L3 equivalence oracle).
+ fn oracle_eval_path_policy(
+     p: &[u8],
+     policy: &gate_filter::path_policy::ValidatedPolicy<'_>,
+@@ -462,31 +462,28 @@ fn oracle_eval_path_policy(
+     {
+         return (PathVerdict::DenyProtected, c.into_bytes());
+     }
+-    if !policy.allow.is_empty() {
+-        if oracle_any(&policy.global_deny, &c) && !oracle_any(&policy.global_allow_override, &c) {
+-            return (PathVerdict::DenyDenylist, c.into_bytes());
+-        }
+-        if !oracle_any(&policy.allow, &c) {
+-            return (PathVerdict::DenyNotAllowlisted, c.into_bytes());
+-        }
+-        if oracle_any(&policy.deny, &c) {
++    if oracle_any(&policy.deny, &c) {
++        if !policy.allow.is_empty() {
+             return (PathVerdict::DenyRule, c.into_bytes());
+         }
+-        return (PathVerdict::Allow, c.into_bytes());
++        return (PathVerdict::DenyDenylist, c.into_bytes());
+     }
+-    if (oracle_any(&policy.global_deny, &c) || oracle_any(&policy.deny, &c))
+-        && !oracle_any(&policy.global_allow_override, &c)
+-    {
++    if oracle_any(&policy.global_deny, &c) && !oracle_any(&policy.global_allow_override, &c) {
+         return (PathVerdict::DenyDenylist, c.into_bytes());
+     }
++    if !policy.allow.is_empty() && !oracle_any(&policy.allow, &c) {
++        return (PathVerdict::DenyNotAllowlisted, c.into_bytes());
++    }
+     (PathVerdict::Allow, c.into_bytes())
+ }
+ 
+ #[test]
+-fn fuzz_d2_path_policy_equivalence_10k() {
+-    let mut rng = Rng::new(0x51A6_E201_0000_0007);
++fn fuzz_d5_path_policy_equivalence_10k() {
++    let mut rng = Rng::new(0x51A6_E501_0000_000A);
+     let mut allowlist_hits = 0usize;
+     let mut default_hits = 0usize;
++    let mut deny_rule_collisions = 0usize;
++    let mut deny_default_override_collisions = 0usize;
+ 
+     for iter in 0..10_000 {
+         let path = gen_valid_path_str(&mut rng);
+@@ -497,6 +494,12 @@ fn fuzz_d2_path_policy_equivalence_10k() {
+         } else if iter % 2 == 1 {
+             lists[4].clear();
+         }
++        // Frequently populate collisions between deny, globalDeny, and globalAllowOverride
++        if iter % 5 == 0 {
++            lists[0].clear();
++            lists[3].push(b"/**".to_vec());
++            lists[5].push(gen_path_glob(&mut rng).into_bytes());
++        }
+         let raw = to_raw_policy(&lists);
+         let policy = validate_policy(&raw).expect("generated policy must be valid");
+         if policy.allow.is_empty() {
+@@ -509,10 +512,42 @@ fn fuzz_d2_path_policy_equivalence_10k() {
+         let reference = oracle_eval_path_policy(path.as_bytes(), &policy);
+         assert_eq!(
+             fast, reference,
+-            "D2 path policy equivalence mismatch at iter {iter}: path={path:?}"
++            "D5 path policy equivalence mismatch at iter {iter}: path={path:?}"
+         );
++
++        // Also cross-check wire protocol (Opcode 0x01) encoding
++        let mut req = vec![OP_EVALUATE_PATH_POLICY];
++        enc_bytes(&mut req, path.as_bytes());
++        for list in &lists {
++            enc_list(&mut req, list);
++        }
++        let resp = process_frame(&req);
++        let mut expected_wire = vec![STATUS_OK, reference.0 as u8];
++        enc_bytes(&mut expected_wire, &reference.1);
++        assert_eq!(resp, expected_wire, "D5 wire mismatch at iter {iter}");
++
++        if fast.0 == PathVerdict::DenyRule {
++            let c_str = std::str::from_utf8(&fast.1).unwrap();
++            if oracle_any(&policy.global_deny, c_str) || !oracle_any(&policy.allow, c_str) {
++                deny_rule_collisions += 1;
++            }
++        }
++        if fast.0 == PathVerdict::DenyDenylist && policy.allow.is_empty() {
++            let c_str = std::str::from_utf8(&fast.1).unwrap();
++            if oracle_any(&policy.deny, c_str) && oracle_any(&policy.global_allow_override, c_str) {
++                deny_default_override_collisions += 1;
++            }
++        }
+     }
+     assert!(allowlist_hits >= 4000 && default_hits >= 4000);
++    assert!(
++        deny_rule_collisions > 200,
++        "expected heavy allowlist collision coverage, got {deny_rule_collisions}"
++    );
++    assert!(
++        deny_default_override_collisions > 200,
++        "expected heavy default-mode deny-vs-override coverage, got {deny_default_override_collisions}"
++    );
+ }
+ 
+ #[test]
+@@ -521,10 +556,12 @@ fn invariant_i1_protected_dominance_10k() {
+     for iter in 0..10_000 {
+         let path = gen_valid_path_str(&mut rng);
+         let mut lists = gen_policy_vecs(&mut rng);
+-        // Ensure allow & globalAllowOverride often contain wildcards like "/**" to challenge dominance
++        // Ensure allow, deny, globalDeny, & globalAllowOverride often contain wildcards like "/**" to challenge dominance
+         if rng.gen_bool() {
++            lists[2].push(b"/**".to_vec());
+             lists[3].push(b"/**".to_vec());
+             lists[4].push(b"/**".to_vec());
++            lists[5].push(b"/**".to_vec());
+         }
+         let raw = to_raw_policy(&lists);
+         let policy = validate_policy(&raw).expect("generated policy must be valid");
+@@ -550,12 +587,16 @@ fn invariant_i1_protected_dominance_10k() {
+ fn invariant_i2_deny_monotonicity_10k() {
+     let mut rng = Rng::new(0x51A6_E104_0000_0004);
+     let mut global_deny_flips_in_allowlist = 0usize;
++    let mut server_deny_flips_default = 0usize;
++    let mut server_deny_flips_allowlist = 0usize;
+ 
+     for iter in 0..10_000 {
+         let path = gen_valid_path_str(&mut rng);
+         let mut lists = gen_policy_vecs(&mut rng);
+         if iter % 2 == 0 && lists[4].is_empty() {
+             lists[4].push(b"/**".to_vec());
++        } else if iter % 2 == 1 {
++            lists[4].clear();
+         }
+         let mut lists_prime = lists.clone();
+ 
+@@ -563,6 +604,9 @@ fn invariant_i2_deny_monotonicity_10k() {
+         if iter % 3 == 0 {
+             // Specifically exercise appending globalDeny alone with fixed allow & override
+             lists_prime[2].push(gen_path_glob(&mut rng).into_bytes());
++        } else if iter % 3 == 1 {
++            // Specifically exercise appending deny alone
++            lists_prime[5].push(gen_path_glob(&mut rng).into_bytes());
+         } else {
+             for &target in &[0usize, 2, 5] {
+                 let extra = rng.gen_range(3);
+@@ -594,11 +638,115 @@ fn invariant_i2_deny_monotonicity_10k() {
+         {
+             global_deny_flips_in_allowlist += 1;
+         }
++        if iter % 3 == 1 && v == PathVerdict::Allow {
++            if pol.allow.is_empty() && v_prime == PathVerdict::DenyDenylist {
++                server_deny_flips_default += 1;
++            } else if !pol.allow.is_empty() && v_prime == PathVerdict::DenyRule {
++                server_deny_flips_allowlist += 1;
++            }
++        }
+     }
+     assert!(
+         global_deny_flips_in_allowlist > 0,
+-        "I2 test should exercise globalDeny denying an allowlisted path under D2"
++        "I2 test should exercise globalDeny denying an allowlisted path"
+     );
++    assert!(
++        server_deny_flips_default > 0 && server_deny_flips_allowlist > 0,
++        "I2 test should exercise server deny flips in both modes"
++    );
++}
++
++/// D5 strengthened I2 clause (proved independently of L3):
++/// Whenever steps 1-6 pass and ANY(deny, c) holds, EVAL MUST return DENY_RULE in allowlist mode
++/// or DENY_DENYLIST in default mode, regardless of globalAllowOverride, globalDeny and allow membership.
++#[test]
++fn invariant_i2_d5_explicit_server_deny_priority_10k() {
++    let mut rng = Rng::new(0x51A6_E502_0000_000B);
++    let mut allowlist_server_denies = 0usize;
++    let mut default_server_denies = 0usize;
++    let mut override_ignored_default = 0usize;
++    let mut override_ignored_allowlist = 0usize;
++    let mut global_deny_beaten_allowlist = 0usize;
++    let mut allow_miss_beaten_allowlist = 0usize;
++
++    for iter in 0..10_000 {
++        let path = gen_valid_path_str(&mut rng);
++        let mut lists = gen_policy_vecs(&mut rng);
++        // Ensure frequent step 1-6 passes with matching server deny across all combinations
++        if iter % 2 == 0 {
++            lists[0].clear();
++        }
++        if iter % 3 != 0 {
++            lists[5].push(gen_path_glob(&mut rng).into_bytes());
++        }
++        if iter % 4 == 0 {
++            lists[3].push(b"/**".to_vec());
++        }
++        if iter % 4 == 1 {
++            lists[2].push(b"/**".to_vec());
++        }
++        // Toggle allowlist mode vs default mode
++        if iter % 2 == 0 && lists[4].is_empty() {
++            lists[4].push(gen_path_glob(&mut rng).into_bytes());
++        } else if iter % 2 == 1 {
++            lists[4].clear();
++        }
++
++        let raw = to_raw_policy(&lists);
++        let policy = validate_policy(&raw).expect("generated policy must be valid");
++        let (verdict, canon) = evaluate_path_policy(path.as_bytes(), &policy);
++
++        // Steps 1-4 refused -> canon is empty; skip
++        if canon.is_empty() {
++            continue;
++        }
++        let canon_str = std::str::from_utf8(&canon).unwrap();
++        // Step 6 check: PROT(c) or PROT(p)
++        if prot_spec(canon_str, &policy.protected, &policy.safe)
++            || prot_spec(&path, &policy.protected, &policy.safe)
++        {
++            assert_eq!(verdict, PathVerdict::DenyProtected);
++            continue;
++        }
++
++        // Steps 1-6 passed. Independently check ANY(deny, c).
++        if oracle_any(&policy.deny, canon_str) {
++            if !policy.allow.is_empty() {
++                assert_eq!(
++                    verdict,
++                    PathVerdict::DenyRule,
++                    "D5 I2 violation (allowlist mode) at iter {iter}: path={path:?} canon={canon_str:?}"
++                );
++                allowlist_server_denies += 1;
++                if oracle_any(&policy.global_allow_override, canon_str) {
++                    override_ignored_allowlist += 1;
++                }
++                if oracle_any(&policy.global_deny, canon_str) {
++                    global_deny_beaten_allowlist += 1;
++                }
++                if !oracle_any(&policy.allow, canon_str) {
++                    allow_miss_beaten_allowlist += 1;
++                }
++            } else {
++                assert_eq!(
++                    verdict,
++                    PathVerdict::DenyDenylist,
++                    "D5 I2 violation (default mode) at iter {iter}: path={path:?} canon={canon_str:?}"
++                );
++                default_server_denies += 1;
++                if oracle_any(&policy.global_allow_override, canon_str) {
++                    override_ignored_default += 1;
++                }
++            }
++        }
++    }
++
++    assert!(allowlist_server_denies > 500, "got {allowlist_server_denies}");
++    assert!(default_server_denies > 500, "got {default_server_denies}");
++    assert!(override_ignored_default > 200, "got {override_ignored_default}");
++    assert!(override_ignored_allowlist > 200, "got {override_ignored_allowlist}");
++    assert!(global_deny_beaten_allowlist > 200, "got {global_deny_beaten_allowlist}");
++    assert!(allow_miss_beaten_allowlist > 200, "got {allow_miss_beaten_allowlist}");
+ }
+ 
+ #[test]
+diff --git a/tests/spec_tests.rs b/tests/spec_tests.rs
+index 77d0771..4440762 100644
+--- a/tests/spec_tests.rs
++++ b/tests/spec_tests.rs
+@@ -561,10 +561,10 @@ fn section5_3_all_examples_default_mode() {
+         (b"/*\xFF", PathVerdict::RefusedInvalidUtf8, b""),
+         // Backslash is NOT a path wildcard
+         (b"/a\\b", PathVerdict::Allow, b"/a\\b"),
+-        // Override also suppresses explicit `deny` in default mode (Section 5.2 step 8)
++        // D5: globalAllowOverride exempts ONLY globalDeny, NOT explicit `deny` in default mode.
+         (
+             b"/demo/private/app/x/y.conf",
+-            PathVerdict::Allow,
++            PathVerdict::DenyDenylist,
+             b"/demo/private/app/x/y.conf",
+         ),
+         (
+@@ -628,11 +628,11 @@ fn section5_3_allowlist_mode_examples() {
+             b"/other/secrets/app/a/b.conf".to_vec()
+         )
+     );
+-    // D2: non-exempt globalDeny wins over server deny.
++    // D5: server `deny` wins over non-exempt `globalDeny` in allowlist mode.
+     assert_eq!(
+         evaluate_path_policy(b"/demo/private/secrets/x", &policy),
+         (
+-            PathVerdict::DenyDenylist,
++            PathVerdict::DenyRule,
+             b"/demo/private/secrets/x".to_vec()
+         )
+     );
+@@ -692,16 +692,16 @@ fn d2_all_spec_table_examples_and_precedence() {
+         (&[b"/demo"], &[], &[b"/demo"], &[], PathVerdict::DenyDenylist),
+         // Row 2: D1 subtree root globalDeny wins over allow miss -> DENY_DENYLIST
+         (&[b"/demo/**"], &[], &[b"/x"], &[], PathVerdict::DenyDenylist),
+-        // Row 3: non-exempt globalDeny wins over server deny -> DENY_DENYLIST
+-        (&[b"/demo"], &[], &[b"/demo"], &[b"/demo"], PathVerdict::DenyDenylist),
++        // Row 3 (superseded by D5): server deny wins over non-exempt globalDeny in allowlist mode -> DENY_RULE
++        (&[b"/demo"], &[], &[b"/demo"], &[b"/demo"], PathVerdict::DenyRule),
+         // Row 4: override exempts globalDeny, does NOT grant allow membership -> DENY_NOT_ALLOWLISTED
+         (&[b"/demo/**"], &[b"/demo"], &[b"/x"], &[], PathVerdict::DenyNotAllowlisted),
+         // Row 5: D1 subtree root globalDeny + override + allow -> ALLOW
+         (&[b"/demo/**"], &[b"/demo/**"], &[b"/demo/**"], &[], PathVerdict::Allow),
+         // Row 6: override exempts globalDeny, does NOT waive server deny -> DENY_RULE
+         (&[b"/demo"], &[b"/demo"], &[b"/demo"], &[b"/demo"], PathVerdict::DenyRule),
+-        // Row 7: default mode (allow empty) retains step 8 override of server deny -> ALLOW
+-        (&[], &[b"/demo"], &[], &[b"/demo"], PathVerdict::Allow),
++        // Row 7 (superseded by D5): default mode override no longer waives server deny -> DENY_DENYLIST
++        (&[], &[b"/demo"], &[], &[b"/demo"], PathVerdict::DenyDenylist),
+     ];
+ 
+     for (idx, &(gdeny, gallow, allow, deny, exp_verdict)) in table.iter().enumerate() {
+@@ -806,6 +806,196 @@ fn d2_all_spec_table_examples_and_precedence() {
+     );
+ }
+ 
++// ---------------------------------------------------------------------------
++// D5: Give explicit server denials priority
++// ---------------------------------------------------------------------------
++
++#[test]
++fn d5_all_spec_table_examples_and_collisions() {
++    // All 7 rows from deltas/D5.md Examples table via wire protocol (Opcode 0x01).
++    let table: &[(
++        &[&[u8]], // protected
++        &[&[u8]], // deny
++        &[&[u8]], // globalDeny
++        &[&[u8]], // globalAllowOverride
++        &[&[u8]], // allow
++        PathVerdict,
++    )] = &[
++        // Row 1: default mode deny beats globalAllowOverride -> DENY_DENYLIST
++        (&[], &[b"/demo"], &[], &[b"/demo"], &[], PathVerdict::DenyDenylist),
++        // Row 2: default mode D1 subtree deny beats globalDeny + globalAllowOverride -> DENY_DENYLIST
++        (&[], &[b"/demo/**"], &[b"/demo/**"], &[b"/demo/**"], &[], PathVerdict::DenyDenylist),
++        // Row 3: allowlist mode deny beats allow miss & globalAllowOverride -> DENY_RULE
++        (&[], &[b"/demo/**"], &[], &[b"/demo/**"], &[b"/x"], PathVerdict::DenyRule),
++        // Row 4: allowlist mode deny beats non-exempt globalDeny -> DENY_RULE
++        (&[], &[b"/demo/**"], &[b"/demo/**"], &[], &[b"/demo/**"], PathVerdict::DenyRule),
++        // Row 5: no deny, exempt globalDeny, allow miss -> DENY_NOT_ALLOWLISTED
++        (&[], &[], &[b"/demo/**"], &[b"/demo"], &[b"/x"], PathVerdict::DenyNotAllowlisted),
++        // Row 6: no deny, exempt globalDeny, allow hit -> ALLOW
++        (&[], &[], &[b"/demo/**"], &[b"/demo"], &[b"/demo/**"], PathVerdict::Allow),
++        // Row 7: protected beats deny, allow, and override -> DENY_PROTECTED
++        (&[b"/demo/**"], &[b"/demo/**"], &[], &[b"/demo/**"], &[b"/demo/**"], PathVerdict::DenyProtected),
++    ];
++
++    for (idx, &(prot, deny, gdeny, gallow, allow, exp_verdict)) in table.iter().enumerate() {
++        let resp = process_frame(&req_path_policy(
++            b"/demo", prot, &[], gdeny, gallow, allow, deny,
++        ));
++        assert_eq!(
++            decode_path_resp(&resp),
++            (exp_verdict as u8, b"/demo".to_vec()),
++            "D5 table row {}",
++            idx + 1
++        );
++    }
++
++    // Additional collision checks in both modes:
++    // 1. Allowlist mode: deny + non-exempt globalDeny + allow miss -> DENY_RULE
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[],
++        &[b"/x"],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyRule as u8, b"/demo".to_vec())
++    );
++
++    // 2. Default mode: deny + non-exempt globalDeny -> DENY_DENYLIST
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[],
++        &[],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyDenylist as u8, b"/demo".to_vec())
++    );
++
++    // 3. Default mode: no deny, exempt globalDeny -> ALLOW
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++        &[],
++        &[],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::Allow as u8, b"/demo".to_vec())
++    );
++
++    // 4. Protected + exact safe key exempts /demo from protected, then server deny applies:
++    //    allowlist mode -> DENY_RULE; default mode -> DENY_DENYLIST.
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyRule as u8, b"/demo".to_vec())
++    );
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[b"/demo/**"],
++        &[],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyDenylist as u8, b"/demo".to_vec())
++    );
++
++    // 5. Raw spelling `/demo/` fails safe exemption -> DENY_PROTECTED still beats server deny.
++    let resp = process_frame(&req_path_policy(
++        b"/demo/",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyProtected as u8, b"/demo".to_vec())
++    );
++
++    // 6. Server deny uses canonical spelling only (raw `/demo/private/../ok` -> canonical `/demo/ok`).
++    let resp = process_frame(&req_path_policy(
++        b"/demo/private/../ok",
++        &[],
++        &[],
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/private/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::Allow as u8, b"/demo/ok".to_vec())
++    );
++    let resp = process_frame(&req_path_policy(
++        b"/demo/private/../ok",
++        &[],
++        &[],
++        &[],
++        &[],
++        &[],
++        &[b"/demo/private/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::Allow as u8, b"/demo/ok".to_vec())
++    );
++
++    // 7. Canonical bytes and case folding preserved on D5 deny collisions.
++    let resp = process_frame(&req_path_policy(
++        b"/a/../DEMO//./",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++        &[b"/other"],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyRule as u8, b"/DEMO".to_vec())
++    );
++    let resp = process_frame(&req_path_policy(
++        b"/a/../DEMO//./",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++        &[],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyDenylist as u8, b"/DEMO".to_vec())
++    );
++}
++
+ #[test]
+ fn section5_1_bad_policy_validation() {
+     // Uppercase in safe -> BAD_POLICY

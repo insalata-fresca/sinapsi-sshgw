@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_lex.crate.given use all_digits-given, blanks-given, digits-given, lex-given
+use Rattle.gate_lex.specs as specs
+
+abbrev pub digits {𝓁} : digits-given {𝓁, _}
+digits = record {
+  loop-j = λ now. (now.i + specs.digits (drop now.i now.c.now) ≡ now.j + specs.digits (drop now.j now.c.now))
+    × (now.i ≤ now.j) × (now.j ≤ length now.c.now);
+  loop-j-measure = λ now. length now.c - now.j;
+}
+
+abbrev pub blanks {𝓁} : blanks-given {𝓁, _}
+blanks = record {
+  loop-j = λ now. (now.i + specs.blanks (drop now.i now.c.now) ≡ now.j + specs.blanks (drop now.j now.c.now))
+    × (now.i ≤ now.j) × (now.j ≤ length now.c.now);
+  loop-j-measure = λ now. length now.c - now.j;
+}
+
+abbrev pub all_digits {𝓁} : all_digits-given {𝓁, _}
+all_digits = record { loop-b = λ now. specs.all_digits now.b-iterator ≡ specs.all_digits now.tok.now }
+
+abbrev pub lex {𝓁} : lex-given {𝓁, _}
+lex = record {
+  loop-i = λ now.
+    (specs.lex_from now.segs now.seg now.tok now.in_tok now.quoted now.quote now.expand now.after_eq 0 (drop now.i now.c.now)
+      ≡ specs.lex now.c.now)
+    × (now.i ≤ length now.c.now);
+  loop-i-measure = λ now. length now.c - now.i;
+}

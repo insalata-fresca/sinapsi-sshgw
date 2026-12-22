@@ -1,0 +1,84 @@
+-- Formal specification of Section 4: Glob Tokenization and Token-Language Matching.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero
+from Rattle.glob.types use DStar, GlobToken, Lit, QMark, Star
+from Rattle.unicode.specs use utf8_to_key_spec
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, not, take, true, ℕ, ◌&&◌,
+    ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+-- Section 4 Tokenize: left-to-right scan of KEY(glob).
+abbrev pub tokenize_glob_spec : List ℕ → List GlobToken
+tokenize_glob_spec [] = []
+tokenize_glob_spec (u ∷ []) =
+  cond (eqb u 42) [ Star ] (cond (eqb u 63) [ QMark ] [ Lit u ])
+tokenize_glob_spec (u ∷ u2 ∷ rest) =
+  cond (eqb u 42)
+    (cond (eqb u2 42)
+      (DStar ∷ tokenize_glob_spec rest)
+      (Star ∷ tokenize_glob_spec (u2 ∷ rest)))
+    (cond (eqb u 63)
+      (QMark ∷ tokenize_glob_spec (u2 ∷ rest))
+      (Lit u ∷ tokenize_glob_spec (u2 ∷ rest)))
+
+-- All elements satisfy a boolean predicate.
+abbrev pub all_b : (ℕ → Bool) → List ℕ → Bool
+all_b _ [] = true
+all_b p (x ∷ xs) = p x && all_b p xs
+
+-- Section 4 Token languages over unit sequences.
+abbrev pub token_matches : GlobToken → List ℕ → Bool
+token_matches (Lit u) xs =
+  elim xs [
+    | [] ↦ false
+    | x ∷ rest ↦ elim rest [ [] ↦ eqb x u | _ ∷ _ ↦ false ]
+  ]
+token_matches QMark xs =
+  elim xs [
+    | [] ↦ false
+    | x ∷ rest ↦ elim rest [ [] ↦ not (eqb x 47) | _ ∷ _ ↦ false ]
+  ]
+token_matches Star xs = all_b (λ x. not (eqb x 47)) xs
+token_matches DStar xs = all_b (λ x. not (eqb x 10)) xs
+
+-- Section 4 Match Rule 1 (L(T)): K is the concatenation of one sequence from each token's language, in token order.
+pub data MatchesTokens : List GlobToken → List ℕ → Type 0 where
+  mt-nil : MatchesTokens [] []
+  mt-cons : (tok : GlobToken) (toks : List GlobToken) (xs ys : List ℕ)
+    → token_matches tok xs ≡ true
+    → MatchesTokens toks ys
+    → MatchesTokens (tok ∷ toks) (xs ++ ys)
+
+-- D1: Eligible subtree-root suffix: T = U ++ [LIT(0x002F), DSTAR] with at least one token in U.
+abbrev pub HasSubtreePrefix : List GlobToken → List GlobToken → Type 0
+HasSubtreePrefix toks u =
+  (1 ≤ length u) × (toks ≡ u ++ [ Lit 47, DStar ])
+
+-- D1: A(T) = L(T) ∪ L(U) when T = U ++ [LIT(0x002F), DSTAR] with |U| >= 1, else L(T). Non-recursive.
+abbrev pub AcceptsTokens : List GlobToken → List ℕ → Type 0
+AcceptsTokens toks key =
+  MatchesTokens toks key
+  ⊎ ((u : List GlobToken) × HasSubtreePrefix toks u × MatchesTokens u key)
+
+-- Section 4 + D1 Match: KEY(s) ∈ A(T), or KEY(s) = x ++ [LF] for some x ∈ A(T).
+abbrev pub MatchTokensSpec : List GlobToken → List ℕ → Type 0
+MatchTokensSpec toks key =
+  AcceptsTokens toks key
+  ⊎ ((prefix : List ℕ) × (key ≡ prefix ++ [ 10 ]) × AcceptsTokens toks prefix)
+
+-- Single DP step relation: does there exist i <= j such that dp[i] = true and tok matches key[i..j]?
+abbrev pub StepRel : GlobToken → List Bool → List ℕ → ℕ → Type 0
+StepRel tok dp key j =
+  (i : ℕ) × (i ≤ j) × (get_elem? dp i ≡ Some true) × (token_matches tok (drop i (take j key)) ≡ true)
+
+-- Section 4 MATCH(glob, s) on a pre-folded key K = KEY(s).
+abbrev pub MatchGlobKeySpec : List ℕ → List ℕ → Type 0
+MatchGlobKeySpec glob key = MatchTokensSpec (tokenize_glob_spec (utf8_to_key_spec glob)) key
+
+-- Section 4 ANY(list, s) on a pre-folded key K = KEY(s).
+abbrev pub AnyGlobMatchKeySpec : List (List ℕ) → List ℕ → Type 0
+AnyGlobMatchKeySpec globs key =
+  (idx : ℕ) × (g : List ℕ) × (get_elem? globs idx ≡ Some g) × MatchGlobKeySpec g key

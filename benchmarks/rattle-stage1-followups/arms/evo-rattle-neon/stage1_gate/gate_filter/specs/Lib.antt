@@ -1,0 +1,112 @@
+-- Formal IO specification of Wrapper Obligations W1–W5 on `gate_filter`'s Linux syscalls.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core_proto.specs use HandleFrameSpec
+pub from Rattle.std.specs.System.Io use Own, all_calls
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Only stdin reads (fd 0) and stdout writes (fd 1) are permitted (Section 7.1 & W5).
+abbrev pub is_stdio : Exchange → Bool
+is_stdio call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+abbrev pub StdioOnly : List Exchange → Type 0
+StdioOnly calls = all is_stdio calls ≡ true
+
+-- Wire framing: 4-byte unsigned big-endian length prefix + body bytes (Section 7.1, W1).
+abbrev pub enc_u32_be : ℕ → List ℕ
+enc_u32_be n = [ (n / 16777216) % 256, (n / 65536) % 256, (n / 256) % 256, n % 256 ]
+
+abbrev pub frame_bytes : List ℕ → List ℕ
+frame_bytes body = enc_u32_be (length body) ++ body
+
+-- One complete request/response pair satisfying HandleFrameSpec (L3 + W1 + W5).
+abbrev pub ValidFramePair : List ℕ → List ℕ → Type 0
+ValidFramePair req resp =
+  (1 ≤ length req) × (length req ≤ 65536)
+  × (1 ≤ length resp) × (length resp ≤ 65536)
+  × HandleFrameSpec req resp
+
+-- Inductive stream relation: every complete frame consumed 4 + length(req) bytes (W1),
+-- produced one response in order via HandleFrameSpec unchanged (W4, W5).
+pub data FramesProcessed : List ℕ → List ℕ → Type 0 where
+  fp-nil : FramesProcessed [] []
+  fp-snoc : (in_prev out_prev req resp : List ℕ)
+    → FramesProcessed in_prev out_prev
+    → ValidFramePair req resp
+    → FramesProcessed (in_prev ++ frame_bytes req) (out_prev ++ frame_bytes resp)
+
+-- Frame boundary: all earlier frames read and all responses written in full before next read (W4).
+abbrev pub AtBoundary : List Exchange → Type 0
+AtBoundary calls = StdioOnly calls × FramesProcessed (bytes_in 0 calls) (bytes_out 1 calls)
+
+-- Reading phase: in_done frames processed, currently reading pending_in bytes of next frame,
+-- with all earlier responses already written to fd 1 and NO bytes of any later response written.
+abbrev pub ReadingState : List Exchange → Type 0
+ReadingState calls =
+  StdioOnly calls
+  × (in_done : List ℕ) × (out_done : List ℕ) × (pending_in : List ℕ)
+  × FramesProcessed in_done out_done
+  × (bytes_in 0 calls ≡ in_done ++ pending_in)
+  × (bytes_out 1 calls ≡ out_done)
+
+-- Writing phase: one complete frame `req` read and evaluated to `resp`; writing `frame_bytes resp`
+-- to fd 1 with `waiting` bytes still to write, before reading any byte of the next frame (W4, W5).
+abbrev pub WritingState : List Exchange → List ℕ → Type 0
+WritingState calls waiting =
+  StdioOnly calls
+  × (in_done : List ℕ) × (out_done : List ℕ) × (req : List ℕ) × (resp : List ℕ)
+  × FramesProcessed in_done out_done
+  × ValidFramePair req resp
+  × (bytes_in 0 calls ≡ in_done ++ frame_bytes req)
+  × (bytes_out 1 calls ++ waiting ≡ out_done ++ frame_bytes resp)
+
+-- Global `always io` safety invariant across every syscall of `main` (W1, W4, W5).
+abbrev pub AlwaysWrapper : List Exchange → Type 0
+AlwaysWrapper calls = ReadingState calls ⊎ ((waiting : List ℕ) × WritingState calls waiting)
+
+abbrev pub EndsWith : List Exchange → (Exchange → Type 0) → Type 0
+EndsWith calls Holds =
+  (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds last
+
+-- W2: Clean EOF at a frame boundary: last syscall was read(0) returning 0, all earlier frames
+-- completely processed and flushed, zero trailing input bytes.
+abbrev pub CleanBoundaryEof : List Exchange → Type 0
+CleanBoundaryEof calls =
+  EndsWith calls (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))
+  × AtBoundary calls
+
+-- W3 (read/framing error): invalid length (0 or > 65536), truncated frame EOF, or read error:
+-- all earlier responses flushed, ZERO response bytes written for the failed/truncated frame.
+abbrev pub FailedNoResponse : List Exchange → Type 0
+FailedNoResponse calls = ReadingState calls
+
+-- Stdout write failure (e.g. EPIPE or write returning 0) during response flush.
+abbrev pub WriteFailed : List Exchange → Type 0
+WriteFailed calls =
+  StdioOnly calls
+  × EndsWith calls (λ last. (is_transfer "write" 1 last ≡ true) × ((last.result ≡ pos 0) ⊎ ((e : ℕ) × (last.result ≡ negsuc e))))
+
+-- Top-level exit contract of `main() -> u8` (W1–W5).
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls =
+  ((status ≡ 0) × CleanBoundaryEof calls)
+  ⊎ ((status ≡ 2) × (FailedNoResponse calls ⊎ WriteFailed calls))
+
+-- Helper relations for `read_exact_vec` postconditions.
+abbrev pub ReadExactPost : (allow_eof : Bool) → (target : ℕ) → List Exchange → List Exchange → (ℕ × List ℕ) → Type 0
+ReadExactPost allow_eof target before after res =
+  ((res.0 ≡ 0) × (length res.1 ≡ target) × ReadingState after
+   × (bytes_in 0 after ≡ bytes_in 0 before ++ res.1) × (bytes_out 1 after ≡ bytes_out 1 before))
+  ⊎ ((res.0 ≡ 1) × (allow_eof ≡ true)
+     × EndsWith after (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))
+     × StdioOnly after
+     × (bytes_in 0 after ≡ bytes_in 0 before)
+     × (bytes_out 1 after ≡ bytes_out 1 before))
+  ⊎ ((res.0 ≡ 2) × ReadingState after)

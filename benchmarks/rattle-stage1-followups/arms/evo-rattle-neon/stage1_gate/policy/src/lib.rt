@@ -1,0 +1,277 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use glob::any_glob_match_key;
+use std::vec::Vec;
+use unicode::{is_valid_utf8, utf8_to_key};
+
+ghost { from native.List use get_elem? };
+
+pub const VERDICT_ALLOW: u8 = 0x00;
+pub const VERDICT_REFUSED_RELATIVE: u8 = 0x01;
+pub const VERDICT_REFUSED_INVALID_UTF8: u8 = 0x02;
+pub const VERDICT_REFUSED_WILDCARD: u8 = 0x03;
+pub const VERDICT_REFUSED_ESCAPES_ROOT: u8 = 0x04;
+pub const VERDICT_DENY_PROTECTED: u8 = 0x05;
+pub const VERDICT_DENY_NOT_ALLOWLISTED: u8 = 0x06;
+pub const VERDICT_DENY_RULE: u8 = 0x07;
+pub const VERDICT_DENY_DENYLIST: u8 = 0x08;
+
+#[derive(Drop)]
+pub struct Policy {
+    pub protected: Vec<Vec<u8>>,
+    pub safe: Vec<Vec<u8>>,
+    pub global_deny: Vec<Vec<u8>>,
+    pub global_allow_override: Vec<Vec<u8>>,
+    pub allow: Vec<Vec<u8>>,
+    pub deny: Vec<Vec<u8>>,
+}
+
+pub fn is_valid_safe_entry(entry: &[u8]) -> bool
+    ensures { result ≡ specs.is_valid_safe_entry_spec entry.now }
+{
+    let n = entry.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        let b = entry[i];
+        if b < 0x20 || b > 0x7E || (b >= 0x41 && b <= 0x5A) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn all_valid_utf8(list: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_valid_utf8_spec list.now }
+{
+    let n = list.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        if !is_valid_utf8(&list[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn all_valid_safe(list: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_valid_safe_spec list.now }
+{
+    let n = list.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        if !is_valid_safe_entry(&list[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn validate_policy(policy: &Policy) -> bool
+    ensures { result ≡ specs.validate_policy_spec policy.now }
+{
+    all_valid_utf8(&policy.protected)
+        && all_valid_safe(&policy.safe)
+        && all_valid_utf8(&policy.global_deny)
+        && all_valid_utf8(&policy.global_allow_override)
+        && all_valid_utf8(&policy.allow)
+        && all_valid_utf8(&policy.deny)
+}
+
+pub fn has_wildcard_byte(p: &[u8]) -> bool
+    ensures { result ≡ specs.has_wildcard_byte_spec p.now }
+{
+    let n = p.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        let b = p[i];
+        if b == 0x2A || b == 0x3F || b == 0x5B || b == 0x5D {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn canonicalize_stack(p: &[u8]) -> Result<Vec<u8>, u8>
+    requires { (1 ≤ length p.now) × (length p.now ≤ 4096) × (get_elem? p.now 0 ≡ Some 47) }
+    ensures bounds {
+        elim result [
+          | Ok c ↦ (1 ≤ length c) × (length c ≤ length p.now)
+          | Err e ↦ e ≡ 4
+        ]
+    }
+    ensures exact { result ≡ specs.canonicalize_stack_spec p.now }
+{
+    let n = p.len();
+    let mut c: Vec<u8> = Vec::new();
+    let mut i: usize = 1;
+    'outer: while i < n {
+        if p[i] == 0x2F {
+            i += 1;
+        } else {
+            let seg_start = i;
+            'seg_end: while i < n && p[i] != 0x2F {
+                i += 1;
+            }
+            let seg_len = i - seg_start;
+            if seg_len == 1 && p[seg_start] == 0x2E {
+                // "." -> skip
+            } else if seg_len == 2 && p[seg_start] == 0x2E && p[seg_start + 1] == 0x2E {
+                if c.len() == 0 {
+                    return Err(VERDICT_REFUSED_ESCAPES_ROOT);
+                }
+                'pop_seg: while c.len() > 0 {
+                    match c.pop() {
+                        Some(b) => {
+                            if b == 0x2F {
+                                break;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+            } else {
+                c.push(0x2F);
+                let mut k = seg_start;
+                'copy_seg: while k < i {
+                    c.push(p[k]);
+                    k += 1;
+                }
+            }
+        }
+    }
+    if c.len() == 0 {
+        c.push(0x2F);
+    }
+    Ok(c)
+}
+
+pub fn key_equals_ascii(key: &[u16], ascii: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (key.now ≡ ascii.now) }
+{
+    let n = key.len();
+    if n != ascii.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    'scan: while i < n {
+        if key[i] != ascii[i] as u16 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn is_safe_key(key: &[u16], safe: &[Vec<u8>]) -> bool
+    ensures { (result ≡ true) ↔ specs.IsSafeKey key.now safe.now }
+{
+    let n = safe.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        if key_equals_ascii(key, &safe[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn is_protected_key(key: &[u16], protected: &[Vec<u8>], safe: &[Vec<u8>]) -> bool
+    requires { length key.now ≤ 65536 }
+    ensures { (result ≡ true) ↔ specs.IsProtectedKey key.now protected.now safe.now }
+{
+    if is_safe_key(key, safe) {
+        return false;
+    }
+    any_glob_match_key(protected, key)
+}
+
+pub fn evaluate_path_policy(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+    requires { length p.now ≤ 4096 }
+    ensures len_bound { length result.1 ≤ length p.now }
+    // L4 Invariant I1 (Protected dominance) — proved directly from step 6, independent of L3!
+    ensures i1_protected_dominance {
+        (c : _) → (specs.canonicalize_stack_spec p.now ≡ Ok c)
+        → (specs.ProtSpec c policy.now.protected policy.now.safe
+           ⊎ specs.ProtSpec p.now policy.now.protected policy.now.safe)
+        → result.0 ≢ 0
+    }
+    // L4 Invariant I2 support (independent ALLOW characterization, independent of L3!)
+    ensures i2_allow_iff {
+        (result.0 ≡ 0) ↔ ((c : _) × specs.AllowCondition p.now policy.now c)
+    }
+    // L4 Invariant I2 (D5 strengthened clause: explicit server deny priority, independent of L3!)
+    ensures i2_server_deny_priority {
+        (c : _) → specs.Steps1To6Pass p.now policy.now c
+        → specs.ServerDenySpec c policy.now
+        → (((0 < length policy.now.allow) → (result.0 ≡ 7) × (result.1 ≡ c))
+           × ((length policy.now.allow ≡ 0) → (result.0 ≡ 8) × (result.1 ≡ c)))
+    }
+    // L3 Functional equivalence to Section 5.2 (with D1+D2+D5) EVAL(p, policy).
+    ensures l3_equiv { specs.EvalPathPolicySpec p.now policy.now result }
+{
+    if p.len() == 0 || p[0] != 0x2F {
+        return (VERDICT_REFUSED_RELATIVE, Vec::new());
+    }
+    if !is_valid_utf8(p) {
+        return (VERDICT_REFUSED_INVALID_UTF8, Vec::new());
+    }
+    if has_wildcard_byte(p) {
+        return (VERDICT_REFUSED_WILDCARD, Vec::new());
+    }
+    let c = match canonicalize_stack(p) {
+        Ok(v) => v,
+        Err(code) => return (code, Vec::new()),
+    };
+    let c_key = utf8_to_key(&c);
+    let p_key = utf8_to_key(p);
+    if is_protected_key(&c_key, &policy.protected, &policy.safe)
+        || is_protected_key(&p_key, &policy.protected, &policy.safe)
+    {
+        return (VERDICT_DENY_PROTECTED, c);
+    }
+    if any_glob_match_key(&policy.deny, &c_key) {
+        if policy.allow.len() > 0 {
+            return (VERDICT_DENY_RULE, c);
+        }
+        return (VERDICT_DENY_DENYLIST, c);
+    }
+    if any_glob_match_key(&policy.global_deny, &c_key)
+        && !any_glob_match_key(&policy.global_allow_override, &c_key)
+    {
+        return (VERDICT_DENY_DENYLIST, c);
+    }
+    if policy.allow.len() > 0 && !any_glob_match_key(&policy.allow, &c_key) {
+        return (VERDICT_DENY_NOT_ALLOWLISTED, c);
+    }
+    (VERDICT_ALLOW, c)
+}
+
+/// L4 Invariant I2 witness directly on the compiled `evaluate_path_policy`:
+/// if `policy_ext` equals `policy_base` with extra rules appended to `protected`, `global_deny`, or `deny`,
+/// and `evaluate_path_policy(p, policy_ext)` returns `ALLOW`, then `evaluate_path_policy(p, policy_base)` returns `ALLOW`.
+pub fn check_i2_deny_monotonicity(
+    p: &[u8],
+    policy_base: &Policy,
+    policy_ext: &Policy,
+) -> (u8, u8)
+    requires {
+        (length p.now ≤ 4096)
+        × (extra_p : _) × (extra_gd : _) × (extra_d : _)
+        × (policy_ext.now ≡ record policy_base.now {
+            protected = policy_base.now.protected ++ extra_p;
+            global_deny = policy_base.now.global_deny ++ extra_gd;
+            deny = policy_base.now.deny ++ extra_d;
+          })
+    }
+    ensures i2_deny_monotonicity { result.0 ≡ 0 → result.1 ≡ 0 }
+{
+    let (v_ext, _) = evaluate_path_policy(p, policy_ext);
+    let (v_base, _) = evaluate_path_policy(p, policy_base);
+    (v_ext, v_base)
+}

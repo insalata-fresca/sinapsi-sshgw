@@ -1,0 +1,208 @@
+diff --git a/README.md b/README.md
+index c63dc78..1382457 100644
+--- a/README.md
++++ b/README.md
+@@ -2,15 +2,16 @@
+ 
+ The verified filter of `rattle-stage1-spec.md` v1.2 with deltas D1 (`U/**` also matches what `U` does),
+ D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty),
+-D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too)
+-and D4 (a raw secret hit turns every verdict into DENY and SECRET_PATH).
++D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too),
++D4 (a raw secret hit turns every verdict into DENY and SECRET_PATH)
++and D5 (a match in `deny` decides before `globalDeny`, `globalAllowOverride` and `allow`).
+ `//stage1_gate/filter:gate_filter` is the executable.
+ 
+ | Crate | Specification section | Read its `specs/Lib.antt` for |
+ |---|---|---|
+ | `text` | 3 | `decode`, `lower`, `key`, `is_blank`, and `encode`, which `decode` inverts. `Table.antt` is the lowercase table. |
+ | `glob` | 4, by D1 | `matches`, and `Match`, the same as languages of tokens, where `Accepted` is D1's `A(T)` |
+-| `path` | 5, by D2 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
++| `path` | 5, by D2 and D5 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`, `ServerDenyPriority`) |
+ | `lex` | 6.1, by D3 | `lex` |
+ | `wire` | 6.4, by D4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
+ | `filter` | 7.1 | `Serving` and `Exits`, the claims W1 to W5 about system calls |
+diff --git a/path/proofs/Lib.antt b/path/proofs/Lib.antt
+index a6240af..53a9b97 100644
+--- a/path/proofs/Lib.antt
++++ b/path/proofs/Lib.antt
+@@ -15,8 +15,8 @@ from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?
+ from std.List use append-nil, append_assoc
+ from std.Path use ap, subst, sym, ◌∙◌
+ use Rattle.gate_path.specs as specs
+-from Rattle.gate_path.crate.needs use eval-returns-clause-dominance-goal
+-from Rattle.gate_path.crate.proofs.Security use protected_dominance
++from Rattle.gate_path.crate.needs use eval-returns-clause-dominance-goal, eval-returns-clause-priority-goal
++from Rattle.gate_path.crate.proofs.Security use protected_dominance, server_deny_priority
+ from Rattle.gate_path.crate.invariants use slashed
+ 
+ pub slashed_canonical : (seg : List ℕ) (rest : List (List ℕ)) → slashed (seg ∷ rest) ≡ specs.canonical (seg ∷ rest)
+@@ -38,3 +38,8 @@ pub eval-returns-clause-dominance {𝓁} : eval-returns-clause-dominance-goal {
+ eval-returns-clause-dominance known =
+   subst (specs.Unprotected known.args.p.now known.args.policy.now) (sym known.staged.ensures.value)
+     (protected_dominance known.args.p.now known.args.policy.now)
++
++pub eval-returns-clause-priority {𝓁} : eval-returns-clause-priority-goal {𝓁}
++eval-returns-clause-priority known =
++  subst (specs.ServerDenyDecides known.args.p.now known.args.policy.now) (sym known.staged.ensures.value)
++    (server_deny_priority known.args.p.now known.args.policy.now)
+diff --git a/path/proofs/Security.antt b/path/proofs/Security.antt
+index ca74524..09b66eb 100644
+--- a/path/proofs/Security.antt
++++ b/path/proofs/Security.antt
+@@ -32,8 +32,9 @@ any-append (x ∷ xs) ys key = or_assoc _ _ _ (any-append xs ys key)
+ abbrev choose : (safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused : Bool) → ℕ
+ choose safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused =
+   cond ((not safe_c && prot_c) || (not safe_raw && prot_raw)) 5
+-  (cond (not no_allow) (cond (globally && not excused) 8 (cond (not allowed) 6 (cond denied 7 0)))
+-    (cond ((globally || denied) && not excused) 8 0))
++  (cond denied (cond (not no_allow) 7 8)
++  (cond (globally && not excused) 8
++  (cond (not no_allow && not allowed) 6 0)))
+ 
+ choose_unprotected : (sc sr pc pr na al dn gl ex : Bool) → choose sc sr pc pr na al dn gl ex ≡ 0 →
+   ((not sr && pr) ≡ false) × ((not sc && pc) ≡ false)
+@@ -97,3 +98,39 @@ pub deny_monotonicity : specs.DenyMonotonicity
+ deny_monotonicity p policy protected global_deny deny is =
+   staged_monotone (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (not (text.is_utf8 p)) (specs.has_wildcard p)
+     (specs.resolve [] (specs.split [] p)) (text.key p) policy protected global_deny deny is
++
++starts : (p : List ℕ) → get_or p 0 0 ≡ 47 → (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) ≡ false
++starts [] is = absurd omega
++starts (b ∷ rest) is = grind_qf
++
++decide_denied : (raw c : List ℕ) (policy : Policy) → specs.prot policy c ≡ false → specs.prot policy raw ≡ false →
++  glob.any policy.deny c ≡ true → specs.decide raw c policy ≡ cond (not (eqb (length policy.allow) 0)) 7 8
++decide_denied raw c policy c_free raw_free denied = rw (c_free, raw_free, denied) refl
++
++staged_passed : (s t w : Bool) (stack : Option (List (List ℕ))) (raw : List ℕ) (policy : Policy) (it : List (List ℕ)) →
++  s ≡ false → t ≡ true → w ≡ false → stack ≡ Some it →
++  staged s (not t) w stack raw policy ≡ (specs.decide raw (text.key (specs.canonical it)) policy, specs.canonical it)
++staged_passed s t w stack raw policy it s_is t_is w_is stack_is = rw (s_is, t_is, w_is, stack_is) refl
++
++mode_none : (allow : List (List ℕ)) → allow ≡ [] → ◌≡◌ {A = ℕ} (cond (not (eqb (length allow) 0)) 7 8) 8
++mode_none [] is = refl
++mode_none (x ∷ xs) is = absurd grind_qf
++
++mode_some : (allow : List (List ℕ)) → allow ≢ [] → ◌≡◌ {A = ℕ} (cond (not (eqb (length allow) 0)) 7 8) 7
++mode_some [] is = absurd (is refl)
++mode_some (x ∷ xs) is = grind_qf
++
++pub server_deny_priority : specs.ServerDenyPriority
++server_deny_priority p policy stack passes denied =
++  (λ none. decided ∙ with_path (mode_none policy.allow none), λ some. decided ∙ with_path (mode_some policy.allow some))
++  where
++    c : List ℕ
++    c = specs.canonical stack
++    with_path : {a b : ℕ} → a ≡ b → ◌≡◌ {A = ℕ × List ℕ} (a, c) (b, c)
++    with_path is = ap (λ code. (code, c)) is
++    decided : specs.eval p policy ≡ (cond (not (eqb (length policy.allow) 0)) 7 8, c)
++    decided =
++      staged_passed (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (text.is_utf8 p) (specs.has_wildcard p)
++        (specs.resolve [] (specs.split [] p)) (text.key p) policy stack
++        (starts p passes.absolute) passes.is_utf8 passes.no_wildcard passes.resolved
++      ∙ with_path (decide_denied (text.key p) (text.key c) policy passes.canonical_unprotected passes.raw_unprotected denied)
+diff --git a/path/specs/Lib.antt b/path/specs/Lib.antt
+index 4bca8bd..8d6e63f 100644
+--- a/path/specs/Lib.antt
++++ b/path/specs/Lib.antt
+@@ -56,14 +56,13 @@ is_safe (entry ∷ rest) key = same key entry || is_safe rest key
+ abbrev pub prot : Policy → (key : List ℕ) → Bool
+ prot policy key = not (is_safe policy.safe key) && glob.any policy.protected key
+ 
+--- Steps 6 to 9, with step 7 as delta D2 has it, on the keys of the raw and of the canonical path.
++-- Step 6, then the steps of delta D5, on the keys of the raw and of the canonical path.
+ abbrev pub decide : (raw c : List ℕ) → Policy → ℕ
+ decide raw c policy =
+   cond (prot policy c || prot policy raw) 5
+-  (cond (not (eqb (length policy.allow) 0))
+-    (cond (glob.any policy.global_deny c && not (glob.any policy.global_allow c)) 8
+-      (cond (not (glob.any policy.allow c)) 6 (cond (glob.any policy.deny c) 7 0)))
+-    (cond ((glob.any policy.global_deny c || glob.any policy.deny c) && not (glob.any policy.global_allow c)) 8 0))
++  (cond (glob.any policy.deny c) (cond (not (eqb (length policy.allow) 0)) 7 8)
++  (cond (glob.any policy.global_deny c && not (glob.any policy.global_allow c)) 8
++  (cond (not (eqb (length policy.allow) 0) && not (glob.any policy.allow c)) 6 0)))
+ 
+ abbrev pub eval : List ℕ → Policy → ℕ × List ℕ
+ eval p policy =
+@@ -95,7 +94,26 @@ restricted policy protected global_deny deny = record {
+   deny = policy.deny ++ deny;
+ }
+ 
+--- I2: more entries in `protected`, `globalDeny` or `deny` never allow more.
++-- I2, first part: more entries in `protected`, `globalDeny` or `deny` never allow more.
+ abbrev pub DenyMonotonicity : Type 0
+ DenyMonotonicity = (p : List ℕ) (policy : Policy) (protected global_deny deny : List (List ℕ)) →
+   (eval p (restricted policy protected global_deny deny)).0 ≡ 0 → (eval p policy).0 ≡ 0
++
++-- Steps 1 to 6 pass, and `stack` holds the segments of the canonical path.
++pub record Passes (p : List ℕ) (policy : Policy) (stack : List (List ℕ)) : Type 0 where
++  pub absolute : get_or p 0 0 ≡ 47
++  pub is_utf8 : text.is_utf8 p ≡ true
++  pub no_wildcard : has_wildcard p ≡ false
++  pub resolved : resolve [] (split [] p) ≡ Some stack
++  pub canonical_unprotected : prot policy (text.key (canonical stack)) ≡ false
++  pub raw_unprotected : prot policy (text.key p) ≡ false
++
++-- I2, second part: then a match in `deny` gives DENY_DENYLIST when `allow` is empty and DENY_RULE when it is not,
++-- whatever `globalDeny`, `globalAllowOverride` and the entries of `allow` are.
++abbrev pub ServerDenyDecides : (p : List ℕ) → Policy → (result : ℕ × List ℕ) → Type 0
++ServerDenyDecides p policy result = (stack : List (List ℕ)) → Passes p policy stack →
++  glob.any policy.deny (text.key (canonical stack)) ≡ true →
++  (policy.allow ≡ [] → result ≡ (8, canonical stack)) × (policy.allow ≢ [] → result ≡ (7, canonical stack))
++
++abbrev pub ServerDenyPriority : Type 0
++ServerDenyPriority = (p : List ℕ) (policy : Policy) → ServerDenyDecides p policy (eval p policy)
+diff --git a/path/src/lib.rt b/path/src/lib.rt
+index 29644c1..b650c35 100644
+--- a/path/src/lib.rt
++++ b/path/src/lib.rt
+@@ -158,36 +158,30 @@ fn decide(raw: &[u16], c: &[u16], policy: &Policy) -> u8
+     if prot(policy, raw) {
+         return 5;
+     }
+-    if policy.allow.len() != 0 {
+-        if gate_glob::any(&policy.global_deny, c) {
+-            if !gate_glob::any(&policy.global_allow, c) {
+-                return 8;
+-            }
+-        }
+-        if !gate_glob::any(&policy.allow, c) {
+-            return 6;
+-        }
+-        if gate_glob::any(&policy.deny, c) {
++    if gate_glob::any(&policy.deny, c) {
++        if policy.allow.len() != 0 {
+             return 7;
+         }
+-        return 0;
+-    }
+-    if gate_glob::any(&policy.global_allow, c) {
+-        return 0;
++        return 8;
+     }
+     if gate_glob::any(&policy.global_deny, c) {
+-        return 8;
++        if !gate_glob::any(&policy.global_allow, c) {
++            return 8;
++        }
+     }
+-    if gate_glob::any(&policy.deny, c) {
+-        return 8;
++    if policy.allow.len() != 0 {
++        if !gate_glob::any(&policy.allow, c) {
++            return 6;
++        }
+     }
+     0
+ }
+ 
+-/// `EVAL`. The second clause is invariant I1.
++/// `EVAL`. The last two clauses are invariant I1 and the second part of I2.
+ pub fn eval(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+     ensures value { result ≡ specs.eval p.now policy.now }
+     ensures dominance { specs.Unprotected p.now policy.now result }
++    ensures priority { specs.ServerDenyDecides p.now policy.now result }
+ {
+     staged(p, policy)
+ }

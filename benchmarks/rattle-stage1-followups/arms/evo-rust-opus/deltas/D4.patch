@@ -1,0 +1,288 @@
+diff --git a/src/aggregate.rs b/src/aggregate.rs
+index 2bc81b9..4d7b2dc 100644
+--- a/src/aggregate.rs
++++ b/src/aggregate.rs
+@@ -73,7 +73,8 @@ pub struct Outcome {
+     pub deny_kind: DenyKind,
+     pub cause: Cause,
+     pub lex_code: u8,
+-    /// Index of the segment that determined the verdict.
++    /// Index of the segment that determined the verdict; none if a raw secret
++    /// hit alone did.
+     pub decisive: Option<u16>,
+ }
+ 
+@@ -102,11 +103,31 @@ pub fn within_limits(segs: &[Segment]) -> bool {
+     segs.len() <= MAX_SEGMENTS && segs.iter().map(Vec::len).sum::<usize>() <= MAX_TOKENS
+ }
+ 
++/// A raw secret hit turns every verdict, early ones included, into a secret
++/// deny. Statuses, the cause and the lexer code are those of the command itself.
+ pub fn aggregate(
+     cmd: &[u8],
+     raw_secret_hit: bool,
+     classes: &[Class],
+ ) -> Result<Outcome, Rejection> {
++    let r = aggregate_classes(cmd, classes)?;
++    if !raw_secret_hit {
++        return Ok(r);
++    }
++    // Only a `SECRET` segment is decisive here, and only if classes were read.
++    let decisive = match r.cause {
++        Cause::Aggregated => (0u16..).zip(classes).find(|(_, c)| **c == Class::Secret),
++        _ => None,
++    };
++    Ok(Outcome {
++        lex_code: r.lex_code,
++        decisive: decisive.map(|(k, _)| k),
++        ..Outcome::deny(DenyKind::SecretPath, r.cause)
++    })
++}
++
++/// Steps 1 to 6, without the raw flag.
++fn aggregate_classes(cmd: &[u8], classes: &[Class]) -> Result<Outcome, Rejection> {
+     let Ok(text) = std::str::from_utf8(cmd) else {
+         return Ok(Outcome::deny(DenyKind::Classification, Cause::InvalidUtf8));
+     };
+@@ -116,10 +137,9 @@ pub fn aggregate(
+     let segs = match lex(cmd) {
+         Ok(segs) => segs,
+         Err(e) => {
+-            let kind = if raw_secret_hit || e == LexError::PathExpansion {
+-                DenyKind::SecretPath
+-            } else {
+-                DenyKind::Classification
++            let kind = match e {
++                LexError::PathExpansion => DenyKind::SecretPath,
++                _ => DenyKind::Classification,
+             };
+             return Ok(Outcome { lex_code: e.code(), ..Outcome::deny(kind, Cause::LexError) });
+         }
+diff --git a/tests/binary.rs b/tests/binary.rs
+index aca32d3..80800ea 100644
+--- a/tests/binary.rs
++++ b/tests/binary.rs
+@@ -39,6 +39,7 @@ fn sample_bodies() -> Vec<Vec<u8>> {
+         lex_request(b"cat f\x00 2>/dev/null | wc"),
+         lex_request(b"ls *"),
+         agg_request(b"cat f | wc", 0, &[0, 0]),
++        agg_request(b"cat f | wc", 1, &[0, 0]),
+         agg_request(b"cat f | wc", 0, &[0, 6]),
+         vec![0x7F, 1, 2, 3],
+         vec![0x02],
+diff --git a/tests/common/mod.rs b/tests/common/mod.rs
+index 21314c2..9f2f48b 100644
+--- a/tests/common/mod.rs
++++ b/tests/common/mod.rs
+@@ -385,6 +385,9 @@ pub fn model_within_limits(segs: &Segs) -> bool {
+ /// Section 6.4 as a full response body, stated declaratively.
+ pub fn model_aggregate(cmd: &[u8], hit: bool, cls: &[u8]) -> Vec<u8> {
+     let out = |d: u8, tier: u8, kind: u8, cause: u8, code: u8, at: Option<usize>| {
++        // D4: a raw hit denies as secret and keeps only a secret segment's index.
++        let (d, tier, kind, at) =
++            if hit { (0, 3, 1, at.filter(|_| kind == 1)) } else { (d, tier, kind, at) };
+         let at = at.map_or(0xFFFF, |k| k as u16).to_be_bytes();
+         vec![0, d, tier, kind, cause, code, at[0], at[1]]
+     };
+@@ -394,7 +397,7 @@ pub fn model_aggregate(cmd: &[u8], hit: bool, cls: &[u8]) -> Vec<u8> {
+     }
+     let segs = match model_lex(cmd) {
+         Err((code, _)) => {
+-            return out(0, 3, if hit || code == 11 { 1 } else { 2 }, 3, code, None);
++            return out(0, 3, if code == 11 { 1 } else { 2 }, 3, code, None);
+         }
+         Ok(segs) => segs,
+     };
+diff --git a/tests/properties.rs b/tests/properties.rs
+index d84a3de..0ca28a1 100644
+--- a/tests/properties.rs
++++ b/tests/properties.rs
+@@ -353,7 +353,9 @@ fn lexer_inverts_quoting() {
+ 
+ #[test]
+ fn aggregate_agrees_with_model_and_keeps_i3_i4() {
+-    let mut hits = [0; 5]; // deny, approval, allow, I4 premise, count mismatch
++    // Deny, approval, allow, count mismatch, then I4: raw hit, secret class
++    // without and with a raw hit.
++    let mut hits = [0; 7];
+     fuzz("aggregate+I3+I4", 7, 300_000, |r| {
+         let cmd = gen_cmd(r);
+         let lexed = model_lex(&cmd);
+@@ -370,7 +372,7 @@ fn aggregate_agrees_with_model_and_keeps_i3_i4() {
+         let shown = String::from_utf8_lossy(&cmd).into_owned();
+         assert_eq!(got, model_aggregate(&cmd, hit, &cls), "{shown:?} {hit} {cls:?}");
+         if got == [5] {
+-            hits[4] += 1;
++            hits[3] += 1;
+             return;
+         }
+         if got.len() == 1 {
+@@ -381,15 +383,47 @@ fn aggregate_agrees_with_model_and_keeps_i3_i4() {
+         let valid = std::str::from_utf8(&cmd).is_ok_and(|t| !t.trim().is_empty());
+         let runnable = valid && lexed.is_ok_and(|s| !s.is_empty());
+         let all_read = cls.iter().all(|&c| c == 0);
+-        assert_eq!(got[1] == 2, runnable && all_read, "I3 {shown:?} {cls:?}");
+-        if runnable && cls.contains(&5) {
+-            hits[3] += 1;
+-            assert_eq!([got[1], got[3]], [0, 1], "I4 {shown:?} {cls:?}");
++        assert_eq!(got[1] == 2, runnable && all_read && !hit, "I3 {shown:?} {hit} {cls:?}");
++        if hit {
++            hits[4] += 1;
++            assert_eq!([got[1], got[3]], [0, 1], "I4.1 {shown:?} {cls:?}");
++        }
++        if let Some(k) = cls.iter().position(|&c| c == 5).filter(|_| runnable) {
++            hits[5 + hit as usize] += 1;
++            assert_eq!([got[1], got[3], got[6], got[7]], [0, 1, 0, k as u8], "I4.2 {shown:?} {hit} {cls:?}");
+         }
+     });
+     assert_covered("aggregate", &hits);
+ }
+ 
++#[test]
++fn raw_hit_changes_only_the_verdict() {
++    let mut hits = [0; 7]; // by cause, then statuses
++    fuzz("raw-hit", 14, 200_000, |r| {
++        let cmd = gen_cmd(r);
++        let n = match model_lex(&cmd) {
++            Ok(segs) if r.chance(90) => segs.len().min(64),
++            _ => r.below(4),
++        };
++        let cls: Vec<u8> = (0..n).map(|_| r.below(6) as u8).collect();
++        let clear = respond(&agg_request(&cmd, 0, &cls));
++        let raw = respond(&agg_request(&cmd, 1, &cls));
++        if clear[0] != 0 {
++            assert_eq!(raw, clear, "status {cmd:?} {cls:?}");
++            hits[5] += 1;
++            return;
++        }
++        assert_eq!(raw[..4], [0, 0, 3, 1], "{cmd:?} {cls:?}");
++        assert_eq!(raw[4..6], clear[4..6], "cause and code {cmd:?} {cls:?}");
++        // Without the flag, a secret deny already names the secret segment.
++        let index = if clear[3] == 1 { &clear[6..] } else { &[0xFF, 0xFF] };
++        assert_eq!(&raw[6..], index, "{cmd:?} {cls:?}");
++        hits[clear[4] as usize] += 1;
++        hits[6] += (raw != clear) as usize;
++    });
++    assert_covered("raw-hit causes/status/changed", &hits);
++}
++
+ /// Checks the response invariants that hold for every body.
+ fn check_response(body: &[u8]) -> u8 {
+     let out = respond(body);
+@@ -473,7 +507,7 @@ fn large_frames_never_panic() {
+                 let items = if r.chance(50) { TAME } else { SHELL };
+                 let cmd = big(r, 25_500, items);
+                 let n = r.below(66);
+-                agg_request(&cmd, 0, &vec![r.below(6) as u8; n])
++                agg_request(&cmd, r.below(2) as u8, &vec![r.below(6) as u8; n])
+             }
+             _ => {
+                 let mut rules = gen_rules(r);
+diff --git a/tests/spec_examples.rs b/tests/spec_examples.rs
+index 449e720..725afea 100644
+--- a/tests/spec_examples.rs
++++ b/tests/spec_examples.rs
+@@ -1,5 +1,5 @@
+ //! Every example and stated edge case of the specification and of deltas D1 to
+-//! D3, in section order.
++//! D4, in section order.
+ 
+ mod common;
+ use common::*;
+@@ -649,8 +649,8 @@ fn aggregate_allows_reads() {
+     assert_eq!(agg(b"cat f", 0, &[0]), allow);
+     assert_eq!(agg(b"cat f | wc -l", 0, &[0, 0]), allow);
+     assert_eq!(agg(b"cat f 2>/dev/null | wc", 0, &[0, 0]), allow);
+-    // The raw finding only matters on lexer errors.
+-    assert_eq!(agg(b"cat f", 1, &[0]), allow);
++    // All reads no longer suffice once there is a raw finding (D4).
++    assert_eq!(agg(b"cat f", 1, &[0]), verdict([0, 3, 1, 0, 0], NONE));
+     let wide = vec!["a"; MAX_SEGMENTS].join("|");
+     assert_eq!(agg(wide.as_bytes(), 0, &[0; MAX_SEGMENTS]), allow);
+ }
+@@ -669,21 +669,25 @@ fn aggregate_dominance() {
+ #[test]
+ fn aggregate_all_class_triples_match_the_model() {
+     for n in 0..216 {
+-        agg(b"a|b|c", 0, &[(n / 36) as u8, (n / 6 % 6) as u8, (n % 6) as u8]);
++        let cls = [(n / 36) as u8, (n / 6 % 6) as u8, (n % 6) as u8];
++        agg(b"a|b|c", 0, &cls);
++        let secret = cls.iter().position(|&c| c == 5).map_or(NONE, |k| [0, k as u8]);
++        assert_eq!(agg(b"a|b|c", 1, &cls), verdict([0, 3, 1, 0, 0], secret));
+     }
+ }
+ 
+ #[test]
+ fn aggregate_fails_closed_before_classes() {
+-    assert_eq!(agg(b"a\xFF", 1, &[0]), verdict([0, 3, 2, 1, 0], NONE));
+-    assert_eq!(agg(b"", 1, &[]), verdict([0, 3, 2, 2, 0], NONE));
+-    assert_eq!(agg("\u{3000}\u{85} \n".as_bytes(), 1, &[0]), verdict([0, 3, 2, 2, 0], NONE));
++    assert_eq!(agg(b"a\xFF", 1, &[0]), verdict([0, 3, 1, 1, 0], NONE));
++    assert_eq!(agg(b"", 1, &[]), verdict([0, 3, 1, 2, 0], NONE));
++    assert_eq!(agg("\u{3000}\u{85} \n".as_bytes(), 1, &[0]), verdict([0, 3, 1, 2, 0], NONE));
+     assert_eq!(agg(b"\xFF$", 0, &[0]), verdict([0, 3, 2, 1, 0], NONE));
+     // U+200B and U+180E are not whitespace: they lex as a token.
+     assert_eq!(agg("\u{200B}\u{180E}".as_bytes(), 0, &[0]), verdict([2, 0, 0, 0, 0], NONE));
+     // U+3000 is blank alone but a token byte next to other text.
+     assert_eq!(agg("\u{3000}|a".as_bytes(), 0, &[0, 0]), verdict([2, 0, 0, 0, 0], NONE));
+-    assert_eq!(agg(b"2>/dev/null", 1, &[5]), verdict([0, 3, 2, 4, 0], NONE));
++    assert_eq!(agg(b"2>/dev/null", 0, &[5]), verdict([0, 3, 2, 4, 0], NONE));
++    assert_eq!(agg(b"2>/dev/null", 1, &[5]), verdict([0, 3, 1, 4, 0], NONE));
+     assert_eq!(agg(b"ls *", 0, &[0]), verdict([0, 3, 1, 3, 0x0B], NONE));
+     assert_eq!(agg(b"ls *", 1, &[0]), verdict([0, 3, 1, 3, 0x0B], NONE));
+ 
+@@ -705,7 +709,7 @@ fn aggregate_control_char_table() {
+     assert_eq!(agg(b"\x0B", 0, &[]), verdict([0, 3, 2, 2, 0], NONE));
+     assert_eq!(agg(b"\xFF\x01", 0, &[]), verdict([0, 3, 2, 1, 0], NONE));
+     // A blank command may hold forbidden bytes; next to text they are errors.
+-    assert_eq!(agg(b" \x0B\x0C", 1, &[]), verdict([0, 3, 2, 2, 0], NONE));
++    assert_eq!(agg(b" \x0B\x0C", 1, &[]), verdict([0, 3, 1, 2, 0], NONE));
+     assert_eq!(agg(b"a\x0B", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
+     // U+001F is not whitespace, so it reaches the lexer.
+     assert_eq!(agg(b"\x1F", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
+@@ -722,6 +726,45 @@ fn aggregate_control_char_table() {
+     assert_eq!(respond(&lex_request(&vec![1; MAX_COMMAND + 1])), [3]);
+ }
+ 
++#[test]
++fn aggregate_raw_hit_table() {
++    let secret = |cause, code, at| verdict([0, 3, 1, cause, code], at);
++    assert_eq!(agg(b"a", 0, &[0]), verdict([2, 0, 0, 0, 0], NONE));
++    assert_eq!(agg(b"a", 1, &[0]), secret(0, 0, NONE));
++    assert_eq!(agg(b"a|b", 1, &[3, 1]), secret(0, 0, NONE));
++    assert_eq!(agg(b"a|b|c", 1, &[3, 5, 5]), secret(0, 0, [0, 1]));
++    assert_eq!(agg(b"a\x00", 1, &[5]), secret(3, 0x0C, NONE));
++    assert_eq!(agg(b"\xFF", 1, &[]), secret(1, 0, NONE));
++    assert_eq!(agg(b"\x0B", 1, &[5]), secret(2, 0, NONE));
++    assert_eq!(agg(b"2>/dev/null", 1, &[]), secret(4, 0, NONE));
++    assert_eq!(agg(b"a", 1, &[]), [5]);
++}
++
++#[test]
++fn aggregate_raw_hit_edges() {
++    let secret = |cause, code, at| verdict([0, 3, 1, cause, code], at);
++    // An approval's index is dropped, an unknown never masks a secret, and
++    // index zero and the last segment are reported.
++    assert_eq!(agg(b"a|b", 1, &[1, 2]), secret(0, 0, NONE));
++    assert_eq!(agg(b"a|b", 1, &[4, 5]), secret(0, 0, [0, 1]));
++    assert_eq!(agg(b"a", 1, &[5]), secret(0, 0, [0, 0]));
++    let wide = vec!["a"; MAX_SEGMENTS].join("|");
++    let mut cls = [0; MAX_SEGMENTS];
++    cls[MAX_SEGMENTS - 1] = 5;
++    assert_eq!(agg(wide.as_bytes(), 1, &cls), secret(0, 0, [0, 63]));
++    // Early returns never borrow the index of a secret class.
++    assert_eq!(agg(b"ls *", 1, &[5]), secret(3, 0x0B, NONE));
++    assert_eq!(agg(b"a\xFF", 1, &[5]), secret(1, 0, NONE));
++    // Every status outranks the flag.
++    let over = [&wide, "|a"].concat();
++    assert_eq!(agg(over.as_bytes(), 1, &[5; 64]), [3]);
++    assert_eq!(agg(vec!["a"; MAX_TOKENS + 1].join(" ").as_bytes(), 1, &[5]), [3]);
++    assert_eq!(agg(b"a|b", 1, &[5]), [5]);
++    assert_eq!(respond(&agg_request(&vec![b'$'; MAX_COMMAND + 1], 1, &[5])), [3]);
++    assert_eq!(respond(&agg_request(b"$", 1, &[5; MAX_CLASSES + 1])), [3]);
++    assert_eq!(respond(&agg_request(b"a", 1, &[6])), [1]);
++}
++
+ #[test]
+ fn aggregate_statuses_after_the_lexer() {
+     let wide = vec!["a"; MAX_SEGMENTS + 1].join("|");

@@ -1,0 +1,840 @@
+#![targets("x86_64-linux")]
+use std::io;
+
+// Blocking operations are confined to this wrapper.
+#[never_panics]
+fn fetch(size: usize) -> Result<Vec<u8>,io::Errno>
+    always io { specs.Own (specs.Reading size io.old) io.log }
+    ensures io { elim result [ Ok bytes ↦ specs.Fetched size io.old io.new bytes | Err _ ↦ specs.ReadError size io.old io.new ] }
+{
+    let mut out = Vec::new();
+    let mut buffer = [0u8;4096];
+    while out.len() < size {
+        let left = size - out.len();
+        let count = if left > 4096 { 4096 } else { left };
+        let dst = buffer.split_at_mut(count).0;
+        let n = io::read(0,dst)?;
+        if n == 0 { return Ok(out); }
+        append(&mut out,dst.split_at(n).0);
+    }
+    Ok(out)
+}
+
+#[total]
+fn header(h: &[u8]) -> usize
+    ensures { result ≡ specs.header h.now }
+{
+    (at(h,0) as usize)*16777216 + (at(h,1) as usize)*65536 + (at(h,2) as usize)*256 + at(h,3) as usize
+}
+
+#[total]
+fn prefix(size: usize) -> [u8;4]
+    ensures { result ≡ specs.prefix size }
+{
+    [octet(size / 16777216), octet(size / 65536), octet(size / 256), octet(size)]
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Own (specs.Stream types.lower-TABLE) io.log }
+    ensures io { specs.End types.lower-TABLE result (specs.all_calls io.log) }
+{
+    serve(&lower::TABLE)
+}
+
+#[never_panics]
+fn serve(tab: &[u8]) -> u8
+    requires io { io.old ≡ [] }
+    always io { specs.Own (specs.Stream tab.now) io.log }
+    ensures io { specs.End tab.now result io.new }
+{
+    'frames: loop {
+        let h = match fetch(4) { Err(_) => return 2, Ok(h) => h };
+        if h.len() == 0 { return 0; }
+        if h.len() != 4 { return 2; }
+        let n = header(&h);
+        if n == 0 || n > 65536 { return 2; }
+        let body = match fetch(n) { Err(_) => return 2, Ok(b) => b };
+        if body.len() != n { return 2; }
+        let reply = core_frame(tab,&body);
+        let head = prefix(reply.len());
+        match io::write_all(1,&head) { Err(_) => return 2, Ok(()) => {} }
+        match io::write_all(1,&reply) { Err(_) => return 2, Ok(()) => {} }
+    }
+}
+
+#[total]
+fn octet(x: usize) -> u8
+    ensures { result ≡ x % 256 }
+{ (x % 256) as u8 }
+
+#[total]
+fn at(x: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte x.now i }
+{
+    if i < x.len() { x[i] } else { 0 }
+}
+
+#[total]
+fn status(code: u8) -> Vec<u8>
+    ensures { result ≡ [ code ] }
+{
+    let mut v = Vec::new();
+    v.push(code);
+    v
+}
+
+#[total]
+fn put16(v: &mut Vec<u8>, n: usize)
+    ensures { v.new ≡ v.old ++ specs.as16 n }
+{
+    v.push(octet(n / 256));
+    v.push(octet(n));
+}
+
+#[total]
+fn append(v: &mut Vec<u8>, s: &[u8])
+    ensures { v.new ≡ v.old ++ s.now }
+{
+    for &b in s { v.push(b); }
+}
+
+#[total]
+fn field(v: &mut Vec<u8>, s: &[u8])
+    ensures { v.new ≡ (v.old ++ specs.as16 (length s.now)) ++ s.now }
+{
+    put16(v,s.len());
+    append(v,s);
+}
+
+#[total]
+fn word(s: &[u8], i: usize) -> usize
+    ensures { result ≡ specs.word s.now i }
+{
+    (at(s,i) as usize)*256 + at(s,i.wrapping_add(1)) as usize
+}
+
+#[total]
+fn cut(s: &[u8], start: usize, n: usize) -> &[u8]
+    ensures { result.now ≡ specs.slice s.now start n }
+{
+    if start <= s.len() {
+        let tail = s.split_at(start).1;
+        if n <= tail.len() { return tail.split_at(n).0; }
+    }
+    &[]
+}
+
+
+mod lower;
+
+#[total]
+fn fold(tab: &[u8], u: usize) -> usize
+    ensures { result ≡ specs.lower tab.now u }
+{
+    if u < 128 {
+        if u >= 65 && u <= 90 { return u + 32; }
+        return u;
+    }
+    let mut a = 0usize;
+    let mut b = 1172usize;
+    for k in 0..12usize {
+        if a >= b { break; }
+        let mid = (a + b) / 2;
+        let i = mid * 4;
+        let x = word(tab,i);
+        if x == u { return word(tab,i + 2); }
+        if x < u { a = mid + 1; } else { b = mid; }
+    }
+    u
+}
+
+#[total]
+fn white(u: usize) -> bool
+    ensures { result ≡ specs.white u }
+{
+    (u >= 9 && u <= 13) || u == 32 || u == 133 || u == 160 || u == 5760 ||
+    (u >= 8192 && u <= 8202) || u == 8232 || u == 8233 || u == 8239 || u == 8287 || u == 12288
+}
+
+// Lead byte determines the number of tails, initial value and shortest scalar.
+#[total]
+fn lead(b: usize) -> (usize,usize,usize)
+    ensures { result ≡ specs.lead b }
+{
+    if b < 128 { return (0,b,0); }
+    if b < 194 { return (0,0,1); }
+    if b < 224 { return (1,b % 32,128); }
+    if b < 240 { return (2,b % 16,2048); }
+    if b < 245 { return (3,b % 8,65536); }
+    (0,0,1)
+}
+
+#[total]
+fn scalar(u: usize, minval: usize) -> bool
+    ensures { result ≡ specs.scalar u minval }
+{
+    u >= minval && u <= 1114111 && (u < 55296 || u > 57343)
+}
+
+#[total]
+fn units(tab: &[u8], out: &mut Vec<usize>, u: usize)
+    ensures { out.new ≡ out.old ++ specs.encode tab.now u }
+{
+    if u < 65536 {
+        out.push(fold(tab,u));
+    } else {
+        let n = u - 65536;
+        out.push(55296 + n / 1024);
+        out.push(56320 + n % 1024);
+    }
+}
+
+// (well-formed, blank, folded units). Invalid suffixes invalidate the entire result.
+#[total]
+fn decode(tab: &[u8], s: &[u8], key: bool) -> (bool,bool,Vec<usize>)
+    ensures { result ≡ specs.decodeFrom tab.now key 0 0 0 true [] s.now }
+{
+    let mut out = Vec::new();
+    let mut tails = 0usize;
+    let mut u = 0usize;
+    let mut minval = 0usize;
+    let mut blank = true;
+    for &byte in s {
+        let b = byte as usize;
+        if tails == 0 {
+            let (n,v,m) = lead(b);
+            tails = n;
+            u = v;
+            minval = m;
+        } else {
+            if b < 128 || b >= 192 { return (false,false,out); }
+            u = u.wrapping_mul(64).wrapping_add(b % 64);
+            tails -= 1;
+        }
+        if tails == 0 {
+            if !scalar(u,minval) { return (false,false,out); }
+            if !white(u) { blank = false; }
+            if key { units(tab,&mut out,u); }
+        }
+    }
+    (tails == 0,blank,out)
+}
+
+// A row[j] says the consumed tokens match exactly the first j units.
+// 65536 is outside UTF-16 and represents the paired-star token.
+#[total]
+fn step_match(t: usize, u: usize, diag: bool, left: bool, up: bool) -> bool
+    ensures { result ≡ specs.cell t u diag left up }
+{
+    if t == 65536 { return up || (left && u != 10); }
+    if t == 42 { return up || (left && u != 47); }
+    if t == 63 { return diag && u != 47; }
+    diag && t == u
+}
+
+#[total]
+fn advance_impl(row: &mut [bool], key: &[usize], t: usize)
+    ensures { row.new ≡ specs.advanceImpl row.old key.now t }
+{
+    if row.len() == 0 { return; }
+    let mut diag = hit(row,0);
+    let mut left = diag && (t == 42 || t == 65536);
+    row[0] = left;
+    let mut j = 1usize;
+    for &u in key {
+        if j >= row.len() { return; }
+        let up = hit(row,j);
+        left = step_match(t,u,diag,left,up);
+        row[j] = left;
+        diag = up;
+        j += 1;
+    }
+}
+
+#[total]
+fn advance(row: &mut [bool], key: &[usize], t: usize)
+    ensures { row.new ≡ specs.advance row.old key.now t }
+{
+    advance_impl(row,key,t)
+}
+
+#[total]
+fn unit(x: &[usize], i: usize) -> usize
+    ensures { result ≡ specs.unit x.now i }
+{
+    if i < x.len() { x[i] } else { 65537 }
+}
+
+#[total]
+fn hit(row: &[bool], n: usize) -> bool
+    ensures { result ≡ specs.hit row.now n }
+{
+    n < row.len() && row[n]
+}
+
+#[total]
+fn accepts(row: &[bool], key: &[usize]) -> bool
+    ensures { result ≡ specs.accept row.now key.now }
+{
+    let n = key.len();
+    hit(row,n) || (n > 0 && unit(key,n-1) == 10 && hit(row,n-1))
+}
+
+// At a token boundary, exactly three remaining units "/**" encode
+// slash followed by DSTAR. A positive offset means at least one token.
+#[total]
+fn subtree(g: &[usize], i: usize, row: &[bool], key: &[usize]) -> bool
+    ensures { result ≡ specs.subtree g.now i row.now key.now }
+{
+    i > 0 && i < g.len() && g.len() - i == 3 && unit(g,i) == 47
+        && unit(g,i.wrapping_add(1)) == 42 && unit(g,i.wrapping_add(2)) == 42 && accepts(row,key)
+}
+
+#[total]
+fn glob(g: &[usize], key: &[usize]) -> bool
+    ensures { result ≡ specs.glob g.now key.now }
+{
+    let mut row = Vec::new();
+    row.push(true);
+    for x in key { row.push(false); }
+    let mut skip = false;
+    for i in 0..g.len() {
+        if skip { skip = false; continue; }
+        // This is the ordinary prefix row, before consuming the slash.
+        if subtree(g,i,&row,key) { return true; }
+        let mut t = unit(g,i);
+        if t == 42 && unit(g,i.wrapping_add(1)) == 42 {
+            t = 65536;
+            skip = true;
+        }
+        advance(&mut row,key,t);
+    }
+    accepts(&row,key)
+}
+
+#[total]
+fn exact(g: &[usize], key: &[usize]) -> bool
+    ensures { result ≡ specs.same g.now key.now }
+{
+    if g.len() != key.len() { return false; }
+    for i in 0..g.len() {
+        if unit(g,i) != unit(key,i) { return false; }
+    }
+    true
+}
+
+#[total]
+fn wild(p: &[u8]) -> bool
+    ensures { result ≡ specs.wild p.now }
+{
+    for &b in p {
+        if b == 42 || b == 63 || b == 91 || b == 93 { return true; }
+    }
+    false
+}
+
+#[total]
+fn segment(stack: &mut Vec<Vec<u8>>, seg: &[u8]) -> bool
+    ensures { (result, stack.new) ≡ specs.segment stack.old seg.now }
+{
+    if seg.len() == 0 || (seg.len() == 1 && at(seg,0) == 46) { return true; }
+    if seg.len() == 2 && at(seg,0) == 46 && at(seg,1) == 46 {
+        if stack.len() == 0 { return false; }
+        let _ = stack.pop();
+    } else {
+        let mut item = Vec::new();
+        append(&mut item,seg);
+        stack.push(item);
+    }
+    true
+}
+
+#[total]
+fn join(stack: &[Vec<u8>]) -> Vec<u8>
+    ensures { result ≡ specs.join [] stack.now }
+{
+    let mut out = Vec::new();
+    for item in stack {
+        out.push(47);
+        append(&mut out,item);
+    }
+    if out.len() == 0 { out.push(47); }
+    out
+}
+
+#[total]
+fn canonical(tab: &[u8], p: &[u8]) -> (u8,Vec<u8>)
+    ensures { result ≡ specs.canonical tab.now p.now }
+{
+    if at(p,0) != 47 { return (1,Vec::new()); }
+    if !decode(tab,p,false).0 { return (2,Vec::new()); }
+    if wild(p) { return (3,Vec::new()); }
+    let mut stack = Vec::new();
+    let mut start = 0usize;
+    for i in 0..p.len() {
+        if at(p,i) == 47 {
+            if !segment(&mut stack,cut(p,start,i-start)) {
+                return (4,Vec::new());
+            }
+            start = i+1;
+        }
+    }
+    if !segment(&mut stack,cut(p,start,p.len()-start)) {
+        return (4,Vec::new());
+    }
+    (0,join(&stack))
+}
+
+#[total]
+fn safe_ascii(s: &[u8]) -> bool
+    ensures { result ≡ specs.safe s.now }
+{
+    for &b in s {
+        if b < 32 || b > 126 || (b >= 65 && b <= 90) { return false; }
+    }
+    true
+}
+
+// Carry all faults separately so structural errors take priority.
+#[total]
+fn one_rule(tab: &[u8], s: &[u8], lit: bool, pos: usize) -> (usize,bool,bool,bool,Vec<usize>)
+    ensures { result ≡ specs.oneRule tab.now s.now lit pos }
+{
+    let size = word(s,pos);
+    let start = pos.wrapping_add(2);
+    let stop = start.wrapping_add(size);
+    let entry = cut(s,start,size);
+    let (valid,_,g) = decode(tab,entry,true);
+    let ok = if lit { safe_ascii(entry) } else { valid };
+    (stop,stop > s.len(),size > 256,!ok,g)
+}
+
+#[total]
+fn one(tab: &[u8], s: &[u8], lit: bool, pos: usize) -> (usize,bool,bool,bool,Vec<usize>)
+    ensures { result ≡ specs.one tab.now s.now lit pos }
+{
+    one_rule(tab,s,lit,pos)
+}
+
+#[total]
+fn read_rules(tab: &[u8], s: &[u8], start: usize, lit: bool) -> (usize,bool,bool,bool,Vec<Vec<usize>>)
+    ensures { result ≡ specs.readRules tab.now s.now start lit }
+{
+    let n = word(s,start);
+    let mut pos = start.wrapping_add(2);
+    let mut limit = false;
+    let mut bad = false;
+    let mut acc = Vec::new();
+    if pos > s.len() { return (pos,true,false,false,acc); }
+    for j in 0..n {
+        let (next,malformed,large,invalid,g) = one(tab,s,lit,pos);
+        pos = next;
+        if malformed { return (pos,true,limit,bad,acc); }
+        if large { limit = true; }
+        if invalid { bad = true; }
+        acc.push(g);
+    }
+    (pos,false,limit,bad,acc)
+}
+
+#[total]
+fn matches(rules: &[Vec<usize>], key: &[usize], literal: bool) -> bool
+    ensures { result ≡ specs.anyHit (specs.checks literal key.now) rules.now }
+{
+    for g in rules {
+        if literal {
+            if exact(g,key) { return true; }
+        } else if glob(g,key) { return true; }
+    }
+    false
+}
+
+#[total]
+fn decide(pc: bool, pp: bool, sc: bool, sp: bool, gd: bool, exempt: bool, mode: bool, allowed: bool, denied: bool) -> u8
+    ensures { result ≡ specs.decision pc pp sc sp gd exempt mode allowed denied }
+{
+    if (pc && !sc) || (pp && !sp) { return 5; }
+    if denied {
+        if mode { return 7; }
+        return 8;
+    }
+    if gd && !exempt { return 8; }
+    if mode && !allowed { return 6; }
+    0
+}
+
+#[total]
+fn policy(c: &[usize], p: &[usize], prot: &[Vec<usize>], safe: &[Vec<usize>],
+          gd: &[Vec<usize>], over: &[Vec<usize>], allow: &[Vec<usize>], deny: &[Vec<usize>]) -> u8
+    ensures { result ≡ specs.policy c.now p.now prot.now safe.now gd.now over.now allow.now deny.now }
+{
+    let pc = matches(prot,c,false);
+    let pp = matches(prot,p,false);
+    let sc = matches(safe,c,true);
+    let sp = matches(safe,p,true);
+    decide(pc,pp,sc,sp,matches(gd,c,false),matches(over,c,false),allow.len()!=0,
+           matches(allow,c,false),matches(deny,c,false))
+}
+
+#[total]
+fn response_path(tab: &[u8], p: &[u8], prot: &[Vec<usize>], safe: &[Vec<usize>],
+                 gd: &[Vec<usize>], over: &[Vec<usize>], allow: &[Vec<usize>], deny: &[Vec<usize>]) -> Vec<u8>
+    ensures { result ≡ specs.responsePath tab.now p.now prot.now safe.now gd.now over.now allow.now deny.now }
+{
+    let (code,c) = canonical(tab,p);
+    let mut v = status(0);
+    if code == 0 {
+        let ck = decode(tab,&c,true).2;
+        let pk = decode(tab,p,true).2;
+        v.push(policy(&ck,&pk,prot,safe,gd,over,allow,deny));
+    } else { v.push(code); }
+    field(&mut v,&c);
+    v
+}
+
+#[total]
+fn eval(tab: &[u8], s: &[u8], n: usize) -> Vec<u8>
+    ensures { result ≡ specs.eval tab.now s.now n }
+{
+    let a = read_rules(tab,s,n.wrapping_add(3),false);
+    let b = read_rules(tab,s,a.0,true);
+    let c = read_rules(tab,s,b.0,false);
+    let d = read_rules(tab,s,c.0,false);
+    let e = read_rules(tab,s,d.0,false);
+    let f = read_rules(tab,s,e.0,false);
+    if a.1 || b.1 || c.1 || d.1 || e.1 || f.1 || f.0 != s.len() { return status(1); }
+    let count = a.4.len().wrapping_add(c.4.len()).wrapping_add(d.4.len()).wrapping_add(e.4.len()).wrapping_add(f.4.len());
+    if n > 4096 || count > 256 || b.4.len() > 32 || a.2 || b.2 || c.2 || d.2 || e.2 || f.2 { return status(3); }
+    if a.3 || b.3 || c.3 || d.3 || e.3 || f.3 { return status(4); }
+    response_path(tab,cut(s,3,n),&a.4,&b.4,&c.4,&d.4,&e.4,&f.4)
+}
+
+#[total]
+fn digit(b: u8) -> bool
+    ensures { result ≡ specs.between b 48 57 }
+{ b >= 48 && b <= 57 }
+
+#[total]
+fn space(b: u8) -> bool
+    ensures { result ≡ specs.space b }
+{ b == 32 || b == 9 }
+
+#[total]
+fn boundary(c: &[u8], j: usize) -> bool
+    ensures { result ≡ (eqb j (length c.now) || specs.space (specs.byte c.now j) || eqb (specs.byte c.now j) 124) }
+{
+    j == c.len() || space(at(c,j)) || at(c,j) == 124
+}
+
+// Index zero denotes failure. A successful redirection always consumes '>'.
+#[total]
+fn skip_run(c: &[u8], start: usize, digits: bool) -> usize
+    ensures { result ≡ specs.skip c.now start digits }
+{
+    let mut i = start;
+    for j in start..c.len() {
+        let b = at(c,j);
+        let keep = if digits { digit(b) } else { space(b) };
+        if !keep { return j; }
+        i = j + 1;
+    }
+    i
+}
+
+#[total]
+fn literal(c: &[u8], start: usize, name: &[u8]) -> usize
+    ensures { result ≡ specs.literal c.now start name.now }
+{
+    let mut i = start;
+    for &x in name {
+        if at(c,i) != x { return 0; }
+        i = i.wrapping_add(1);
+    }
+    if boundary(c,i) { i } else { 0 }
+}
+
+#[total]
+fn redir(c: &[u8], s: usize, fd: bool) -> usize
+    ensures { result ≡ specs.redir c.now s fd }
+{
+    if at(c,s) != 62 { return 0; }
+    let mut i = s.wrapping_add(1);
+    if at(c,i) == 38 {
+        if !fd { return 0; }
+        let first = i.wrapping_add(1);
+        let j = skip_run(c,first,true);
+        if j > first && boundary(c,j) { return j; }
+        return 0;
+    }
+    if at(c,i) == 62 { i = i.wrapping_add(1); }
+    literal(c,skip_run(c,i,false),b"/dev/null")
+}
+
+#[total]
+fn forbidden_byte(b: u8) -> bool
+    ensures { result ≡ specs.forbiddenByte b }
+{
+    b <= 8 || (b >= 11 && b <= 12) || (b >= 14 && b <= 31) || b == 127
+}
+
+#[total]
+fn control(b: u8) -> bool
+    ensures { result ≡ specs.ctrl b }
+{
+    b == 60 || b == 40 || b == 41 || b == 123 || b == 125 ||
+    b == 96 || b == 36 || b == 92 || b == 10 || b == 13
+}
+
+#[derive(Drop)]
+#[total]
+struct Scan {
+    q: u8,
+    skip: usize,
+    expand: bool,
+    active: bool,
+    descriptor: bool,
+    token: Vec<u8>,
+    stage: Vec<u8>,
+    payload: Vec<u8>,
+    words: usize,
+    total_words: usize,
+    stages: usize,
+}
+
+#[total]
+fn end_token(x: &mut Scan)
+    ensures { x.new ≡ specs.endToken x.old }
+{
+    if x.active {
+        field(&mut x.stage,&x.token);
+        x.words = x.words.wrapping_add(1);
+        x.total_words = x.total_words.wrapping_add(1);
+        x.token = Vec::new();
+        x.active = false;
+        x.descriptor = true;
+    }
+}
+
+#[total]
+fn finish_stage(x: &mut Scan)
+    ensures { x.new ≡ specs.finishStage x.old }
+{
+    put16(&mut x.payload,x.words);
+    append(&mut x.payload,&x.stage);
+    x.stages = x.stages.wrapping_add(1);
+    x.words = 0;
+    x.stage = Vec::new();
+}
+
+#[total]
+fn quoted(x: &mut Scan, b: u8, next: u8, i: usize) -> (u8,u8)
+    ensures { (result.0, result.1, x.new) ≡ specs.quoteStep x.old b next i }
+{
+    if x.q == 34 && b == 92 {
+        if next == 34 { return (1,0); }
+        if next == 92 { x.skip = i.wrapping_add(2); }
+    }
+    if x.q == b { x.q = 0; return (0,0); }
+    if x.q == 34 && (b == 36 || b == 96) { return (2,b); }
+    x.token.push(b);
+    (0,0)
+}
+
+#[total]
+fn scan_impl(x: &mut Scan, c: &[u8], i: usize) -> (u8,u8)
+    ensures { (result.0, result.1, x.new) ≡ specs.scanImpl x.old c.now i }
+{
+    let b = at(c,i);
+    if forbidden_byte(b) { return (12,b); }
+    let next = i.wrapping_add(1);
+    if x.q != 0 { return quoted(x,b,at(c,next),i); }
+    if b == 39 || b == 34 {
+        x.active = true;
+        x.descriptor = false;
+        x.q = b;
+    } else if space(b) {
+        end_token(x);
+    } else if b == 38 {
+        let j = redir(c,next,false);
+        if j == 0 { return (3,0); }
+        end_token(x);
+        x.skip = j;
+    } else if b == 59 {
+        return (4,0);
+    } else if b == 124 {
+        end_token(x);
+        if x.words == 0 { return (5,0); }
+        finish_stage(x);
+    } else if b == 62 {
+        if !x.descriptor { return (6,0); }
+        let j = redir(c,i,true);
+        if j == 0 { return (6,0); }
+        x.token = Vec::new();
+        x.active = false;
+        x.skip = j;
+    } else {
+        if b == 35 && !x.active { return (7,0); }
+        if control(b) { return (8,b); }
+        if b == 42 || b == 63 || b == 91 || (b == 126 && (!x.active || at(c,i.wrapping_sub(1)) == 61)) {
+            x.expand = true;
+        }
+        x.active = true;
+        if !digit(b) { x.descriptor = false; }
+        x.token.push(b);
+    }
+    (0,0)
+}
+
+#[total]
+fn scan(x: &mut Scan, c: &[u8], i: usize) -> (u8,u8)
+    ensures { (result.0, result.1, x.new) ≡ specs.scan x.old c.now i }
+{
+    scan_impl(x,c,i)
+}
+
+#[total]
+fn lex(c: &[u8]) -> (u8,u8,Scan)
+    ensures { result ≡ specs.lex c.now }
+{
+    let mut x = Scan {
+        q: 0, skip: 0, expand: false, active: false, descriptor: true,
+        token: Vec::new(), stage: Vec::new(), payload: Vec::new(),
+        words: 0, total_words: 0, stages: 0,
+    };
+    for i in 0..c.len() {
+        if i >= x.skip {
+            let (code,detail) = scan(&mut x,c,i);
+            if code != 0 { return (code,detail,x); }
+        }
+    }
+    if x.q != 0 { return (9,0,x); }
+    end_token(&mut x);
+    if x.words > 0 { finish_stage(&mut x); }
+    else if x.stages > 0 { return (10,0,x); }
+    if x.expand { return (11,0,x); }
+    (0,0,x)
+}
+
+#[total]
+fn lex_reply(c: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lexWire (specs.lex c.now) }
+{
+    let (code,detail,x) = lex(c);
+    let mut v = status(0);
+    v.push(code);
+    v.push(detail);
+    if code == 0 {
+        if x.stages > 64 || x.total_words > 512 { return status(3); }
+        put16(&mut v,x.stages);
+        append(&mut v,&x.payload);
+    }
+    v
+}
+
+#[total]
+fn verdict(d: u8, tier: u8, kind: u8, cause: u8, code: u8, index: usize) -> Vec<u8>
+    ensures { result ≡ specs.wire (d, tier, kind, index) cause code }
+{
+    let mut v = status(0);
+    v.push(d);
+    v.push(tier);
+    v.push(kind);
+    v.push(cause);
+    v.push(code);
+    put16(&mut v,index);
+    v
+}
+
+#[total]
+fn update(d: u8, tier: u8, kind: u8, index: usize, class: u8, i: usize) -> (u8,u8,u8,usize)
+    ensures { result ≡ specs.step (d, tier, kind, index) class i }
+{
+    if class == 5 { return (0,3,1,i); }
+    if d == 0 || class == 0 { return (d,tier,kind,index); }
+    if class >= 3 { return (0,3,2,i); }
+    if tier == 2 { return (1,2,0,i); }
+    (1,class,0,i)
+}
+
+#[total]
+fn classify(cls: &[u8]) -> (u8,u8,u8,usize)
+    ensures { result ≡ specs.votes specs.initial 0 cls.now }
+{
+    let mut v = (2u8,0u8,0u8,65535usize);
+    let mut i = 0usize;
+    for &b in cls {
+        v = update(v.0,v.1,v.2,v.3,b,i);
+        if b == 5 { break; }
+        i += 1;
+    }
+    v
+}
+
+#[total]
+fn aggregate(tab: &[u8], c: &[u8], raw: u8, cls: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.aggregate tab.now c.now raw cls.now }
+{
+    let (valid,blank,_) = decode(tab,c,false);
+    if !valid || blank { return pipeline(valid,blank,0,0,0,raw,cls); }
+    let (code,_,x) = lex(c);
+    pipeline(valid,blank,code,x.stages,x.total_words,raw,cls)
+}
+
+#[total]
+fn pipeline(valid: bool, blank: bool, code: u8, stages: usize, words: usize, raw: u8, cls: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.pipeline valid blank code stages words raw cls.now }
+{
+    let kind = if raw == 0 { 2u8 } else { 1u8 };
+    if !valid { return verdict(0,3,kind,1,0,65535); }
+    if blank { return verdict(0,3,kind,2,0,65535); }
+    if code != 0 {
+        if code == 11 { return verdict(0,3,1,3,code,65535); }
+        return verdict(0,3,kind,3,code,65535);
+    }
+    if stages == 0 { return verdict(0,3,kind,4,0,65535); }
+    if stages > 64 || words > 512 { return status(3); }
+    if stages != cls.len() { return status(5); }
+    let (d,t,k,i) = classify(cls);
+    // Only an aggregated SECRET carries a segment index through a raw hit.
+    if raw != 0 {
+        let index = if k == 1 { i } else { 65535usize };
+        return verdict(0,3,1,0,0,index);
+    }
+    verdict(d,t,k,0,0,i)
+}
+
+#[total]
+fn class_ok(cls: &[u8]) -> bool
+    ensures { result ≡ specs.classes cls.now }
+{
+    for &b in cls {
+        if b > 5 { return false; }
+    }
+    true
+}
+
+#[total]
+fn core_frame(tab: &[u8], s: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.frame tab.now s.now }
+{
+    let op = at(s,0);
+    if op < 1 || op > 3 { return status(2); }
+    let n = word(s,1);
+    if op == 1 { return eval(tab,s,n); }
+    let end = n.wrapping_add(3);
+    let c = cut(s,3,n);
+    if op == 2 {
+        if end != s.len() { return status(1); }
+        if n > 24576 { return status(3); }
+        return lex_reply(c);
+    }
+    let raw = at(s,end);
+    let count = word(s,end.wrapping_add(1));
+    let start = end.wrapping_add(3);
+    if raw > 1 || start.wrapping_add(count) != s.len() { return status(1); }
+    let cls = cut(s,start,count);
+    if !class_ok(cls) { return status(1); }
+    if n > 24576 || count > 64 { return status(3); }
+    aggregate(tab,c,raw,cls)
+}

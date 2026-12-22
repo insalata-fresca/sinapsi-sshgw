@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Meaning
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use Rattle.gate_glob.specs as specs
+
+from Rattle.gate_glob.types use Tok
+
+pub length-advance_from : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool) →
+  length old ≡ length key + 1 → length (specs.advance_from tok last key old) ≡ length key
+length-advance_from tok last [] old same = refl
+length-advance_from tok last (x ∷ xs) [] same = absurd omega
+length-advance_from tok last (x ∷ xs) (before ∷ []) same = absurd omega
+length-advance_from tok last (x ∷ xs) (before ∷ here ∷ old) same =
+  let more = length-advance_from tok (specs.next tok last before here x) xs (here ∷ old) omega in omega
+
+pub length-advance : (tok : Tok) (key : List ℕ) (old : List Bool) →
+  length old ≡ length key + 1 → length (specs.advance tok key old) ≡ length key + 1
+length-advance tok key old same =
+  let more = length-advance_from tok (specs.repeats tok && get_or old 0 false) key old same in omega
+
+pub length-blank_row : (key : List ℕ) → length (specs.blank_row key) ≡ length key
+length-blank_row [] = refl
+length-blank_row (_ ∷ rest) = let more = length-blank_row rest in omega
+
+pub advance_step : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool) (j x : ℕ) (before here : Bool) →
+  get_elem? key j ≡ Some x → get_elem? old j ≡ Some before → get_elem? old (j + 1) ≡ Some here →
+  specs.advance_from tok last (drop j key) (drop j old)
+    ≡ specs.next tok last before here x
+      ∷ specs.advance_from tok (specs.next tok last before here x) (drop (j + 1) key) (drop (j + 1) old)
+advance_step tok last key old j x before here kx ob oh =
+  rw (drop_next key j kx, drop_next old j ob, drop_next old (j + 1) oh) refl
+
+pub rows-append : (some more : List Tok) (key : List ℕ) (row : List Bool) →
+  specs.rows more key (specs.rows some key row) ≡ specs.rows (some ++ more) key row
+rows-append [] more key row = refl
+rows-append (tok ∷ some) more key row = rows-append some more key (specs.advance tok key row)
+
+-- The row after all the tokens, from the row after the first `n`.
+pub rows_split : (n : ℕ) (toks : List Tok) (key : List ℕ) (row : List Bool) →
+  specs.rows (drop n toks) key (specs.rows (take n toks) key row) ≡ specs.rows toks key row
+rows_split n toks key row =
+  rows-append (take n toks) (drop n toks) key row ∙ ap (λ l. specs.rows l key row) (take-append-drop n toks)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le,
+  length-advance, length-blank_row, rows_split, advance_step, get_elem?-eq-get_or)

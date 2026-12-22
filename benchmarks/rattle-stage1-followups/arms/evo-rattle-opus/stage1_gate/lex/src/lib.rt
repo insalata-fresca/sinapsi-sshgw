@@ -1,0 +1,359 @@
+//! The read-surface command lexer (specification section 6.1).
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// The byte at `i`, or 0 at the end.
+fn peek(c: &[u8], i: usize) -> u8
+    requires { i ≤ length c.now }
+    ensures { result ≡ specs.peek (drop i c.now) }
+{
+    if i < c.len() { c[i] } else { 0 }
+}
+
+/// How many digits start at `i`.
+fn digits(c: &[u8], i: usize) -> usize
+    requires { i ≤ length c.now }
+    ensures value { result ≡ specs.digits (drop i c.now) }
+    ensures bound { i + result ≤ length c.now }
+{
+    let mut j = i;
+    while j < c.len() {
+        if c[j] < 48 {
+            return j - i;
+        }
+        if 57 < c[j] {
+            return j - i;
+        }
+        j += 1;
+    }
+    j - i
+}
+
+/// How many spaces and tabs start at `i`.
+fn blanks(c: &[u8], i: usize) -> usize
+    requires { i ≤ length c.now }
+    ensures value { result ≡ specs.blanks (drop i c.now) }
+    ensures bound { i + result ≤ length c.now }
+{
+    let mut j = i;
+    while j < c.len() {
+        if c[j] != 32 {
+            if c[j] != 9 {
+                return j - i;
+            }
+        }
+        j += 1;
+    }
+    j - i
+}
+
+/// `BOUND`.
+fn bound(c: &[u8], i: usize) -> bool
+    requires { i ≤ length c.now }
+    ensures { result ≡ specs.bound (drop i c.now) }
+{
+    if i == c.len() {
+        return true;
+    }
+    if c[i] == 32 {
+        return true;
+    }
+    if c[i] == 9 {
+        return true;
+    }
+    c[i] == 124
+}
+
+/// Whether `/dev/null` starts at `i`.
+fn is_null(c: &[u8], i: usize) -> bool
+    requires { i ≤ length c.now }
+    ensures value { result ≡ specs.is_null (drop i c.now) }
+    ensures bound { result ≡ true → i + 9 ≤ length c.now }
+{
+    if c.len() - i < 9 {
+        return false;
+    }
+    if c[i] != 47 {
+        return false;
+    }
+    if c[i + 1] != 100 {
+        return false;
+    }
+    if c[i + 2] != 101 {
+        return false;
+    }
+    if c[i + 3] != 118 {
+        return false;
+    }
+    if c[i + 4] != 47 {
+        return false;
+    }
+    if c[i + 5] != 110 {
+        return false;
+    }
+    if c[i + 6] != 117 {
+        return false;
+    }
+    if c[i + 7] != 108 {
+        return false;
+    }
+    c[i + 8] == 108
+}
+
+/// `REDIR`, whose `>` is just before `i`. Gives how many bytes it takes from `i`.
+fn redir(c: &[u8], i: usize, allow_fd: bool) -> Option<usize>
+    requires { i ≤ length c.now }
+    ensures value { result ≡ specs.redir allow_fd (drop i c.now) }
+    ensures bound { (k : ℕ) → result ≡ Some k → i + k ≤ length c.now }
+{
+    let first = peek(c, i);
+    if first == 38 {
+        if !allow_fd {
+            return None;
+        }
+        if i == c.len() {
+            return None;
+        }
+        let d = digits(c, i + 1);
+        if d == 0 {
+            return None;
+        }
+        if !bound(c, i + 1 + d) {
+            return None;
+        }
+        return Some(1 + d);
+    }
+    if first == 62 {
+        if i == c.len() {
+            return None;
+        }
+        return target(c, i + 1, 1);
+    }
+    target(c, i, 0)
+}
+
+/// Blanks, then `/dev/null` and a boundary. Adds `before` to how many bytes that takes.
+fn target(c: &[u8], i: usize, before: usize) -> Option<usize>
+    requires { i ≤ length c.now × before ≤ 1 }
+    ensures value { result ≡ specs.target before (drop i c.now) }
+    ensures bound { (k : ℕ) → result ≡ Some k → i + k ≤ length c.now + before }
+{
+    let w = blanks(c, i);
+    if !is_null(c, i + w) {
+        return None;
+    }
+    if !bound(c, i + w + 9) {
+        return None;
+    }
+    Some(before + w + 9)
+}
+
+fn all_digits(tok: &[u8]) -> bool
+    ensures { result ≡ specs.all_digits tok.now }
+{
+    for &b in tok {
+        if b < 48 {
+            return false;
+        }
+        if 57 < b {
+            return false;
+        }
+    }
+    true
+}
+
+/// `END`.
+fn ended(mut seg: Vec<Vec<u8>>, tok: Vec<u8>, in_tok: bool) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.ended seg tok in_tok }
+{
+    if in_tok {
+        seg.push(tok);
+    }
+    seg
+}
+
+/// D3's bytes, refused wherever the lexer reads them: the ASCII controls but TAB, LF and CR.
+fn is_forbidden(b: u8) -> bool
+    ensures { result ≡ specs.is_forbidden b }
+{
+    b <= 0x08 || (0x0B <= b && b <= 0x0C) || (0x0E <= b && b <= 0x1F) || b == 0x7F
+}
+
+fn is_control(b: u8) -> bool
+    ensures { result ≡ specs.is_control b }
+{
+    b == 60 || b == 40 || b == 41 || b == 123 || b == 125 || b == 96 || b == 36 || b == 92 || b == 10 || b == 13
+}
+
+fn expands(b: u8, in_tok: bool, after_eq: bool) -> bool
+    ensures { result ≡ specs.expands b in_tok after_eq }
+{
+    b == 42 || b == 63 || b == 91 || (b == 126 && (!in_tok || after_eq))
+}
+
+/// The checks after the loop.
+fn finish(
+    mut segs: Vec<Vec<Vec<u8>>>,
+    seg: Vec<Vec<u8>>,
+    tok: Vec<u8>,
+    in_tok: bool,
+    quote: u8,
+    expand: bool,
+) -> Result<Vec<Vec<Vec<u8>>>, (u8, u8)>
+    ensures { result ≡ specs.finish segs seg tok in_tok quote expand }
+{
+    if quote != 0 {
+        return Err((9, 0));
+    }
+    let last = ended(seg, tok, in_tok);
+    if last.len() != 0 {
+        segs.push(last);
+        if expand {
+            return Err((11, 0));
+        }
+        return Ok(segs);
+    }
+    if segs.len() != 0 {
+        return Err((10, 0));
+    }
+    if expand {
+        return Err((11, 0));
+    }
+    Ok(segs)
+}
+
+/// `LEX`. An error is its code and its detail.
+pub fn lex(c: &[u8]) -> Result<Vec<Vec<Vec<u8>>>, (u8, u8)>
+    ensures { result ≡ specs.lex c.now }
+{
+    let mut segs: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut seg: Vec<Vec<u8>> = Vec::new();
+    let mut tok: Vec<u8> = Vec::new();
+    let mut in_tok = false;
+    let mut quoted = false;
+    let mut quote: u8 = 0;
+    let mut expand = false;
+    let mut after_eq = false;
+    let mut i: usize = 0;
+    while i < c.len() {
+        let b = c[i];
+        if is_forbidden(b) {
+            return Err((12, b));
+        }
+        i += 1;
+        if quote != 0 {
+            if quote == 34 {
+                if b == 92 {
+                    let next = peek(c, i);
+                    if next == 34 {
+                        return Err((1, 0));
+                    }
+                    if next == 92 {
+                        i += 1;
+                    }
+                    tok.push(92);
+                    in_tok = true;
+                    after_eq = false;
+                    continue;
+                }
+            }
+            if b == quote {
+                quote = 0;
+                after_eq = false;
+                continue;
+            }
+            if quote == 34 {
+                if b == 36 || b == 96 {
+                    return Err((2, b));
+                }
+            }
+            tok.push(b);
+            in_tok = true;
+            after_eq = false;
+            continue;
+        }
+        if b == 39 || b == 34 {
+            quote = b;
+            in_tok = true;
+            quoted = true;
+            after_eq = false;
+            continue;
+        }
+        if b == 32 || b == 9 {
+            seg = ended(seg, tok, in_tok);
+            tok = Vec::new();
+            in_tok = false;
+            quoted = false;
+            after_eq = false;
+            continue;
+        }
+        if b == 38 {
+            if peek(c, i) != 62 {
+                return Err((3, 0));
+            }
+            match redir(c, i + 1, false) {
+                None => return Err((3, 0)),
+                Some(k) => {
+                    seg = ended(seg, tok, in_tok);
+                    tok = Vec::new();
+                    in_tok = false;
+                    quoted = false;
+                    after_eq = false;
+                    i = i + 1 + k;
+                    continue;
+                }
+            }
+        }
+        if b == 59 {
+            return Err((4, 0));
+        }
+        if b == 124 {
+            let stage = ended(seg, tok, in_tok);
+            if stage.len() == 0 {
+                return Err((5, 0));
+            }
+            segs.push(stage);
+            seg = Vec::new();
+            tok = Vec::new();
+            in_tok = false;
+            quoted = false;
+            after_eq = false;
+            continue;
+        }
+        if b == 62 {
+            if quoted {
+                return Err((6, 0));
+            }
+            if !all_digits(&tok) {
+                return Err((6, 0));
+            }
+            match redir(c, i, true) {
+                None => return Err((6, 0)),
+                Some(k) => {
+                    tok = Vec::new();
+                    in_tok = false;
+                    after_eq = false;
+                    i = i + k;
+                    continue;
+                }
+            }
+        }
+        if b == 35 {
+            if !in_tok {
+                return Err((7, 0));
+            }
+            tok.push(b);
+            after_eq = false;
+            continue;
+        }
+        if is_control(b) {
+            return Err((8, b));
+        }
+        expand = expand || expands(b, in_tok, after_eq);
+        tok.push(b);
+        in_tok = true;
+        after_eq = b == 61;
+    }
+    finish(segs, seg, tok, in_tok, quote, expand)
+}

@@ -1,0 +1,562 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use aggregate::{aggregate_pipeline_verdict, AggregateResult};
+use lexer::{lex_command, lex_within_limits, LexResult, CODE_LEXED};
+use policy::{evaluate_path_policy, validate_policy, Policy};
+use std::vec::Vec;
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.lexer.specs use lex_command_spec, lex_within_limits_spec, total_bytes_segs, total_tokens_segs };
+ghost { use Rattle.lexer.types as lex_types };
+ghost { from Rattle.unicode.specs use is_valid_utf8_spec, is_blank_utf8_spec };
+ghost { from Rattle.policy.specs use ProtSpec, ServerDenySpec, Steps1To6Pass, canonicalize_stack_spec, validate_policy_spec };
+
+pub const OPCODE_EVAL_PATH_POLICY: u8 = 0x01;
+pub const OPCODE_LEX_COMMAND: u8 = 0x02;
+pub const OPCODE_AGGREGATE_PIPELINE: u8 = 0x03;
+
+pub const STATUS_OK: u8 = 0x00;
+pub const STATUS_MALFORMED: u8 = 0x01;
+pub const STATUS_UNKNOWN_OPCODE: u8 = 0x02;
+pub const STATUS_LIMIT_EXCEEDED: u8 = 0x03;
+pub const STATUS_BAD_POLICY: u8 = 0x04;
+pub const STATUS_CLASS_COUNT_MISMATCH: u8 = 0x05;
+
+pub const MAX_FRAME_BODY: usize = 65536;
+pub const MAX_PATH_LEN: usize = 4096;
+pub const MAX_GLOB_LEN: usize = 256;
+pub const MAX_TOTAL_GLOBS: usize = 256;
+pub const MAX_SAFE_COUNT: usize = 32;
+pub const MAX_SAFE_LEN: usize = 256;
+pub const MAX_CMD_LEN: usize = 24576;
+pub const MAX_CLASSES: usize = 64;
+
+fn status_resp(code: u8) -> Vec<u8>
+    ensures { result ≡ [ code ] }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.push(code);
+    out
+}
+
+fn push_u16_be(out: &mut Vec<u8>, v: u16)
+    ensures { out.new ≡ out.old ++ specs.enc_u16_be v }
+{
+    out.push((v / 256) as u8);
+    out.push((v % 256) as u8);
+}
+
+fn push_slice(out: &mut Vec<u8>, data: &[u8])
+    ensures { out.new ≡ out.old ++ data.now }
+{
+    let n = data.len();
+    let mut i: usize = 0;
+    'copy: while i < n {
+        out.push(data[i]);
+        i += 1;
+    }
+}
+
+fn read_u16_be(body: &[u8], pos: usize) -> usize
+    requires { pos + 2 ≤ length body.now }
+    ensures bound { result ≤ 65535 }
+    ensures exact { result ≡ specs.read_u16_be_spec body.now pos }
+{
+    (body[pos] as usize) * 256 + (body[pos + 1] as usize)
+}
+
+/// Validates one `bytes := len:u16 raw[len]` starting at `pos`.
+/// Returns `Some((next_pos, len))`.
+fn validate_bytes(body: &[u8], pos: usize) -> Option<(usize, usize)>
+    requires { pos ≤ length body.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some p ↦ (pos + 2 ≤ p.0) × (p.0 ≤ length body.now) × (p.0 ≡ pos + 2 + p.1)
+        ]
+    }
+    ensures exact {
+        elim (specs.parse_bytes_spec body.now pos) [
+          | None ↦ result ≡ None
+          | Some p ↦ result ≡ Some (p.1, length p.0)
+        ]
+    }
+{
+    let n = body.len();
+    if n - pos < 2 {
+        return None;
+    }
+    let len = read_u16_be(body, pos);
+    let data_start = pos + 2;
+    if n - data_start < len {
+        return None;
+    }
+    Some((data_start + len, len))
+}
+
+/// Validates one `list(bytes) := count:u16 bytes[count]` starting at `pos`.
+/// Returns `Some((next_pos, count, max_item_len))`.
+fn validate_list_bytes(body: &[u8], pos: usize) -> Option<(usize, usize, usize)>
+    requires { pos ≤ length body.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some t ↦ (pos + 2 ≤ t.0) × (t.0 ≤ length body.now) × (t.1 ≤ 65535)
+        ]
+    }
+    ensures exact {
+        elim (specs.parse_list_bytes_spec body.now pos) [
+          | None ↦ result ≡ None
+          | Some p ↦ result ≡ Some (p.1, length p.0, specs.max_len_list p.0)
+        ]
+    }
+{
+    let n = body.len();
+    if n - pos < 2 {
+        return None;
+    }
+    let count = read_u16_be(body, pos);
+    let mut cur = pos + 2;
+    let mut max_len: usize = 0;
+    let mut i: usize = 0;
+    'items: while i < count {
+        match validate_bytes(body, cur) {
+            Some((next, item_len)) => {
+                if item_len > max_len {
+                    max_len = item_len;
+                }
+                cur = next;
+            }
+            None => return None,
+        }
+        i += 1;
+    }
+    Some((cur, count, max_len))
+}
+
+fn copy_subslice(body: &[u8], start: usize, len: usize) -> Vec<u8>
+    requires { start + len ≤ length body.now }
+    ensures len { length result ≡ len }
+    ensures exact { result ≡ take len (drop start body.now) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    'copy: while i < len {
+        out.push(body[start + i]);
+        i += 1;
+    }
+    out
+}
+
+fn decode_bytes(body: &[u8], pos: usize) -> Option<(Vec<u8>, usize)>
+    requires { pos ≤ length body.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some p ↦ (pos + 2 ≤ p.1) × (p.1 ≤ length body.now) × (length p.0 + pos + 2 ≡ p.1)
+        ]
+    }
+    ensures exact { result ≡ specs.parse_bytes_spec body.now pos }
+{
+    match validate_bytes(body, pos) {
+        Some((next, len)) => {
+            let v = copy_subslice(body, pos + 2, len);
+            Some((v, next))
+        }
+        None => None,
+    }
+}
+
+fn decode_list_bytes(body: &[u8], pos: usize) -> Option<(Vec<Vec<u8>>, usize)>
+    requires { pos ≤ length body.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some p ↦ (pos + 2 ≤ p.1) × (p.1 ≤ length body.now)
+        ]
+    }
+    ensures exact { result ≡ specs.parse_list_bytes_spec body.now pos }
+{
+    let n = body.len();
+    if n - pos < 2 {
+        return None;
+    }
+    let count = read_u16_be(body, pos);
+    let mut list: Vec<Vec<u8>> = Vec::new();
+    let mut cur = pos + 2;
+    let mut i: usize = 0;
+    'items: while i < count {
+        match decode_bytes(body, cur) {
+            Some((item, next)) => {
+                list.push(item);
+                cur = next;
+            }
+            None => return None,
+        }
+        i += 1;
+    }
+    Some((list, cur))
+}
+
+fn handle_opcode_1(body: &[u8]) -> Vec<u8>
+    requires { (1 ≤ length body.now) × (length body.now ≤ 65536) }
+    ensures len_bound { (1 ≤ length result) × (length result ≤ 65536) }
+    // L4 I1 lifted to opcode 0x01 wire response (independent of L3!)
+    ensures i1_wire {
+        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
+        → (specs.op1_within_caps d ≡ true)
+        → (validate_policy_spec d.pol ≡ true)
+        → (c : _) → (canonicalize_stack_spec d.path ≡ Ok c)
+        → (ProtSpec c d.pol.protected d.pol.safe ⊎ ProtSpec d.path d.pol.protected d.pol.safe)
+        → get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≢ Some 0
+    }
+    // L4 I2 (D5 explicit server deny priority) lifted to opcode 0x01 wire response (independent of L3!)
+    ensures i2_deny_priority_wire {
+        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
+        → (specs.op1_within_caps d ≡ true)
+        → (validate_policy_spec d.pol ≡ true)
+        → (c : _) → Steps1To6Pass d.path d.pol c
+        → ServerDenySpec c d.pol
+        → (((0 < length d.pol.allow) → result ≡ [ 0, 7 ] ++ specs.enc_bytes c)
+           × ((length d.pol.allow ≡ 0) → result ≡ [ 0, 8 ] ++ specs.enc_bytes c))
+    }
+    // L3 functional equivalence to Section 7.4
+    ensures l3_equiv { specs.HandleOpcode1Spec body.now result }
+{
+    // Step 2: full structural validation first (MALFORMED beats LIMIT_EXCEEDED).
+    let (p1, path_len) = match validate_bytes(body, 1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p2, prot_cnt, prot_max) = match validate_list_bytes(body, p1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p3, safe_cnt, safe_max) = match validate_list_bytes(body, p2) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p4, gd_cnt, gd_max) = match validate_list_bytes(body, p3) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p5, go_cnt, go_max) = match validate_list_bytes(body, p4) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p6, allow_cnt, allow_max) = match validate_list_bytes(body, p5) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (p7, deny_cnt, deny_max) = match validate_list_bytes(body, p6) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    if p7 != body.len() {
+        return status_resp(STATUS_MALFORMED);
+    }
+
+    // Step 3: input caps (LIMIT_EXCEEDED).
+    let total_globs = prot_cnt + gd_cnt + go_cnt + allow_cnt + deny_cnt;
+    if path_len > MAX_PATH_LEN
+        || total_globs > MAX_TOTAL_GLOBS
+        || prot_max > MAX_GLOB_LEN
+        || gd_max > MAX_GLOB_LEN
+        || go_max > MAX_GLOB_LEN
+        || allow_max > MAX_GLOB_LEN
+        || deny_max > MAX_GLOB_LEN
+        || safe_cnt > MAX_SAFE_COUNT
+        || safe_max > MAX_SAFE_LEN
+    {
+        return status_resp(STATUS_LIMIT_EXCEEDED);
+    }
+
+    // Decode validated bounded payload.
+    let (path, d1) = match decode_bytes(body, 1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (protected, d2) = match decode_list_bytes(body, d1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (safe, d3) = match decode_list_bytes(body, d2) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (global_deny, d4) = match decode_list_bytes(body, d3) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (global_allow_override, d5) = match decode_list_bytes(body, d4) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (allow, d6) = match decode_list_bytes(body, d5) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    let (deny, _) = match decode_list_bytes(body, d6) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+
+    let policy = Policy {
+        protected,
+        safe,
+        global_deny,
+        global_allow_override,
+        allow,
+        deny,
+    };
+
+    // Step 4: BAD_POLICY.
+    if !validate_policy(&policy) {
+        return status_resp(STATUS_BAD_POLICY);
+    }
+
+    // Step 5: Evaluate.
+    let (verdict, canonical) = evaluate_path_policy(&path, &policy);
+    let mut out: Vec<u8> = Vec::new();
+    out.push(STATUS_OK);
+    out.push(verdict);
+    push_u16_be(&mut out, canonical.len() as u16);
+    push_slice(&mut out, &canonical);
+    out
+}
+
+fn encode_lexed(segs: &[Vec<Vec<u8>>]) -> Vec<u8>
+    requires {
+        (length segs.now ≤ 64)
+        × (total_tokens_segs segs.now ≤ 512)
+        × (total_bytes_segs segs.now ≤ 24576)
+    }
+    ensures len_bound { (1 ≤ length result) × (length result ≤ 65536) }
+    ensures exact { result ≡ specs.encode_lexed_spec segs.now }
+{
+    let ns = segs.len();
+    let mut out: Vec<u8> = Vec::new();
+    out.push(STATUS_OK);
+    out.push(CODE_LEXED);
+    out.push(0x00);
+    push_u16_be(&mut out, ns as u16);
+    let mut si: usize = 0;
+    'enc_s: while si < ns {
+        let seg = &segs[si];
+        let nt = seg.len();
+        push_u16_be(&mut out, nt as u16);
+        let mut ti: usize = 0;
+        'enc_t: while ti < nt {
+            let tok = &seg[ti];
+            let tl = tok.len();
+            push_u16_be(&mut out, tl as u16);
+            push_slice(&mut out, tok);
+            ti += 1;
+        }
+        si += 1;
+    }
+    out
+}
+
+fn handle_opcode_2(body: &[u8]) -> Vec<u8>
+    requires { (1 ≤ length body.now) × (length body.now ≤ 65536) }
+    ensures len_bound { (1 ≤ length result) × (length result ≤ 65536) }
+    ensures l3_equiv { result ≡ specs.HandleOpcode2Spec body.now }
+{
+    let (end_pos, cmd_len) = match validate_bytes(body, 1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    if end_pos != body.len() {
+        return status_resp(STATUS_MALFORMED);
+    }
+    if cmd_len > MAX_CMD_LEN {
+        return status_resp(STATUS_LIMIT_EXCEEDED);
+    }
+    let cmd = copy_subslice(body, 3, cmd_len);
+    match lex_command(&cmd) {
+        LexResult::Err(code, detail) => {
+            let mut out: Vec<u8> = Vec::new();
+            out.push(STATUS_OK);
+            out.push(code);
+            out.push(detail);
+            out
+        }
+        LexResult::Ok(segs) => {
+            if !lex_within_limits(&segs) {
+                return status_resp(STATUS_LIMIT_EXCEEDED);
+            }
+            encode_lexed(&segs)
+        }
+    }
+}
+
+fn handle_opcode_3(body: &[u8]) -> Vec<u8>
+    requires { (1 ≤ length body.now) × (length body.now ≤ 65536) }
+    ensures len_bound { (1 ≤ length result) × (length result ≤ 65536) }
+    // L4 I3 lifted to opcode 0x03 wire response (D4: ALLOW requires rsh = 0, independent of L3!)
+    ensures i3_wire {
+        get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≡ Some 2 →
+            (d : _) × (specs.decode_op3_spec body.now ≡ Some d)
+            × (d.rsh ≡ 0)
+            × (is_valid_utf8_spec d.cmd ≡ true)
+            × (is_blank_utf8_spec d.cmd ≡ false)
+            × ((segs : _) × (lex_command_spec d.cmd ≡ lex_types.Ok segs) × (0 < length segs) × (length d.cls ≡ length segs))
+            × ((j : ℕ) → j < length d.cls → get_elem? d.cls j ≡ Some 0)
+    }
+    // L4 I4 lifted to opcode 0x03 wire response (D4 conjunction, independent of L3!)
+    ensures i4_wire {
+        ((d : _) → (specs.decode_op3_spec body.now ≡ Some d)
+         → (d.rsh ≡ 1)
+         → (get_elem? result 0 ≡ Some 0)
+         → (get_elem? result 1 ≡ Some 0) × (get_elem? result 3 ≡ Some 1))
+        × ((d : _) → (specs.decode_op3_spec body.now ≡ Some d)
+           → (length d.cmd ≤ 24576) → (length d.cls ≤ 64)
+           → (is_valid_utf8_spec d.cmd ≡ true)
+           → (is_blank_utf8_spec d.cmd ≡ false)
+           → (segs : _) → (lex_command_spec d.cmd ≡ lex_types.Ok segs)
+           → (0 < length segs) → (lex_within_limits_spec segs ≡ true)
+           → (length d.cls ≡ length segs)
+           → (k : ℕ) → (k < length d.cls) → (get_elem? d.cls k ≡ Some 5)
+           → (idx : ℕ)
+             × (get_elem? result 0 ≡ Some 0)
+             × (get_elem? result 1 ≡ Some 0)
+             × (get_elem? result 3 ≡ Some 1)
+             × (get_elem? result 6 ≡ Some (idx / 256))
+             × (get_elem? result 7 ≡ Some (idx % 256))
+             × (idx < length d.cls)
+             × (get_elem? d.cls idx ≡ Some 5)
+             × ((j : ℕ) → j < idx → get_elem? d.cls j ≢ Some 5))
+    }
+    // L3 functional equivalence to Section 7.6
+    ensures l3_equiv { result ≡ specs.HandleOpcode3Spec body.now }
+{
+    let n = body.len();
+    let (p1, cmd_len) = match validate_bytes(body, 1) {
+        Some(v) => v,
+        None => return status_resp(STATUS_MALFORMED),
+    };
+    if p1 >= n {
+        return status_resp(STATUS_MALFORMED);
+    }
+    let raw_secret_hit = body[p1];
+    if raw_secret_hit > 1 {
+        return status_resp(STATUS_MALFORMED);
+    }
+    let p2 = p1 + 1;
+    if n - p2 < 2 {
+        return status_resp(STATUS_MALFORMED);
+    }
+    let cls_cnt = read_u16_be(body, p2);
+    let p3 = p2 + 2;
+    if n - p3 != cls_cnt {
+        return status_resp(STATUS_MALFORMED);
+    }
+    // Validate every class byte <= 5 BEFORE input cap check (MALFORMED beats LIMIT_EXCEEDED).
+    let mut ci: usize = 0;
+    'check_cls: while ci < cls_cnt {
+        if body[p3 + ci] > 5 {
+            return status_resp(STATUS_MALFORMED);
+        }
+        ci += 1;
+    }
+
+    // Step 3: input caps.
+    if cmd_len > MAX_CMD_LEN || cls_cnt > MAX_CLASSES {
+        return status_resp(STATUS_LIMIT_EXCEEDED);
+    }
+
+    let cmd = copy_subslice(body, 3, cmd_len);
+    let cls = copy_subslice(body, p3, cls_cnt);
+    match aggregate_pipeline_verdict(&cmd, raw_secret_hit == 1, &cls) {
+        AggregateResult::LimitExceeded => status_resp(STATUS_LIMIT_EXCEEDED),
+        AggregateResult::ClassCountMismatch => status_resp(STATUS_CLASS_COUNT_MISMATCH),
+        AggregateResult::Ok(v) => {
+            let mut out: Vec<u8> = Vec::new();
+            out.push(STATUS_OK);
+            out.push(v.decision);
+            out.push(v.tier);
+            out.push(v.deny_kind);
+            out.push(v.cause);
+            out.push(v.lex_code);
+            push_u16_be(&mut out, v.decisive);
+            out
+        }
+    }
+}
+
+pub fn handle_frame(body: &[u8]) -> Vec<u8>
+    requires { (1 ≤ length body.now) × (length body.now ≤ 65536) }
+    ensures len_bound { (1 ≤ length result) × (length result ≤ 65536) }
+    // L4 I1 lifted to top-level handle_frame
+    ensures i1_frame {
+        get_elem? body.now 0 ≡ Some 1 →
+        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
+        → (specs.op1_within_caps d ≡ true)
+        → (validate_policy_spec d.pol ≡ true)
+        → (c : _) → (canonicalize_stack_spec d.path ≡ Ok c)
+        → (ProtSpec c d.pol.protected d.pol.safe ⊎ ProtSpec d.path d.pol.protected d.pol.safe)
+        → get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≢ Some 0
+    }
+    // L4 I2 (D5 explicit server deny priority) lifted to top-level handle_frame (independent of L3!)
+    ensures i2_deny_priority_frame {
+        get_elem? body.now 0 ≡ Some 1 →
+        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
+        → (specs.op1_within_caps d ≡ true)
+        → (validate_policy_spec d.pol ≡ true)
+        → (c : _) → Steps1To6Pass d.path d.pol c
+        → ServerDenySpec c d.pol
+        → (((0 < length d.pol.allow) → result ≡ [ 0, 7 ] ++ specs.enc_bytes c)
+           × ((length d.pol.allow ≡ 0) → result ≡ [ 0, 8 ] ++ specs.enc_bytes c))
+    }
+    // L4 I3 lifted to top-level handle_frame (D4)
+    ensures i3_frame {
+        get_elem? body.now 0 ≡ Some 3 →
+        get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≡ Some 2 →
+            (d : _) × (specs.decode_op3_spec body.now ≡ Some d)
+            × (d.rsh ≡ 0)
+            × (is_valid_utf8_spec d.cmd ≡ true)
+            × (is_blank_utf8_spec d.cmd ≡ false)
+            × ((segs : _) × (lex_command_spec d.cmd ≡ lex_types.Ok segs) × (0 < length segs) × (length d.cls ≡ length segs))
+            × ((j : ℕ) → j < length d.cls → get_elem? d.cls j ≡ Some 0)
+    }
+    // L4 I4 lifted to top-level handle_frame (D4 conjunction)
+    ensures i4_frame {
+        get_elem? body.now 0 ≡ Some 3 →
+        ((d : _) → (specs.decode_op3_spec body.now ≡ Some d)
+         → (d.rsh ≡ 1)
+         → (get_elem? result 0 ≡ Some 0)
+         → (get_elem? result 1 ≡ Some 0) × (get_elem? result 3 ≡ Some 1))
+        × ((d : _) → (specs.decode_op3_spec body.now ≡ Some d)
+           → (length d.cmd ≤ 24576) → (length d.cls ≤ 64)
+           → (is_valid_utf8_spec d.cmd ≡ true)
+           → (is_blank_utf8_spec d.cmd ≡ false)
+           → (segs : _) → (lex_command_spec d.cmd ≡ lex_types.Ok segs)
+           → (0 < length segs) → (lex_within_limits_spec segs ≡ true)
+           → (length d.cls ≡ length segs)
+           → (k : ℕ) → (k < length d.cls) → (get_elem? d.cls k ≡ Some 5)
+           → (idx : ℕ)
+             × (get_elem? result 0 ≡ Some 0)
+             × (get_elem? result 1 ≡ Some 0)
+             × (get_elem? result 3 ≡ Some 1)
+             × (get_elem? result 6 ≡ Some (idx / 256))
+             × (get_elem? result 7 ≡ Some (idx % 256))
+             × (idx < length d.cls)
+             × (get_elem? d.cls idx ≡ Some 5)
+             × ((j : ℕ) → j < idx → get_elem? d.cls j ≢ Some 5))
+    }
+    // L3 full protocol equivalence to Section 7
+    ensures l3_equiv { specs.HandleFrameSpec body.now result }
+{
+    let op = body[0];
+    if op == OPCODE_EVAL_PATH_POLICY {
+        handle_opcode_1(body)
+    } else if op == OPCODE_LEX_COMMAND {
+        handle_opcode_2(body)
+    } else if op == OPCODE_AGGREGATE_PIPELINE {
+        handle_opcode_3(body)
+    } else {
+        status_resp(STATUS_UNKNOWN_OPCODE)
+    }
+}

@@ -1,0 +1,340 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Events
+mod Guarantee
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_proto.specs use HandleFrameSpec
+from Rattle.gate_filter.crate.needs use
+    main-copy_out-preserved-goal, main-frames-init-goal, main-frames-preserved-goal,
+    main-returns-then-len-gt65536-goal, main-returns-then-not-write_all_fd1-goal,
+    main-returns-then-r-eq1-goal, main-returns-then-r-ne0-goal, main-returns-then-r2-ne0-goal,
+    main-write_all_fd1-requires-goal, read_exact_vec-copy-preserved-goal,
+    read_exact_vec-fill-preserved-goal, read_exact_vec-read-always-goal,
+    read_exact_vec-returns-in_0-goal, read_exact_vec-returns-then-e-ne4-goal,
+    read_exact_vec-returns-then-len-eq0-goal, write_all_fd1-flush-preserved-goal,
+    write_all_fd1-returns-in_0-goal, write_all_fd1-returns-then-e-ne4-goal,
+    write_all_fd1-write-always-goal
+from Rattle.gate_filter.crate.proofs.Events use
+    empty_if_no_length, hdr_eq_enc_u32, length_append, length_take_le, length_take_le_n,
+    read_step_always, take_all, take_snoc, was_read, was_written, write_step_always,
+    writing_done_is_boundary
+from Rattle.gate_filter.specs use
+    AtBoundary, FramesProcessed, ValidFramePair, WritingState, enc_u32_be, fp-nil, frame_bytes
+from Rattle.std.specs.Lemmas.Claims use only_own
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from RattleGenerated.Prelude use Some, drop, length, take
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use get_elem?
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- =========================================================================
+-- 1. `read_exact_vec` proofs (W1, W2, W3)
+-- =========================================================================
+
+pub read_exact_vec-read-always {𝓁} : read_exact_vec-read-always-goal {𝓁}
+read_exact_vec-read-always known =
+  own_steps λ _. read_step_always _ _ _ known.fill.invariant.2
+
+pub read_exact_vec-returns-then-len-eq0 {𝓁} : read_exact_vec-returns-then-len-eq0-goal {𝓁}
+read_exact_vec-returns-then-len-eq0 known =
+  elim (was_read _ _ known.read.result _ known.borrow-read.new known.fill.invariant.2 known.read.ensures.io) [
+    | inl (count, is_ok, rs2, hin2, hout2, heof) ↦
+        let c0 : count ≡ 0 = cc in
+        let out0 : known.fill.out ≡ [] =
+          empty_if_no_length known.fill.out (sym known.len-then-allow_clean_eof.ensures.value ∙ known.if-len-eq0.is)
+        in
+        let hin_fill : bytes_in 0 known.fill.io ≡ bytes_in 0 known.io.old =
+          known.fill.invariant.3 ∙ ap (bytes_in 0 known.io.old ++◌) out0 ∙ append_nothing (bytes_in 0 known.io.old)
+        in
+        let t0 : take count known.borrow-read.new ≡ [] = ap (λ k. take k known.borrow-read.new) c0 in
+        let hin_after : bytes_in 0 known.read.io ≡ bytes_in 0 known.io.old =
+          hin2 ∙ ap (bytes_in 0 known.fill.io ++◌) t0 ∙ append_nothing (bytes_in 0 known.fill.io) ∙ hin_fill
+        in
+        record {
+          plain = tt;
+          io = inr (inl (refl, known.if-allow_clean_eof.is, heof c0, rs2.0, hin_after, hout2 ∙ known.fill.invariant.4));
+        }
+    | inr (_, is_err, _, _, _) ↦ absurd cc
+  ]
+
+pub read_exact_vec-returns-in_0 {𝓁} : read_exact_vec-returns-in_0-goal {𝓁}
+read_exact_vec-returns-in_0 known =
+  elim (was_read _ _ known.read.result _ known.borrow-read.new known.fill.invariant.2 known.read.ensures.io) [
+    | inl (_, _, rs2, _, _, _) ↦ record { plain = tt; io = inr (inr (refl, rs2)) }
+    | inr (_, is_err, _, _, _) ↦ absurd cc
+  ]
+
+pub read_exact_vec-copy-preserved {𝓁} : read_exact_vec-copy-preserved-goal {𝓁}
+read_exact_vec-copy-preserved known =
+  let step : take (known.copy.j + 1) known.borrow-read.new ≡ take known.copy.j known.borrow-read.new ++ [ known.element-slice.value ] =
+    take_snoc known.borrow-read.new known.copy.j known.element-slice.value known.element-slice.is
+  in
+  let out_eq : known.borrow-push.new ≡ known.fill.out ++ take known.j.result known.borrow-read.new =
+    known.push.ensures.value
+      ∙ ap (◌++ [ known.element-slice.value ]) known.copy.invariant.1
+      ∙ append_assoc known.fill.out (take known.copy.j known.borrow-read.new) [ known.element-slice.value ]
+      ∙ ap (known.fill.out ++◌) (sym step)
+      ∙ ap (λ k. known.fill.out ++ take k known.borrow-read.new) (sym known.j.is)
+  in
+  (omega, out_eq)
+
+pub read_exact_vec-returns-then-e-ne4 {𝓁} : read_exact_vec-returns-then-e-ne4-goal {𝓁}
+read_exact_vec-returns-then-e-ne4 known =
+  elim (was_read _ _ known.read.result _ known.borrow-read.new known.fill.invariant.2 known.read.ensures.io) [
+    | inl (_, is_ok, _, _, _, _) ↦ absurd cc
+    | inr (_, _, rs2, _, _) ↦ record { plain = tt; io = inr (inr (refl, rs2)) }
+  ]
+
+pub read_exact_vec-fill-preserved {𝓁} : read_exact_vec-fill-preserved-goal {𝓁}
+read_exact_vec-fill-preserved known =
+  elim known.match-read.branch [
+    | inl way ↦
+        elim (was_read _ _ known.read.result _ known.borrow-read.new known.fill.invariant.2 known.read.ensures.io) [
+          | inl (count, is_ok, rs2, hin2, hout2, _) ↦
+              let j_eq : way.copy.j ≡ count =
+                let j_eq_n : way.copy.j ≡ way.in-Ok.field-0 = omega in
+                j_eq_n ∙ cc
+              in
+              let out_eq : known.match-read.out ≡ known.fill.out ++ take count known.borrow-read.new =
+                way.out-is ∙ way.copy.invariant.1 ∙ ap (λ k. known.fill.out ++ take k known.borrow-read.new) j_eq
+              in
+              let l_take_count : length (take count known.borrow-read.new) ≤ length known.borrow-read.new =
+                length_take_le count known.borrow-read.new
+              in
+              let l_take_want : length (take known.if-rem-lt4096.want known.fill.chunk) ≤ known.if-rem-lt4096.want =
+                length_take_le_n known.if-rem-lt4096.want known.fill.chunk
+              in
+              let l_want_le : length known.borrow-read.new ≤ known.if-rem-lt4096.want =
+                let eq1 : length known.borrow-read.new ≡ length (take known.if-rem-lt4096.want known.fill.chunk) =
+                  known.borrow-read.length ∙ ap length known.split_at_mut-slice.ensures.front
+                in
+                omega only (eq1, l_take_want)
+              in
+              let want_le_rem : known.if-rem-lt4096.want ≤ known.rem.result =
+                elim known.if-rem-lt4096.branch [
+                  | inl w ↦ omega
+                  | inr w ↦ omega
+                ]
+              in
+              let l_out_le : length known.match-read.out ≤ known.args.target_len =
+                let eq_len : length known.match-read.out ≡ length known.fill.out + length (take count known.borrow-read.new) =
+                  ap length out_eq ∙ length_append known.fill.out (take count known.borrow-read.new)
+                in
+                omega only (eq_len, l_take_count, l_want_le, want_le_rem, known.rem.is, known.len-2.ensures.value, known.len.ensures.value, known.fill-test.is)
+              in
+              let hin_eq : bytes_in 0 known.read.io ≡ bytes_in 0 known.io.old ++ known.match-read.out =
+                hin2
+                  ∙ ap (◌++ take count known.borrow-read.new) known.fill.invariant.3
+                  ∙ append_assoc (bytes_in 0 known.io.old) known.fill.out (take count known.borrow-read.new)
+                  ∙ ap (bytes_in 0 known.io.old ++◌) (sym out_eq)
+              in
+              (l_out_le, way.ranges-returned-chunk.chunk-length, rs2, hin_eq, hout2 ∙ known.fill.invariant.4)
+          | inr (_, is_err, _, _, _) ↦ absurd cc
+        ]
+    | inr way ↦
+        elim (was_read _ _ known.read.result _ known.borrow-read.new known.fill.invariant.2 known.read.ensures.io) [
+          | inl (_, is_ok, _, _, _, _) ↦ absurd cc
+          | inr (_, _, rs2, hin2, hout2) ↦
+              let l_out_le : length known.match-read.out ≤ known.args.target_len =
+                subst (λ v. length v ≤ known.args.target_len) (sym way.out-is) known.fill.invariant.0
+              in
+              let hin_eq : bytes_in 0 known.read.io ≡ bytes_in 0 known.io.old ++ known.match-read.out =
+                hin2 ∙ known.fill.invariant.3 ∙ ap (bytes_in 0 known.io.old ++◌) (sym way.out-is)
+              in
+              (l_out_le, way.ranges-returned-chunk.chunk-length, rs2, hin_eq, hout2 ∙ known.fill.invariant.4)
+        ]
+  ]
+
+-- =========================================================================
+-- 2. `write_all_fd1` proofs (W4, W5)
+-- =========================================================================
+
+pub write_all_fd1-write-always {𝓁} : write_all_fd1-write-always-goal {𝓁}
+write_all_fd1-write-always known =
+  own_steps λ _. write_step_always _ _ _ known.flush.invariant
+
+pub write_all_fd1-returns-in_0 {𝓁} : write_all_fd1-returns-in_0-goal {𝓁}
+write_all_fd1-returns-in_0 known =
+  elim (was_written _ _ known.write.result known.flush.bytes.now known.flush.invariant known.write.ensures.io) [
+    | inl (count, is_ok, _, hwf) ↦ record { plain = tt; io = hwf cc }
+    | inr (_, is_err, _, _) ↦ absurd cc
+  ]
+
+pub write_all_fd1-returns-then-e-ne4 {𝓁} : write_all_fd1-returns-then-e-ne4-goal {𝓁}
+write_all_fd1-returns-then-e-ne4 known =
+  elim (was_written _ _ known.write.result known.flush.bytes.now known.flush.invariant known.write.ensures.io) [
+    | inl (_, is_ok, _, _) ↦ absurd cc
+    | inr (_, _, _, hwf) ↦ record { plain = tt; io = hwf }
+  ]
+
+pub write_all_fd1-flush-preserved {𝓁} : write_all_fd1-flush-preserved-goal {𝓁}
+write_all_fd1-flush-preserved known =
+  elim known.match-write.branch [
+    | inl way ↦
+        elim (was_written _ _ known.write.result known.flush.bytes.now known.flush.invariant known.write.ensures.io) [
+          | inl (count, is_ok, ws2, _) ↦
+              let same : drop count known.flush.bytes.now ≡ known.match-write.bytes.now =
+                ap (λ k. drop k known.flush.bytes.now) cc
+                  ∙ sym way.split_at-bytes.ensures.rest
+                  ∙ ap (λ s. s.now) (sym way.bytes-is)
+              in
+              subst (WritingState known.write.io) same ws2
+          | inr (_, is_err, _, _) ↦ absurd cc
+        ]
+    | inr way ↦
+        elim (was_written _ _ known.write.result known.flush.bytes.now known.flush.invariant known.write.ensures.io) [
+          | inl (_, is_ok, _, _) ↦ absurd cc
+          | inr (_, _, ws2, _) ↦
+              subst (WritingState known.write.io) (ap (λ s. s.now) (sym way.bytes-is)) ws2
+        ]
+  ]
+
+-- =========================================================================
+-- 3. `main` proofs (W1–W5 end-to-end)
+-- =========================================================================
+
+pub main-frames-init {𝓁} : main-frames-init-goal {𝓁}
+main-frames-init _ = (refl, fp-nil)
+
+pub main-returns-then-r-eq1 {𝓁} : main-returns-then-r-eq1-goal {𝓁}
+main-returns-then-r-eq1 known _ ends =
+  rw (only_own ends) (elim known.read_exact_vec-r.ensures.io [
+    | inl (r0, _, _, _, _) ↦ absurd omega
+    | inr (inl (_, _, hends, hstdio, hin, hout)) ↦
+        let hfp : FramesProcessed (bytes_in 0 known.read_exact_vec-r.io) (bytes_out 1 known.read_exact_vec-r.io) =
+          subst (λ ob. FramesProcessed (bytes_in 0 known.read_exact_vec-r.io) ob) (sym hout)
+            (subst (λ ib. FramesProcessed ib (bytes_out 1 known.frames.io)) (sym hin)
+              known.frames.invariant.1)
+        in
+        record { plain = tt; io = inl (refl, (hends, (hstdio, hfp))) }
+    | inr (inr (r2, _)) ↦ absurd omega
+  ])
+
+pub main-returns-then-r-ne0 {𝓁} : main-returns-then-r-ne0-goal {𝓁}
+main-returns-then-r-ne0 known _ ends =
+  rw (only_own ends) (elim known.read_exact_vec-r.ensures.io [
+    | inl (r0, _, _, _, _) ↦ absurd (known.if-r-ne0.is r0)
+    | inr (inl (r1, _, _, _, _, _)) ↦ absurd (known.if-r-eq1.is r1)
+    | inr (inr (_, rs)) ↦ record { plain = tt; io = inr (refl, inl rs) }
+  ])
+
+pub main-returns-then-len-gt65536 {𝓁} : main-returns-then-len-gt65536-goal {𝓁}
+main-returns-then-len-gt65536 known _ ends =
+  rw (only_own ends) (elim known.read_exact_vec-r.ensures.io [
+    | inl (_, _, rs, _, _) ↦ record { plain = tt; io = inr (refl, inl rs) }
+    | inr (inl (r1, _, _, _, _, _)) ↦ absurd (known.if-r-eq1.is r1)
+    | inr (inr (r2, _)) ↦ absurd omega
+  ])
+
+pub main-returns-then-r2-ne0 {𝓁} : main-returns-then-r2-ne0-goal {𝓁}
+main-returns-then-r2-ne0 known _ ends =
+  rw (only_own ends) (elim known.read_exact_vec-r2.ensures.io [
+    | inl (r0, _, _, _, _) ↦ absurd (known.if-r2-ne0.is r0)
+    | inr (inl (_, hfalse, _, _, _, _)) ↦ absurd cc
+    | inr (inr (_, rs)) ↦ record { plain = tt; io = inr (refl, inl rs) }
+  ])
+
+pub main-copy_out-preserved {𝓁} : main-copy_out-preserved-goal {𝓁}
+main-copy_out-preserved known =
+  let get_resp : get_elem? known.handle_frame-resp.result known.copy_out.wi ≡ Some known.element-value-5.value =
+    subst (λ xs. get_elem? xs known.copy_out.wi ≡ Some known.element-value-5.value)
+      known.deref-6.ensures.value
+      known.element-value-5.is
+  in
+  let step : take (known.copy_out.wi + 1) known.handle_frame-resp.result
+             ≡ take known.copy_out.wi known.handle_frame-resp.result ++ [ known.element-value-5.value ] =
+    take_snoc known.handle_frame-resp.result known.copy_out.wi known.element-value-5.value get_resp
+  in
+  let fo_eq : known.borrow-push-5.new ≡ enc_u32_be (length known.handle_frame-resp.result) ++ take known.wi.result known.handle_frame-resp.result =
+    known.push-5.ensures.value
+      ∙ ap (◌++ [ known.element-value-5.value ]) known.copy_out.invariant.1
+      ∙ append_assoc (enc_u32_be (length known.handle_frame-resp.result)) (take known.copy_out.wi known.handle_frame-resp.result) [ known.element-value-5.value ]
+      ∙ ap (enc_u32_be (length known.handle_frame-resp.result) ++◌) (sym step)
+      ∙ ap (λ k. enc_u32_be (length known.handle_frame-resp.result) ++ take k known.handle_frame-resp.result) (sym known.wi.is)
+  in
+  (omega, fo_eq)
+
+pub main-write_all_fd1-requires {𝓁} : main-write_all_fd1-requires-goal {𝓁}
+main-write_all_fd1-requires known =
+  elim known.read_exact_vec-r.ensures.io [
+    | inl (_, hdr_len, _, hin1, hout1) ↦
+        elim known.read_exact_vec-r2.ensures.io [
+          | inl (_, req_len, rs2, hin2, hout2) ↦
+              let g0 : get_elem? known.read_exact_vec-r.result.1 0 ≡ Some known.element-value.value =
+                subst (λ xs. get_elem? xs 0 ≡ Some known.element-value.value) known.deref.ensures.value known.element-value.is
+              in
+              let g1 : get_elem? known.read_exact_vec-r.result.1 1 ≡ Some known.element-value-2.value =
+                subst (λ xs. get_elem? xs 1 ≡ Some known.element-value-2.value) known.deref-2.ensures.value known.element-value-2.is
+              in
+              let g2 : get_elem? known.read_exact_vec-r.result.1 2 ≡ Some known.element-value-3.value =
+                subst (λ xs. get_elem? xs 2 ≡ Some known.element-value-3.value) known.deref-3.ensures.value known.element-value-3.is
+              in
+              let g3 : get_elem? known.read_exact_vec-r.result.1 3 ≡ Some known.element-value-4.value =
+                subst (λ xs. get_elem? xs 3 ≡ Some known.element-value-4.value) known.deref-4.ensures.value known.element-value-4.is
+              in
+              let hdr_eq_len : known.read_exact_vec-r.result.1 ≡ enc_u32_be known.len.result =
+                hdr_eq_enc_u32 known.read_exact_vec-r.result.1
+                  known.element-value.value known.element-value-2.value known.element-value-3.value known.element-value-4.value
+                  hdr_len g0 omega g1 omega g2 omega g3 omega
+                  ∙ ap enc_u32_be (sym known.len.is)
+              in
+              let hdr_eq : known.read_exact_vec-r.result.1 ≡ enc_u32_be (length known.read_exact_vec-r2.result.1) =
+                hdr_eq_len ∙ ap enc_u32_be (sym req_len)
+              in
+              let hin_total : bytes_in 0 known.read_exact_vec-r2.io
+                              ≡ bytes_in 0 known.frames.io ++ frame_bytes known.read_exact_vec-r2.result.1 =
+                hin2
+                  ∙ ap (◌++ known.read_exact_vec-r2.result.1) (hin1 ∙ ap (bytes_in 0 known.frames.io ++◌) hdr_eq)
+                  ∙ append_assoc (bytes_in 0 known.frames.io) (enc_u32_be (length known.read_exact_vec-r2.result.1)) known.read_exact_vec-r2.result.1
+              in
+              let fo_eq : known.deref-7.result.now ≡ frame_bytes known.handle_frame-resp.result =
+                known.deref-7.ensures.value
+                  ∙ known.copy_out.invariant.1
+                  ∙ ap (enc_u32_be (length known.handle_frame-resp.result) ++◌)
+                       (take_all known.handle_frame-resp.result known.copy_out.wi omega)
+              in
+              let hout_total : bytes_out 1 known.read_exact_vec-r2.io ++ known.deref-7.result.now
+                               ≡ bytes_out 1 known.frames.io ++ frame_bytes known.handle_frame-resp.result =
+                ap (◌++ known.deref-7.result.now) (hout2 ∙ hout1)
+                  ∙ ap (bytes_out 1 known.frames.io ++◌) fo_eq
+              in
+              let hspec =
+                subst (λ body. HandleFrameSpec body known.handle_frame-resp.result)
+                  known.deref-5.ensures.value
+                  known.handle_frame-resp.ensures.l3_equiv
+              in
+              let hpair : ValidFramePair known.read_exact_vec-r2.result.1 known.handle_frame-resp.result =
+                (omega, omega, known.handle_frame-resp.ensures.len_bound.0, known.handle_frame-resp.ensures.len_bound.1, hspec)
+              in
+              record {
+                plain = tt;
+                io = (rs2.0, bytes_in 0 known.frames.io, bytes_out 1 known.frames.io,
+                      known.read_exact_vec-r2.result.1, known.handle_frame-resp.result,
+                      known.frames.invariant.1, hpair, hin_total, hout_total);
+              }
+          | inr (inl (_, hfalse, _, _, _, _)) ↦ absurd cc
+          | inr (inr (r2, _)) ↦ absurd omega
+        ]
+    | inr (inl (r1, _, _, _, _, _)) ↦ absurd (known.if-r-eq1.is r1)
+    | inr (inr (r2, _)) ↦ absurd omega
+  ]
+
+pub main-returns-then-not-write_all_fd1 {𝓁} : main-returns-then-not-write_all_fd1-goal {𝓁}
+main-returns-then-not-write_all_fd1 known _ ends =
+  rw (only_own ends) (record {
+    plain = tt;
+    io = inr (refl, inr (rw known.if-not-write_all_fd1.is at known.write_all_fd1.ensures.io));
+  })
+
+pub main-frames-preserved {𝓁} : main-frames-preserved-goal {𝓁}
+main-frames-preserved known =
+  writing_done_is_boundary known.write_all_fd1.io
+    (rw known.if-not-write_all_fd1.is at known.write_all_fd1.ensures.io)

@@ -1,0 +1,11 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -9,7 +9,7 @@
+     loop {
+         // Only the very first byte of each length can signal a clean EOF.
+         match input.read(&mut header[..1]) {
+-            Ok(0) => return Ok(()),
++            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+             Err(e) => return Err(e),
+             Ok(_) => {}

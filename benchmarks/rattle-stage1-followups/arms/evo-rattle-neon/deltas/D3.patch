@@ -1,0 +1,198 @@
+diff --git a/lexer/proofs/Lib.antt b/lexer/proofs/Lib.antt
+index f5611d7..5820f0e 100644
+--- a/lexer/proofs/Lib.antt
++++ b/lexer/proofs/Lib.antt
+@@ -13,6 +13,7 @@ from Rattle.lexer.crate.needs use
+     lex_command-returns-then-b-eq96-clause-exact-goal,
+     lex_command-returns-then-expand-clause-exact-goal,
+     lex_command-returns-then-is_control_byte-clause-exact-goal,
++    lex_command-returns-then-is_lex_control_char-clause-exact-goal,
+     lex_command-returns-then-len-eq0-clause-exact-goal,
+     lex_command-returns-then-len-gt0-clause-exact-goal,
+     lex_command-returns-then-next_b-eq34-clause-exact-goal,
+@@ -133,6 +134,12 @@ parse_redir-returns-clause-exact known =
+   grind (stop, known.ws.invariant.2)
+ 
+ -- lex_command proofs: every branch just unfolds one step via lex_loop_step or finishes via lex_loop_done!
++pub lex_command-returns-then-is_lex_control_char-clause-exact {𝓁} : lex_command-returns-then-is_lex_control_char-clause-exact-goal {𝓁}
++unfolding lex_command_spec
++lex_command-returns-then-is_lex_control_char-clause-exact known =
++  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
++  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
++
+ pub lex_command-returns-then-next_b-eq34-clause-exact {𝓁} : lex_command-returns-then-next_b-eq34-clause-exact-goal {𝓁}
+ unfolding lex_command_spec
+ lex_command-returns-then-next_b-eq34-clause-exact known =
+diff --git a/lexer/specs/Lib.antt b/lexer/specs/Lib.antt
+index 178429b..b59bd59 100644
+--- a/lexer/specs/Lib.antt
++++ b/lexer/specs/Lib.antt
+@@ -72,6 +72,11 @@ parse_redir_spec c s allow_fd =
+        (Some (i2 + 9))
+        None)
+ 
++-- Embedded forbidden control bytes (D3): 0x00..0x08, 0x0B..0x0C, 0x0E..0x1F, 0x7F
++abbrev pub is_lex_control_char_spec : ℕ → Bool
++is_lex_control_char_spec b =
++  leb b 8 || eqb b 11 || eqb b 12 || (leb 14 b && leb b 31) || eqb b 127
++
+ -- Control bytes: { < ( ) { } ` $ \ LF CR }
+ abbrev pub is_control_byte_spec : ℕ → Bool
+ is_control_byte_spec b =
+@@ -124,61 +129,63 @@ lex_step c st =
+   elim (get_elem? c st.i) [
+     | None ↦ Ok st
+     | Some b ↦
+-        cond (not (eqb st.q 0))
+-          -- Inside quotes
+-          (cond (eqb st.q 34 && eqb b 92 && ltb (st.i + 1) (length c))
+-            (elim (get_elem? c (st.i + 1)) [
+-              | None ↦ Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })
+-              | Some nb ↦
+-                  cond (eqb nb 34)
+-                    (Err (1, 0))
+-                    (cond (eqb nb 92)
+-                      (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 2 }))
+-                      (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))
+-            ])
+-            (cond (eqb b st.q)
+-              (Ok (record st { q = 0; i = st.i + 1 }))
+-              (cond (eqb st.q 34 && (eqb b 36 || eqb b 96))
+-                (Err (2, b))
+-                (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))))
+-          -- Outside quotes
+-          (cond (eqb b 39 || eqb b 34)
+-            (Ok (record st { q = b; in_tok = true; quoted = true; i = st.i + 1 }))
+-          (cond (eqb b 32 || eqb b 9)
+-            (let st1 = lex_end_state st in Ok (record st1 { i = st.i + 1 }))
+-          (cond (eqb b 38)
+-            (cond (ltb (st.i + 1) (length c) && is_byte_at c (st.i + 1) 62)
+-              (elim (parse_redir_spec c (st.i + 1) false) [
+-                | None ↦ Err (3, 0)
+-                | Some j ↦ let st1 = lex_end_state st in Ok (record st1 { i = j })
++        cond (is_lex_control_char_spec b)
++          (Err (12, b))
++          (cond (not (eqb st.q 0))
++            -- Inside quotes
++            (cond (eqb st.q 34 && eqb b 92 && ltb (st.i + 1) (length c))
++              (elim (get_elem? c (st.i + 1)) [
++                | None ↦ Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })
++                | Some nb ↦
++                    cond (eqb nb 34)
++                      (Err (1, 0))
++                      (cond (eqb nb 92)
++                        (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 2 }))
++                        (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))
+               ])
+-              (Err (3, 0)))
+-          (cond (eqb b 59)
+-            (Err (4, 0))
+-          (cond (eqb b 124)
+-            (let st1 = lex_end_state st in
+-             cond (eqb (length st1.seg) 0)
+-               (Err (5, 0))
+-               (Ok (record st1 { segs = st1.segs ++ [ st1.seg ]; seg = []; i = st.i + 1 })))
+-          (cond (eqb b 62)
+-            (cond (st.quoted || not (all_ascii_digits_spec st.tok))
+-              (Err (6, 0))
+-              (elim (parse_redir_spec c st.i true) [
+-                | None ↦ Err (6, 0)
+-                | Some j ↦ Ok (record st { tok = []; in_tok = false; i = j })
+-              ]))
+-          (cond (eqb b 35)
+-            (cond (not st.in_tok)
+-              (Err (7, 0))
+-              (Ok (record st { tok = st.tok ++ [ b ]; i = st.i + 1 })))
+-          (cond (is_control_byte_spec b)
+-            (Err (8, b))
+-            (let exp =
+-               st.expand
+-               || eqb b 42 || eqb b 63 || eqb b 91
+-               || (eqb b 126 && (not st.in_tok || (ltb 0 st.i && is_byte_at c (st.i - 1) 61)))
+-             in
+-             Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; expand = exp; i = st.i + 1 }))))))))))
++              (cond (eqb b st.q)
++                (Ok (record st { q = 0; i = st.i + 1 }))
++                (cond (eqb st.q 34 && (eqb b 36 || eqb b 96))
++                  (Err (2, b))
++                  (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))))
++            -- Outside quotes
++            (cond (eqb b 39 || eqb b 34)
++              (Ok (record st { q = b; in_tok = true; quoted = true; i = st.i + 1 }))
++            (cond (eqb b 32 || eqb b 9)
++              (let st1 = lex_end_state st in Ok (record st1 { i = st.i + 1 }))
++            (cond (eqb b 38)
++              (cond (ltb (st.i + 1) (length c) && is_byte_at c (st.i + 1) 62)
++                (elim (parse_redir_spec c (st.i + 1) false) [
++                  | None ↦ Err (3, 0)
++                  | Some j ↦ let st1 = lex_end_state st in Ok (record st1 { i = j })
++                ])
++                (Err (3, 0)))
++            (cond (eqb b 59)
++              (Err (4, 0))
++            (cond (eqb b 124)
++              (let st1 = lex_end_state st in
++               cond (eqb (length st1.seg) 0)
++                 (Err (5, 0))
++                 (Ok (record st1 { segs = st1.segs ++ [ st1.seg ]; seg = []; i = st.i + 1 })))
++            (cond (eqb b 62)
++              (cond (st.quoted || not (all_ascii_digits_spec st.tok))
++                (Err (6, 0))
++                (elim (parse_redir_spec c st.i true) [
++                  | None ↦ Err (6, 0)
++                  | Some j ↦ Ok (record st { tok = []; in_tok = false; i = j })
++                ]))
++            (cond (eqb b 35)
++              (cond (not st.in_tok)
++                (Err (7, 0))
++                (Ok (record st { tok = st.tok ++ [ b ]; i = st.i + 1 })))
++            (cond (is_control_byte_spec b)
++              (Err (8, b))
++              (let exp =
++                 st.expand
++                 || eqb b 42 || eqb b 63 || eqb b 91
++                 || (eqb b 126 && (not st.in_tok || (ltb 0 st.i && is_byte_at c (st.i - 1) 61)))
++               in
++               Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; expand = exp; i = st.i + 1 })))))))))))
+   ]
+ 
+ abbrev pub lex_loop : ℕ → List ℕ → LexState → LexResult
+diff --git a/lexer/src/lib.rt b/lexer/src/lib.rt
+index 25961b7..b0ef3e2 100644
+--- a/lexer/src/lib.rt
++++ b/lexer/src/lib.rt
+@@ -15,6 +15,7 @@ pub const CODE_CONTROL: u8 = 0x08;
+ pub const CODE_UNTERMINATED_QUOTE: u8 = 0x09;
+ pub const CODE_EMPTY_FINAL_STAGE: u8 = 0x0A;
+ pub const CODE_PATH_EXPANSION: u8 = 0x0B;
++pub const CODE_LEX_CONTROL_CHAR: u8 = 0x0C;
+ 
+ pub const MAX_SEGMENTS: usize = 64;
+ pub const MAX_TOKENS: usize = 512;
+@@ -102,6 +103,16 @@ pub fn parse_redir(c: &[u8], s: usize, allow_fd: bool) -> Option<usize>
+     None
+ }
+ 
++pub fn is_lex_control_char(b: u8) -> bool
++    ensures { result ≡ specs.is_lex_control_char_spec b }
++{
++    b <= 0x08
++        || b == 0x0B
++        || b == 0x0C
++        || (b >= 0x0E && b <= 0x1F)
++        || b == 0x7F
++}
++
+ pub fn is_control_byte(b: u8) -> bool
+     ensures { result ≡ specs.is_control_byte_spec b }
+ {
+@@ -138,6 +149,9 @@ pub fn lex_command(c: &[u8]) -> LexResult
+ 
+     'scan: while i < n {
+         let b = c[i];
++        if is_lex_control_char(b) {
++            return LexResult::Err(CODE_LEX_CONTROL_CHAR, b);
++        }
+         if q != 0 {
+             if q == 0x22 && b == 0x5C && i + 1 < n {
+                 let next_b = c[i + 1];

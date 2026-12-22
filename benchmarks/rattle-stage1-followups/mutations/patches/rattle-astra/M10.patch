@@ -1,0 +1,22 @@
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -721,8 +721,8 @@
+ fn update(d: u8, tier: u8, kind: u8, index: usize, class: u8, i: usize) -> (u8,u8,u8,usize)
+     ensures { result ≡ specs.step (d, tier, kind, index) class i }
+ {
+-    if class == 5 { return (0,3,1,i); }
+-    if d == 0 || class == 0 { return (d,tier,kind,index); }
++    if d != 1 && class == 5 { return (0,3,1,i); }
++    if d == 0 || class == 0 || class == 5 { return (d,tier,kind,index); }
+     if class >= 3 { return (0,3,2,i); }
+     if tier == 2 { return (1,2,0,i); }
+     (1,class,0,i)
+@@ -736,7 +736,7 @@
+     let mut i = 0usize;
+     for &b in cls {
+         v = update(v.0,v.1,v.2,v.3,b,i);
+-        if b == 5 { break; }
++        if v.0 == 0 && b == 5 { break; }
+         i += 1;
+     }
+     v

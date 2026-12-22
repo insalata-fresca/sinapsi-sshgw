@@ -1,0 +1,125 @@
+diff --git a/src/path.rs b/src/path.rs
+index 259981f..7cc1512 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -119,19 +119,17 @@ pub(super) fn evaluate(raw: &[u8], rules: [Vec<&[u8]>; 6]) -> Response {
+     let any = |list: &[Vec<u16>]| list.iter().any(|g| matches(g, &c));
+     let verdict = if prot(&c) || (path != clean && prot(&key(path))) {
+         5
+-    } else if !allow.is_empty() {
+-        // In allowlist mode the override exempts only the global deny.
+-        if any(&global) && !any(&exceptions) {
++    } else if any(&deny) {
++        // Only the mode determines the code for an explicit server denial.
++        if allow.is_empty() {
+             8
+-        } else if !any(&allow) {
+-            6
+-        } else if any(&deny) {
+-            7
+         } else {
+-            0
++            7
+         }
+-    } else if (any(&global) || any(&deny)) && !any(&exceptions) {
++    } else if any(&global) && !any(&exceptions) {
+         8
++    } else if !allow.is_empty() && !any(&allow) {
++        6
+     } else {
+         0
+     };
+diff --git a/tests/spec.rs b/tests/spec.rs
+index aa8dacc..60413d8 100644
+--- a/tests/spec.rs
++++ b/tests/spec.rs
+@@ -108,7 +108,7 @@ fn subtree_root_policy() {
+     r[3].push(b"/D?mo/**");
+     check(b"/demo", &r, 0, b"/demo");
+     r[5].push(b"/demo/**");
+-    check(b"/demo", &r, 0, b"/demo");
++    check(b"/demo", &r, 8, b"/demo");
+     r[4].push(b"/demo/**");
+     check(b"/demo", &r, 7, b"/demo");
+     r[5].clear();
+@@ -129,15 +129,18 @@ fn allowlist_global_exclusions_use_only_canonical_keys() {
+     r[3].push(b"/gone/**");
+     check(raw, &r, 8, clean);
+     r[5].push(b"/key/**");
+-    check(raw, &r, 8, clean);
++    check(raw, &r, 7, clean);
+     r[4][0] = b"/gone/**";
+-    check(raw, &r, 8, clean);
++    check(raw, &r, 7, clean);
+ 
+     r[3].push(b"/key/**");
++    check(raw, &r, 7, clean);
++    r[5][0] = b"/gone/**";
+     check(raw, &r, 6, clean);
++    r[5].push(b"/key/**");
+     r[4].push(b"/key/**");
+     check(raw, &r, 7, clean);
+-    r[5][0] = b"/gone/**";
++    r[5].pop();
+     check(raw, &r, 0, clean);
+ }
+ 
+@@ -173,10 +176,10 @@ fn policy_precedence_and_bytes() {
+     check(b"/x/../k", &r, 5, b"/k");
+     r[5].push(b"**");
+     r[3].push(b"/a");
+-    check(b"/a", &r, 0, b"/a");
++    check(b"/a", &r, 8, b"/a");
+     r[4].push(b"/a");
+     check(b"/a", &r, 7, b"/a");
+-    check(b"/b", &r, 6, b"/b");
++    check(b"/b", &r, 7, b"/b");
+     check(b"/k", &r, 5, b"/k");
+ }
+ 
+diff --git a/tests/support/properties.rs b/tests/support/properties.rs
+index 6106ce3..bf7a998 100644
+--- a/tests/support/properties.rs
++++ b/tests/support/properties.rs
+@@ -102,12 +102,12 @@ fn i1_i2_subtree_roots() {
+         let default_mode = !allow && !miss_rule;
+         let verdict = if (raw_hit && !raw_safe) || (clean_hit && !clean_safe) {
+             5
+-        } else if !exempt && (global || (default_mode && deny)) {
++        } else if deny && !default_mode {
++            7
++        } else if deny || (global && !exempt) {
+             8
+         } else if !default_mode && !allow {
+             6
+-        } else if allow && deny {
+-            7
+         } else {
+             0
+         };
+@@ -124,6 +124,25 @@ fn i1_i2_subtree_roots() {
+     }
+ }
+ 
++// Append a guaranteed canonical match to independently check D5's I2
++// across arbitrary prior rules. Neither spelling is protected here.
++#[test]
++fn i2_explicit_server_denial() {
++    let mut seed = Seed(0x51de_71a1_6b28_4805);
++    let pool: &[&[u8]] = &[b"", b"/gone/**", b"/other", b"/key/**", b"**", b"/k??"];
++    for _ in 0..4096 {
++        let mut r = empty();
++        for list in &mut r[2..] {
++            for _ in 0..seed.below(4) {
++                list.push(seed.pick(pool));
++            }
++        }
++        r[5].push(b"/key/**");
++        let code = if r[4].is_empty() { 8 } else { 7 };
++        check("/gone/../Key\n".as_bytes(), &r, code, "/Key\n".as_bytes());
++    }
++}
++
+ fn expected_classes(cls: &[u8], raw: u8) -> [u8; 8] {
+     if let Some(i) = cls.iter().position(|&k| k == 5) {
+         return [0, 0, 3, 1, 0, 0, 0, i as u8];

@@ -1,0 +1,109 @@
+diff --git a/README.md b/README.md
+index c45222a..2f35b8a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,7 +1,8 @@
+ # SSH filter, Stage 1
+ 
+-The verified filter of `rattle-stage1-spec.md` v1.2 with deltas D1 (`U/**` also matches what `U` does)
+-and D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty).
++The verified filter of `rattle-stage1-spec.md` v1.2 with deltas D1 (`U/**` also matches what `U` does),
++D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty)
++and D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too).
+ `//stage1_gate/filter:gate_filter` is the executable.
+ 
+ | Crate | Specification section | Read its `specs/Lib.antt` for |
+@@ -9,7 +10,7 @@ and D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is n
+ | `text` | 3 | `decode`, `lower`, `key`, `is_blank`, and `encode`, which `decode` inverts. `Table.antt` is the lowercase table. |
+ | `glob` | 4, by D1 | `matches`, and `Match`, the same as languages of tokens, where `Accepted` is D1's `A(T)` |
+ | `path` | 5, by D2 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
+-| `lex` | 6.1 | `lex` |
++| `lex` | 6.1, by D3 | `lex` |
+ | `wire` | 6.4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
+ | `filter` | 7.1 | `Serving` and `Exits`, the claims W1 to W5 about system calls |
+ 
+diff --git a/lex/specs/Lib.antt b/lex/specs/Lib.antt
+index d63dde0..41adff7 100644
+--- a/lex/specs/Lib.antt
++++ b/lex/specs/Lib.antt
+@@ -58,6 +58,10 @@ all_digits (b ∷ rest) = is_digit b && all_digits rest
+ abbrev pub ended : List (List ℕ) → List ℕ → Bool → List (List ℕ)
+ ended seg tok in_tok = cond in_tok (seg ++ [ tok ]) seg
+ 
++-- D3's bytes, refused in and out of quotes: 00..08, 0B..0C, 0E..1F and 7F
++abbrev pub is_forbidden : ℕ → Bool
++is_forbidden b = leb b 0x08 || (leb 0x0B b && leb b 0x0C) || (leb 0x0E b && leb b 0x1F) || eqb b 0x7F
++
+ -- < ( ) { } ` $ \ LF CR
+ abbrev pub is_control : ℕ → Bool
+ is_control b =
+@@ -89,7 +93,8 @@ lex_from segs seg tok in_tok quoted quote expand after_eq skip [] = finish segs
+ lex_from segs seg tok in_tok quoted quote expand after_eq (suc skip) (b ∷ rest) =
+   lex_from segs seg tok in_tok quoted quote expand after_eq skip rest
+ lex_from segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) =
+-  cond (not (eqb quote 0))
++  cond (is_forbidden b) (Err (12, b))
++  (cond (not (eqb quote 0))
+     (cond (eqb quote 34 && eqb b 92)
+       (cond (eqb (peek rest) 34) (Err (1, 0))
+         (lex_from segs seg (tok ++ [ 92 ]) true quoted quote expand false (cond (eqb (peek rest) 92) 1 0) rest))
+@@ -118,7 +123,7 @@ lex_from segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) =
+   (cond (eqb b 35)
+     (cond in_tok (lex_from segs seg (tok ++ [ b ]) in_tok quoted 0 expand false 0 rest) (Err (7, 0)))
+   (cond (is_control b) (Err (8, b))
+-  (lex_from segs seg (tok ++ [ b ]) true quoted 0 (expand || expands b in_tok after_eq) (eqb b 61) 0 rest)))))))))
++  (lex_from segs seg (tok ++ [ b ]) true quoted 0 (expand || expands b in_tok after_eq) (eqb b 61) 0 rest))))))))))
+ 
+ abbrev pub lex : List ℕ → Lexed
+ lex command = lex_from [] [] [] false false 0 false false 0 command
+diff --git a/lex/src/lib.rt b/lex/src/lib.rt
+index b54fc70..d23e7a8 100644
+--- a/lex/src/lib.rt
++++ b/lex/src/lib.rt
+@@ -173,6 +173,13 @@ fn ended(mut seg: Vec<Vec<u8>>, tok: Vec<u8>, in_tok: bool) -> Vec<Vec<u8>>
+     seg
+ }
+ 
++/// D3's bytes, refused wherever the lexer reads them: the ASCII controls but TAB, LF and CR.
++fn is_forbidden(b: u8) -> bool
++    ensures { result ≡ specs.is_forbidden b }
++{
++    b <= 0x08 || (0x0B <= b && b <= 0x0C) || (0x0E <= b && b <= 0x1F) || b == 0x7F
++}
++
+ fn is_control(b: u8) -> bool
+     ensures { result ≡ specs.is_control b }
+ {
+@@ -231,6 +238,9 @@ pub fn lex(c: &[u8]) -> Result<Vec<Vec<Vec<u8>>>, (u8, u8)>
+     let mut i: usize = 0;
+     while i < c.len() {
+         let b = c[i];
++        if is_forbidden(b) {
++            return Err((12, b));
++        }
+         i += 1;
+         if quote != 0 {
+             if quote == 34 {
+diff --git a/wire/proofs/Fits.antt b/wire/proofs/Fits.antt
+index 39ff14f..ad279f8 100644
+--- a/wire/proofs/Fits.antt
++++ b/wire/proofs/Fits.antt
+@@ -149,7 +149,8 @@ lex_small segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) n s
+   let fewer = ended_small seg tok in_tok in
+   let staged = all_bytes-append segs [ done ] in
+   let pushed = length-append tok [ b ] in
+-  either (not (eqb quote 0))
++  either (lexer.is_forbidden b) (refused _)
++  (either (not (eqb quote 0))
+     (either (eqb quote 34 && eqb b 92)
+       (either (eqb (lexer.peek rest) 34) (refused _)
+         (lex_small segs seg (tok ++ [ 92 ]) true quoted quote expand false (cond (eqb (lexer.peek rest) 92) 1 0) rest n (omega (length-append tok [ 92 ]))))
+@@ -171,7 +172,7 @@ lex_small segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) n s
+   (either (eqb b 35)
+     (either in_tok (lex_small segs seg (tok ++ [ b ]) in_tok quoted 0 expand false 0 rest n omega) (refused _))
+   (either (lexer.is_control b) (refused _)
+-  (lex_small segs seg (tok ++ [ b ]) true quoted 0 (expand || lexer.expands b in_tok after_eq) (eqb b 61) 0 rest n omega)))))))))
++  (lex_small segs seg (tok ++ [ b ]) true quoted 0 (expand || lexer.expands b in_tok after_eq) (eqb b 61) 0 rest n omega))))))))))
+ 
+ small_ok : (n : ℕ) (it : lexer.Lexed) (segs : lexer.Segments) → Small n it → it ≡ Ok segs → specs.all_bytes segs ≤ n
+ small_ok n it segs (refused error) is = absurd grind_qf

@@ -1,0 +1,160 @@
+diff --git a/proofs/Lib.antt b/proofs/Lib.antt
+index ca09a77..4d2d39d 100644
+--- a/proofs/Lib.antt
++++ b/proofs/Lib.antt
+@@ -49,11 +49,16 @@ from Rattle.gate.crate.needs use subtree-returns-goal, glob-loop-i-preserved-2-g
+ pub ruleset default_tactic = (auto, append-nil, append_assoc)
+ 
+ 
+--- D2. Once protection clears, an override cancels only the global veto.
++-- D5. Exact mode results after protection, including colliding rules.
++pub default-verdict : (pc pp sc sp gd ex a d : Bool) →
++  ((pc && not sc) || (pp && not sp)) ≡ false →
++  decision pc pp sc sp gd ex false a d ≡ cond (d || (gd && not ex)) 8 0
++default-verdict pc pp sc sp gd ex a d clear = grind
++
+ pub allowlist-verdict : (pc pp sc sp gd ex a d : Bool) →
+   ((pc && not sc) || (pp && not sp)) ≡ false →
+   decision pc pp sc sp gd ex true a d ≡
+-    cond (gd && not ex) 8 (cond (not a) 6 (cond d 7 0))
++    cond d 7 (cond (gd && not ex) 8 (cond a 0 6))
+ allowlist-verdict pc pp sc sp gd ex a d clear = grind
+ 
+ -- I1. Each protected check is independently sufficient.
+@@ -189,6 +194,21 @@ I2 c p prot safe gd over allow deny more extra suffix =
+   deny-extension (λ g. glob g c) (λ g. glob g p) prot more gd extra deny suffix
+     (exempt safe c) (exempt safe p) (hits over c) (not (eqb (length allow) 0)) (hits allow c)
+ 
++-- I2, second clause. Directly from the decision function, independently
++-- of the mode equivalences and without any assumption on other lists.
++pub server-first : (pc pp sc sp gd ex mode a d : Bool) →
++  ((pc && not sc) || (pp && not sp)) ≡ false → d ≡ true →
++  decision pc pp sc sp gd ex mode a d ≡ cond mode 7 8
++server-first pc pp sc sp gd ex mode a d clear hit = grind
++
++pub I2-server : (c p : Key) (prot safe gd over allow deny : Rules) →
++  ((hits prot c && not (exempt safe c)) || (hits prot p && not (exempt safe p))) ≡ false →
++  hits deny c ≡ true →
++  policy c p prot safe gd over allow deny ≡ cond (not (eqb (length allow) 0)) 7 8
++I2-server c p prot safe gd over allow deny =
++  server-first (hits prot c) (hits prot p) (exempt safe c) (exempt safe p)
++    (hits gd c) (hits over c) (not (eqb (length allow) 0)) (hits allow c) (hits deny c)
++
+ pub I3 : (tab cmd : List ℕ) (raw : ℕ) (cls tail : List ℕ) →
+   aggregate tab cmd raw cls ≡ 0 ∷ 2 ∷ tail →
+   let d = decodeFrom tab false 0 0 0 true [] cmd in
+@@ -379,6 +399,27 @@ I2-response tab p tail prot safe gd over allow deny more extra suffix =
+     (policy c raw (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix))
+     r.1 tail (I2 c raw prot safe gd over allow deny more extra suffix)
+ 
++pub wire-server : (err d : ℕ) (mode : Bool) (c : List ℕ) →
++  err ≡ 0 → d ≡ cond mode 7 8 →
++  pathWire err d c ≡ ([ 0, cond mode 7 8 ] ++ as16 (length c)) ++ c
++wire-server err d mode c success priority = grind
++
++pub I2-server-response : (tab p : List ℕ) (prot safe gd over allow deny : Rules) →
++  let r = canonical tab p in
++  let c = key tab r.1 in
++  let raw = key tab p in
++  r.0 ≡ 0 →
++  ((hits prot c && not (exempt safe c)) || (hits prot raw && not (exempt safe raw))) ≡ false →
++  hits deny c ≡ true →
++  responsePath tab p prot safe gd over allow deny ≡
++    ([ 0, cond (not (eqb (length allow) 0)) 7 8 ] ++ as16 (length r.1)) ++ r.1
++I2-server-response tab p prot safe gd over allow deny success clear hit =
++  let r = canonical tab p in
++  let c = key tab r.1 in
++  let raw = key tab p in
++  wire-server r.0 (policy c raw prot safe gd over allow deny)
++    (not (eqb (length allow) 0)) r.1 success (I2-server c raw prot safe gd over allow deny clear hit)
++
+ pub subtree-returns {𝓁} : subtree-returns-goal {𝓁}
+ unfolding subtree
+ subtree-returns h = grind
+diff --git a/smoke.py b/smoke.py
+index 6444092..ced03fd 100644
+--- a/smoke.py
++++ b/smoke.py
+@@ -39,22 +39,40 @@ ev(b'/demo',0,b'/demo',(tree,[b'/demo'],[],[],[],[]))
+ ev(b'/demo',0,b'/demo',([],[],[],[],tree,[]))
+ ev(b'/demo',8,b'/demo',([],[],tree,[],[],[]))
+ ev(b'/demo',7,b'/demo',([],[],[],[],tree,tree))
+-ev(b'/demo',0,b'/demo',([],[],[b'**'],tree,[],[b'**']))
+-# D2. Global veto precedes membership and server deny in allowlist mode.
++ev(b'/demo',8,b'/demo',([],[],[b'**'],tree,[],[b'**']))
++# D2 with D5 priority. Global veto still precedes membership.
+ demo = [b'/demo']
+ for gd,over,allow,deny,k in [
+     (demo, [], demo, [], 8),
+     (tree, [], [b'/x'], [], 8),
+-    (demo, [], demo, demo, 8),
++    (demo, [], demo, demo, 7),
+     (tree, demo, [b'/x'], [], 6),
+     (tree, tree, tree, [], 0),
+     (demo, demo, demo, demo, 7),
+-    ([], demo, [], demo, 0),
++    ([], demo, [], demo, 8),
+ ]:
+     ev(b'/demo',k,b'/demo',([],[],gd,over,allow,deny))
++# D5 examples in specification order.
++for prot,deny,gd,over,allow,k in [
++    ([], demo, [], demo, [], 8),
++    ([], tree, tree, tree, [], 8),
++    ([], tree, [], tree, [b'/x'], 7),
++    ([], tree, tree, [], tree, 7),
++    ([], [], tree, demo, [b'/x'], 6),
++    ([], [], tree, demo, tree, 0),
++    (tree, tree, [], tree, tree, 5),
++]:
++    ev(b'/demo',k,b'/demo',(prot,[],gd,over,allow,deny))
++# An exact safe key clears only its own spelling. Deny sees canonical only.
++ev(b'/demo',7,b'/demo',(tree,demo,tree,tree,[b'/x'],tree))
++ev(b'/demo/',5,b'/demo',(tree,demo,tree,tree,[b'/x'],tree))
++ev(b'/demo/',5,b'/demo',(tree,[b'/demo/'],tree,tree,[b'/x'],tree))
+ # Canonical-only global matches, original canonical bytes, raw protection first.
+ raw = b'/x/../DeMo\n'
+ canon = b'/DeMo\n'
++ev(raw,7,canon,([],[],tree,[],[b'/x'],tree))
++ev(raw,8,canon,([],[],tree,tree,[],tree))
++ev(raw,0,canon,([],[],tree,tree,tree,[raw]))
+ ev(raw,8,canon,([],[],tree,[raw],tree,[]))
+ ev(raw,0,canon,([],[],[raw],[],tree,[]))
+ ev(raw,5,canon,([raw],[],tree,[],tree,[]))
+diff --git a/specs/Lib.antt b/specs/Lib.antt
+index fb63f70..3764488 100644
+--- a/specs/Lib.antt
++++ b/specs/Lib.antt
+@@ -13,9 +13,8 @@ from RattleGenerated.Prelude use
+ abbrev pub decision : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → ℕ
+ decision pc pp sc sp gd exempt mode allowed denied =
+   cond ((pc && not sc) || (pp && not sp)) 5
+-    (cond mode
+-      (cond (gd && not exempt) 8 (cond allowed (cond denied 7 0) 6))
+-      (cond ((gd || denied) && not exempt) 8 0))
++    (cond denied (cond mode 7 8)
++      (cond (gd && not exempt) 8 (cond (mode && not allowed) 6 0)))
+ 
+ abbrev pub cell : ℕ → ℕ → Bool → Bool → Bool → Bool
+ cell t u diag left up =
+diff --git a/src/main.rt b/src/main.rt
+index 2dd9c05..d3fc8c8 100644
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -455,11 +455,12 @@ fn decide(pc: bool, pp: bool, sc: bool, sp: bool, gd: bool, exempt: bool, mode:
+     ensures { result ≡ specs.decision pc pp sc sp gd exempt mode allowed denied }
+ {
+     if (pc && !sc) || (pp && !sp) { return 5; }
+-    if mode {
+-        if gd && !exempt { return 8; }
+-        if !allowed { return 6; }
+-        if denied { return 7; }
+-    } else if (gd || denied) && !exempt { return 8; }
++    if denied {
++        if mode { return 7; }
++        return 8;
++    }
++    if gd && !exempt { return 8; }
++    if mode && !allowed { return 6; }
+     0
+ }
+ 

@@ -1,0 +1,259 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod LexerProofs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.lexer.crate.needs use
+    all_ascii_digits-returns-then-b-gt57-goal, all_ascii_digits-scan-preserved-goal,
+    lex_command-returns-clause-bytes_bound-goal, lex_command-returns-clause-exact-goal,
+    lex_command-returns-in-None-2-clause-exact-goal,
+    lex_command-returns-in-None-clause-exact-goal, lex_command-returns-then-b-eq38-clause-exact-goal,
+    lex_command-returns-then-b-eq59-clause-exact-goal,
+    lex_command-returns-then-b-eq96-clause-exact-goal,
+    lex_command-returns-then-expand-clause-exact-goal,
+    lex_command-returns-then-is_control_byte-clause-exact-goal,
+    lex_command-returns-then-is_lex_control_char-clause-exact-goal,
+    lex_command-returns-then-len-eq0-clause-exact-goal,
+    lex_command-returns-then-len-gt0-clause-exact-goal,
+    lex_command-returns-then-next_b-eq34-clause-exact-goal,
+    lex_command-returns-then-not-all_ascii_digits-clause-exact-goal,
+    lex_command-returns-then-not-in_tok-clause-exact-goal,
+    lex_command-returns-then-q-ne0-clause-exact-goal, lex_command-scan-preserved-2-goal,
+    lex_command-scan-preserved-3-goal, lex_command-scan-preserved-4-goal,
+    lex_command-scan-preserved-5-goal, lex_within_limits-outer-preserved-goal,
+    lex_within_limits-returns-then-nt-total_tokens-goal,
+    parse_redir-returns-clause-exact-goal, parse_redir-returns-then-c-eq38-clause-exact-goal,
+    parse_redir-returns-then-is_bound-2-clause-exact-goal,
+    parse_redir-returns-then-is_bound-clause-exact-goal,
+    parse_redir-returns-then-n-lt9-clause-exact-goal,
+    parse_redir-returns-then-not-allow_fd-clause-exact-goal
+from Rattle.lexer.crate.proofs.LexerProofs use
+    drop_all_nil, drop_next_eq, lex_loop_done, lex_loop_step, skip_digits_step, skip_digits_stop,
+    skip_ws_step, skip_ws_stop, total_bytes_seg_snoc, total_bytes_segs_snoc
+from Rattle.lexer.specs use LexState, lex_command_spec, parse_redir_spec
+from RattleGenerated.Prelude use inl, inr, length, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?-eq-none, lengths
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, get_elem?-eq-none, total_bytes_seg_snoc, total_bytes_segs_snoc)
+
+pub all_ascii_digits-returns-then-b-gt57 {𝓁} : all_ascii_digits-returns-then-b-gt57-goal {𝓁}
+all_ascii_digits-returns-then-b-gt57 known =
+  grind (drop_next_eq known.args.tok.now known.scan.i known.element-tok.value known.element-tok.is, known.scan.invariant.1)
+
+pub all_ascii_digits-scan-preserved {𝓁} : all_ascii_digits-scan-preserved-goal {𝓁}
+all_ascii_digits-scan-preserved known =
+  (omega, grind (drop_next_eq known.args.tok.now known.scan.i known.element-tok.value known.element-tok.is, known.scan.invariant.1))
+
+pub parse_redir-returns-then-not-allow_fd-clause-exact {𝓁} : parse_redir-returns-then-not-allow_fd-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-then-not-allow_fd-clause-exact known = grind
+
+pub parse_redir-returns-then-is_bound-clause-exact {𝓁} : parse_redir-returns-then-is_bound-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-then-is_bound-clause-exact known =
+  let stop = skip_digits_stop known.args.c.now known.digits.j (
+    let cases : (length known.args.c.now ≤ known.digits.j) ⊎ (known.digits.j < length known.args.c.now) = omega in
+    elim cases [
+      | inl hge ↦ inl hge
+      | inr hlt ↦
+          elim known.not-then-j-n.branch [
+            | inl w ↦ absurd omega
+            | inr (inl w) ↦ inr (w.element-c-2.value, w.element-c-2.is, grind)
+            | inr (inr w) ↦ inr (w.element-c-2.value, w.element-c-2.is, grind)
+          ]
+    ]
+  ) in
+  grind (stop, known.digits.invariant.2)
+
+pub parse_redir-returns-then-c-eq38-clause-exact {𝓁} : parse_redir-returns-then-c-eq38-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-then-c-eq38-clause-exact known =
+  let stop = skip_digits_stop known.args.c.now known.digits.j (
+    let cases : (length known.args.c.now ≤ known.digits.j) ⊎ (known.digits.j < length known.args.c.now) = omega in
+    elim cases [
+      | inl hge ↦ inl hge
+      | inr hlt ↦
+          elim known.not-then-j-n.branch [
+            | inl w ↦ absurd omega
+            | inr (inl w) ↦ inr (w.element-c-2.value, w.element-c-2.is, grind)
+            | inr (inr w) ↦ inr (w.element-c-2.value, w.element-c-2.is, grind)
+          ]
+    ]
+  ) in
+  grind (stop, known.digits.invariant.2)
+
+pub parse_redir-returns-then-n-lt9-clause-exact {𝓁} : parse_redir-returns-then-n-lt9-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-then-n-lt9-clause-exact known =
+  let stop = skip_ws_stop known.args.c.now known.ws.i (
+    let cases : (length known.args.c.now ≤ known.ws.i) ⊎ (known.ws.i < length known.args.c.now) = omega in
+    elim cases [
+      | inl hge ↦ inl hge
+      | inr hlt ↦
+          elim known.not-then-i-n-3.branch [
+            | inl w ↦ absurd omega
+            | inr w ↦ inr (w.element-c.value, w.element-c.is, grind)
+          ]
+    ]
+  ) in
+  grind (stop, known.ws.invariant.2)
+
+pub parse_redir-returns-then-is_bound-2-clause-exact {𝓁} : parse_redir-returns-then-is_bound-2-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-then-is_bound-2-clause-exact known =
+  let stop = skip_ws_stop known.args.c.now known.ws.i (
+    let cases : (length known.args.c.now ≤ known.ws.i) ⊎ (known.ws.i < length known.args.c.now) = omega in
+    elim cases [
+      | inl hge ↦ inl hge
+      | inr hlt ↦
+          elim known.not-then-i-n-3.branch [
+            | inl w ↦ absurd omega
+            | inr w ↦ inr (w.element-c.value, w.element-c.is, grind)
+          ]
+    ]
+  ) in
+  grind (stop, known.ws.invariant.2)
+
+pub parse_redir-returns-clause-exact {𝓁} : parse_redir-returns-clause-exact-goal {𝓁}
+unfolding parse_redir_spec
+parse_redir-returns-clause-exact known =
+  let stop = skip_ws_stop known.args.c.now known.ws.i (
+    let cases : (length known.args.c.now ≤ known.ws.i) ⊎ (known.ws.i < length known.args.c.now) = omega in
+    elim cases [
+      | inl hge ↦ inl hge
+      | inr hlt ↦
+          elim known.not-then-i-n-3.branch [
+            | inl w ↦ absurd omega
+            | inr w ↦ inr (w.element-c.value, w.element-c.is, grind)
+          ]
+    ]
+  ) in
+  grind (stop, known.ws.invariant.2)
+
+-- lex_command proofs: every branch just unfolds one step via lex_loop_step or finishes via lex_loop_done!
+pub lex_command-returns-then-is_lex_control_char-clause-exact {𝓁} : lex_command-returns-then-is_lex_control_char-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-is_lex_control_char-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-next_b-eq34-clause-exact {𝓁} : lex_command-returns-then-next_b-eq34-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-next_b-eq34-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-b-eq96-clause-exact {𝓁} : lex_command-returns-then-b-eq96-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-b-eq96-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-scan-preserved-2 {𝓁} : lex_command-scan-preserved-2-goal {𝓁}
+lex_command-scan-preserved-2 known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  (grind, grind lengths, grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2))
+
+pub lex_command-scan-preserved-3 {𝓁} : lex_command-scan-preserved-3-goal {𝓁}
+lex_command-scan-preserved-3 known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  (grind, grind (total_bytes_seg_snoc), grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2))
+
+pub lex_command-returns-in-None-clause-exact {𝓁} : lex_command-returns-in-None-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-in-None-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-b-eq38-clause-exact {𝓁} : lex_command-returns-then-b-eq38-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-b-eq38-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-b-eq59-clause-exact {𝓁} : lex_command-returns-then-b-eq59-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-b-eq59-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-len-eq0-clause-exact {𝓁} : lex_command-returns-then-len-eq0-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-len-eq0-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-not-all_ascii_digits-clause-exact {𝓁} : lex_command-returns-then-not-all_ascii_digits-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-not-all_ascii_digits-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-scan-preserved-4 {𝓁} : lex_command-scan-preserved-4-goal {𝓁}
+lex_command-scan-preserved-4 known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  (grind, grind, grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2))
+
+pub lex_command-returns-in-None-2-clause-exact {𝓁} : lex_command-returns-in-None-2-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-in-None-2-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-not-in_tok-clause-exact {𝓁} : lex_command-returns-then-not-in_tok-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-not-in_tok-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-is_control_byte-clause-exact {𝓁} : lex_command-returns-then-is_control_byte-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-is_control_byte-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-scan-preserved-5 {𝓁} : lex_command-scan-preserved-5-goal {𝓁}
+lex_command-scan-preserved-5 known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  (omega, grind (lengths, total_bytes_seg_snoc, total_bytes_segs_snoc), grind (lex_loop_step known.args.c.now st omega, known.scan.invariant.2))
+
+pub lex_command-returns-then-q-ne0-clause-exact {𝓁} : lex_command-returns-then-q-ne0-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-q-ne0-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_done known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-len-gt0-clause-exact {𝓁} : lex_command-returns-then-len-gt0-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-len-gt0-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_done known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-then-expand-clause-exact {𝓁} : lex_command-returns-then-expand-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-then-expand-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_done known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_command-returns-clause-bytes_bound {𝓁} : lex_command-returns-clause-bytes_bound-goal {𝓁}
+lex_command-returns-clause-bytes_bound known =
+  grind (total_bytes_seg_snoc, total_bytes_segs_snoc)
+
+pub lex_command-returns-clause-exact {𝓁} : lex_command-returns-clause-exact-goal {𝓁}
+unfolding lex_command_spec
+lex_command-returns-clause-exact known =
+  let st : LexState = record { segs = known.scan.segs; seg = known.scan.seg; tok = known.scan.tok; in_tok = known.scan.in_tok; quoted = known.scan.quoted; q = known.scan.q; expand = known.scan.expand; i = known.scan.i } in
+  grind (lex_loop_done known.args.c.now st omega, known.scan.invariant.2)
+
+pub lex_within_limits-returns-then-nt-total_tokens {𝓁} : lex_within_limits-returns-then-nt-total_tokens-goal {𝓁}
+lex_within_limits-returns-then-nt-total_tokens known =
+  let d = drop_next_eq known.args.segs.now known.outer.s known.element-segs.value known.element-segs.is in
+  grind (d, known.outer.invariant.2)
+
+pub lex_within_limits-outer-preserved {𝓁} : lex_within_limits-outer-preserved-goal {𝓁}
+lex_within_limits-outer-preserved known =
+  let d = drop_next_eq known.args.segs.now known.outer.s known.element-segs.value known.element-segs.is in
+  (omega, omega, grind (d, known.outer.invariant.2))

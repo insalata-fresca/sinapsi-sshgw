@@ -1,0 +1,195 @@
+diff --git a/src/command.rs b/src/command.rs
+index be7e4e3..23f1684 100644
+--- a/src/command.rs
++++ b/src/command.rs
+@@ -3,6 +3,7 @@ use super::{put, Response, LIMIT, MISMATCH};
+ type Segment = Vec<Vec<u8>>;
+ type LexError = (u8, u8);
+ const EXPANSION: u8 = 11;
++const LEX_CONTROL_CHAR: u8 = 0x0c;
+ 
+ fn redirect(c: &[u8], start: usize, allow_fd: bool) -> Option<usize> {
+     let mut i = start + 1;
+@@ -61,6 +62,10 @@ fn lex(c: &[u8]) -> Result<Vec<Segment>, LexError> {
+     let mut i = 0;
+     while i < c.len() {
+         let b = c[i];
++        // Check only the current byte so earlier syntax errors keep precedence.
++        if matches!(b, 0x00..=0x08 | 0x0b..=0x0c | 0x0e..=0x1f | 0x7f) {
++            return Err((LEX_CONTROL_CHAR, b));
++        }
+         if let Some(q) = quote {
+             if q == b'"' && b == b'\\' {
+                 match c.get(i + 1) {
+diff --git a/tests/spec.rs b/tests/spec.rs
+index a860577..84f0ab7 100644
+--- a/tests/spec.rs
++++ b/tests/spec.rs
+@@ -287,7 +287,7 @@ fn quoting_and_arbitrary_bytes() {
+     lexed(b"a#b", &[&[b"a#b"]]);
+     error(b"#a", 7, 0);
+     lexed(b"ls \xff\xfe", &[&[b"ls", b"\xff\xfe"]]);
+-    lexed(b"a\0b", &[&[b"a\0b"]]);
++    error(b"a\0b", 0x0c, 0);
+     lexed(b"'x'~ ] a~", &[&[b"x~", b"]", b"a~"]]);
+     lexed(
+         b"'*?$|#;\x60[]~\\\r\n' \"|&;\n\"",
+@@ -306,6 +306,60 @@ fn quoting_and_arbitrary_bytes() {
+     }
+ }
+ 
++#[test]
++fn control_byte_transitions() {
++    for b in 0..=255u8 {
++        let bare = [b'a', b, b'b'];
++        let single = [b'\'', b'a', b, b'b', b'\''];
++        let double = [b'"', b'a', b, b'b', b'"'];
++        if matches!(b, b'\t' | b'\n' | b'\r') || !b.is_ascii() {
++            lexed(&single, &[&[&bare]]);
++            lexed(&double, &[&[&bare]]);
++            match b {
++                b'\t' => lexed(&bare, &[&[b"a", b"b"]]),
++                b'\n' | b'\r' => error(&bare, 8, b),
++                _ => lexed(&bare, &[&[&bare]]),
++            }
++        } else if b.is_ascii_control() {
++            for c in [bare.as_slice(), &single, &double] {
++                error(c, 0x0c, b);
++            }
++        }
++    }
++}
++
++#[test]
++fn control_error_precedence() {
++    error(b"&", 3, 0);
++    error(b";/\0", 4, 0);
++    error(b"\\\0", 8, b'\\');
++    error(b"\"\\\"\0", 1, 0);
++    error(b"\"\\\x7f\"", 0x0c, 0x7f);
++    error(b"*\"\x01", 0x0c, 1);
++    error(b"a|\x1f\0;", 0x0c, 0x1f);
++    error(b">/dev/null\0", 6, 0);
++    error(b">&2\x0b", 6, 0);
++    error(b"&>/dev/null\x7f", 3, 0);
++    error(b"a 2>/dev/null \0", 0x0c, 0);
++    error(b"a >&2|\x0b", 0x0c, 0x0b);
++    error(b"a &>/dev/null\t\x7f", 0x0c, 0x7f);
++
++    for b in [0x0b, 0x0c] {
++        assert_eq!(filter(&command(2, &[b])), [0, 0x0c, b]);
++        assert_eq!(
++            filter(&pipeline(&[b], 1, &[])),
++            [0, 0, 3, 2, 2, 0, 255, 255]
++        );
++    }
++    for c in [[0xff, 1], [1, 0xff]] {
++        assert_eq!(filter(&command(2, &c)), [0, 0x0c, 1]);
++        assert_eq!(filter(&pipeline(&c, 1, &[])), [0, 0, 3, 2, 1, 0, 255, 255]);
++    }
++    assert_eq!(filter(&pipeline(b"\0", 0, &[6])), [1]);
++    assert_eq!(filter(&pipeline(b"\0", 0, &[0; 65])), [3]);
++    assert_eq!(filter(&command(2, &vec![0; 24577])), [3]);
++}
++
+ #[test]
+ fn redirects_and_boundaries() {
+     lexed(b"cat f 2>/dev/null | wc", &[&[b"cat", b"f"], &[b"wc"]]);
+@@ -416,6 +470,7 @@ fn command_caps_and_precedence() {
+         assert_eq!(filter(&pipeline(s.as_bytes(), 1, &[])), [3]);
+         error(format!("{s} *").as_bytes(), 11, 0);
+         error(format!("{s};").as_bytes(), 4, 0);
++        error(format!("{s}\0").as_bytes(), 0x0c, 0);
+         error(format!("{s}|").as_bytes(), 10, 0);
+     }
+ }
+@@ -440,7 +495,7 @@ fn aggregation_prechecks() {
+             [0, 0, 3, 2, 2, 0, 255, 255]
+         );
+     }
+-    for c in ["\u{180e}", "\u{200b}", "\0", "''", "a", "😀"] {
++    for c in ["\u{180e}", "\u{200b}", "''", "a", "😀"] {
+         assert_eq!(
+             filter(&pipeline(c.as_bytes(), 1, &[0])),
+             [0, 2, 0, 0, 0, 0, 255, 255]
+diff --git a/tests/stream.rs b/tests/stream.rs
+index 6731f29..3876516 100644
+--- a/tests/stream.rs
++++ b/tests/stream.rs
+@@ -44,9 +44,14 @@ fn w1_w2_w4_w5_interactive() {
+         (invalid, vec![4]),
+         (vec![3, 0, 1, b'x', 0, 0, 0], vec![5]),
+         (path, vec![0, 0, 0, 1, b'/']),
++        (vec![2, 0, 2, 0, 255], vec![0, 0x0c, 0]),
+         (
+-            vec![2, 0, 2, 0, 255],
+-            vec![0, 0, 0, 0, 1, 0, 1, 0, 2, 0, 255],
++            vec![3, 0, 1, 0, 1, 0, 0],
++            vec![0, 0, 3, 1, 3, 0x0c, 255, 255],
++        ),
++        (
++            vec![2, 0, 2, 128, 255],
++            vec![0, 0, 0, 0, 1, 0, 1, 0, 2, 128, 255],
+         ),
+         (
+             vec![3, 0, 1, b'x', 0, 0, 1, 0],
+diff --git a/tests/support/properties.rs b/tests/support/properties.rs
+index c8f7aaa..7a8b2d5 100644
+--- a/tests/support/properties.rs
++++ b/tests/support/properties.rs
+@@ -137,6 +137,25 @@ fn expected_classes(cls: &[u8]) -> [u8; 8] {
+     [0, 2, 0, 0, 0, 0, 255, 255]
+ }
+ 
++#[test]
++fn i3_i4_quoted_controls() {
++    for b in (0..=127u8).filter(u8::is_ascii_control) {
++        for quote in [b'\'', b'"'] {
++            let c = [b'x', b'|', quote, b, quote];
++            for raw in 0..=1 {
++                for cls in [[0, 0], [3, 5], [5, 5]] {
++                    let expected = if b"\t\n\r".contains(&b) {
++                        expected_classes(&cls)
++                    } else {
++                        [0, 0, 3, if raw == 1 { 1 } else { 2 }, 3, 0x0c, 255, 255]
++                    };
++                    assert_eq!(filter(&pipeline(&c, raw, &cls)), expected, "{c:?} {cls:?}");
++                }
++            }
++        }
++    }
++}
++
+ #[test]
+ fn i3_i4_seeded_commands() {
+     let mut seed = Seed(0xface_f00d_5eed_4351);
+@@ -158,7 +177,7 @@ fn i3_i4_seeded_commands() {
+                     "a b",
+                     "a&>/dev/null",
+                     "😀",
+-                    "\0",
++                    "'\t\r\n'",
+                     "x#y",
+                 ])
+                 .as_bytes(),
+@@ -171,7 +190,7 @@ fn i3_i4_seeded_commands() {
+         }
+         if i % 3 == 2 {
+             let pos = seed.below(c.len());
+-            c[pos] = seed.pick(b"#~?*\xff\t ;|\x60\"'\\<>&$\n");
++            c[pos] = seed.pick(b"#~?*\xff\t ;|\0\x0b\x0c\x1f\x7f\x60\"'\\<>&$\n");
+         }
+         if i % 11 == 0 {
+             c = seed
+@@ -181,6 +200,11 @@ fn i3_i4_seeded_commands() {
+         }
+         let raw = seed.below(2) as u8;
+         let lex = filter(&command(2, &c));
++        if lex.starts_with(&[0, 0, 0]) {
++            assert!(c
++                .iter()
++                .all(|b| !b.is_ascii_control() || b"\t\n\r".contains(b)));
++        }
+         let result = filter(&pipeline(&c, raw, &cls));
+         let expected = match std::str::from_utf8(&c) {
+             Err(_) => vec![0, 0, 3, 2, 1, 0, 255, 255],

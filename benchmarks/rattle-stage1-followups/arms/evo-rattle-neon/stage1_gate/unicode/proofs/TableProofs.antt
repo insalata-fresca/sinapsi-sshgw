@@ -1,0 +1,309 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.unicode.specs use
+    decode_utf8_step_spec, is_blank_utf8_from, is_valid_utf8_from, lower_u16_spec, lookup_pairs,
+    utf8_to_key_from
+from Rattle.unicode.types use table-LOWER_KEYS, table-LOWER_VALS
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true,
+    ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌
+
+pub get_elem?_lt : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → i < length xs
+get_elem?_lt [] _ _ h = absurd cc
+get_elem?_lt (_ ∷ _) zero _ _ = omega
+get_elem?_lt (_ ∷ xs) (suc i) v h = omega (get_elem?_lt xs i v h)
+
+abbrev pub is_strictly_sorted_from : ℕ → List ℕ → Bool
+is_strictly_sorted_from _ [] = true
+is_strictly_sorted_from prev (x ∷ xs) = ltb prev x && is_strictly_sorted_from x xs
+
+abbrev pub is_strictly_sorted : List ℕ → Bool
+is_strictly_sorted [] = true
+is_strictly_sorted (x ∷ xs) = is_strictly_sorted_from x xs
+
+pub keys_strictly_sorted : is_strictly_sorted table-LOWER_KEYS ≡ true
+keys_strictly_sorted = refl
+
+pub keys_length : length table-LOWER_KEYS ≡ 1172
+keys_length = refl
+
+pub strictly_sorted_gt :
+    (a : ℕ) (xs : List ℕ)
+    → is_strictly_sorted_from a xs ≡ true
+    → (i v : ℕ) → get_elem? xs i ≡ Some v → a < v
+strictly_sorted_gt _ [] _ _ _ h = absurd cc
+strictly_sorted_gt a (x ∷ xs) hs zero v h = grind
+strictly_sorted_gt a (x ∷ xs) hs (suc i) v h =
+  let hax : a < x = grind only (hs) in
+  let htail : is_strictly_sorted_from x xs ≡ true = grind only (hs) in
+  let step : x < v = strictly_sorted_gt x xs htail i v h in
+  omega (hax, step)
+
+pub strictly_sorted_lt :
+    (xs : List ℕ)
+    → is_strictly_sorted xs ≡ true
+    → (i j vi vj : ℕ) → i < j
+    → get_elem? xs i ≡ Some vi → get_elem? xs j ≡ Some vj
+    → vi < vj
+strictly_sorted_lt [] _ _ _ _ _ _ hi _ = absurd cc
+strictly_sorted_lt (x ∷ xs) hs zero zero _ _ hlt _ _ = absurd omega
+strictly_sorted_lt (x ∷ xs) hs zero (suc j) vi vj _ hi hj =
+  let eqv : x ≡ vi = cc in
+  let gt : x < vj = strictly_sorted_gt x xs hs j vj hj in
+  omega (eqv, gt)
+strictly_sorted_lt (x ∷ xs) hs (suc i) zero _ _ hlt _ _ = absurd omega
+strictly_sorted_lt (x ∷ xs) hs (suc i) (suc j) vi vj hlt hi hj =
+  let tail_sorted : is_strictly_sorted xs ≡ true =
+    elim xs as (λ ys. is_strictly_sorted_from x ys ≡ true → is_strictly_sorted ys ≡ true) [
+      | [] ↦ λ _. refl
+      | y ∷ ys ↦ λ h. grind only (h)
+    ] hs
+  in
+  strictly_sorted_lt xs tail_sorted i j vi vj omega hi hj
+
+pub keys_lt :
+    (i j vi vj : ℕ) → i < j
+    → get_elem? table-LOWER_KEYS i ≡ Some vi
+    → get_elem? table-LOWER_KEYS j ≡ Some vj
+    → vi < vj
+keys_lt = strictly_sorted_lt table-LOWER_KEYS keys_strictly_sorted
+
+pub lookup_pairs_hit :
+    (ks vs : List ℕ) (idx u v : ℕ)
+    → get_elem? ks idx ≡ Some u
+    → get_elem? vs idx ≡ Some v
+    → ((j k : ℕ) → j < idx → get_elem? ks j ≡ Some k → k ≢ u)
+    → lookup_pairs ks vs u ≡ v
+lookup_pairs_hit [] _ _ _ _ hk _ _ = absurd cc
+lookup_pairs_hit (_ ∷ _) [] _ _ _ _ hv _ = absurd cc
+lookup_pairs_hit (k ∷ ks) (v0 ∷ vs) zero u v hk hv _ = grind
+lookup_pairs_hit (k ∷ ks) (v0 ∷ vs) (suc idx) u v hk hv hne =
+  let ne0 : k ≢ u = hne 0 k omega refl in
+  let ih : lookup_pairs ks vs u ≡ v =
+    lookup_pairs_hit ks vs idx u v hk hv (λ j kj hj hget. hne (suc j) kj omega hget)
+  in
+  grind only (ne0, ih)
+
+pub lookup_pairs_miss :
+    (ks vs : List ℕ) (u : ℕ)
+    → ((j k : ℕ) → get_elem? ks j ≡ Some k → k ≢ u)
+    → lookup_pairs ks vs u ≡ u
+lookup_pairs_miss [] _ _ _ = refl
+lookup_pairs_miss (_ ∷ _) [] _ _ = refl
+lookup_pairs_miss (k ∷ ks) (v0 ∷ vs) u hne =
+  let ne0 : k ≢ u = hne 0 k refl in
+  let ih : lookup_pairs ks vs u ≡ u =
+    lookup_pairs_miss ks vs u (λ j kj hget. hne (suc j) kj hget)
+  in
+  grind only (ne0, ih)
+
+abbrev pub ascii_lower : ℕ → ℕ
+ascii_lower u = cond (leb 65 u && leb u 90) (u + 32) u
+
+abbrev pub check_ascii_range : ℕ → Bool
+check_ascii_range zero = eqb (lower_u16_spec 0) (ascii_lower 0)
+check_ascii_range (suc n) = eqb (lower_u16_spec (suc n)) (ascii_lower (suc n)) && check_ascii_range n
+
+pub ascii_table_ok : check_ascii_range 127 ≡ true
+unfolding lower_u16_spec
+ascii_table_ok = refl
+
+pub ascii_lookup_eq : (n u : ℕ) → check_ascii_range n ≡ true → u ≤ n → lower_u16_spec u ≡ ascii_lower u
+ascii_lookup_eq zero u h hle =
+  let eq0 : u ≡ 0 = omega in
+  rw eq0 (grind only (h))
+ascii_lookup_eq (suc n) u h hle =
+  let cases : (u ≡ suc n) ⊎ (u ≤ n) = omega in
+  elim cases [
+    | inl eqs ↦ rw eqs (grind only (h))
+    | inr le ↦ ascii_lookup_eq n u (grind only (h)) le
+  ]
+
+pub lower_u16_ascii : (u : ℕ) → u < 128 → lower_u16_spec u ≡ ascii_lower u
+lower_u16_ascii u hlt = ascii_lookup_eq 127 u ascii_table_ok omega
+
+pub decode_step_advances :
+    (bytes : List ℕ) (i : ℕ) (p : ℕ × ℕ)
+    → decode_utf8_step_spec bytes i ≡ Some p
+    → (i < p.1) × (p.1 ≤ length bytes)
+decode_step_advances bytes i p h =
+  go0 (get_elem? bytes i) refl
+  where
+    go0 : (o0 : Option ℕ) → get_elem? bytes i ≡ o0 → (i < p.1) × (p.1 ≤ length bytes)
+    go0 None h0 = absurd (grind only (h, h0))
+    go0 (Some b0) h0 = go1 (get_elem? bytes (i + 1)) refl
+      where
+        go1 : (o1 : Option ℕ) → get_elem? bytes (i + 1) ≡ o1 → (i < p.1) × (p.1 ≤ length bytes)
+        go1 None h1 = grind only (h, h0, h1, get_elem?_lt bytes i b0 h0)
+        go1 (Some b1) h1 = go2 (get_elem? bytes (i + 2)) refl
+          where
+            go2 : (o2 : Option ℕ) → get_elem? bytes (i + 2) ≡ o2 → (i < p.1) × (p.1 ≤ length bytes)
+            go2 None h2 = grind only (h, h0, h1, h2, get_elem?_lt bytes i b0 h0, get_elem?_lt bytes (i + 1) b1 h1)
+            go2 (Some b2) h2 = go3 (get_elem? bytes (i + 3)) refl
+              where
+                go3 : (o3 : Option ℕ) → get_elem? bytes (i + 3) ≡ o3 → (i < p.1) × (p.1 ≤ length bytes)
+                go3 None h3 =
+                  grind only (h, h0, h1, h2, h3, get_elem?_lt bytes i b0 h0, get_elem?_lt bytes (i + 1) b1 h1, get_elem?_lt bytes (i + 2) b2 h2)
+                go3 (Some b3) h3 =
+                  grind only (h, h0, h1, h2, h3, get_elem?_lt bytes i b0 h0, get_elem?_lt bytes (i + 1) b1 h1, get_elem?_lt bytes (i + 2) b2 h2, get_elem?_lt bytes (i + 3) b3 h3)
+
+pub is_valid_utf8_from_fuel :
+    (f1 f2 : ℕ) (bytes : List ℕ) (i : ℕ)
+    → length bytes - i ≤ f1 → length bytes - i ≤ f2
+    → is_valid_utf8_from f1 bytes i ≡ is_valid_utf8_from f2 bytes i
+is_valid_utf8_from_fuel zero zero _ _ _ _ = refl
+is_valid_utf8_from_fuel zero (suc f2) bytes i h1 h2 = grind
+is_valid_utf8_from_fuel (suc f1) zero bytes i h1 h2 = grind
+is_valid_utf8_from_fuel (suc f1) (suc f2) bytes i h1 h2 =
+  go (decode_utf8_step_spec bytes i) refl (λ j hj1 hj2. is_valid_utf8_from_fuel f1 f2 bytes j hj1 hj2)
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → ((j : ℕ) → length bytes - j ≤ f1 → length bytes - j ≤ f2 → is_valid_utf8_from f1 bytes j ≡ is_valid_utf8_from f2 bytes j)
+         → is_valid_utf8_from (suc f1) bytes i ≡ is_valid_utf8_from (suc f2) bytes i
+    go None hr _ = grind only (hr)
+    go (Some p) hr ih =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let step : is_valid_utf8_from f1 bytes p.1 ≡ is_valid_utf8_from f2 bytes p.1 = ih p.1 omega omega in
+      grind only (hr, step)
+
+pub is_blank_utf8_from_fuel :
+    (f1 f2 : ℕ) (bytes : List ℕ) (i : ℕ)
+    → length bytes - i ≤ f1 → length bytes - i ≤ f2
+    → is_blank_utf8_from f1 bytes i ≡ is_blank_utf8_from f2 bytes i
+is_blank_utf8_from_fuel zero zero _ _ _ _ = refl
+is_blank_utf8_from_fuel zero (suc f2) bytes i h1 h2 = grind
+is_blank_utf8_from_fuel (suc f1) zero bytes i h1 h2 = grind
+is_blank_utf8_from_fuel (suc f1) (suc f2) bytes i h1 h2 =
+  go (decode_utf8_step_spec bytes i) refl (λ j hj1 hj2. is_blank_utf8_from_fuel f1 f2 bytes j hj1 hj2)
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → ((j : ℕ) → length bytes - j ≤ f1 → length bytes - j ≤ f2 → is_blank_utf8_from f1 bytes j ≡ is_blank_utf8_from f2 bytes j)
+         → is_blank_utf8_from (suc f1) bytes i ≡ is_blank_utf8_from (suc f2) bytes i
+    go None hr _ = grind only (hr)
+    go (Some p) hr ih =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let step : is_blank_utf8_from f1 bytes p.1 ≡ is_blank_utf8_from f2 bytes p.1 = ih p.1 omega omega in
+      grind only (hr, step)
+
+pub utf8_to_key_from_fuel :
+    (f1 f2 : ℕ) (bytes : List ℕ) (i : ℕ)
+    → length bytes - i ≤ f1 → length bytes - i ≤ f2
+    → utf8_to_key_from f1 bytes i ≡ utf8_to_key_from f2 bytes i
+utf8_to_key_from_fuel zero zero _ _ _ _ = refl
+utf8_to_key_from_fuel zero (suc f2) bytes i h1 h2 = grind
+utf8_to_key_from_fuel (suc f1) zero bytes i h1 h2 = grind
+utf8_to_key_from_fuel (suc f1) (suc f2) bytes i h1 h2 =
+  go (decode_utf8_step_spec bytes i) refl (λ j hj1 hj2. utf8_to_key_from_fuel f1 f2 bytes j hj1 hj2)
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → ((j : ℕ) → length bytes - j ≤ f1 → length bytes - j ≤ f2 → utf8_to_key_from f1 bytes j ≡ utf8_to_key_from f2 bytes j)
+         → utf8_to_key_from (suc f1) bytes i ≡ utf8_to_key_from (suc f2) bytes i
+    go None hr _ = grind only (hr)
+    go (Some p) hr ih =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let step : utf8_to_key_from f1 bytes p.1 ≡ utf8_to_key_from f2 bytes p.1 = ih p.1 omega omega in
+      grind only (hr, step)
+
+-- One-step unfolding lemmas at fuel = length bytes - i (when i < length bytes).
+pub is_valid_utf8_step :
+    (bytes : List ℕ) (i : ℕ) → i < length bytes
+    → is_valid_utf8_from (length bytes - i) bytes i
+      ≡ elim (decode_utf8_step_spec bytes i) [
+          | None ↦ false
+          | Some p ↦ is_valid_utf8_from (length bytes - p.1) bytes p.1
+        ]
+is_valid_utf8_step bytes i hlt =
+  let f = length bytes - i - 1 in
+  let eq_fuel : length bytes - i ≡ suc f = omega in
+  let step0 : is_valid_utf8_from (length bytes - i) bytes i ≡ is_valid_utf8_from (suc f) bytes i =
+    ap (λ n. is_valid_utf8_from n bytes i) eq_fuel
+  in
+  step0 ∙ go (decode_utf8_step_spec bytes i) refl
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → is_valid_utf8_from (suc (length bytes - i - 1)) bytes i
+           ≡ elim (decode_utf8_step_spec bytes i) [
+               | None ↦ false
+               | Some p ↦ is_valid_utf8_from (length bytes - p.1) bytes p.1
+             ]
+    go None hr = grind only (hr, hlt)
+    go (Some p) hr =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let fl : is_valid_utf8_from (length bytes - i - 1) bytes p.1 ≡ is_valid_utf8_from (length bytes - p.1) bytes p.1 =
+        is_valid_utf8_from_fuel (length bytes - i - 1) (length bytes - p.1) bytes p.1 omega omega
+      in
+      grind only (hr, hlt, fl)
+
+pub is_blank_utf8_step :
+    (bytes : List ℕ) (i : ℕ) → i < length bytes
+    → is_blank_utf8_from (length bytes - i) bytes i
+      ≡ elim (decode_utf8_step_spec bytes i) [
+          | None ↦ false
+          | Some p ↦ cond (Rattle.unicode.specs.is_blank_scalar_spec p.0) (is_blank_utf8_from (length bytes - p.1) bytes p.1) false
+        ]
+is_blank_utf8_step bytes i hlt =
+  let f = length bytes - i - 1 in
+  let eq_fuel : length bytes - i ≡ suc f = omega in
+  let step0 : is_blank_utf8_from (length bytes - i) bytes i ≡ is_blank_utf8_from (suc f) bytes i =
+    ap (λ n. is_blank_utf8_from n bytes i) eq_fuel
+  in
+  step0 ∙ go (decode_utf8_step_spec bytes i) refl
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → is_blank_utf8_from (suc (length bytes - i - 1)) bytes i
+           ≡ elim (decode_utf8_step_spec bytes i) [
+               | None ↦ false
+               | Some p ↦ cond (Rattle.unicode.specs.is_blank_scalar_spec p.0) (is_blank_utf8_from (length bytes - p.1) bytes p.1) false
+             ]
+    go None hr = grind only (hr, hlt)
+    go (Some p) hr =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let fl : is_blank_utf8_from (length bytes - i - 1) bytes p.1 ≡ is_blank_utf8_from (length bytes - p.1) bytes p.1 =
+        is_blank_utf8_from_fuel (length bytes - i - 1) (length bytes - p.1) bytes p.1 omega omega
+      in
+      grind only (hr, hlt, fl)
+
+pub utf8_to_key_step :
+    (bytes : List ℕ) (i : ℕ) → i < length bytes
+    → utf8_to_key_from (length bytes - i) bytes i
+      ≡ elim (decode_utf8_step_spec bytes i) [
+          | None ↦ []
+          | Some p ↦ Rattle.unicode.specs.scalar_key_units p.0 ++ utf8_to_key_from (length bytes - p.1) bytes p.1
+        ]
+utf8_to_key_step bytes i hlt =
+  let f = length bytes - i - 1 in
+  let eq_fuel : length bytes - i ≡ suc f = omega in
+  let step0 : utf8_to_key_from (length bytes - i) bytes i ≡ utf8_to_key_from (suc f) bytes i =
+    ap (λ n. utf8_to_key_from n bytes i) eq_fuel
+  in
+  step0 ∙ go (decode_utf8_step_spec bytes i) refl
+  where
+    go : (r : Option (ℕ × ℕ)) → decode_utf8_step_spec bytes i ≡ r
+         → utf8_to_key_from (suc (length bytes - i - 1)) bytes i
+           ≡ elim (decode_utf8_step_spec bytes i) [
+               | None ↦ []
+               | Some p ↦ Rattle.unicode.specs.scalar_key_units p.0 ++ utf8_to_key_from (length bytes - p.1) bytes p.1
+             ]
+    go None hr = grind only (hr, hlt)
+    go (Some p) hr =
+      let adv : (i < p.1) × (p.1 ≤ length bytes) = decode_step_advances bytes i p hr in
+      let fl : utf8_to_key_from (length bytes - i - 1) bytes p.1 ≡ utf8_to_key_from (length bytes - p.1) bytes p.1 =
+        utf8_to_key_from_fuel (length bytes - i - 1) (length bytes - p.1) bytes p.1 omega omega
+      in
+      grind only (hr, hlt, fl)
+
+pub is_valid_utf8_done : (bytes : List ℕ) (i : ℕ) → length bytes ≤ i → is_valid_utf8_from (length bytes - i) bytes i ≡ true
+is_valid_utf8_done bytes i hge =
+  let eq0 : length bytes - i ≡ 0 = omega in
+  ap (λ n. is_valid_utf8_from n bytes i) eq0
+
+pub is_blank_utf8_done : (bytes : List ℕ) (i : ℕ) → length bytes ≤ i → is_blank_utf8_from (length bytes - i) bytes i ≡ true
+is_blank_utf8_done bytes i hge =
+  let eq0 : length bytes - i ≡ 0 = omega in
+  ap (λ n. is_blank_utf8_from n bytes i) eq0
+
+pub utf8_to_key_done : (bytes : List ℕ) (i : ℕ) → length bytes ≤ i → utf8_to_key_from (length bytes - i) bytes i ≡ []
+utf8_to_key_done bytes i hge =
+  let eq0 : length bytes - i ≡ 0 = omega in
+  ap (λ n. utf8_to_key_from n bytes i) eq0

@@ -1,0 +1,71 @@
+diff --git a/README.md b/README.md
+index 2e49c98..c45222a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,13 +1,14 @@
+ # SSH filter, Stage 1
+ 
+-The verified filter of `rattle-stage1-spec.md` v1.2 with delta D1 (`U/**` also matches what `U` does).
++The verified filter of `rattle-stage1-spec.md` v1.2 with deltas D1 (`U/**` also matches what `U` does)
++and D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty).
+ `//stage1_gate/filter:gate_filter` is the executable.
+ 
+ | Crate | Specification section | Read its `specs/Lib.antt` for |
+ |---|---|---|
+ | `text` | 3 | `decode`, `lower`, `key`, `is_blank`, and `encode`, which `decode` inverts. `Table.antt` is the lowercase table. |
+ | `glob` | 4, by D1 | `matches`, and `Match`, the same as languages of tokens, where `Accepted` is D1's `A(T)` |
+-| `path` | 5 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
++| `path` | 5, by D2 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
+ | `lex` | 6.1 | `lex` |
+ | `wire` | 6.4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
+ | `filter` | 7.1 | `Serving` and `Exits`, the claims W1 to W5 about system calls |
+diff --git a/path/proofs/Security.antt b/path/proofs/Security.antt
+index ae1d8c8..ca74524 100644
+--- a/path/proofs/Security.antt
++++ b/path/proofs/Security.antt
+@@ -32,7 +32,8 @@ any-append (x ∷ xs) ys key = or_assoc _ _ _ (any-append xs ys key)
+ abbrev choose : (safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused : Bool) → ℕ
+ choose safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused =
+   cond ((not safe_c && prot_c) || (not safe_raw && prot_raw)) 5
+-  (cond (not no_allow) (cond (not allowed) 6 (cond denied 7 0)) (cond ((globally || denied) && not excused) 8 0))
++  (cond (not no_allow) (cond (globally && not excused) 8 (cond (not allowed) 6 (cond denied 7 0)))
++    (cond ((globally || denied) && not excused) 8 0))
+ 
+ choose_unprotected : (sc sr pc pr na al dn gl ex : Bool) → choose sc sr pc pr na al dn gl ex ≡ 0 →
+   ((not sr && pr) ≡ false) × ((not sc && pc) ≡ false)
+diff --git a/path/specs/Lib.antt b/path/specs/Lib.antt
+index 4822d76..4bca8bd 100644
+--- a/path/specs/Lib.antt
++++ b/path/specs/Lib.antt
+@@ -56,12 +56,13 @@ is_safe (entry ∷ rest) key = same key entry || is_safe rest key
+ abbrev pub prot : Policy → (key : List ℕ) → Bool
+ prot policy key = not (is_safe policy.safe key) && glob.any policy.protected key
+ 
+--- Steps 6 to 9, on the keys of the raw and of the canonical path.
++-- Steps 6 to 9, with step 7 as delta D2 has it, on the keys of the raw and of the canonical path.
+ abbrev pub decide : (raw c : List ℕ) → Policy → ℕ
+ decide raw c policy =
+   cond (prot policy c || prot policy raw) 5
+   (cond (not (eqb (length policy.allow) 0))
+-    (cond (not (glob.any policy.allow c)) 6 (cond (glob.any policy.deny c) 7 0))
++    (cond (glob.any policy.global_deny c && not (glob.any policy.global_allow c)) 8
++      (cond (not (glob.any policy.allow c)) 6 (cond (glob.any policy.deny c) 7 0)))
+     (cond ((glob.any policy.global_deny c || glob.any policy.deny c) && not (glob.any policy.global_allow c)) 8 0))
+ 
+ abbrev pub eval : List ℕ → Policy → ℕ × List ℕ
+diff --git a/path/src/lib.rt b/path/src/lib.rt
+index b5ba196..29644c1 100644
+--- a/path/src/lib.rt
++++ b/path/src/lib.rt
+@@ -159,6 +159,11 @@ fn decide(raw: &[u16], c: &[u16], policy: &Policy) -> u8
+         return 5;
+     }
+     if policy.allow.len() != 0 {
++        if gate_glob::any(&policy.global_deny, c) {
++            if !gate_glob::any(&policy.global_allow, c) {
++                return 8;
++            }
++        }
+         if !gate_glob::any(&policy.allow, c) {
+             return 6;
+         }

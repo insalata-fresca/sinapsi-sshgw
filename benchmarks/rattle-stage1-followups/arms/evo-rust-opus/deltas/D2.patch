@@ -1,0 +1,222 @@
+diff --git a/src/path.rs b/src/path.rs
+index b8fdfa3..00ef65e 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -1,4 +1,4 @@
+-//! Path policy (section 5).
++//! Path policy (section 5, as amended by D2).
+ 
+ use crate::glob::any;
+ use crate::units::key;
+@@ -66,14 +66,17 @@ fn canonicalize(raw: &str) -> Option<String> {
+     Some(format!("/{}", stack.join("/")))
+ }
+ 
+-/// Steps 6 to 9.
++/// Steps 6 to 9. `global_deny` applies in both modes and `global_allow_override`
++/// always exempts from it; only in default mode does it also exempt from `deny`.
+ fn decide(raw: &str, canonical: &str, policy: &Policy) -> Verdict {
+     let k = key(canonical);
+     if is_protected(&k, policy) || (raw != canonical && is_protected(&key(raw), policy)) {
+         return Verdict::DenyProtected;
+     }
+     if !policy.allow.is_empty() {
+-        return if !any(&policy.allow, &k) {
++        return if any(&policy.global_deny, &k) && !any(&policy.global_allow_override, &k) {
++            Verdict::DenyDenylist
++        } else if !any(&policy.allow, &k) {
+             Verdict::DenyNotAllowlisted
+         } else if any(&policy.deny, &k) {
+             Verdict::DenyRule
+diff --git a/tests/common/mod.rs b/tests/common/mod.rs
+index 2a1dfa8..b4ac57b 100644
+--- a/tests/common/mod.rs
++++ b/tests/common/mod.rs
+@@ -197,7 +197,7 @@ pub fn model_prot(s: &str, r: &Rules) -> bool {
+     !safe && model_any(&r.protected, s)
+ }
+ 
+-/// Section 5.2 for rule lists that are valid.
++/// Section 5.2 with the D2 step 7, for rule lists that are valid.
+ pub fn model_eval(p: &[u8], r: &Rules) -> (u8, Vec<u8>) {
+     if !p.starts_with(b"/") {
+         return (1, vec![]);
+@@ -223,15 +223,17 @@ pub fn model_eval(p: &[u8], r: &Rules) -> (u8, Vec<u8>) {
+     }
+     let verdict = if model_prot(&c, r) || model_prot(&raw, r) {
+         5
+-    } else if !r.allow.is_empty() {
+-        match (model_any(&r.allow, &c), model_any(&r.deny, &c)) {
+-            (false, _) => 6,
+-            (true, true) => 7,
+-            (true, false) => 0,
+-        }
+     } else {
+-        let denied = model_any(&r.global_deny, &c) || model_any(&r.deny, &c);
+-        if denied && !model_any(&r.global_allow_override, &c) { 8 } else { 0 }
++        let [global, exempt, member, deny] =
++            [&r.global_deny, &r.global_allow_override, &r.allow, &r.deny].map(|l| model_any(l, &c));
++        match (r.allow.is_empty(), global, exempt, member, deny) {
++            (_, true, false, _, _) => 8,
++            (true, _, false, _, true) => 8,
++            (true, ..) => 0,
++            (false, _, _, false, _) => 6,
++            (false, _, _, true, true) => 7,
++            (false, _, _, true, false) => 0,
++        }
+     };
+     (verdict, c.into_bytes())
+ }
+diff --git a/tests/properties.rs b/tests/properties.rs
+index 7ae28ff..e2deffa 100644
+--- a/tests/properties.rs
++++ b/tests/properties.rs
+@@ -218,9 +218,38 @@ fn path_agrees_with_model_and_keeps_i1() {
+     assert_covered("I1 premises", &[protected]);
+ }
+ 
++#[test]
++fn allowlist_mode_enforces_global_exclusions() {
++    // D2, stated on verdicts of the filter itself: how each list may act.
++    let mut hits = [0; 4]; // global deny, not allowlisted, server deny, allow
++    fuzz("allowlist-global", 12, 150_000, |r| {
++        let (p, mut rules) = (gen_path(r), gen_rules(r));
++        rules.allow.push(r.concat(5, GLOB));
++        let eval = |rules: &Rules| respond(&path_request(&p, rules));
++        let got = eval(&rules);
++        // Without the global lists only the server lists decide.
++        let server = Rules { global_deny: vec![], global_allow_override: vec![], ..rules.clone() };
++        // In default mode without `deny`, 8 means a non-exempt global match.
++        let global = Rules { allow: vec![], deny: vec![], ..rules.clone() };
++        let excluded = eval(&global)[1] == 8;
++        assert_eq!(got, eval(if excluded { &global } else { &server }), "{p:?} {rules:?}");
++        // With nothing to exempt, the override has no effect.
++        let idle = Rules { global_allow_override: rules.global_allow_override.clone(), ..server.clone() };
++        assert_eq!(eval(&idle), eval(&server), "{p:?} {rules:?}");
++        match got[1] {
++            8 => hits[0] += 1,
++            6 => hits[1] += 1,
++            7 => hits[2] += 1,
++            0 => hits[3] += 1,
++            _ => {}
++        }
++    });
++    assert_covered("allowlist global/miss/deny/allow", &hits);
++}
++
+ #[test]
+ fn i2_adding_denials_never_grants() {
+-    let mut hits = [0; 2];
++    let mut hits = [0; 4]; // default mode, then allowlist mode
+     fuzz("I2", 4, 150_000, |r| {
+         let (p, rules) = (gen_path(r), gen_rules(r));
+         let mut stricter = rules.clone();
+@@ -231,7 +260,7 @@ fn i2_adding_denials_never_grants() {
+         let after = respond(&path_request(&p, &stricter))[1];
+         assert!(after != 0 || before == 0, "I2 {p:?} {rules:?} {stricter:?}");
+         if before == 0 {
+-            hits[(after == 0) as usize] += 1;
++            hits[2 * !rules.allow.is_empty() as usize + (after == 0) as usize] += 1;
+         }
+     });
+     assert_covered("I2 allow then deny/allow", &hits);
+diff --git a/tests/spec_examples.rs b/tests/spec_examples.rs
+index ef1d4b8..3143b9f 100644
+--- a/tests/spec_examples.rs
++++ b/tests/spec_examples.rs
+@@ -1,5 +1,5 @@
+-//! Every example and stated edge case of the specification and of delta D1, in
+-//! section order.
++//! Every example and stated edge case of the specification and of deltas D1 and
++//! D2, in section order.
+ 
+ mod common;
+ use common::*;
+@@ -285,7 +285,11 @@ fn path_table() {
+ #[test]
+ fn path_allowlist_mode() {
+     let r = Rules { allow: owned(&["/demo/**"]), ..demo_rules() };
+-    check_path(b"/demo/secrets/token.txt", &r, 0, b"/demo/secrets/token.txt");
++    check_path(b"/demo/secrets/token.txt", &r, 8, b"/demo/secrets/token.txt");
++    check_path(b"/demo/secrets/app/a/b.conf", &r, 0, b"/demo/secrets/app/a/b.conf");
++    // A global match wins over an allow miss; the override grants no membership.
++    check_path(b"/other/secrets/x", &r, 8, b"/other/secrets/x");
++    check_path(b"/other/secrets/app/a/b.conf", &r, 6, b"/other/secrets/app/a/b.conf");
+     check_path(b"/demo/private/x", &r, 7, b"/demo/private/x");
+     check_path(b"/other", &r, 6, b"/other");
+     check_path(b"/demo/dev/tty", &r, 5, b"/demo/dev/tty");
+@@ -293,6 +297,74 @@ fn path_allowlist_mode() {
+     check_path(b"/demo/private/app/x/y.conf", &r, 7, b"/demo/private/app/x/y.conf");
+ }
+ 
++#[test]
++fn path_global_exclusions_table() {
++    let cases: [(&[&str], &[&str], &[&str], &[&str], u8); 7] = [
++        (&["/demo"], &[], &["/demo"], &[], 8),
++        (&["/demo/**"], &[], &["/x"], &[], 8),
++        (&["/demo"], &[], &["/demo"], &["/demo"], 8),
++        (&["/demo/**"], &["/demo"], &["/x"], &[], 6),
++        (&["/demo/**"], &["/demo/**"], &["/demo/**"], &[], 0),
++        (&["/demo"], &["/demo"], &["/demo"], &["/demo"], 7),
++        (&[], &["/demo"], &[], &["/demo"], 0),
++    ];
++    for (global_deny, global_allow_override, allow, deny, v) in cases {
++        let r = Rules {
++            global_deny: owned(global_deny),
++            global_allow_override: owned(global_allow_override),
++            allow: owned(allow),
++            deny: owned(deny),
++            ..Rules::default()
++        };
++        check_path(b"/demo", &r, v, b"/demo");
++    }
++}
++
++#[test]
++fn path_precedence_for_every_combination_of_matches() {
++    // Each list is empty, misses, or matches. Written as a first-return rule.
++    let list = |state: usize| owned([&[][..], &["/miss"], &["/demo"]][state]);
++    for n in 0..3usize.pow(5) {
++        let [p, g, o, a, d] = [81, 27, 9, 3, 1].map(|place| n / place % 3);
++        let r = Rules {
++            protected: list(p),
++            global_deny: list(g),
++            global_allow_override: list(o),
++            allow: list(a),
++            deny: list(d),
++            ..Rules::default()
++        };
++        let want = if p == 2 {
++            5
++        } else if a == 0 {
++            if (g == 2 || d == 2) && o != 2 { 8 } else { 0 }
++        } else if g == 2 && o != 2 {
++            8
++        } else if a != 2 {
++            6
++        } else if d == 2 {
++            7
++        } else {
++            0
++        };
++        check_path(b"/x/..//Demo/", &r, want, b"/Demo");
++    }
++}
++
++#[test]
++fn path_global_lists_see_only_the_canonical_path() {
++    let base = Rules { allow: owned(&["/demo"]), ..Rules::default() };
++    // The raw spelling alone neither triggers `globalDeny` nor the override.
++    let denied = Rules { global_deny: owned(&["/x/**"]), ..base.clone() };
++    check_path(b"/x/../demo", &denied, 0, b"/demo");
++    let lifted = Rules {
++        global_deny: owned(&["/demo"]),
++        global_allow_override: owned(&["/x/**"]),
++        ..base
++    };
++    check_path(b"/x/../demo", &lifted, 8, b"/demo");
++}
++
+ #[test]
+ fn path_safe_entry_compares_folded_units() {
+     let r = Rules { protected: owned(&["**"]), safe: owned(&["/k"]), ..Rules::default() };

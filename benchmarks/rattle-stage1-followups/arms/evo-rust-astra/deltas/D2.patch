@@ -1,0 +1,103 @@
+diff --git a/src/path.rs b/src/path.rs
+index 57db5b1..259981f 100644
+--- a/src/path.rs
++++ b/src/path.rs
+@@ -120,7 +120,10 @@ pub(super) fn evaluate(raw: &[u8], rules: [Vec<&[u8]>; 6]) -> Response {
+     let verdict = if prot(&c) || (path != clean && prot(&key(path))) {
+         5
+     } else if !allow.is_empty() {
+-        if !any(&allow) {
++        // In allowlist mode the override exempts only the global deny.
++        if any(&global) && !any(&exceptions) {
++            8
++        } else if !any(&allow) {
+             6
+         } else if any(&deny) {
+             7
+diff --git a/tests/spec.rs b/tests/spec.rs
+index 24aaf55..a860577 100644
+--- a/tests/spec.rs
++++ b/tests/spec.rs
+@@ -74,7 +74,7 @@ fn policy_examples() {
+     check(b"/x\xff", &r, 2, b"");
+     r[4].push(b"/demo/**");
+     for (p, v) in [
+-        ("/demo/secrets/token.txt", 0),
++        ("/demo/secrets/token.txt", 8),
+         ("/demo/private/x", 7),
+         ("/other", 6),
+         ("/demo/dev/tty", 5),
+@@ -116,6 +116,31 @@ fn subtree_root_policy() {
+     check(b"/demo2", &r, 6, b"/demo2");
+ }
+ 
++#[test]
++fn allowlist_global_exclusions_use_only_canonical_keys() {
++    let raw = "/gone/../Key/.//".as_bytes();
++    let clean = "/Key".as_bytes();
++    let mut r = empty();
++    r[2].push(b"/gone/**");
++    r[4].push(b"/key/**");
++    check(raw, &r, 0, clean);
++
++    r[2].push(b"/key/**");
++    r[3].push(b"/gone/**");
++    check(raw, &r, 8, clean);
++    r[5].push(b"/key/**");
++    check(raw, &r, 8, clean);
++    r[4][0] = b"/gone/**";
++    check(raw, &r, 8, clean);
++
++    r[3].push(b"/key/**");
++    check(raw, &r, 6, clean);
++    r[4].push(b"/key/**");
++    check(raw, &r, 7, clean);
++    r[5][0] = b"/gone/**";
++    check(raw, &r, 0, clean);
++}
++
+ #[test]
+ fn policy_precedence_and_bytes() {
+     let mut r = empty();
+diff --git a/tests/support/properties.rs b/tests/support/properties.rs
+index 90aece6..c8f7aaa 100644
+--- a/tests/support/properties.rs
++++ b/tests/support/properties.rs
+@@ -80,9 +80,9 @@ fn i1_i2_seeded_paths() {
+ fn i1_i2_subtree_roots() {
+     let raw = b"/./Demo";
+     let clean = b"/Demo";
+-    for mask in 0..256 {
++    for mask in 0..512 {
+         let mut r = empty();
+-        let [raw_hit, clean_hit, raw_safe, clean_safe, global, exempt, allow, deny] =
++        let [raw_hit, clean_hit, raw_safe, clean_safe, global, exempt, allow, deny, miss_rule] =
+             std::array::from_fn(|bit| mask & (1 << bit) != 0);
+         for (enabled, slot, rule) in [
+             (raw_hit, 0, b"/./demo/**".as_slice()),
+@@ -91,6 +91,7 @@ fn i1_i2_subtree_roots() {
+             (clean_safe, 1, b"/demo"),
+             (global, 2, b"/demo/**"),
+             (exempt, 3, b"/demo/**"),
++            (miss_rule, 4, b"/other/**"),
+             (allow, 4, b"/demo/**"),
+             (deny, 5, b"/demo/**"),
+         ] {
+@@ -98,12 +99,15 @@ fn i1_i2_subtree_roots() {
+                 r[slot].push(rule);
+             }
+         }
++        let default_mode = !allow && !miss_rule;
+         let verdict = if (raw_hit && !raw_safe) || (clean_hit && !clean_safe) {
+             5
++        } else if !exempt && (global || (default_mode && deny)) {
++            8
++        } else if !default_mode && !allow {
++            6
+         } else if allow && deny {
+             7
+-        } else if !allow && (global || deny) && !exempt {
+-            8
+         } else {
+             0
+         };

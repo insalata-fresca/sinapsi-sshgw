@@ -1,0 +1,135 @@
+-- Formal specification of Section 3: Valid UTF-8, Units, Lower (Unicode 15.0 table), Key, Blank.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.unicode.types use table-LOWER_KEYS, table-LOWER_VALS
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌&&◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+-- Linear lookup in (keys, vals) table: first matching key maps to corresponding val, else u.
+abbrev pub lookup_pairs : List ℕ → List ℕ → ℕ → ℕ
+lookup_pairs [] _ u = u
+lookup_pairs _ [] u = u
+lookup_pairs (k ∷ ks) (v ∷ vs) u = cond (eqb k u) v (lookup_pairs ks vs u)
+
+-- Section 3 LOWER(u): lookup in the pinned 1,172-row Unicode 15.0 lowercase table.
+unfoldable pub lower_u16_spec : ℕ → ℕ
+lower_u16_spec u = lookup_pairs table-LOWER_KEYS table-LOWER_VALS u
+
+abbrev pub is_cont_spec : ℕ → Bool
+is_cont_spec b = leb 128 b && leb b 191
+
+-- RFC 3629 UTF-8 single scalar decoding at offset `i`.
+abbrev pub decode_utf8_step_spec : List ℕ → ℕ → Option (ℕ × ℕ)
+decode_utf8_step_spec bytes i =
+  elim (get_elem? bytes i) [
+    | None ↦ None
+    | Some b0 ↦
+        cond (ltb b0 128) (Some (b0, i + 1))
+        (cond (leb 194 b0 && leb b0 223)
+          (elim (get_elem? bytes (i + 1)) [
+            | None ↦ None
+            | Some b1 ↦
+                cond (is_cont_spec b1)
+                  (Some ((b0 - 192) * 64 + (b1 - 128), i + 2))
+                  None
+          ])
+        (cond (leb 224 b0 && leb b0 239)
+          (elim (get_elem? bytes (i + 1)) [
+            | None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bytes (i + 2)) [
+                  | None ↦ None
+                  | Some b2 ↦
+                      cond (is_cont_spec b2
+                            && cond (eqb b0 224) (leb 160 b1 && leb b1 191)
+                               (cond (eqb b0 237) (leb 128 b1 && leb b1 159)
+                                     (is_cont_spec b1)))
+                        (Some ((b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128), i + 3))
+                        None
+                ]
+          ])
+        (cond (leb 240 b0 && leb b0 244)
+          (elim (get_elem? bytes (i + 1)) [
+            | None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bytes (i + 2)) [
+                  | None ↦ None
+                  | Some b2 ↦
+                      elim (get_elem? bytes (i + 3)) [
+                        | None ↦ None
+                        | Some b3 ↦
+                            cond (is_cont_spec b2 && is_cont_spec b3
+                                  && cond (eqb b0 240) (leb 144 b1 && leb b1 191)
+                                     (cond (eqb b0 244) (leb 128 b1 && leb b1 143)
+                                           (is_cont_spec b1)))
+                              (Some ((b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128), i + 4))
+                              None
+                      ]
+                ]
+          ])
+        None)))
+  ]
+
+-- Valid UTF-8 from offset `i` with fuel `fuel`.
+abbrev pub is_valid_utf8_from : ℕ → List ℕ → ℕ → Bool
+is_valid_utf8_from zero _ _ = true
+is_valid_utf8_from (suc fuel) bytes i =
+  cond (ltb i (length bytes))
+    (elim (decode_utf8_step_spec bytes i) [
+      | None ↦ false
+      | Some p ↦ is_valid_utf8_from fuel bytes p.1
+    ])
+    true
+
+unfoldable pub is_valid_utf8_spec : List ℕ → Bool
+is_valid_utf8_spec bytes = is_valid_utf8_from (length bytes) bytes 0
+
+-- Section 3 Blank scalar predicate.
+abbrev pub is_blank_scalar_spec : ℕ → Bool
+is_blank_scalar_spec c =
+  (leb 9 c && leb c 13)
+  || eqb c 32
+  || eqb c 133
+  || eqb c 160
+  || eqb c 5760
+  || (leb 8192 c && leb c 8202)
+  || eqb c 8232
+  || eqb c 8233
+  || eqb c 8239
+  || eqb c 8287
+  || eqb c 12288
+
+abbrev pub is_blank_utf8_from : ℕ → List ℕ → ℕ → Bool
+is_blank_utf8_from zero _ _ = true
+is_blank_utf8_from (suc fuel) bytes i =
+  cond (ltb i (length bytes))
+    (elim (decode_utf8_step_spec bytes i) [
+      | None ↦ false
+      | Some p ↦ cond (is_blank_scalar_spec p.0) (is_blank_utf8_from fuel bytes p.1) false
+    ])
+    true
+
+unfoldable pub is_blank_utf8_spec : List ℕ → Bool
+is_blank_utf8_spec bytes = is_blank_utf8_from (length bytes) bytes 0
+
+-- Section 3 KEY(s): UTF-16 encoding with LOWER applied to each unit.
+abbrev pub scalar_key_units : ℕ → List ℕ
+scalar_key_units c =
+  cond (leb c 65535)
+    [ lower_u16_spec c ]
+    [ 55296 + (c - 65536) / 1024, 56320 + (c - 65536) % 1024 ]
+
+abbrev pub utf8_to_key_from : ℕ → List ℕ → ℕ → List ℕ
+utf8_to_key_from zero _ _ = []
+utf8_to_key_from (suc fuel) bytes i =
+  cond (ltb i (length bytes))
+    (elim (decode_utf8_step_spec bytes i) [
+      | None ↦ []
+      | Some p ↦ scalar_key_units p.0 ++ utf8_to_key_from fuel bytes p.1
+    ])
+    []
+
+unfoldable pub utf8_to_key_spec : List ℕ → List ℕ
+utf8_to_key_spec bytes = utf8_to_key_from (length bytes) bytes 0

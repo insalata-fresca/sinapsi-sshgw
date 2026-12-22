@@ -1,0 +1,121 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.aggregate.crate.needs use
+    aggregate_classes-agg-preserved-goal, aggregate_classes-returns-clause-l3_equiv-goal,
+    aggregate_classes-returns-then-c-eq5-clause-l3_equiv-goal,
+    aggregate_classes-returns-then-raw_secret_hit-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-in-Err-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-then-len-len-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-then-is_blank_utf8-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-then-len-eq0-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-then-not-is_valid_utf8-clause-l3_equiv-goal,
+    aggregate_pipeline_verdict-returns-then-not-lex_within_limits-clause-l3_equiv-goal
+from Rattle.aggregate.specs use
+    agg_loop_spec, aggregate_classes_spec, aggregate_classes_with_raw_spec,
+    aggregate_pipeline_verdict_base_spec, aggregate_pipeline_verdict_spec,
+    apply_raw_secret_spec, first_secret_index_from
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub drop_all_nil : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → drop n xs ≡ []
+drop_all_nil [] zero _ = refl
+drop_all_nil [] (suc _) _ = refl
+drop_all_nil (_ ∷ _) zero h = absurd omega
+drop_all_nil (_ ∷ xs) (suc n) h = drop_all_nil xs n omega
+
+pub drop_next_eq : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_next_eq [] _ _ h = absurd cc
+drop_next_eq (y ∷ xs) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. z ∷ xs) eq
+drop_next_eq (y ∷ xs) (suc i) x h =
+  let ih : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next_eq xs i x h in
+  let eq1 : suc i + 1 ≡ suc (i + 1) = omega in
+  let step : drop (suc i + 1) (y ∷ xs) ≡ drop (i + 1) xs = ap (λ k. drop k (y ∷ xs)) eq1 in
+  ih ∙ ap (λ zs. x ∷ zs) (sym step)
+
+pub agg_loop_cause_lex : (xs : List ℕ) (k dec tier dk dsv : ℕ) →
+  ((agg_loop_spec xs k dec tier dk dsv).cause ≡ 0) × ((agg_loop_spec xs k dec tier dk dsv).lex_code ≡ 0)
+agg_loop_cause_lex [] _ _ _ _ _ = (refl, refl)
+agg_loop_cause_lex (c ∷ rest) k dec tier dk dsv =
+  let t0 = cond (eqb c 2) 2 1 in
+  let t = cond (eqb tier 2) 2 t0 in
+  let ih1 = agg_loop_cause_lex rest (k + 1) 1 t 0 k in
+  let ih2 = agg_loop_cause_lex rest (k + 1) dec tier dk dsv in
+  let ih3 = agg_loop_cause_lex rest (k + 1) 0 3 2 k in
+  (grind (ih1.0, ih2.0, ih3.0), grind (ih1.1, ih2.1, ih3.1))
+
+pub aggregate_classes-returns-then-c-eq5-clause-l3_equiv {𝓁} : aggregate_classes-returns-then-c-eq5-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_classes_with_raw_spec aggregate_classes_spec
+aggregate_classes-returns-then-c-eq5-clause-l3_equiv known =
+  let d = drop_next_eq known.args.cls.now known.agg.k known.element-cls.value known.element-cls.is in
+  grind (d, known.agg.invariant.3, known.agg.invariant.4)
+
+pub aggregate_classes-agg-preserved {𝓁} : aggregate_classes-agg-preserved-goal {𝓁}
+aggregate_classes-agg-preserved known =
+  let d = drop_next_eq known.args.cls.now known.agg.k known.element-cls.value known.element-cls.is in
+  (omega,
+   λ hdec j hj.
+     let cases : (j < known.agg.k) ⊎ (j ≡ known.agg.k) = omega in
+     elim cases [
+       | inl lt ↦ known.agg.invariant.1 (grind) j lt
+       | inr eq ↦ grind (eq)
+     ],
+   λ j hj.
+     let cases : (j < known.agg.k) ⊎ (j ≡ known.agg.k) = omega in
+     elim cases [
+       | inl lt ↦ known.agg.invariant.2 j lt
+       | inr eq ↦ grind (eq)
+     ],
+   grind (d, known.agg.invariant.3),
+   grind (d, known.agg.invariant.4))
+
+pub aggregate_classes-returns-then-raw_secret_hit-clause-l3_equiv {𝓁} : aggregate_classes-returns-then-raw_secret_hit-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_classes_with_raw_spec
+aggregate_classes-returns-then-raw_secret_hit-clause-l3_equiv known =
+  let dnil = drop_all_nil known.args.cls.now known.agg.k omega in
+  grind (dnil, known.agg.invariant.4)
+
+pub aggregate_classes-returns-clause-l3_equiv {𝓁} : aggregate_classes-returns-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_classes_with_raw_spec aggregate_classes_spec
+aggregate_classes-returns-clause-l3_equiv known =
+  let dnil = drop_all_nil known.args.cls.now known.agg.k omega in
+  grind (dnil, known.agg.invariant.3)
+
+pub aggregate_pipeline_verdict-returns-then-not-is_valid_utf8-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-then-not-is_valid_utf8-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-then-not-is_valid_utf8-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-then-is_blank_utf8-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-then-is_blank_utf8-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-then-is_blank_utf8-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-in-Err-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-in-Err-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-in-Err-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-then-len-eq0-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-then-len-eq0-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-then-len-eq0-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-then-not-lex_within_limits-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-then-not-lex_within_limits-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-then-not-lex_within_limits-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-then-len-len-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-then-len-len-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec
+aggregate_pipeline_verdict-returns-then-len-len-clause-l3_equiv known = grind
+
+pub aggregate_pipeline_verdict-returns-clause-l3_equiv {𝓁} : aggregate_pipeline_verdict-returns-clause-l3_equiv-goal {𝓁}
+unfolding aggregate_pipeline_verdict_spec aggregate_pipeline_verdict_base_spec aggregate_classes_with_raw_spec aggregate_classes_spec
+aggregate_pipeline_verdict-returns-clause-l3_equiv known =
+  let cl = agg_loop_cause_lex known.args.cls.now 0 2 0 0 65535 in
+  grind (cl.0, cl.1)

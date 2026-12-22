@@ -1,0 +1,94 @@
+-- What the filter claims of its system calls (specification section 7.1 and W1 to W5).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌
+pub from Rattle.std.specs.System.Io use Own, all_calls
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+use Rattle.gate_wire.specs as wire
+
+abbrev pub u32be : ℕ → List ℕ
+u32be n = [ n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256 ]
+
+abbrev pub frame : List ℕ → List ℕ
+frame body = u32be (length body) ++ body
+
+-- The length that a frame's first four bytes give.
+abbrev pub announced : List ℕ → ℕ
+announced bytes = get_or bytes 0 0 * 16777216 + get_or bytes 1 0 * 65536 + get_or bytes 2 0 * 256 + get_or bytes 3 0
+
+-- `input` is whole frames, and `output` is the frame of each one's response, in order.
+pub data Served : (input output : List ℕ) → Type 0 where
+  nothing : Served [] []
+  one_more : (input output body : List ℕ) → Served input output → 1 ≤ length body → length body ≤ 65536 →
+    Served (input ++ frame body) (output ++ frame (wire.core body))
+
+abbrev pub is_ours : Exchange → Bool
+is_ours call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+abbrev pub has_succeeded : Exchange → Bool
+has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
+
+-- These calls are reads of standard input and writes of standard output, and moved these bytes.
+pub record Moved (calls : List Exchange) (input output : List ℕ) : Type 0 where
+  pub nothing_else : all is_ours calls ≡ true
+  pub reads : bytes_in 0 calls ≡ input
+  pub writes : bytes_out 1 calls ≡ output
+
+-- Every whole frame has its response, and `part` has been read of the next one.
+abbrev pub Reading : List Exchange → (part : List ℕ) → Type 0
+Reading calls part = (input : List ℕ) × (output : List ℕ) × Served input output × Moved calls (input ++ part) output
+
+-- Only whole frames have been read, and `waiting` is all that is unwritten of their responses.
+abbrev pub Writing : List Exchange → (waiting : List ℕ) → Type 0
+Writing calls waiting =
+  (input : List ℕ) × (output : List ℕ) × (written : List ℕ) × Served input output × (written ++ waiting ≡ output)
+  × Moved calls input written
+
+-- The same, where no call has failed either. After a failure, a read can give 0 before the input's end.
+abbrev pub Ready : List Exchange → (part : List ℕ) → Type 0
+Ready calls part = (all has_succeeded calls ≡ true) × Reading calls part
+
+abbrev pub Owing : List Exchange → (waiting : List ℕ) → Type 0
+Owing calls waiting = (all has_succeeded calls ≡ true) × Writing calls waiting
+
+-- Another `size` bytes are still in the frame that starts with `part`.
+abbrev pub Fits : (part : List ℕ) → (size : ℕ) → Type 0
+Fits part size =
+  (length part + size ≤ 4)
+  ⊎ ((4 ≤ length part) × (1 ≤ announced part) × (announced part ≤ 65536) × (length part + size ≤ 4 + announced part))
+
+-- At all times (W1, W4 and W5): it never reads past a frame, and it reads nothing more, not even a part of the
+-- next frame, until the last response is written in full.
+abbrev pub Serving : List Exchange → Type 0
+Serving calls = ((part : List ℕ) × Reading calls part × Fits part 0) ⊎ ((waiting : List ℕ) × Writing calls waiting)
+
+abbrev pub EndsWith : List Exchange → (Exchange → Type 0) → Type 0
+EndsWith calls Holds = (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds last
+
+-- The last call found the end of the input.
+abbrev pub AtEnd : List Exchange → Type 0
+AtEnd calls = EndsWith calls λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0)
+
+abbrev pub HasFailed : List Exchange → Type 0
+HasFailed calls = EndsWith calls λ last. (is_ours last ≡ true) × (error : ℕ) × (last.result ≡ negsuc error)
+
+-- W3: a length out of range, or an end inside a frame.
+abbrev pub IsBad : List Exchange → (part : List ℕ) → Type 0
+IsBad calls part =
+  ((1 ≤ length part) × (length part < 4) × AtEnd calls)
+  ⊎ (((length part ≡ 4) × ((announced part ≡ 0) ⊎ (65536 < announced part)))
+  ⊎ ((4 ≤ length part) × (1 ≤ announced part) × (announced part ≤ 65536) × (length part < 4 + announced part) × AtEnd calls))
+
+-- W2, W3, and 1 if a call fails, which the specification leaves open. Under 0 and 2, `Ready` says that each
+-- earlier response is written in full, and nothing else.
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls =
+  ((status ≡ 0) × Ready calls [] × AtEnd calls)
+  ⊎ (((status ≡ 2) × ((part : List ℕ) × Ready calls part × IsBad calls part))
+  ⊎ ((status ≡ 1) × HasFailed calls))

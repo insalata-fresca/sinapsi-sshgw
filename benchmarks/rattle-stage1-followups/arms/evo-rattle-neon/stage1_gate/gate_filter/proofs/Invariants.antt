@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gate_filter.crate.given use main-given, read_exact_vec-given, write_all_fd1-given
+from Rattle.gate_filter.specs use AtBoundary, ReadingState, WritingState, enc_u32_be
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from RattleGenerated.Prelude use length, take, ◌++◌, ◌≡◌, ◌≤◌
+
+abbrev pub read_exact_vec {𝓁} : read_exact_vec-given {𝓁, _}
+read_exact_vec = record {
+  fill = λ now.
+    (length now.out ≤ now.target_len)
+    × (length now.chunk ≡ 4096)
+    × ReadingState now.io.now
+    × (bytes_in 0 now.io.now ≡ bytes_in 0 now.io.old ++ now.out)
+    × (bytes_out 1 now.io.now ≡ bytes_out 1 now.io.old);
+  copy = λ now.
+    (now.j ≤ now.n)
+    × (now.out ≡ now.out-initial ++ take now.j now.slice.old);
+}
+
+abbrev pub write_all_fd1 {𝓁} : write_all_fd1-given {𝓁, _}
+write_all_fd1 = record {
+  flush = λ now. WritingState now.io.now now.bytes.now;
+}
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  frames = λ now. AtBoundary now.io.now;
+  copy_out = λ now.
+    (now.wi ≤ length now.resp)
+    × (now.frame_out ≡ enc_u32_be (length now.resp) ++ take now.wi now.resp);
+}

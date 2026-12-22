@@ -1,0 +1,216 @@
+diff --git a/core_proto/src/lib.rt b/core_proto/src/lib.rt
+index 1ad43f4..46b52d0 100644
+--- a/core_proto/src/lib.rt
++++ b/core_proto/src/lib.rt
+@@ -10,7 +10,7 @@ ghost { from native.List use get_elem? };
+ ghost { from Rattle.lexer.specs use lex_command_spec, lex_within_limits_spec, total_bytes_segs, total_tokens_segs };
+ ghost { use Rattle.lexer.types as lex_types };
+ ghost { from Rattle.unicode.specs use is_valid_utf8_spec, is_blank_utf8_spec };
+-ghost { from Rattle.policy.specs use ProtSpec, canonicalize_stack_spec, validate_policy_spec };
++ghost { from Rattle.policy.specs use ProtSpec, ServerDenySpec, Steps1To6Pass, canonicalize_stack_spec, validate_policy_spec };
+ 
+ pub const OPCODE_EVAL_PATH_POLICY: u8 = 0x01;
+ pub const OPCODE_LEX_COMMAND: u8 = 0x02;
+@@ -211,6 +211,16 @@ fn handle_opcode_1(body: &[u8]) -> Vec<u8>
+         → (ProtSpec c d.pol.protected d.pol.safe ⊎ ProtSpec d.path d.pol.protected d.pol.safe)
+         → get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≢ Some 0
+     }
++    // L4 I2 (D5 explicit server deny priority) lifted to opcode 0x01 wire response (independent of L3!)
++    ensures i2_deny_priority_wire {
++        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
++        → (specs.op1_within_caps d ≡ true)
++        → (validate_policy_spec d.pol ≡ true)
++        → (c : _) → Steps1To6Pass d.path d.pol c
++        → ServerDenySpec c d.pol
++        → (((0 < length d.pol.allow) → result ≡ [ 0, 7 ] ++ specs.enc_bytes c)
++           × ((length d.pol.allow ≡ 0) → result ≡ [ 0, 8 ] ++ specs.enc_bytes c))
++    }
+     // L3 functional equivalence to Section 7.4
+     ensures l3_equiv { specs.HandleOpcode1Spec body.now result }
+ {
+@@ -489,6 +499,17 @@ pub fn handle_frame(body: &[u8]) -> Vec<u8>
+         → (ProtSpec c d.pol.protected d.pol.safe ⊎ ProtSpec d.path d.pol.protected d.pol.safe)
+         → get_elem? result 0 ≡ Some 0 → get_elem? result 1 ≢ Some 0
+     }
++    // L4 I2 (D5 explicit server deny priority) lifted to top-level handle_frame (independent of L3!)
++    ensures i2_deny_priority_frame {
++        get_elem? body.now 0 ≡ Some 1 →
++        (d : _) → (specs.decode_op1_spec body.now ≡ Some d)
++        → (specs.op1_within_caps d ≡ true)
++        → (validate_policy_spec d.pol ≡ true)
++        → (c : _) → Steps1To6Pass d.path d.pol c
++        → ServerDenySpec c d.pol
++        → (((0 < length d.pol.allow) → result ≡ [ 0, 7 ] ++ specs.enc_bytes c)
++           × ((length d.pol.allow ≡ 0) → result ≡ [ 0, 8 ] ++ specs.enc_bytes c))
++    }
+     // L4 I3 lifted to top-level handle_frame (D4)
+     ensures i3_frame {
+         get_elem? body.now 0 ≡ Some 3 →
+diff --git a/policy/lemmas/Lib.antt b/policy/lemmas/Lib.antt
+index 11ca464..0924a1e 100644
+--- a/policy/lemmas/Lib.antt
++++ b/policy/lemmas/Lib.antt
+@@ -25,24 +25,13 @@ pub i2_deny_monotonicity :
+         deny = pol.deny ++ extra_deny;
+       }) c
+     → AllowCondition p pol c
+-i2_deny_monotonicity p c pol extra_prot extra_gdeny extra_deny (h0, hutf, hwc, hcan, hnp_c, hnp_p, hmode) =
+-  (h0, hutf, hwc, hcan,
+-   λ hp. hnp_c (prot_append_left c pol.protected extra_prot pol.safe hp),
+-   λ hp. hnp_p (prot_append_left p pol.protected extra_prot pol.safe hp),
+-   elim hmode [
+-     | inl (hal, hgd_ok, hma, hnd) ↦
+-         inl (hal,
+-              elim hgd_ok [
+-                | inl hngd ↦ inl (λ hgd. hngd (any_glob_match_append_left pol.global_deny extra_gdeny _ hgd))
+-                | inr hov ↦ inr hov
+-              ],
+-              hma,
+-              λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
+-     | inr (hae, hdef) ↦
+-         inr (hae, elim hdef [
+-           | inl (hngd, hnd) ↦
+-               inl (λ hgd. hngd (any_glob_match_append_left pol.global_deny extra_gdeny _ hgd),
+-                    λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
+-           | inr hov ↦ inr hov
+-         ])
+-   ])
++i2_deny_monotonicity p c pol extra_prot extra_gdeny extra_deny ((h0, hutf, hwc, hcan, hnp_c, hnp_p), hnd, hgd_ok, hal) =
++  ((h0, hutf, hwc, hcan,
++    λ hp. hnp_c (prot_append_left c pol.protected extra_prot pol.safe hp),
++    λ hp. hnp_p (prot_append_left p pol.protected extra_prot pol.safe hp)),
++   λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd),
++   elim hgd_ok [
++     | inl hngd ↦ inl (λ hgd. hngd (any_glob_match_append_left pol.global_deny extra_gdeny _ hgd))
++     | inr hov ↦ inr hov
++   ],
++   hal)
+diff --git a/policy/specs/Lib.antt b/policy/specs/Lib.antt
+index 45a6e1c..b90b911 100644
+--- a/policy/specs/Lib.antt
++++ b/policy/specs/Lib.antt
+@@ -103,23 +103,31 @@ IsProtectedKey key protected safe = (¬ IsSafeKey key safe) × AnyGlobMatchKeySp
+ abbrev pub ProtSpec : List ℕ → List (List ℕ) → List (List ℕ) → Type 0
+ ProtSpec s protected safe = IsProtectedKey (utf8_to_key_spec s) protected safe
+ 
+--- Independent L4 ALLOW characterization (does not depend on L3 EvalPathPolicySpec).
+-abbrev pub AllowCondition : List ℕ → Policy → List ℕ → Type 0
+-AllowCondition p pol c =
++-- Steps 1–6 pass on path `p` with canonical spelling `c`.
++abbrev pub Steps1To6Pass : List ℕ → Policy → List ℕ → Type 0
++Steps1To6Pass p pol c =
+   (get_elem? p 0 ≡ Some 47)
+   × (is_valid_utf8_spec p ≡ true)
+   × (has_wildcard_byte_spec p ≡ false)
+   × (canonicalize_stack_spec p ≡ Ok c)
+   × (¬ ProtSpec c pol.protected pol.safe)
+   × (¬ ProtSpec p pol.protected pol.safe)
+-  × (  ((0 < length pol.allow)
+-        × ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)) ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
+-        × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)
+-        × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
+-     ⊎ ((length pol.allow ≡ 0) × (  ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
+-                                   ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))))
+-
+--- Section 5.2 (with D2) full L3 functional specification of EVAL(p, policy) = (verdict, canonical).
++
++-- Explicit server deny match on canonical path `c` (D1 matching).
++abbrev pub ServerDenySpec : List ℕ → Policy → Type 0
++ServerDenySpec c pol = AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)
++
++-- Independent L4 ALLOW characterization (does not depend on L3 EvalPathPolicySpec).
++abbrev pub AllowCondition : List ℕ → Policy → List ℕ → Type 0
++AllowCondition p pol c =
++  Steps1To6Pass p pol c
++  × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
++  × ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c))
++     ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
++  × ((length pol.allow ≡ 0)
++     ⊎ ((0 < length pol.allow) × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
++
++-- Section 5.2 (with D1+D2+D5) full L3 functional specification of EVAL(p, policy) = (verdict, canonical).
+ abbrev pub EvalPathPolicySpec : List ℕ → Policy → ℕ × List ℕ → Type 0
+ EvalPathPolicySpec p pol res =
+   ((get_elem? p 0 ≢ Some 47) × (res ≡ (1, [])))
+@@ -131,19 +139,17 @@ EvalPathPolicySpec p pol res =
+      × (c : List ℕ) × (canonicalize_stack_spec p ≡ Ok c)
+      × (  ((ProtSpec c pol.protected pol.safe ⊎ ProtSpec p pol.protected pol.safe) × (res ≡ (5, c)))
+         ⊎ ((¬ ProtSpec c pol.protected pol.safe) × (¬ ProtSpec p pol.protected pol.safe)
+-           × (  ((0 < length pol.allow)
++           × (  (AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)
++                 × (  ((0 < length pol.allow) × (res ≡ (7, c)))
++                    ⊎ ((length pol.allow ≡ 0) × (res ≡ (8, c)))))
++              ⊎ ((¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
+                  × (  ((AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)
+                         × (¬ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c)))
+                        × (res ≡ (8, c)))
+                     ⊎ (((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c))
+                         ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
+-                       × (  ((¬ AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)) × (res ≡ (6, c)))
+-                          ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c) × (res ≡ (7, c)))
+-                          ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)) × (res ≡ (0, c)))))))
+-              ⊎ ((length pol.allow ≡ 0)
+-                 × (  (((AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c) ⊎ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
+-                        × (¬ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c)))
+-                       × (res ≡ (8, c)))
+-                    ⊎ ((((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
+-                        ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
+-                       × (res ≡ (0, c)))))))))
++                       × (  (((0 < length pol.allow) × (¬ AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
++                             × (res ≡ (6, c)))
++                          ⊎ (((length pol.allow ≡ 0)
++                              ⊎ ((0 < length pol.allow) × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
++                             × (res ≡ (0, c)))))))))))
+diff --git a/policy/src/lib.rt b/policy/src/lib.rt
+index f4068ce..92e8d92 100644
+--- a/policy/src/lib.rt
++++ b/policy/src/lib.rt
+@@ -205,7 +205,14 @@ pub fn evaluate_path_policy(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+     ensures i2_allow_iff {
+         (result.0 ≡ 0) ↔ ((c : _) × specs.AllowCondition p.now policy.now c)
+     }
+-    // L3 Functional equivalence to Section 5.2 EVAL(p, policy).
++    // L4 Invariant I2 (D5 strengthened clause: explicit server deny priority, independent of L3!)
++    ensures i2_server_deny_priority {
++        (c : _) → specs.Steps1To6Pass p.now policy.now c
++        → specs.ServerDenySpec c policy.now
++        → (((0 < length policy.now.allow) → (result.0 ≡ 7) × (result.1 ≡ c))
++           × ((length policy.now.allow ≡ 0) → (result.0 ≡ 8) × (result.1 ≡ c)))
++    }
++    // L3 Functional equivalence to Section 5.2 (with D1+D2+D5) EVAL(p, policy).
+     ensures l3_equiv { specs.EvalPathPolicySpec p.now policy.now result }
+ {
+     if p.len() == 0 || p[0] != 0x2F {
+@@ -228,25 +235,20 @@ pub fn evaluate_path_policy(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+     {
+         return (VERDICT_DENY_PROTECTED, c);
+     }
+-    if policy.allow.len() > 0 {
+-        if any_glob_match_key(&policy.global_deny, &c_key)
+-            && !any_glob_match_key(&policy.global_allow_override, &c_key)
+-        {
+-            return (VERDICT_DENY_DENYLIST, c);
+-        }
+-        if !any_glob_match_key(&policy.allow, &c_key) {
+-            return (VERDICT_DENY_NOT_ALLOWLISTED, c);
+-        }
+-        if any_glob_match_key(&policy.deny, &c_key) {
++    if any_glob_match_key(&policy.deny, &c_key) {
++        if policy.allow.len() > 0 {
+             return (VERDICT_DENY_RULE, c);
+         }
+-        return (VERDICT_ALLOW, c);
++        return (VERDICT_DENY_DENYLIST, c);
+     }
+-    if (any_glob_match_key(&policy.global_deny, &c_key) || any_glob_match_key(&policy.deny, &c_key))
++    if any_glob_match_key(&policy.global_deny, &c_key)
+         && !any_glob_match_key(&policy.global_allow_override, &c_key)
+     {
+         return (VERDICT_DENY_DENYLIST, c);
+     }
++    if policy.allow.len() > 0 && !any_glob_match_key(&policy.allow, &c_key) {
++        return (VERDICT_DENY_NOT_ALLOWLISTED, c);
++    }
+     (VERDICT_ALLOW, c)
+ }
+ 

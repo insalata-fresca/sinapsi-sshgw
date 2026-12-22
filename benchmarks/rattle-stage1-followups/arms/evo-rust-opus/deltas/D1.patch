@@ -1,0 +1,277 @@
+diff --git a/src/glob.rs b/src/glob.rs
+index d72ae60..406bb25 100644
+--- a/src/glob.rs
++++ b/src/glob.rs
+@@ -1,4 +1,4 @@
+-//! Glob matching over folded UTF-16 units (section 4).
++//! Glob matching over folded UTF-16 units (section 4, as amended by D1).
+ 
+ use crate::units::key;
+ 
+@@ -47,10 +47,18 @@ pub fn any(globs: &[&str], k: &[u16]) -> bool {
+ ///
+ /// Tracks the set of prefix lengths of `k` that the tokens read so far can
+ /// consume. Time is O(tokens * units) whatever the glob: no backtracking.
++///
++/// A glob `P/**` with a nonempty `P` also matches what `P` alone matches: the
++/// subtree includes its root.
+ pub fn matches(glob: &str, k: &[u16]) -> bool {
+     let n = k.len();
+     let mut reach = Reach::start(n);
+-    for token in tokenize(glob) {
++    let tokens = tokenize(glob);
++    let root = subtree_root_len(&tokens);
++    for (row, &token) in tokens.iter().enumerate() {
++        if root == Some(row) && reach.accepts(k) {
++            return true;
++        }
+         match token {
+             Token::Lit(u) => reach.step(k, |x| x == u),
+             Token::QMark => reach.step(k, |x| x != SLASH),
+@@ -61,8 +69,15 @@ pub fn matches(glob: &str, k: &[u16]) -> bool {
+             return false;
+         }
+     }
+-    // Rule 1, or rule 2: one final LF is free.
+-    reach.at[n] || (k.last() == Some(&LF) && reach.at[n - 1])
++    reach.accepts(k)
++}
++
++/// The length of `P` when the tokens are `P/**` with a nonempty `P`.
++fn subtree_root_len(tokens: &[Token]) -> Option<usize> {
++    match tokens {
++        [prefix @ .., Token::Lit(SLASH), Token::DStar] if !prefix.is_empty() => Some(prefix.len()),
++        _ => None,
++    }
+ }
+ 
+ /// A set of positions `0..=n`; every member lies in `lo..=hi`.
+@@ -83,6 +98,12 @@ impl Reach {
+         self.lo > self.hi
+     }
+ 
++    /// All of `k` is consumed, or all but one final LF, which is free.
++    fn accepts(&self, k: &[u16]) -> bool {
++        let n = k.len();
++        self.at[n] || (k.last() == Some(&LF) && self.at[n - 1])
++    }
++
+     /// Every member advances by exactly one unit accepted by `ok`, or drops out.
+     fn step(&mut self, k: &[u16], ok: impl Fn(u16) -> bool) {
+         let mut carry = false;
+diff --git a/tests/common/mod.rs b/tests/common/mod.rs
+index 964e69d..2a1dfa8 100644
+--- a/tests/common/mod.rs
++++ b/tests/common/mod.rs
+@@ -153,8 +153,16 @@ pub fn model_key(s: &str) -> Vec<u16> {
+     units.iter().map(|u| *table().get(u).unwrap_or(u)).collect()
+ }
+ 
+-/// Section 4 rules 1 and 2 by memoized recursion on (glob suffix, key suffix).
++/// D1 `MATCH`. A `/` always starts a token, so the token suffix `/`, `**` is
++/// exactly the text suffix `/**`, and cutting it leaves the tokens of `U`.
+ pub fn model_match(glob: &str, s: &str) -> bool {
++    model_match_full(glob, s)
++        || glob.strip_suffix("/**").is_some_and(|u| !u.is_empty() && model_match_full(u, s))
++}
++
++/// Every token is consumed (`L(T)`), plus one free final LF, by memoized
++/// recursion on (glob suffix, key suffix).
++pub fn model_match_full(glob: &str, s: &str) -> bool {
+     let (g, k) = (model_key(glob), model_key(s));
+     fn go(g: &[u16], k: &[u16], memo: &mut HashMap<(usize, usize), bool>) -> bool {
+         if let Some(&hit) = memo.get(&(g.len(), k.len())) {
+diff --git a/tests/properties.rs b/tests/properties.rs
+index e6b71c2..7ae28ff 100644
+--- a/tests/properties.rs
++++ b/tests/properties.rs
+@@ -37,7 +37,7 @@ const PATH: &[&[u8]] = &[
+ ];
+ const DIRTY: &[&[u8]] = &[b"\xFF", b"*", b"?", b"[", b"]", b"\xE2\x82"];
+ const GLOB: &[&[u8]] = &[
+-    b"*", b"**", b"**", b"?", b"/a", b"/b", b"/A", b"/", b"a", b"b", b"k", b"/K", b".", b"\n",
++    b"*", b"**", b"**", b"/**", b"/**", b"?", b"/a", b"/b", b"/A", b"/", b"a", b"b", b"k", b"/K", b".", b"\n",
+     b"\xE2\x84\xAA", b"\xC4\xB0", b"\xF0\x9F\x98\x80",
+ ];
+ const SHELL: &[&[u8]] = &[
+@@ -106,14 +106,61 @@ fn gen_request(r: &mut Rng) -> Vec<u8> {
+ 
+ #[test]
+ fn glob_agrees_with_model() {
+-    let mut hits = [0; 2];
++    let mut hits = [0; 3];
+     fuzz("glob", 1, 200_000, |r| {
+         let (g, s) = (text(r.concat(7, GLOB)), text(r.concat(8, TEXT)));
+         let got = matches(&g, &key(&s));
+         assert_eq!(got, model_match(&g, &s), "{g:?} / {s:?}");
++        hits[got as usize + (got && !model_match_full(&g, &s)) as usize] += 1;
++    });
++    assert_covered("glob no/yes/only as subtree root", &hits);
++}
++
++/// Every string of at most `max` characters over `alphabet`.
++fn all_strings(alphabet: &str, max: usize) -> Vec<String> {
++    let mut all = vec![String::new()];
++    let mut from = 0;
++    for _ in 0..max {
++        let to = all.len();
++        for i in from..to {
++            all.extend(alphabet.chars().map(|c| format!("{}{c}", all[i])).collect::<Vec<_>>());
++        }
++        from = to;
++    }
++    all
++}
++
++#[test]
++fn glob_agrees_with_model_on_all_short_inputs() {
++    let inputs = all_strings("/a\n", 4);
++    let keys: Vec<_> = inputs.iter().map(|s| key(s)).collect();
++    for g in all_strings("/a*?\n", 5) {
++        for (s, k) in inputs.iter().zip(&keys) {
++            assert_eq!(matches(&g, k), model_match(&g, s), "{g:?} / {s:?}");
++        }
++    }
++}
++
++#[test]
++fn subtree_glob_is_its_prefix_or_the_full_match() {
++    // `P/**` gains exactly the full matches of `P`. When `P` itself ends in
++    // `/**`, the root of `P` must not leak through.
++    let mut hits = [0; 2];
++    fuzz("glob-subtree", 8, 100_000, |r| {
++        let (p, s) = (text(r.concat(5, GLOB)), text(r.concat(6, TEXT)));
++        if p.is_empty() {
++            return;
++        }
++        let k = key(&s);
++        let got = matches(&format!("{p}/**"), &k);
++        let want = model_match_full(&p, &s) || model_match_full(&format!("{p}/**"), &s);
++        assert_eq!(got, want, "{p:?} / {s:?}");
++        if !p.ends_with("/**") {
++            assert!(got || !matches(&p, &k), "{p:?} / {s:?}");
++        }
+         hits[got as usize] += 1;
+     });
+-    assert_covered("glob no/yes", &hits);
++    assert_covered("subtree no/yes", &hits);
+ }
+ 
+ #[test]
+diff --git a/tests/spec_examples.rs b/tests/spec_examples.rs
+index 94576f9..ef1d4b8 100644
+--- a/tests/spec_examples.rs
++++ b/tests/spec_examples.rs
+@@ -1,4 +1,5 @@
+-//! Every example and stated edge case of the specification, in section order.
++//! Every example and stated edge case of the specification and of delta D1, in
++//! section order.
+ 
+ mod common;
+ use common::*;
+@@ -155,6 +156,65 @@ fn glob_edges() {
+     }
+ }
+ 
++#[test]
++fn glob_subtree_root() {
++    let cases: &[(&str, &str, bool)] = &[
++        ("/demo/**", "/demo", true),
++        ("/demo/**", "/demo/", true),
++        ("/demo/**", "/DEMO", true),
++        ("/demo/**", "/demo\n", true),
++        ("/demo/**", "/demo\n\n", false),
++        ("/demo/**", "/demo/\n", true),
++        ("/demo/**", "/demo/\n\n", false),
++        ("/demo/**", "/demo\n/", false),
++        ("/demo/**", "/demox", false),
++        ("/demo/**", "/dem", false),
++        ("/demo/**", "", false),
++        // A token of the prefix may consume an LF itself, before the free one.
++        ("/demo?/**", "/demo\n", true),
++        ("/demo?/**", "/demo\n\n", true),
++        ("/demo?/**", "/demo\n\n\n", false),
++        ("/demo*/**", "/demo\n\n\n", true),
++        ("/demo\n/**", "/demo", false),
++        ("/demo\n/**", "/demo\n\n", true),
++        // The suffix must be exactly `/` and one DSTAR, after a nonempty prefix.
++        ("/**", "", false),
++        ("/**", "\n", false),
++        ("/**", "/", true),
++        ("//**", "/", true),
++        ("//**", "", false),
++        ("/demo/***", "/demo", false),
++        ("/demo/***", "/demo/", true),
++        ("/demo/****", "/demo", false),
++        ("/demo/****", "/demo/", true),
++        ("/demo/*", "/demo", false),
++        ("/demo**", "/demo", true),
++        ("/demo/**/", "/demo", false),
++        ("/demo/**/x", "/demo/x", false),
++        ("/demo/**/x", "/demo//x", true),
++        ("/demo/**/x", "/demox", false),
++        ("/demo/**a", "/demo", false),
++        // The rule is not recursive, and no inner token becomes optional.
++        ("/demo/**/**", "/demo", false),
++        ("/demo/**/**", "/demo/", true),
++        ("/demo/**/**", "/demo/a", true),
++        ("/a/**/b/**", "/a/b", false),
++        ("/a/**/b/**", "/a//b", true),
++        ("/a/**/b/**", "/a/x/b", true),
++        // A nonempty prefix may match the empty sequence.
++        ("**/**", "", true),
++        ("*/**", "", true),
++        ("*/**", "\n", true),
++        ("*/**", "a", true),
++        ("?/**", "", false),
++        ("**/.keys/**", "/a/.keys", true),
++        ("**/.keys/**", "/a/x.keys", false),
++    ];
++    for &(g, s, want) in cases {
++        assert_eq!(glob(g, s), want, "{g:?} / {s:?}");
++    }
++}
++
+ // ---------- section 5 ----------
+ 
+ fn demo_rules() -> Rules {
+@@ -247,6 +307,39 @@ fn path_empty_policy_allows() {
+     check_path(b"/x", &Rules::default(), 0, b"/x");
+ }
+ 
++#[test]
++fn path_subtree_root_table() {
++    let protected = |g: &str| Rules { protected: owned(&[g]), ..Rules::default() };
++    let cases: &[(&str, &[u8], u8, &[u8])] = &[
++        ("/demo/**", b"/demo", 5, b"/demo"),
++        ("/demo/**", b"/demo/", 5, b"/demo"),
++        ("/D?mo/**", b"/demo\n", 5, b"/demo\n"),
++        ("/demo/**", b"/demo\n\n", 0, b"/demo\n\n"),
++        ("/demo/**", b"/demo/a\nb", 0, b"/demo/a\nb"),
++        ("/demo/**/**", b"/demo", 0, b"/demo"),
++        ("/demo/***", b"/demo", 0, b"/demo"),
++        ("/demo/**", b"/a/../demo", 5, b"/demo"),
++        // Beyond the table: only the raw spelling reaches the protected root.
++        ("/demo/x/../**", b"/demo/x/..", 5, b"/demo"),
++        ("/**", b"/", 5, b"/"),
++    ];
++    for &(g, p, v, c) in cases {
++        check_path(p, &protected(g), v, c);
++    }
++
++    let g = || owned(&["/demo/**"]);
++    let safe = Rules { safe: owned(&["/demo"]), ..protected("/demo/**") };
++    check_path(b"/demo/", &safe, 5, b"/demo");
++    check_path(b"/demo", &safe, 0, b"/demo");
++    check_path(b"/demo", &Rules { allow: g(), ..Rules::default() }, 0, b"/demo");
++    check_path(b"/demo", &Rules { global_deny: g(), ..Rules::default() }, 8, b"/demo");
++    // The remaining two lists use the same matcher.
++    check_path(b"/demo", &Rules { deny: g(), ..Rules::default() }, 8, b"/demo");
++    check_path(b"/demo", &Rules { allow: g(), deny: g(), ..Rules::default() }, 7, b"/demo");
++    let lifted = Rules { global_deny: g(), global_allow_override: g(), ..Rules::default() };
++    check_path(b"/demo", &lifted, 0, b"/demo");
++}
++
+ // ---------- section 6.1 and 6.2 ----------
+ 
+ #[test]
