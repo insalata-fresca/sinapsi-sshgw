@@ -1,0 +1,12 @@
+--- a/src/lex.rs
++++ b/src/lex.rs
+@@ -177,6 +177,9 @@
+     i += count_while(c, i, |b| b == b' ' || b == b'\t');
+     const NULL: &[u8] = b"/dev/null";
+     let end = i + NULL.len();
++    if c.get(i..end) != Some(NULL) {
++        return Some(i);
++    }
+     (c.get(i..end) == Some(NULL) && is_boundary(c, end)).then_some(end)
+ }
+ 

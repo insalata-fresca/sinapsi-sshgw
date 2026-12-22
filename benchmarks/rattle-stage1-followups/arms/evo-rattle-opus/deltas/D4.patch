@@ -1,0 +1,425 @@
+diff --git a/README.md b/README.md
+index 2f35b8a..c63dc78 100644
+--- a/README.md
++++ b/README.md
+@@ -1,8 +1,9 @@
+ # SSH filter, Stage 1
+ 
+ The verified filter of `rattle-stage1-spec.md` v1.2 with deltas D1 (`U/**` also matches what `U` does),
+-D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty)
+-and D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too).
++D2 (`globalDeny`, less `globalAllowOverride`, also applies when `allow` is not empty),
++D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too)
++and D4 (a raw secret hit turns every verdict into DENY and SECRET_PATH).
+ `//stage1_gate/filter:gate_filter` is the executable.
+ 
+ | Crate | Specification section | Read its `specs/Lib.antt` for |
+@@ -11,7 +12,7 @@ and D3 (the lexer refuses control bytes other than TAB, LF and CR, in quotes too
+ | `glob` | 4, by D1 | `matches`, and `Match`, the same as languages of tokens, where `Accepted` is D1's `A(T)` |
+ | `path` | 5, by D2 | `eval`, invariants I1 (`ProtectedDominance`) and I2 (`DenyMonotonicity`) |
+ | `lex` | 6.1, by D3 | `lex` |
+-| `wire` | 6.4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
++| `wire` | 6.4, by D4, 7 | `core`, `aggregate`, invariants I3 (`FailClosed`, `AllowsReads`) and I4 (`SecretDominance`), `ResponseFits` |
+ | `filter` | 7.1 | `Serving` and `Exits`, the claims W1 to W5 about system calls |
+ 
+ To trust the executable, read those files and the contracts of `core` and `main`. `proofs/` needs no reading.
+diff --git a/wire/proofs/Invariants.antt b/wire/proofs/Invariants.antt
+index 3aad2b7..ea42d37 100644
+--- a/wire/proofs/Invariants.antt
++++ b/wire/proofs/Invariants.antt
+@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
+ from native.List use get_elem?, get_or
+ from std.List use map
+ from Rattle.gate_wire.crate.given use all_classes-given, all_plain-given, all_short-given, all_utf8-given,
+-    combine-given, is_plain-given, list_at-given, put_bytes-given, put_segments-given, slice-given, within_output-given
++    combine-given, first_secret-given, is_plain-given, list_at-given, put_bytes-given, put_segments-given, slice-given, within_output-given
+ use Rattle.gate_wire.specs as specs
+ 
+ abbrev pub slice {𝓁} : slice-given {𝓁, _}
+@@ -55,6 +55,12 @@ within_output = record {
+     × (now.left ≤ 512) × (length now.segs.now ≤ 64);
+ }
+ 
++abbrev pub first_secret {𝓁} : first_secret-given {𝓁, _}
++first_secret = record {
++  loop-k = λ now. specs.first_secret now.k (drop now.k now.classes.now) ≡ specs.first_secret 0 now.classes.now;
++  loop-k-measure = λ now. length now.classes - now.k;
++}
++
+ abbrev pub combine {𝓁} : combine-given {𝓁, _}
+ combine = record {
+   loop-k = λ now.
+diff --git a/wire/proofs/Lib.antt b/wire/proofs/Lib.antt
+index 248f2f2..0751cb7 100644
+--- a/wire/proofs/Lib.antt
++++ b/wire/proofs/Lib.antt
+@@ -43,12 +43,12 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_ne
+ 
+ pub aggregate-returns-clause-fail_closed {𝓁} : needs.aggregate-returns-clause-fail_closed-goal {𝓁}
+ aggregate-returns-clause-fail_closed known =
+-  subst (specs.AllowIsEarned known.args.command.now known.args.classes.now) (sym known.verdict.ensures.value)
++  subst (specs.AllowIsEarned known.args.command.now known.args.raw_hit known.args.classes.now) (sym known.verdict.ensures.value)
+     (fail_closed known.args.command.now known.args.raw_hit known.args.classes.now)
+ 
+ pub aggregate-returns-clause-secret {𝓁} : needs.aggregate-returns-clause-secret-goal {𝓁}
+ aggregate-returns-clause-secret known =
+-  subst (specs.SecretIsDenied known.args.command.now known.args.classes.now) (sym known.verdict.ensures.value)
++  subst (specs.SecretIsDenied known.args.command.now known.args.raw_hit known.args.classes.now) (sym known.verdict.ensures.value)
+     (secret_dominance known.args.command.now known.args.raw_hit known.args.classes.now)
+ 
+ pub core-returns-clause-fits {𝓁} : needs.core-returns-clause-fits-goal {𝓁}
+diff --git a/wire/proofs/Security.antt b/wire/proofs/Security.antt
+index 7c6ce10..0ea731a 100644
+--- a/wire/proofs/Security.antt
++++ b/wire/proofs/Security.antt
+@@ -28,6 +28,35 @@ combine_secret k d t n s (class ∷ rest) has =
+   let three = combine_secret (k + 1) 1 (cond (eqb t 2) 2 class) 0 k rest in
+   (grind_qf, grind_qf)
+ 
++combine_first : (k d t n s : ℕ) (classes : List ℕ) → specs.has_secret classes ≡ true →
++  (specs.combine k d t n s classes).3 ≡ specs.first_secret k classes
++combine_first k d t n s [] has = absurd grind_qf
++combine_first k d t n s (class ∷ rest) has =
++  let one = combine_first (k + 1) d t n s rest in
++  let two = combine_first (k + 1) 0 3 2 k rest in
++  let three = combine_first (k + 1) 1 (cond (eqb t 2) 2 class) 0 k rest in
++  grind_qf
++
++first_is_least : (k : ℕ) (classes : List ℕ) → specs.has_secret classes ≡ true →
++  (i : ℕ) × (specs.first_secret k classes ≡ k + i) × specs.IsLeastSecret classes i
++first_is_least k [] has = absurd grind_qf
++first_is_least k (class ∷ rest) has = go (eqb class 5) refl (λ later. first_is_least (k + 1) rest later)
++  where
++    go : (secret : Bool) → eqb class 5 ≡ secret →
++      (specs.has_secret rest ≡ true →
++        (i : ℕ) × (specs.first_secret (k + 1) rest ≡ k + 1 + i) × specs.IsLeastSecret rest i) →
++      (i : ℕ) × (specs.first_secret k (class ∷ rest) ≡ k + i) × specs.IsLeastSecret (class ∷ rest) i
++    go true is _ = (0, grind_qf, (grind_qf, λ j below. absurd omega))
++    go false is later =
++      let more = later grind_qf in
++      let moved = more.1 in
++      (suc more.0, grind_qf, (more.2.0, earlier more.0 more.2.1))
++      where
++        earlier : (i : ℕ) → ((j : ℕ) → j < i → get_elem? rest j ≢ Some 5) →
++          (j : ℕ) → j < suc i → get_elem? (class ∷ rest) j ≢ Some 5
++        earlier i none zero below = λ same. absurd grind_qf
++        earlier i none (suc j) below = none j omega
++
+ combine_allow : (k d t n s : ℕ) (classes : List ℕ) → specs.all_classes classes ≡ true →
+   (specs.combine k d t n s classes).0 ≡ 2 → (d ≡ 2) × (specs.all_read classes ≡ true)
+ combine_allow k d t n s [] known is = (is, refl)
+@@ -47,9 +76,9 @@ abbrev pub passed : List ℕ → specs.Verdict
+ passed classes = ((specs.combine 0 2 0 0 65535 classes).0, (specs.combine 0 2 0 0 65535 classes).1,
+   (specs.combine 0 2 0 0 65535 classes).2, 0, 0, (specs.combine 0 2 0 0 65535 classes).3)
+ 
+-pub aggregate_passed : (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) (segs : lexer.Segments) →
+-  specs.Passes command classes segs → specs.aggregate command raw_hit classes ≡ Ok (passed classes)
+-aggregate_passed command raw_hit classes segs it =
++pub judge_passed : (command classes : List ℕ) (segs : lexer.Segments) →
++  specs.Passes command classes segs → specs.judge command classes ≡ Ok (passed classes)
++judge_passed command classes segs it =
+   rw (it.is_utf8, it.not_blank, it.lexed)
+     (last (specs.within_output segs) (length segs) (length classes) it.some_segment it.in_caps it.same_count)
+   where
+@@ -57,51 +86,79 @@ aggregate_passed command raw_hit classes segs it =
+       cond (eqb n 0) a (cond (not w) b (cond (not (eqb m n)) c d)) ≡ d
+     last w n m some caps same = grind_qf
+ 
++same_ok : {A B : Type 0} (default : A) (x y : A) → ◌≡◌ {A = Result A B} (Ok x) (Ok y) → x ≡ y
++same_ok default x y is = ap (λ it. elim it [ Ok v ↦ v | Err _ ↦ default ]) is
++
++raw_hit_denied : (raw_hit : Bool) (classes : List ℕ) (judged : Result specs.Verdict ℕ) →
++  specs.RawHitIsDenied raw_hit (specs.raw_rule raw_hit classes judged)
++raw_hit_denied false classes judged hit it is = absurd grind_qf
++raw_hit_denied true classes (Err code) hit it is = absurd grind_qf
++raw_hit_denied true classes (Ok v) hit it is =
++  let same = same_ok it (0, 3, 1, v.3, v.4, cond (eqb v.3 0) (specs.first_secret 0 classes) 65535) it is in
++  (sym (ap (λ v. v.0) same), sym (ap (λ v. v.2) same))
++
++no_raw_hit : (classes : List ℕ) (judged : Result specs.Verdict ℕ) → specs.raw_rule false classes judged ≡ judged
++no_raw_hit classes (Err code) = refl
++no_raw_hit classes (Ok it) = refl
++
++secret_class_denied : (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
++  specs.SecretClassIsDenied command classes (specs.aggregate command raw_hit classes)
++secret_class_denied command raw_hit classes segs passes has =
++  go raw_hit (ap (specs.raw_rule raw_hit classes) (judge_passed command classes segs passes))
++  where
++    least : specs.IsLeastSecret classes (specs.first_secret 0 classes)
++    least =
++      let it = first_is_least 0 classes has in
++      let same : it.0 ≡ specs.first_secret 0 classes = omega (it.1) in
++      subst (specs.IsLeastSecret classes) same it.2
++    go : (hit : Bool) → specs.aggregate command hit classes ≡ specs.raw_rule hit classes (Ok (passed classes)) →
++      (it : specs.Verdict) × (specs.aggregate command hit classes ≡ Ok it) × (it.0 ≡ 0) × (it.2 ≡ 1)
++      × specs.IsLeastSecret classes it.5
++    go true is = ((0, 3, 1, 0, 0, specs.first_secret 0 classes), is, refl, refl, least)
++    go false is =
++      let it = combine_secret 0 2 0 0 65535 classes has in
++      (passed classes, is, it.0, it.1,
++        subst (specs.IsLeastSecret classes) (sym (combine_first 0 2 0 0 65535 classes has)) least)
++
+ pub secret_dominance : specs.SecretDominance
+-secret_dominance command raw_hit classes segs passes has =
+-  let it = combine_secret 0 2 0 0 65535 classes has in
+-  (passed classes, aggregate_passed command raw_hit classes segs passes, it.0, it.1)
++secret_dominance command raw_hit classes =
++  (raw_hit_denied raw_hit classes (specs.judge command classes), secret_class_denied command raw_hit classes)
+ 
+ pub allows_reads : specs.AllowsReads
+-allows_reads command raw_hit classes segs passes reads =
+-  aggregate_passed command raw_hit classes segs passes
++allows_reads command classes segs passes reads =
++  ap (specs.raw_rule false classes) (judge_passed command classes segs passes)
+   ∙ ap (λ it. Ok (it.0, it.1, it.2, 0, 0, it.3)) (combine_reads 0 2 0 0 65535 classes reads)
+ 
+ -- Steps 2 to 6, given what the lexer and the test for blanks said.
+-abbrev settled : (blank : Bool) → lexer.Lexed → Bool → List ℕ → Result specs.Verdict ℕ
+-settled blank lexed raw_hit classes = cond blank (Ok (0, 3, 2, 2, 0, 65535))
++abbrev settled : (blank : Bool) → lexer.Lexed → List ℕ → Result specs.Verdict ℕ
++settled blank lexed classes = cond blank (Ok (0, 3, 2, 2, 0, 65535))
+     (elim lexed [
+-      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535))
+-          (cond raw_hit (Ok (0, 3, 1, 3, error.0, 65535)) (Ok (0, 3, 2, 3, error.0, 65535)))
++      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535)) (Ok (0, 3, 2, 3, error.0, 65535))
+       | Ok segs ↦ cond (eqb (length segs) 0) (Ok (0, 3, 2, 4, 0, 65535))
+           (cond (not (specs.within_output segs)) (Err 3)
+           (cond (not (eqb (length classes) (length segs))) (Err 5) (Ok (passed classes))))
+     ])
+ 
+-same_ok : {A B : Type 0} (default : A) (x y : A) → ◌≡◌ {A = Result A B} (Ok x) (Ok y) → x ≡ y
+-same_ok default x y is = ap (λ it. elim it [ Ok v ↦ v | Err _ ↦ default ]) is
+-
+ not_allowed : (d t n c l s : ℕ) (it : specs.Verdict) → d ≡ 0 →
+   ◌≡◌ {A = Result specs.Verdict ℕ} (Ok (d, t, n, c, l, s)) (Ok it) → it.0 ≡ 2 → ⊥
+ not_allowed d t n c l s it zero_is is allows =
+   let same : d ≡ it.0 = ap (λ v. v.0) (same_ok it (d, t, n, c, l, s) it is) in absurd omega
+ 
+-settled_allows : (blank : Bool) (lexed : lexer.Lexed) (raw_hit : Bool) (classes : List ℕ) (it : specs.Verdict) →
+-  settled blank lexed raw_hit classes ≡ Ok it → it.0 ≡ 2 →
++settled_allows : (blank : Bool) (lexed : lexer.Lexed) (classes : List ℕ) (it : specs.Verdict) →
++  settled blank lexed classes ≡ Ok it → it.0 ≡ 2 →
+   (blank ≡ false) × ((segs : lexer.Segments) × (lexed ≡ Ok segs) × (0 < length segs)
+     × (specs.within_output segs ≡ true) × (length classes ≡ length segs) × ((specs.combine 0 2 0 0 65535 classes).0 ≡ 2))
+-settled_allows true lexed raw_hit classes it is allows = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
+-settled_allows false (Err error) raw_hit classes it is allows =
+-  refused (eqb error.0 11) raw_hit is
++settled_allows true lexed classes it is allows = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
++settled_allows false (Err error) classes it is allows =
++  refused (eqb error.0 11) is
+   where
+-    refused : {C : Type 0} (path hit : Bool) →
++    refused : {C : Type 0} (path : Bool) →
+       ◌≡◌ {A = Result specs.Verdict ℕ}
+-        (cond path (Ok (0, 3, 1, 3, 11, 65535)) (cond hit (Ok (0, 3, 1, 3, error.0, 65535)) (Ok (0, 3, 2, 3, error.0, 65535))))
++        (cond path (Ok (0, 3, 1, 3, 11, 65535)) (Ok (0, 3, 2, 3, error.0, 65535)))
+         (Ok it) → C
+-    refused true hit same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
+-    refused false true same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
+-    refused false false same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
+-settled_allows false (Ok segs) raw_hit classes it is allows =
++    refused true same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
++    refused false same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
++settled_allows false (Ok segs) classes it is allows =
+   (refl, go (eqb (length segs) 0) refl (specs.within_output segs) refl (eqb (length classes) (length segs)) refl is)
+   where
+     go : (none : Bool) → eqb (length segs) 0 ≡ none → (caps : Bool) → specs.within_output segs ≡ caps →
+@@ -117,18 +174,20 @@ settled_allows false (Ok segs) raw_hit classes it is allows =
+       (segs, refl, grind_qf only (none), caps, grind_qf only (same),
+         ap (λ v. v.0) (same_ok it (passed classes) it is) ∙ allows)
+ 
+-pub fail_closed : specs.FailClosed
+-fail_closed command raw_hit classes known it is allows = go (text.decode command) refl is
++judge_allows : (command classes : List ℕ) → specs.all_classes classes ≡ true → (it : specs.Verdict) →
++  specs.judge command classes ≡ Ok it → it.0 ≡ 2 →
++  (segs : lexer.Segments) × specs.Passes command classes segs × (specs.all_read classes ≡ true)
++judge_allows command classes known it is allows = go (text.decode command) refl is
+   where
+     go : (decoded : Option (List ℕ)) → text.decode command ≡ decoded →
+       ◌≡◌ {A = Result specs.Verdict ℕ} (elim decoded [
+         | None ↦ Ok (0, 3, 2, 1, 0, 65535)
+-        | Some scalars ↦ settled (text.is_blank scalars) (lexer.lex command) raw_hit classes
++        | Some scalars ↦ settled (text.is_blank scalars) (lexer.lex command) classes
+       ]) (Ok it) →
+       (segs : lexer.Segments) × specs.Passes command classes segs × (specs.all_read classes ≡ true)
+     go None _ is = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
+     go (Some scalars) decodes is =
+-      let found = settled_allows (text.is_blank scalars) (lexer.lex command) raw_hit classes it is allows in
++      let found = settled_allows (text.is_blank scalars) (lexer.lex command) classes it is allows in
+       let rest = found.1 in
+       (rest.0, record {
+         scalars = scalars;
+@@ -139,3 +198,9 @@ fail_closed command raw_hit classes known it is allows = go (text.decode command
+         in_caps = rest.3;
+         same_count = rest.4;
+       }, (combine_allow 0 2 0 0 65535 classes known rest.5).1)
++
++pub fail_closed : specs.FailClosed
++fail_closed command true classes known it is allows =
++  let denied = (raw_hit_denied true classes (specs.judge command classes) refl it is).0 in absurd omega
++fail_closed command false classes known it is allows =
++  (refl, judge_allows command classes known it (sym (no_raw_hit classes (specs.judge command classes)) ∙ is) allows)
+diff --git a/wire/specs/Lib.antt b/wire/specs/Lib.antt
+index 5aea6b3..8b73fe4 100644
+--- a/wire/specs/Lib.antt
++++ b/wire/specs/Lib.antt
+@@ -142,14 +142,14 @@ combine k decision tier kind decisive (class ∷ rest) =
+ abbrev pub Verdict : Type 0
+ Verdict = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+ 
+--- Section 6.4: decision, tier, kind of denial, cause, lexer code and decisive segment, or a status.
+-abbrev pub aggregate : (command : List ℕ) → (raw_hit : Bool) → (classes : List ℕ) → Result Verdict ℕ
+-aggregate command raw_hit classes = elim (text.decode command) [
++-- Section 6.4 before D4's final rule: decision, tier, kind of denial, cause, lexer code and decisive segment, or a status.
++-- The text also consults `raw_hit` at a lexer error, but only for what the final rule sets anyway.
++abbrev pub judge : (command classes : List ℕ) → Result Verdict ℕ
++judge command classes = elim (text.decode command) [
+   | None ↦ Ok (0, 3, 2, 1, 0, 65535)
+   | Some scalars ↦ cond (text.is_blank scalars) (Ok (0, 3, 2, 2, 0, 65535))
+     (elim (lexer.lex command) [
+-      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535))
+-          (cond raw_hit (Ok (0, 3, 1, 3, error.0, 65535)) (Ok (0, 3, 2, 3, error.0, 65535)))
++      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535)) (Ok (0, 3, 2, 3, error.0, 65535))
+       | Ok segs ↦ cond (eqb (length segs) 0) (Ok (0, 3, 2, 4, 0, 65535))
+           (cond (not (within_output segs)) (Err 3)
+           (cond (not (eqb (length classes) (length segs))) (Err 5)
+@@ -158,6 +158,20 @@ aggregate command raw_hit classes = elim (text.decode command) [
+     ])
+ ]
+ 
++-- The least index of a class SECRET, from segment `k` on, or 0xFFFF.
++abbrev pub first_secret : (k : ℕ) → List ℕ → ℕ
++first_secret k [] = 65535
++first_secret k (class ∷ rest) = cond (eqb class 5) k (first_secret (k + 1) rest)
++
++-- D4's final rule, on every return. Cause 0 is AGGREGATED.
++abbrev pub raw_rule : (raw_hit : Bool) → (classes : List ℕ) → Result Verdict ℕ → Result Verdict ℕ
++raw_rule raw_hit classes (Err code) = Err code
++raw_rule raw_hit classes (Ok it) =
++  cond raw_hit (Ok (0, 3, 1, it.3, it.4, cond (eqb it.3 0) (first_secret 0 classes) 65535)) (Ok it)
++
++abbrev pub aggregate : (command : List ℕ) → (raw_hit : Bool) → (classes : List ℕ) → Result Verdict ℕ
++aggregate command raw_hit classes = raw_rule raw_hit classes (judge command classes)
++
+ abbrev pub all_classes : List ℕ → Bool
+ all_classes [] = true
+ all_classes (class ∷ rest) = leb class 5 && all_classes rest
+@@ -201,29 +215,39 @@ pub record Passes (command classes : List ℕ) (segs : lexer.Segments) : Type 0
+   pub in_caps : within_output segs ≡ true
+   pub same_count : length classes ≡ length segs
+ 
+--- I3, both ways: ALLOW exactly when the first four steps pass and every class is READ.
+-abbrev pub AllowIsEarned : (command classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
+-AllowIsEarned command classes result = all_classes classes ≡ true → (it : Verdict) → result ≡ Ok it → it.0 ≡ 2 →
+-  (segs : lexer.Segments) × Passes command classes segs × (all_read classes ≡ true)
++-- I3, both ways: ALLOW exactly when the first four steps pass, every class is READ and there is no raw hit.
++abbrev pub AllowIsEarned : (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
++AllowIsEarned command raw_hit classes result = all_classes classes ≡ true → (it : Verdict) → result ≡ Ok it → it.0 ≡ 2 →
++  (raw_hit ≡ false) × ((segs : lexer.Segments) × Passes command classes segs × (all_read classes ≡ true))
+ 
+ abbrev pub FailClosed : Type 0
+ FailClosed = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
+-  AllowIsEarned command classes (aggregate command raw_hit classes)
++  AllowIsEarned command raw_hit classes (aggregate command raw_hit classes)
+ 
+ abbrev pub AllowsReads : Type 0
+-AllowsReads = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) (segs : lexer.Segments) →
++AllowsReads = (command classes : List ℕ) (segs : lexer.Segments) →
+   Passes command classes segs → all_read classes ≡ true →
+-  aggregate command raw_hit classes ≡ Ok (2, 0, 0, 0, 0, 65535)
++  aggregate command false classes ≡ Ok (2, 0, 0, 0, 0, 65535)
++
++abbrev pub IsLeastSecret : (classes : List ℕ) (k : ℕ) → Type 0
++IsLeastSecret classes k = (get_elem? classes k ≡ Some 5) × ((j : ℕ) → j < k → get_elem? classes j ≢ Some 5)
+ 
+--- I4
+-abbrev pub SecretIsDenied : (command classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
+-SecretIsDenied command classes result = (segs : lexer.Segments) →
++-- I4, first part: with a raw hit, every verdict is DENY and SECRET_PATH.
++abbrev pub RawHitIsDenied : (raw_hit : Bool) → (result : Result Verdict ℕ) → Type 0
++RawHitIsDenied raw_hit result = raw_hit ≡ true → (it : Verdict) → result ≡ Ok it → (it.0 ≡ 0) × (it.2 ≡ 1)
++
++-- I4, second part: when the first four steps pass, a class SECRET gives DENY and SECRET_PATH at the least such segment.
++abbrev pub SecretClassIsDenied : (command classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
++SecretClassIsDenied command classes result = (segs : lexer.Segments) →
+   Passes command classes segs → has_secret classes ≡ true →
+-  (it : Verdict) × (result ≡ Ok it) × (it.0 ≡ 0) × (it.2 ≡ 1)
++  (it : Verdict) × (result ≡ Ok it) × (it.0 ≡ 0) × (it.2 ≡ 1) × IsLeastSecret classes it.5
++
++abbrev pub SecretIsDenied : (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
++SecretIsDenied command raw_hit classes result = RawHitIsDenied raw_hit result × SecretClassIsDenied command classes result
+ 
+ abbrev pub SecretDominance : Type 0
+ SecretDominance = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
+-  SecretIsDenied command classes (aggregate command raw_hit classes)
++  SecretIsDenied command raw_hit classes (aggregate command raw_hit classes)
+ 
+ -- ---- Section 7.1: every length fits its field, and every response its frame
+ 
+diff --git a/wire/src/lib.rt b/wire/src/lib.rt
+index a58d31c..4e4a855 100644
+--- a/wire/src/lib.rt
++++ b/wire/src/lib.rt
+@@ -355,18 +355,50 @@ fn combine(classes: &[u8]) -> (u8, u8, u8, usize)
+     (decision, tier, kind, decisive)
+ }
+ 
++/// The first segment classed SECRET, or 65535.
++fn first_secret(classes: &[u8]) -> usize
++    ensures { result ≡ specs.first_secret 0 classes.now }
++{
++    let mut k: usize = 0;
++    while k < classes.len() {
++        if classes[k] == 5 {
++            return k;
++        }
++        k += 1;
++    }
++    65535
++}
++
+ /// `AggregatePipelineVerdict`: decision, tier, kind of denial, cause, lexer code and decisive segment,
+ /// or a status. The last two clauses are invariants I3 and I4.
+ pub fn aggregate(command: &[u8], raw_hit: bool, classes: &[u8]) -> Result<(u8, u8, u8, u8, u8, usize), u8>
+     ensures value { result ≡ specs.aggregate command.now raw_hit classes.now }
+-    ensures fail_closed { specs.AllowIsEarned command.now classes.now result }
+-    ensures secret { specs.SecretIsDenied command.now classes.now result }
++    ensures fail_closed { specs.AllowIsEarned command.now raw_hit classes.now result }
++    ensures secret { specs.SecretIsDenied command.now raw_hit classes.now result }
+ {
+     verdict(command, raw_hit, classes)
+ }
+ 
+ fn verdict(command: &[u8], raw_hit: bool, classes: &[u8]) -> Result<(u8, u8, u8, u8, u8, usize), u8>
+     ensures { result ≡ specs.aggregate command.now raw_hit classes.now }
++{
++    match judge(command, classes) {
++        Err(code) => Err(code),
++        Ok((decision, tier, kind, cause, code, decisive)) => {
++            if !raw_hit {
++                return Ok((decision, tier, kind, cause, code, decisive));
++            }
++            if cause == 0 {
++                return Ok((0, 3, 1, cause, code, first_secret(classes)));
++            }
++            Ok((0, 3, 1, cause, code, 65535))
++        }
++    }
++}
++
++/// Section 6.4 before the rule on raw hits.
++fn judge(command: &[u8], classes: &[u8]) -> Result<(u8, u8, u8, u8, u8, usize), u8>
++    ensures { result ≡ specs.judge command.now classes.now }
+ {
+     let Some(scalars) = gate_text::decode(command) else {
+         return Ok((0, 3, 2, 1, 0, 65535));
+@@ -379,9 +411,6 @@ fn verdict(command: &[u8], raw_hit: bool, classes: &[u8]) -> Result<(u8, u8, u8,
+             if code == 11 {
+                 return Ok((0, 3, 1, 3, 11, 65535));
+             }
+-            if raw_hit {
+-                return Ok((0, 3, 1, 3, code, 65535));
+-            }
+             Ok((0, 3, 2, 3, code, 65535))
+         }
+         Ok(segs) => {

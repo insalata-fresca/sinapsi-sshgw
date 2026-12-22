@@ -1,0 +1,333 @@
+diff --git a/src/lex.rs b/src/lex.rs
+index aa43bbf..e81c67b 100644
+--- a/src/lex.rs
++++ b/src/lex.rs
+@@ -19,6 +19,8 @@ pub enum LexError {
+     UnterminatedQuote,
+     EmptyFinalStage,
+     PathExpansion,
++    /// A control byte that no quoting admits. Carries the byte.
++    ControlChar(u8),
+ }
+ 
+ impl LexError {
+@@ -35,12 +37,13 @@ impl LexError {
+             LexError::UnterminatedQuote => 0x09,
+             LexError::EmptyFinalStage => 0x0A,
+             LexError::PathExpansion => 0x0B,
++            LexError::ControlChar(_) => 0x0C,
+         }
+     }
+ 
+     pub fn detail(self) -> u8 {
+         match self {
+-            LexError::DquoteExpansion(b) | LexError::Control(b) => b,
++            LexError::DquoteExpansion(b) | LexError::Control(b) | LexError::ControlChar(b) => b,
+             _ => 0x00,
+         }
+     }
+@@ -81,6 +84,9 @@ pub fn lex(c: &[u8]) -> Result<Vec<Segment>, LexError> {
+     let mut i = 0;
+ 
+     while let Some(&b) = c.get(i) {
++        if is_forbidden(b) {
++            return Err(LexError::ControlChar(b));
++        }
+         let next = c.get(i + 1).copied();
+ 
+         if let Some(q) = quote {
+@@ -162,6 +168,12 @@ pub fn lex(c: &[u8]) -> Result<Vec<Segment>, LexError> {
+     Ok(segs)
+ }
+ 
++/// Control bytes rejected in every quote mode. TAB, LF and CR are not among
++/// them: they keep their own meaning outside quotes and are data inside.
++fn is_forbidden(b: u8) -> bool {
++    matches!(b, 0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1F | 0x7F)
++}
++
+ /// `REDIR(c, s, allowFD)` with `c[s] == '>'`: the index just past an accepted
+ /// redirect to a descriptor or to `/dev/null`, or `None`.
+ fn redirect(c: &[u8], s: usize, allow_fd: bool) -> Option<usize> {
+diff --git a/tests/binary.rs b/tests/binary.rs
+index d18635d..aca32d3 100644
+--- a/tests/binary.rs
++++ b/tests/binary.rs
+@@ -35,6 +35,7 @@ fn sample_bodies() -> Vec<Vec<u8>> {
+     vec![
+         path_request(b"/a/./b", &rules),
+         path_request(b"/a/secret/b\n", &rules),
++        lex_request(b"cat f\xFF 2>/dev/null | wc"),
+         lex_request(b"cat f\x00 2>/dev/null | wc"),
+         lex_request(b"ls *"),
+         agg_request(b"cat f | wc", 0, &[0, 0]),
+diff --git a/tests/common/mod.rs b/tests/common/mod.rs
+index b4ac57b..21314c2 100644
+--- a/tests/common/mod.rs
++++ b/tests/common/mod.rs
+@@ -240,8 +240,13 @@ pub fn model_eval(p: &[u8], r: &Rules) -> (u8, Vec<u8>) {
+ 
+ pub type Segs = Vec<Vec<Vec<u8>>>;
+ 
+-/// Section 6.1 in two passes. Pass one resolves quoting and records the first
+-/// quoting error with its position; pass two parses the unquoted syntax and
++/// The bytes D3 rejects: ASCII controls other than TAB, LF and CR.
++pub fn model_forbidden(b: u8) -> bool {
++    b.is_ascii_control() && !b"\t\n\r".contains(&b)
++}
++
++/// Section 6.1 with D3 in two passes. Pass one resolves quoting and records the first
++/// quoting or control byte error with its position; pass two parses the unquoted syntax and
+ /// reports that error only if nothing failed earlier.
+ pub fn model_lex(c: &[u8]) -> Result<Segs, (u8, u8)> {
+     #[derive(Clone, Copy, PartialEq)]
+@@ -256,6 +261,7 @@ pub fn model_lex(c: &[u8]) -> Result<Segs, (u8, u8)> {
+     let mut it = c.iter().copied().peekable();
+     while let Some(b) = it.next() {
+         items.push(match (open, b) {
++            _ if model_forbidden(b) => Item::Fail(12, b),
+             (None, b'\'' | b'"') => {
+                 open = Some(b);
+                 Item::Open
+diff --git a/tests/properties.rs b/tests/properties.rs
+index e2deffa..d84a3de 100644
+--- a/tests/properties.rs
++++ b/tests/properties.rs
+@@ -44,7 +44,7 @@ const SHELL: &[&[u8]] = &[
+     b"a", b"b", b"1", b"2", b" ", b" ", b" ", b"\t", b"|", b"|", b"'", b"'", b"\"", b"\"", b"\\",
+     b"$", b"`", b"&", b";", b">", b">&1", b"2>&1", b">/dev/null", b" 2>/dev/null ",
+     b" &>/dev/null ", b"/dev/null", b"#", b"<", b"(", b"\n", b"\r", b"*", b"?", b"[", b"]", b"~",
+-    b"=", b"=~", b"\xFF", b"\x00", b"\xC3\xA9", b"''", b"\"\\\\\"", b"\\\"", b"\"\\\"",
++    b"=", b"=~", b"\xFF", b"\x00", b"\x0B", b"\x1F", b"\x7F", b"\xC3\xA9", b"''", b"\"\\\\\"", b"\\\"", b"\"\\\"",
+ ];
+ /// Mostly well-formed pieces, so that long commands still lex.
+ const TAME: &[&[u8]] = &[
+@@ -268,7 +268,7 @@ fn i2_adding_denials_never_grants() {
+ 
+ #[test]
+ fn lexer_agrees_with_model() {
+-    let mut codes = [0; 12];
++    let mut codes = [0; 13];
+     fuzz("lexer", 5, 400_000, |r| {
+         let cmd = gen_cmd(r);
+         let got = respond(&lex_request(&cmd));
+@@ -277,6 +277,7 @@ fn lexer_agrees_with_model() {
+             Ok(segs) if model_within_limits(&segs) => {
+                 assert_eq!(got, lexed_response(&segs), "{shown:?}");
+                 assert!(segs.iter().all(|s| !s.is_empty()));
++                assert!(!cmd.iter().any(|&b| model_forbidden(b)), "{shown:?}");
+                 codes[0] += 1;
+             }
+             Ok(_) => assert_eq!(got, [3], "{shown:?}"),
+@@ -289,12 +290,36 @@ fn lexer_agrees_with_model() {
+     assert_covered("lexer codes", &codes);
+ }
+ 
++#[test]
++fn lexer_never_gets_past_a_forbidden_byte() {
++    // Whatever surrounds it, a forbidden byte ends the scan: what follows is
++    // never seen, and only an error the prefix already implies may win.
++    let forbidden: Vec<u8> = (0..=u8::MAX).filter(|&b| model_forbidden(b)).collect();
++    let mut hits = [0; 2];
++    fuzz("lexer-forbidden", 13, 200_000, |r| {
++        let mut cmd = gen_cmd(r);
++        let b = forbidden[r.below(forbidden.len())];
++        cmd.push(b);
++        let got = respond(&lex_request(&cmd));
++        assert!(got.len() == 3 && got[1] != 0, "{cmd:?}");
++        assert!(![9, 10, 11].contains(&got[1]), "end-of-input error won: {cmd:?}");
++        cmd.extend(gen_cmd(r));
++        assert_eq!(respond(&lex_request(&cmd)), got, "{cmd:?}");
++        hits[(got[1..] == [12, b]) as usize] += 1;
++    });
++    assert_covered("forbidden earlier error/rejected", &hits);
++}
++
+ #[test]
+ fn lexer_inverts_quoting() {
++    let mut hits = [0; 2];
+     fuzz("lexer-roundtrip", 6, 100_000, |r| {
+-        let segs: Segs = (0..1 + r.below(4))
++        let mut segs: Segs = (0..1 + r.below(4))
+             .map(|_| (0..1 + r.below(4)).map(|_| r.bytes(6)).collect())
+             .collect();
++        if r.chance(70) {
++            segs.iter_mut().flatten().for_each(|tok| tok.retain(|&b| !model_forbidden(b)));
++        }
+         let mut cmd = Vec::new();
+         for (i, seg) in segs.iter().enumerate() {
+             if i > 0 {
+@@ -302,7 +327,8 @@ fn lexer_inverts_quoting() {
+             }
+             for tok in seg {
+                 cmd.push(b' ');
+-                // Single quotes hold everything but themselves.
++                // Single quotes hold everything but themselves and the
++                // forbidden control bytes.
+                 cmd.push(b'\'');
+                 for &b in tok {
+                     if b == b'\'' {
+@@ -317,8 +343,12 @@ fn lexer_inverts_quoting() {
+                 cmd.extend(r.pick::<[u8]>(&[b" 2>/dev/null", b" >&1", b" &>> /dev/null", b" "]));
+             }
+         }
+-        assert_eq!(respond(&lex_request(&cmd)), lexed_response(&segs), "{cmd:?}");
++        let bad = segs.iter().flatten().flatten().find(|&&b| model_forbidden(b));
++        let want = bad.map_or_else(|| lexed_response(&segs), |&b| vec![0, 12, b]);
++        assert_eq!(respond(&lex_request(&cmd)), want, "{cmd:?}");
++        hits[bad.is_some() as usize] += 1;
+     });
++    assert_covered("quoting lexed/rejected", &hits);
+ }
+ 
+ #[test]
+@@ -369,8 +399,8 @@ fn check_response(body: &[u8]) -> u8 {
+     if out[0] == 0 {
+         match body[0] {
+             1 => assert!(out[1] <= 8 && out.len() == 4 + usize::from(out[2]) * 256 + usize::from(out[3])),
+-            2 => assert!(out[1] <= 11 && (out[1] == 0 || out.len() == 3)),
+-            _ => assert!(out.len() == 8 && out[1] <= 2 && out[2] <= 3 && out[3] <= 2 && out[4] <= 4),
++            2 => assert!(out[1] <= 12 && (out[1] == 0 || out.len() == 3)),
++            _ => assert!(out.len() == 8 && out[1] <= 2 && out[2] <= 3 && out[3] <= 2 && out[4] <= 4 && out[5] <= 12),
+         }
+     }
+     assert_eq!(respond(body), out, "deterministic");
+diff --git a/tests/spec_examples.rs b/tests/spec_examples.rs
+index 3143b9f..449e720 100644
+--- a/tests/spec_examples.rs
++++ b/tests/spec_examples.rs
+@@ -1,5 +1,5 @@
+-//! Every example and stated edge case of the specification and of deltas D1 and
+-//! D2, in section order.
++//! Every example and stated edge case of the specification and of deltas D1 to
++//! D3, in section order.
+ 
+ mod common;
+ use common::*;
+@@ -442,7 +442,7 @@ fn lexer_table() {
+     check_lex_err(b"a=~", 11, 0);
+     check_lex(b"'x'~", lexed(&[&[b"x~"]]));
+     check_lex(b"ls \xFF\xFE", lexed(&[&[b"ls", b"\xFF\xFE"]]));
+-    check_lex(b"a\x00b", lexed(&[&[b"a\x00b"]]));
++    check_lex_err(b"a\x00b", 12, 0x00); // superseded by D3
+     check_lex(b"", lexed(&[]));
+     check_lex(b"2>/dev/null", lexed(&[]));
+ }
+@@ -538,12 +538,74 @@ fn lexer_single_byte_classes() {
+                 vec![0, 8, b]
+             }
+             b'*' | b'?' | b'[' => vec![0, 11, 0],
++            0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0x7F => vec![0, 12, b],
+             _ => lexed(&[&[&[b'a', b]]]),
+         };
+         check_lex(&[b'a', b], want);
+     }
+ }
+ 
++#[test]
++fn lexer_single_byte_classes_inside_quotes() {
++    for q in [b'\'', b'"'] {
++        for b in 0..=u8::MAX {
++            let want = match b {
++                0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0x7F => vec![0, 12, b],
++                b'$' | b'`' if q == b'"' => vec![0, 2, b],
++                b'\\' if q == b'"' => vec![0, 1, 0], // it escapes the closing quote
++                _ if b == q => vec![0, 9, 0],         // the last quote opens anew
++                _ => lexed(&[&[&[b'a', b]]]),
++            };
++            check_lex(&[q, b'a', b, q], want);
++        }
++    }
++}
++
++#[test]
++fn lexer_control_char_table() {
++    check_lex_err(b"a\x00b", 12, 0x00);
++    check_lex_err(b"'a\x1Fb'", 12, 0x1F);
++    check_lex_err(b"\"a\x7F\"", 12, 0x7F);
++    check_lex_err(b"*\"\x01", 12, 0x01);
++    check_lex_err(b"\"\x5C\x7F\"", 12, 0x7F);
++    check_lex_err(b"\"\x5C\"\x00", 1, 0);
++    check_lex_err(b"\x5C\x00", 8, 0x5C);
++    check_lex_err(b";/\x00", 4, 0);
++    check_lex_err(b">/dev/null\x00", 6, 0);
++    check_lex_err(b"&", 3, 0);
++    check_lex(b"a\tb", lexed(&[&[b"a", b"b"]]));
++    check_lex(b"'a\nb'", lexed(&[&[b"a\nb"]]));
++    check_lex_err(b"a\rb", 8, 0x0D);
++}
++
++#[test]
++fn lexer_control_char_precedence() {
++    // Data in either quote mode, and high bytes everywhere, are untouched.
++    check_lex(b"'\t\r\n' \"\t\r\n\"", lexed(&[&[b"\t\r\n", b"\t\r\n"]]));
++    check_lex(b"\x80\x9F '\x80' \"\xFF\"", lexed(&[&[b"\x80\x9F", b"\x80", b"\xFF"]]));
++    // It wins over every error found only at the end of the input.
++    check_lex_err(b"'\x01", 12, 1);
++    check_lex_err(b"a|\x01", 12, 1);
++    check_lex_err(b"* ~ \x01", 12, 1);
++    // The first offending byte wins.
++    check_lex_err(b"\x02\x01", 12, 2);
++    check_lex_err(b"\x01;", 12, 1);
++    check_lex_err(b"\x01&", 12, 1);
++    check_lex_err(b"\"$\x01\"", 2, b'$');
++    check_lex_err(b"||\x01", 5, 0);
++    check_lex_err(b"#\x01", 7, 0);
++    check_lex_err(b"\n\x01", 8, b'\n');
++    check_lex_err(b"\"\\\\\x01\"", 12, 1);
++    // Redirections: rejected at the introducer, or resumed at the boundary.
++    check_lex_err(b"a &>/dev/null\x01", 3, 0);
++    check_lex_err(b"a &\x01", 3, 0);
++    check_lex_err(b"a >\x01/dev/null", 6, 0);
++    check_lex_err(b"a >&1\x01", 6, 0);
++    check_lex_err(b"\x01>/dev/null", 12, 1);
++    check_lex_err(b"a >/dev/null \x01", 12, 1);
++    check_lex_err(b"a 2>&1|\x01", 12, 1);
++}
++
+ #[test]
+ fn lexer_expansion_and_precedence() {
+     check_lex(b"a~", lexed(&[&[b"a~"]]));
+@@ -625,9 +687,10 @@ fn aggregate_fails_closed_before_classes() {
+     assert_eq!(agg(b"ls *", 0, &[0]), verdict([0, 3, 1, 3, 0x0B], NONE));
+     assert_eq!(agg(b"ls *", 1, &[0]), verdict([0, 3, 1, 3, 0x0B], NONE));
+ 
+-    let failing: [(&[u8], u8); 10] = [
++    let failing: [(&[u8], u8); 11] = [
+         (b"\"\\\"", 1), (b"\"$\"", 2), (b"a&", 3), (b"a;b", 4), (b"|", 5),
+         (b"a>b", 6), (b"#", 7), (b"$x", 8), (b"'", 9), (b"a|", 10),
++        (b"a\x7F", 12),
+     ];
+     for (cmd, code) in failing {
+         assert_eq!(agg(cmd, 0, &[0]), verdict([0, 3, 2, 3, code], NONE));
+@@ -635,6 +698,30 @@ fn aggregate_fails_closed_before_classes() {
+     }
+ }
+ 
++#[test]
++fn aggregate_control_char_table() {
++    assert_eq!(agg(b"'\x00'", 0, &[]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    assert_eq!(agg(b"'\x00'", 1, &[]), verdict([0, 3, 1, 3, 0x0C], NONE));
++    assert_eq!(agg(b"\x0B", 0, &[]), verdict([0, 3, 2, 2, 0], NONE));
++    assert_eq!(agg(b"\xFF\x01", 0, &[]), verdict([0, 3, 2, 1, 0], NONE));
++    // A blank command may hold forbidden bytes; next to text they are errors.
++    assert_eq!(agg(b" \x0B\x0C", 1, &[]), verdict([0, 3, 2, 2, 0], NONE));
++    assert_eq!(agg(b"a\x0B", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    // U+001F is not whitespace, so it reaches the lexer.
++    assert_eq!(agg(b"\x1F", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    // Deferred expansion no longer decides the kind.
++    assert_eq!(agg(b"* \x01", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    // The error outranks a count mismatch and the output caps.
++    assert_eq!(agg(b"a|b\x01", 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    let wide = [vec!["a"; MAX_SEGMENTS + 1].join("|").as_bytes(), b"\x01"].concat();
++    assert_eq!(agg(&wide, 0, &[0]), verdict([0, 3, 2, 3, 0x0C], NONE));
++    assert_eq!(respond(&lex_request(&wide)), [0, 12, 1]);
++    // Input validation still comes first.
++    assert_eq!(respond(&agg_request(b"\x01", 0, &[6])), [1]);
++    assert_eq!(respond(&agg_request(b"\x01", 0, &[0; MAX_CLASSES + 1])), [3]);
++    assert_eq!(respond(&lex_request(&vec![1; MAX_COMMAND + 1])), [3]);
++}
++
+ #[test]
+ fn aggregate_statuses_after_the_lexer() {
+     let wide = vec!["a"; MAX_SEGMENTS + 1].join("|");

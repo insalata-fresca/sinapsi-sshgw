@@ -1,0 +1,155 @@
+-- Formal specification of Section 5: Path Policy (canonicalizer, PROT, EVAL) + L4 Invariants I1 & I2.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero
+from Rattle.glob.specs use AnyGlobMatchKeySpec
+from Rattle.policy.types use Policy
+from Rattle.unicode.specs use is_valid_utf8_spec, utf8_to_key_spec
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, not, true,
+    ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, take
+
+-- Section 5.1 safe entry validation: bytes 0x20..0x7E and no A..Z (0x41..0x5A).
+abbrev pub is_valid_safe_byte : ℕ → Bool
+is_valid_safe_byte b = leb 32 b && leb b 126 && not (leb 65 b && leb b 90)
+
+abbrev pub is_valid_safe_entry_spec : List ℕ → Bool
+is_valid_safe_entry_spec [] = true
+is_valid_safe_entry_spec (b ∷ rest) = is_valid_safe_byte b && is_valid_safe_entry_spec rest
+
+abbrev pub all_valid_utf8_spec : List (List ℕ) → Bool
+all_valid_utf8_spec [] = true
+all_valid_utf8_spec (x ∷ rest) = is_valid_utf8_spec x && all_valid_utf8_spec rest
+
+abbrev pub all_valid_safe_spec : List (List ℕ) → Bool
+all_valid_safe_spec [] = true
+all_valid_safe_spec (x ∷ rest) = is_valid_safe_entry_spec x && all_valid_safe_spec rest
+
+abbrev pub validate_policy_spec : Policy → Bool
+validate_policy_spec pol =
+  all_valid_utf8_spec pol.protected
+  && all_valid_safe_spec pol.safe
+  && all_valid_utf8_spec pol.global_deny
+  && all_valid_utf8_spec pol.global_allow_override
+  && all_valid_utf8_spec pol.allow
+  && all_valid_utf8_spec pol.deny
+
+-- Section 5.2 step 3: wildcard byte in { * ? [ ] }.
+abbrev pub is_wildcard_byte : ℕ → Bool
+is_wildcard_byte b = eqb b 42 || eqb b 63 || eqb b 91 || eqb b 93
+
+abbrev pub has_wildcard_byte_spec : List ℕ → Bool
+has_wildcard_byte_spec [] = false
+has_wildcard_byte_spec (b ∷ rest) = is_wildcard_byte b || has_wildcard_byte_spec rest
+
+-- Section 5.2 step 4: SPLIT(p, '/') keeping empty fields.
+abbrev pub split_slash_acc : List ℕ → List ℕ → List (List ℕ)
+split_slash_acc acc [] = [ acc ]
+split_slash_acc acc (b ∷ rest) =
+  cond (eqb b 47) (acc ∷ split_slash_acc [] rest) (split_slash_acc (acc ++ [ b ]) rest)
+
+abbrev pub split_slash : List ℕ → List (List ℕ)
+split_slash p = split_slash_acc [] p
+
+abbrev pub is_dot_seg : List ℕ → Bool
+is_dot_seg [] = true
+is_dot_seg (x ∷ []) = eqb x 46
+is_dot_seg _ = false
+
+abbrev pub is_dotdot_seg : List ℕ → Bool
+is_dotdot_seg (x ∷ y ∷ []) = eqb x 46 && eqb y 46
+is_dotdot_seg _ = false
+
+abbrev pub run_stack_step : List (List ℕ) → List ℕ → Result (List (List ℕ)) ℕ
+run_stack_step st seg =
+  cond (is_dot_seg seg) (Ok st)
+    (cond (is_dotdot_seg seg)
+      (cond (eqb (length st) 0) (Err 4) (Ok (take (length st - 1) st)))
+      (Ok (st ++ [ seg ])))
+
+abbrev pub run_stack : List (List ℕ) → List (List ℕ) → Result (List (List ℕ)) ℕ
+run_stack st [] = Ok st
+run_stack st (seg ∷ rest) =
+  elim (run_stack_step st seg) [
+    | Err e ↦ Err e
+    | Ok st2 ↦ run_stack st2 rest
+  ]
+
+-- Section 5.2 step 5: "/" ++ JOIN(stack, "/").
+abbrev pub render_stack : List (List ℕ) → List ℕ
+render_stack [] = []
+render_stack (seg ∷ rest) = (47 ∷ seg) ++ render_stack rest
+
+abbrev pub join_stack : List (List ℕ) → List ℕ
+join_stack [] = [ 47 ]
+join_stack (seg ∷ rest) = render_stack (seg ∷ rest)
+
+unfoldable pub canonicalize_stack_spec : List ℕ → Result (List ℕ) ℕ
+canonicalize_stack_spec p =
+  elim (run_stack [] (split_slash p)) [
+    | Err e ↦ Err e
+    | Ok st ↦ Ok (join_stack st)
+  ]
+
+-- Section 5.2 PROT(s): KEY(s) not equal to any safe entry and ANY(protected, s).
+abbrev pub IsSafeKey : List ℕ → List (List ℕ) → Type 0
+IsSafeKey key safe = (idx : ℕ) × (s : List ℕ) × (get_elem? safe idx ≡ Some s) × (key ≡ s)
+
+abbrev pub IsProtectedKey : List ℕ → List (List ℕ) → List (List ℕ) → Type 0
+IsProtectedKey key protected safe = (¬ IsSafeKey key safe) × AnyGlobMatchKeySpec protected key
+
+abbrev pub ProtSpec : List ℕ → List (List ℕ) → List (List ℕ) → Type 0
+ProtSpec s protected safe = IsProtectedKey (utf8_to_key_spec s) protected safe
+
+-- Steps 1–6 pass on path `p` with canonical spelling `c`.
+abbrev pub Steps1To6Pass : List ℕ → Policy → List ℕ → Type 0
+Steps1To6Pass p pol c =
+  (get_elem? p 0 ≡ Some 47)
+  × (is_valid_utf8_spec p ≡ true)
+  × (has_wildcard_byte_spec p ≡ false)
+  × (canonicalize_stack_spec p ≡ Ok c)
+  × (¬ ProtSpec c pol.protected pol.safe)
+  × (¬ ProtSpec p pol.protected pol.safe)
+
+-- Explicit server deny match on canonical path `c` (D1 matching).
+abbrev pub ServerDenySpec : List ℕ → Policy → Type 0
+ServerDenySpec c pol = AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)
+
+-- Independent L4 ALLOW characterization (does not depend on L3 EvalPathPolicySpec).
+abbrev pub AllowCondition : List ℕ → Policy → List ℕ → Type 0
+AllowCondition p pol c =
+  Steps1To6Pass p pol c
+  × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
+  × ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c))
+     ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
+  × ((length pol.allow ≡ 0)
+     ⊎ ((0 < length pol.allow) × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
+
+-- Section 5.2 (with D1+D2+D5) full L3 functional specification of EVAL(p, policy) = (verdict, canonical).
+abbrev pub EvalPathPolicySpec : List ℕ → Policy → ℕ × List ℕ → Type 0
+EvalPathPolicySpec p pol res =
+  ((get_elem? p 0 ≢ Some 47) × (res ≡ (1, [])))
+  ⊎ ((get_elem? p 0 ≡ Some 47) × (is_valid_utf8_spec p ≡ false) × (res ≡ (2, [])))
+  ⊎ ((get_elem? p 0 ≡ Some 47) × (is_valid_utf8_spec p ≡ true) × (has_wildcard_byte_spec p ≡ true) × (res ≡ (3, [])))
+  ⊎ ((get_elem? p 0 ≡ Some 47) × (is_valid_utf8_spec p ≡ true) × (has_wildcard_byte_spec p ≡ false)
+     × (canonicalize_stack_spec p ≡ Err 4) × (res ≡ (4, [])))
+  ⊎ ((get_elem? p 0 ≡ Some 47) × (is_valid_utf8_spec p ≡ true) × (has_wildcard_byte_spec p ≡ false)
+     × (c : List ℕ) × (canonicalize_stack_spec p ≡ Ok c)
+     × (  ((ProtSpec c pol.protected pol.safe ⊎ ProtSpec p pol.protected pol.safe) × (res ≡ (5, c)))
+        ⊎ ((¬ ProtSpec c pol.protected pol.safe) × (¬ ProtSpec p pol.protected pol.safe)
+           × (  (AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)
+                 × (  ((0 < length pol.allow) × (res ≡ (7, c)))
+                    ⊎ ((length pol.allow ≡ 0) × (res ≡ (8, c)))))
+              ⊎ ((¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
+                 × (  ((AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)
+                        × (¬ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c)))
+                       × (res ≡ (8, c)))
+                    ⊎ (((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c))
+                        ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
+                       × (  (((0 < length pol.allow) × (¬ AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
+                             × (res ≡ (6, c)))
+                          ⊎ (((length pol.allow ≡ 0)
+                              ⊎ ((0 < length pol.allow) × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)))
+                             × (res ≡ (0, c)))))))))))

@@ -1,0 +1,248 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use lexer::{lex_command, lex_within_limits, LexResult, CODE_PATH_EXPANSION};
+use unicode::{is_blank_utf8, is_valid_utf8};
+
+ghost { from native.List use get_elem? };
+ghost { from Rattle.unicode.specs use is_valid_utf8_spec, is_blank_utf8_spec };
+ghost { from Rattle.lexer.specs use lex_command_spec, lex_within_limits_spec };
+ghost { use Rattle.lexer.types as lex_types };
+
+pub const DECISION_DENY: u8 = 0x00;
+pub const DECISION_REQUIRES_APPROVAL: u8 = 0x01;
+pub const DECISION_ALLOW: u8 = 0x02;
+
+pub const TIER_READ: u8 = 0x00;
+pub const TIER_WRITE_REVERSIBLE: u8 = 0x01;
+pub const TIER_WRITE_IRREVERSIBLE: u8 = 0x02;
+pub const TIER_UNKNOWN: u8 = 0x03;
+
+pub const DENY_KIND_NONE: u8 = 0x00;
+pub const DENY_KIND_SECRET_PATH: u8 = 0x01;
+pub const DENY_KIND_CLASSIFICATION: u8 = 0x02;
+
+pub const CAUSE_AGGREGATED: u8 = 0x00;
+pub const CAUSE_INVALID_UTF8: u8 = 0x01;
+pub const CAUSE_BLANK: u8 = 0x02;
+pub const CAUSE_LEX_ERROR: u8 = 0x03;
+pub const CAUSE_NO_SEGMENTS: u8 = 0x04;
+
+pub const CLASS_READ: u8 = 0x00;
+pub const CLASS_WRITE_REVERSIBLE: u8 = 0x01;
+pub const CLASS_WRITE_IRREVERSIBLE: u8 = 0x02;
+pub const CLASS_FORBIDDEN: u8 = 0x03;
+pub const CLASS_UNKNOWN: u8 = 0x04;
+pub const CLASS_SECRET: u8 = 0x05;
+
+pub const DECISIVE_NONE: u16 = 0xFFFF;
+
+#[derive(Clone, Copy, Drop)]
+pub struct Verdict {
+    pub decision: u8,
+    pub tier: u8,
+    pub deny_kind: u8,
+    pub cause: u8,
+    pub lex_code: u8,
+    pub decisive: u16,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum AggregateResult {
+    Ok(Verdict),
+    LimitExceeded,
+    ClassCountMismatch,
+}
+
+pub fn aggregate_classes(cls: &[u8], raw_secret_hit: bool) -> Verdict
+    requires { length cls.now ≤ 64 }
+    // L4 I3 support (independent of L3): ALLOW requires raw_secret_hit = false and all READ
+    ensures i3_all_read {
+        result.decision ≡ 2 →
+            (raw_secret_hit ≡ false)
+            × ((j : ℕ) → j < length cls.now → get_elem? cls.now j ≡ Some 0)
+    }
+    // L4 I4 part 1 support (independent of L3): raw_secret_hit = true forces DENY + SECRET_PATH
+    ensures i4_raw_secret {
+        raw_secret_hit ≡ true → (result.decision ≡ 0) × (result.deny_kind ≡ 1)
+    }
+    // L4 I4 part 2 support (independent of L3): any SECRET class forces DENY + SECRET_PATH with least SECRET index
+    ensures i4_secret_dominates {
+        (k : ℕ) → k < length cls.now → get_elem? cls.now k ≡ Some 5
+        → (result.decision ≡ 0)
+          × (result.deny_kind ≡ 1)
+          × (result.decisive < length cls.now)
+          × (get_elem? cls.now result.decisive ≡ Some 5)
+          × ((j : ℕ) → j < result.decisive → get_elem? cls.now j ≢ Some 5)
+    }
+    // L3 functional equivalence
+    ensures l3_equiv { result ≡ specs.aggregate_classes_with_raw_spec cls.now raw_secret_hit }
+{
+    let n = cls.len();
+    let mut decision: u8 = DECISION_ALLOW;
+    let mut tier: u8 = TIER_READ;
+    let mut deny_kind: u8 = DENY_KIND_NONE;
+    let mut decisive: u16 = DECISIVE_NONE;
+    let mut k: usize = 0;
+
+    'agg: while k < n {
+        let c = cls[k];
+        if c == CLASS_SECRET {
+            return Verdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: DENY_KIND_SECRET_PATH,
+                cause: CAUSE_AGGREGATED,
+                lex_code: 0,
+                decisive: k as u16,
+            };
+        } else if c == CLASS_WRITE_REVERSIBLE || c == CLASS_WRITE_IRREVERSIBLE {
+            if decision != DECISION_DENY {
+                let mut t = if c == CLASS_WRITE_IRREVERSIBLE {
+                    TIER_WRITE_IRREVERSIBLE
+                } else {
+                    TIER_WRITE_REVERSIBLE
+                };
+                if tier == TIER_WRITE_IRREVERSIBLE {
+                    t = TIER_WRITE_IRREVERSIBLE;
+                }
+                decision = DECISION_REQUIRES_APPROVAL;
+                tier = t;
+                deny_kind = DENY_KIND_NONE;
+                decisive = k as u16;
+            }
+        } else if c != CLASS_READ {
+            // CLASS_FORBIDDEN, CLASS_UNKNOWN (and fail-closed on any unexpected value)
+            if decision != DECISION_DENY {
+                decision = DECISION_DENY;
+                tier = TIER_UNKNOWN;
+                deny_kind = DENY_KIND_CLASSIFICATION;
+                decisive = k as u16;
+            }
+        }
+        k += 1;
+    }
+
+    if raw_secret_hit {
+        return Verdict {
+            decision: DECISION_DENY,
+            tier: TIER_UNKNOWN,
+            deny_kind: DENY_KIND_SECRET_PATH,
+            cause: CAUSE_AGGREGATED,
+            lex_code: 0,
+            decisive: DECISIVE_NONE,
+        };
+    }
+
+    Verdict {
+        decision,
+        tier,
+        deny_kind,
+        cause: CAUSE_AGGREGATED,
+        lex_code: 0,
+        decisive,
+    }
+}
+
+pub fn aggregate_pipeline_verdict(cmd: &[u8], raw_secret_hit: bool, cls: &[u8]) -> AggregateResult
+    requires { length cls.now ≤ 64 }
+    // L4 Invariant I3 (Fail closed, D4: ALLOW requires raw_secret_hit = false) — independent of L3!
+    ensures i3_fail_closed {
+        (v : _) → result ≡ types.Ok v → v.decision ≡ 2 →
+            (raw_secret_hit ≡ false)
+            × (is_valid_utf8_spec cmd.now ≡ true)
+            × (is_blank_utf8_spec cmd.now ≡ false)
+            × ((segs : _) × (lex_command_spec cmd.now ≡ lex_types.Ok segs) × (0 < length segs) × (lex_within_limits_spec segs ≡ true) × (length cls.now ≡ length segs))
+            × ((j : ℕ) → j < length cls.now → get_elem? cls.now j ≡ Some 0)
+    }
+    // L4 Invariant I4 (D4 strengthened conjunction) — independent of L3!
+    ensures i4_secret_dominance {
+        (raw_secret_hit ≡ true → (v : _) → result ≡ types.Ok v → (v.decision ≡ 0) × (v.deny_kind ≡ 1))
+        × ((is_valid_utf8_spec cmd.now ≡ true)
+           → (is_blank_utf8_spec cmd.now ≡ false)
+           → (segs : _) → (lex_command_spec cmd.now ≡ lex_types.Ok segs)
+           → (0 < length segs)
+           → (lex_within_limits_spec segs ≡ true)
+           → (length cls.now ≡ length segs)
+           → (k : ℕ) → (k < length cls.now) → (get_elem? cls.now k ≡ Some 5)
+           → (v : _) × (result ≡ types.Ok v)
+             × (v.decision ≡ 0)
+             × (v.deny_kind ≡ 1)
+             × (v.decisive < length cls.now)
+             × (get_elem? cls.now v.decisive ≡ Some 5)
+             × ((j : ℕ) → j < v.decisive → get_elem? cls.now j ≢ Some 5))
+    }
+    // L3 functional equivalence to Section 6.4 (with D3 + D4)
+    ensures l3_equiv { result ≡ specs.aggregate_pipeline_verdict_spec cmd.now raw_secret_hit cls.now }
+{
+    if !is_valid_utf8(cmd) {
+        let dk = if raw_secret_hit {
+            DENY_KIND_SECRET_PATH
+        } else {
+            DENY_KIND_CLASSIFICATION
+        };
+        return AggregateResult::Ok(Verdict {
+            decision: DECISION_DENY,
+            tier: TIER_UNKNOWN,
+            deny_kind: dk,
+            cause: CAUSE_INVALID_UTF8,
+            lex_code: 0,
+            decisive: DECISIVE_NONE,
+        });
+    }
+    if is_blank_utf8(cmd) {
+        let dk = if raw_secret_hit {
+            DENY_KIND_SECRET_PATH
+        } else {
+            DENY_KIND_CLASSIFICATION
+        };
+        return AggregateResult::Ok(Verdict {
+            decision: DECISION_DENY,
+            tier: TIER_UNKNOWN,
+            deny_kind: dk,
+            cause: CAUSE_BLANK,
+            lex_code: 0,
+            decisive: DECISIVE_NONE,
+        });
+    }
+    let segs = match lex_command(cmd) {
+        LexResult::Ok(s) => s,
+        LexResult::Err(code, _) => {
+            let dk = if code == CODE_PATH_EXPANSION || raw_secret_hit {
+                DENY_KIND_SECRET_PATH
+            } else {
+                DENY_KIND_CLASSIFICATION
+            };
+            return AggregateResult::Ok(Verdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: dk,
+                cause: CAUSE_LEX_ERROR,
+                lex_code: code,
+                decisive: DECISIVE_NONE,
+            });
+        }
+    };
+    if segs.len() == 0 {
+        let dk = if raw_secret_hit {
+            DENY_KIND_SECRET_PATH
+        } else {
+            DENY_KIND_CLASSIFICATION
+        };
+        return AggregateResult::Ok(Verdict {
+            decision: DECISION_DENY,
+            tier: TIER_UNKNOWN,
+            deny_kind: dk,
+            cause: CAUSE_NO_SEGMENTS,
+            lex_code: 0,
+            decisive: DECISIVE_NONE,
+        });
+    }
+    if !lex_within_limits(&segs) {
+        return AggregateResult::LimitExceeded;
+    }
+    if cls.len() != segs.len() {
+        return AggregateResult::ClassCountMismatch;
+    }
+    AggregateResult::Ok(aggregate_classes(cls, raw_secret_hit))
+}

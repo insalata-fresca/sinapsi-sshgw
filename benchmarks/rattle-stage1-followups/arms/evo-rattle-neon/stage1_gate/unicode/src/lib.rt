@@ -1,0 +1,200 @@
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod table;
+
+use std::vec::Vec;
+use table::{LOWER_KEYS, LOWER_LEN, LOWER_VALS};
+
+pub fn lower_u16(u: u16) -> u16
+    ensures { result ≡ specs.lower_u16_spec u }
+{
+    if u < 0x80 {
+        if u >= 0x41 && u <= 0x5A {
+            return u + 32;
+        }
+        return u;
+    }
+    let mut lo: usize = 0;
+    let mut hi: usize = LOWER_LEN;
+    'bsearch: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let k = LOWER_KEYS[mid];
+        if k == u {
+            return LOWER_VALS[mid];
+        } else if k < u {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    u
+}
+
+pub fn is_cont(b: u8) -> bool
+    ensures { result ≡ specs.is_cont_spec b }
+{
+    b >= 0x80 && b <= 0xBF
+}
+
+/// Decodes one RFC 3629 UTF-8 scalar starting at `i < bytes.len()`.
+/// Returns `Some((scalar, next_i))` on success, `None` if invalid.
+pub fn decode_utf8_step(bytes: &[u8], i: usize) -> Option<(u32, usize)>
+    requires { i < length bytes.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some p ↦ (i < p.1) × (p.1 ≤ length bytes.now) × (p.0 ≤ 1114111) × (p.1 - i ≤ 4) × (65536 ≤ p.0 → i + 4 ≤ p.1)
+        ]
+    }
+    ensures exact { result ≡ specs.decode_utf8_step_spec bytes.now i }
+{
+    let n = bytes.len();
+    let b0 = bytes[i];
+    if b0 < 0x80 {
+        return Some((b0 as u32, i + 1));
+    }
+    if b0 >= 0xC2 && b0 <= 0xDF {
+        if n - i < 2 {
+            return None;
+        }
+        let b1 = bytes[i + 1];
+        if !is_cont(b1) {
+            return None;
+        }
+        let c = ((b0 - 0xC0) as u32) * 64 + ((b1 - 0x80) as u32);
+        return Some((c, i + 2));
+    }
+    if b0 >= 0xE0 && b0 <= 0xEF {
+        if n - i < 3 {
+            return None;
+        }
+        let b1 = bytes[i + 1];
+        let b2 = bytes[i + 2];
+        if !is_cont(b2) {
+            return None;
+        }
+        if b0 == 0xE0 {
+            if b1 < 0xA0 || b1 > 0xBF {
+                return None;
+            }
+        } else if b0 == 0xED {
+            if b1 < 0x80 || b1 > 0x9F {
+                return None;
+            }
+        } else if !is_cont(b1) {
+            return None;
+        }
+        let c = ((b0 - 0xE0) as u32) * 4096
+            + ((b1 - 0x80) as u32) * 64
+            + ((b2 - 0x80) as u32);
+        return Some((c, i + 3));
+    }
+    if b0 >= 0xF0 && b0 <= 0xF4 {
+        if n - i < 4 {
+            return None;
+        }
+        let b1 = bytes[i + 1];
+        let b2 = bytes[i + 2];
+        let b3 = bytes[i + 3];
+        if !is_cont(b2) || !is_cont(b3) {
+            return None;
+        }
+        if b0 == 0xF0 {
+            if b1 < 0x90 || b1 > 0xBF {
+                return None;
+            }
+        } else if b0 == 0xF4 {
+            if b1 < 0x80 || b1 > 0x8F {
+                return None;
+            }
+        } else if !is_cont(b1) {
+            return None;
+        }
+        let c = ((b0 - 0xF0) as u32) * 262144
+            + ((b1 - 0x80) as u32) * 4096
+            + ((b2 - 0x80) as u32) * 64
+            + ((b3 - 0x80) as u32);
+        return Some((c, i + 4));
+    }
+    None
+}
+
+pub fn is_valid_utf8(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_valid_utf8_spec bytes.now }
+{
+    let n = bytes.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        match decode_utf8_step(bytes, i) {
+            Some((_, next)) => i = next,
+            None => return false,
+        }
+    }
+    true
+}
+
+pub fn is_blank_scalar(c: u32) -> bool
+    ensures { result ≡ specs.is_blank_scalar_spec c }
+{
+    (c >= 0x0009 && c <= 0x000D)
+        || c == 0x0020
+        || c == 0x0085
+        || c == 0x00A0
+        || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202F
+        || c == 0x205F
+        || c == 0x3000
+}
+
+/// Returns true iff `bytes` is valid UTF-8 and every scalar is blank.
+pub fn is_blank_utf8(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_blank_utf8_spec bytes.now }
+{
+    let n = bytes.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        match decode_utf8_step(bytes, i) {
+            Some((c, next)) => {
+                if !is_blank_scalar(c) {
+                    return false;
+                }
+                i = next;
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Converts valid UTF-8 bytes to `KEY(s)` = UTF-16 code units with `LOWER` applied.
+/// On invalid UTF-8, returns whatever was decoded up to the invalid byte.
+pub fn utf8_to_key(bytes: &[u8]) -> Vec<u16>
+    ensures len_bound { length result ≤ length bytes.now }
+    ensures exact { result ≡ specs.utf8_to_key_spec bytes.now }
+{
+    let n = bytes.len();
+    let mut out: Vec<u16> = Vec::new();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        match decode_utf8_step(bytes, i) {
+            Some((c, next)) => {
+                if c <= 0xFFFF {
+                    out.push(lower_u16(c as u16));
+                } else {
+                    let v = c - 0x10000;
+                    let hi = (0xD800 + (v / 1024)) as u16;
+                    let lo = (0xDC00 + (v % 1024)) as u16;
+                    out.push(hi);
+                    out.push(lo);
+                }
+                i = next;
+            }
+            None => return out,
+        }
+    }
+    out
+}

@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.policy.crate.given use
+    all_valid_safe-given, all_valid_utf8-given, canonicalize_stack-given, has_wildcard_byte-given,
+    is_safe_key-given, is_valid_safe_entry-given, key_equals_ascii-given
+from Rattle.policy.specs use
+    all_valid_safe_spec, all_valid_utf8_spec, has_wildcard_byte_spec, is_valid_safe_entry_spec,
+    render_stack, run_stack, split_slash
+from RattleGenerated.Prelude use Bool, List, Some, [], drop, eqb, false, length, not, take, true, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+
+abbrev pub all_ne47 : List ℕ → Bool
+all_ne47 [] = true
+all_ne47 (x ∷ xs) = not (eqb x 47) && all_ne47 xs
+
+abbrev pub seg_valid : List ℕ → Bool
+seg_valid [] = false
+seg_valid (x ∷ xs) = all_ne47 (x ∷ xs)
+
+abbrev pub all_segs_valid : List (List ℕ) → Bool
+all_segs_valid [] = true
+all_segs_valid (s ∷ ss) = seg_valid s && all_segs_valid ss
+
+abbrev pub is_valid_safe_entry {𝓁} : is_valid_safe_entry-given {𝓁, _}
+is_valid_safe_entry = record {
+  scan = λ now.
+    (now.i ≤ length now.entry.now)
+    × (is_valid_safe_entry_spec (drop now.i now.entry.now) ≡ is_valid_safe_entry_spec now.entry.now);
+  scan-measure = λ now. length now.entry - now.i;
+}
+
+abbrev pub all_valid_utf8 {𝓁} : all_valid_utf8-given {𝓁, _}
+all_valid_utf8 = record {
+  scan = λ now.
+    (now.i ≤ length now.list.now)
+    × (all_valid_utf8_spec (drop now.i now.list.now) ≡ all_valid_utf8_spec now.list.now);
+  scan-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub all_valid_safe {𝓁} : all_valid_safe-given {𝓁, _}
+all_valid_safe = record {
+  scan = λ now.
+    (now.i ≤ length now.list.now)
+    × (all_valid_safe_spec (drop now.i now.list.now) ≡ all_valid_safe_spec now.list.now);
+  scan-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub has_wildcard_byte {𝓁} : has_wildcard_byte-given {𝓁, _}
+has_wildcard_byte = record {
+  scan = λ now.
+    (now.i ≤ length now.p.now)
+    × (has_wildcard_byte_spec (drop now.i now.p.now) ≡ has_wildcard_byte_spec now.p.now);
+  scan-measure = λ now. length now.p - now.i;
+}
+
+abbrev pub canonicalize_stack {𝓁} : canonicalize_stack-given {𝓁, _}
+canonicalize_stack = record {
+  outer = λ now.
+    (1 ≤ now.i)
+    × (now.i ≤ length now.p.now)
+    × (length now.c ≤ now.i)
+    × ((length now.c < now.i) ⊎ (get_elem? now.p.now now.i ≡ Some 47) ⊎ (now.i ≡ length now.p.now))
+    × ((st : List (List ℕ))
+       × (all_segs_valid st ≡ true)
+       × (now.c ≡ render_stack st)
+       × (run_stack st (split_slash (drop now.i now.p.now)) ≡ run_stack [] (split_slash now.p.now)));
+  outer-measure = λ now. length now.p - now.i;
+  seg_end = λ now.
+    (now.seg_start ≤ now.i)
+    × (now.i ≤ length now.p.now)
+    × (all_ne47 (drop now.seg_start (take now.i now.p.now)) ≡ true);
+  seg_end-measure = λ now. length now.p - now.i;
+  pop_seg = λ now.
+    (length now.c ≤ now.i)
+    × ((init_st : List (List ℕ)) × (rem : List ℕ)
+       × (all_segs_valid init_st ≡ true)
+       × (all_ne47 rem ≡ true)
+       × (now.c ≡ render_stack init_st ++ (47 ∷ rem))
+       × (run_stack init_st (split_slash (drop now.i now.p.now)) ≡ run_stack [] (split_slash now.p.now)));
+  pop_seg-measure = λ now. length now.c;
+  copy_seg = λ now.
+    (now.seg_start ≤ now.k)
+    × (now.k ≤ now.i)
+    × (length now.c ≤ now.k)
+    × ((st : List (List ℕ))
+       × (all_segs_valid st ≡ true)
+       × (now.c ≡ render_stack st ++ (47 ∷ drop now.seg_start (take now.k now.p.now)))
+       × (run_stack st (split_slash (drop now.seg_start now.p.now)) ≡ run_stack [] (split_slash now.p.now)));
+  copy_seg-measure = λ now. now.i - now.k;
+}
+
+abbrev pub key_equals_ascii {𝓁} : key_equals_ascii-given {𝓁, _}
+key_equals_ascii = record {
+  scan = λ now.
+    (now.i ≤ length now.key.now)
+    × (take now.i now.key.now ≡ take now.i now.ascii.now);
+  scan-measure = λ now. length now.key - now.i;
+}
+
+abbrev pub is_safe_key {𝓁} : is_safe_key-given {𝓁, _}
+is_safe_key = record {
+  scan = λ now.
+    (now.i ≤ length now.safe.now)
+    × ((idx : ℕ) → (s : List ℕ) → idx < now.i → get_elem? now.safe.now idx ≡ Some s → now.key.now ≢ s);
+  scan-measure = λ now. length now.safe - now.i;
+}

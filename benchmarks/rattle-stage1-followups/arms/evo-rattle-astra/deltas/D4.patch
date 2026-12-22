@@ -1,0 +1,211 @@
+diff --git a/proofs/Lib.antt b/proofs/Lib.antt
+index 99b7411..ca09a77 100644
+--- a/proofs/Lib.antt
++++ b/proofs/Lib.antt
+@@ -3,7 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
+ from Rattle.core.specs.Lemmas.Auto use auto
+ from std.List use append-nil, append_assoc
+ from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, length, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌≢◌, ◌+◌, ◌≤◌, ◌<◌
+-from Rattle.gate.specs use Vote, initial, votes, step, hasSecret, allRead, decision, anyHit, pipeline, wire
++from Rattle.gate.specs use Vote, initial, votes, step, firstSecret, secretIndex, finalVote, hasSecret, allRead, decision, anyHit, pipeline, wire
+ from native.List use get_elem?-eq-get_or
+ from Rattle.gate.crate.needs use at-returns-goal, unit-returns-goal
+ from Rattle.gate.specs use searchKey, word
+@@ -91,18 +91,28 @@ allow-fold [] v i h = grind
+ allow-fold (b ∷ bs) v i h = grind (allow-fold bs (step v b i) (i + 1))
+ 
+ pub secret-fold : (xs : List ℕ) (v : Vote) (i : ℕ) →
+-  hasSecret xs ≡ true → ((votes v i xs).0 ≡ 0) × ((votes v i xs).1 ≡ 3) × ((votes v i xs).2 ≡ 1)
++  hasSecret xs ≡ true → votes v i xs ≡ (0, 3, 1, firstSecret i xs)
+ secret-fold [] v i h = grind
+ secret-fold (b ∷ bs) v i h = grind (secret-fold bs (step v b i) (i + 1))
+ 
++pub secret-index-fold : (xs : List ℕ) (v : Vote) (i : ℕ) →
++  v.2 ≢ 1 → secretIndex (votes v i xs) ≡ firstSecret i xs
++secret-index-fold [] v i h = grind
++secret-index-fold (b ∷ bs) v i h = grind (secret-index-fold bs (step v b i) (i + 1))
++
++pub raw-dominates : (valid blank : Bool) (err stages words d tier kind : ℕ) (cls tail : List ℕ) →
++  pipeline valid blank err stages words 1 cls ≡ 0 ∷ d ∷ tier ∷ kind ∷ tail →
++  (d ≡ 0) × (tier ≡ 3) × (kind ≡ 1)
++raw-dominates valid blank err stages words d tier kind cls tail h = grind
++
+ pub fail-closed : (valid blank : Bool) (err stages words raw : ℕ) (cls tail : List ℕ) →
+   pipeline valid blank err stages words raw cls ≡ 0 ∷ 2 ∷ tail →
+-  (valid ≡ true) × (blank ≡ false) × (err ≡ 0) × (0 < stages) × (allRead cls ≡ true)
++  (valid ≡ true) × (blank ≡ false) × (err ≡ 0) × (0 < stages) × (allRead cls ≡ true) × (raw ≡ 0)
+ fail-closed valid blank err stages words raw cls tail h = grind (allow-fold cls initial 0)
+ 
+ pub secret-dominates : (stages words raw : ℕ) (cls : List ℕ) →
+   0 < stages → stages ≤ 64 → words ≤ 512 → stages ≡ length cls → hasSecret cls ≡ true →
+-  pipeline true false 0 stages words raw cls ≡ wire (0, 3, 1, (votes initial 0 cls).3) 0 0
++  pipeline true false 0 stages words raw cls ≡ wire (0, 3, 1, firstSecret 0 cls) 0 0
+ secret-dominates stages words raw cls pos lim cap same hit = grind (secret-fold cls initial 0)
+ 
+ 
+@@ -183,18 +193,26 @@ pub I3 : (tab cmd : List ℕ) (raw : ℕ) (cls tail : List ℕ) →
+   aggregate tab cmd raw cls ≡ 0 ∷ 2 ∷ tail →
+   let d = decodeFrom tab false 0 0 0 true [] cmd in
+   let r = lex cmd in
+-  (d.0 ≡ true) × (d.1 ≡ false) × (r.0 ≡ 0) × (0 < r.2.stages) × (allRead cls ≡ true)
++  (d.0 ≡ true) × (d.1 ≡ false) × (r.0 ≡ 0) × (0 < r.2.stages) × (allRead cls ≡ true) × (raw ≡ 0)
+ I3 tab cmd raw cls tail =
+   let d = decodeFrom tab false 0 0 0 true [] cmd in
+   let r = lex cmd in
+   fail-closed d.0 d.1 r.0 r.2.stages r.2.total_words raw cls tail
+ 
++pub I4-raw : (tab cmd cls tail : List ℕ) (d tier kind : ℕ) →
++  aggregate tab cmd 1 cls ≡ 0 ∷ d ∷ tier ∷ kind ∷ tail →
++  (d ≡ 0) × (tier ≡ 3) × (kind ≡ 1)
++I4-raw tab cmd cls tail d tier kind =
++  let u = decodeFrom tab false 0 0 0 true [] cmd in
++  let r = lex cmd in
++  raw-dominates u.0 u.1 r.0 r.2.stages r.2.total_words d tier kind cls tail
++
+ pub I4 : (tab cmd : List ℕ) (raw : ℕ) (cls : List ℕ) →
+   let d = decodeFrom tab false 0 0 0 true [] cmd in
+   let r = lex cmd in
+   d.0 ≡ true → d.1 ≡ false → r.0 ≡ 0 → 0 < r.2.stages →
+   r.2.stages ≤ 64 → r.2.total_words ≤ 512 → r.2.stages ≡ length cls → hasSecret cls ≡ true →
+-  aggregate tab cmd raw cls ≡ wire (0, 3, 1, (votes initial 0 cls).3) 0 0
++  aggregate tab cmd raw cls ≡ wire (0, 3, 1, firstSecret 0 cls) 0 0
+ I4 tab cmd raw cls valid nonblank lexed pos lim cap same hit =
+   let r = lex cmd in
+   rw (valid, nonblank, lexed) (secret-dominates r.2.stages r.2.total_words raw cls pos lim cap same hit)
+diff --git a/smoke.py b/smoke.py
+index d368294..6444092 100644
+--- a/smoke.py
++++ b/smoke.py
+@@ -87,7 +87,7 @@ for q in (b'',b"'",b'"'):
+ for c,raw,kind,cause,code in [
+     (b"'\0'",0,2,3,12), (b"'\0'",1,1,3,12),
+     (b'\x0b',0,2,2,0), (b'\xff\x01',0,2,1,0),
+-    (b'\0\xff',1,2,1,0), (b'x '*513+b'\x01',0,2,3,12),
++    (b'\0\xff',1,1,1,0), (b'x '*513+b'\x01',0,2,3,12),
+ ]:
+     add(agg(c,[],raw),bytes([0,0,3,kind,cause,code,255,255]))
+ add(agg(b'x\0',[0,5]),bytes([0,0,3,2,3,12,255,255]))
+@@ -96,6 +96,32 @@ add(lex(b'\0')+b'x',b'\1')
+ add(lex(b'\0'*24577),b'\3')
+ for classes,d,t,k,i in [([0,2,1],1,2,0,2),([4,1,5],0,3,1,2),([0,0,0],2,0,0,65535),([3,4,1],0,3,2,0)]:
+     add(agg(b'a|b|c',classes),bytes([0,d,t,k,0,0])+be(i))
++# D4. Raw hits override every OK verdict, preserving cause and lexCode.
++add(agg(b'a',[0]),bytes([0,2,0,0,0,0,255,255]))
++for c,cls,cause,code,index in [
++    (b'a',[0],0,0,65535),
++    (b'a|b',[3,1],0,0,65535),
++    (b'a|b|c',[3,5,5],0,0,1),
++    (b'a\0',[5],3,12,65535),
++    (b'\xff',[],1,0,65535),
++    (b'\x0b',[5],2,0,65535),
++    (b'2>/dev/null',[],4,0,65535),
++    (b'2>/dev/null',[5],4,0,65535),
++    (b'\xff',[5],1,0,65535),
++    (b'a|b|c',[4,5,5],0,0,1),
++    (b'|'.join([b'x']*64),[4]*63+[5],0,0,63),
++]:
++    add(agg(c,cls,1),bytes([0,0,3,1,cause,code])+be(index))
++# Non-OK statuses have no payload, even on a raw hit.
++add(agg(b'a',[],1),b'\5')
++add(agg(b'a',[5,5],1),b'\5')
++add(agg(b'x '*513,[],1),b'\3')
++add(agg(b'|'.join([b'x']*65),[5],1),b'\3')
++add(agg(b'a'*24577,[5],1),b'\3')
++add(agg(b'\xff',[5]*65,1),b'\3')
++add(agg(b'\xff',[6],1),b'\1')
++add(agg(b'a',[5],2),b'\1')
++add(agg(b'a',[5],1)[:-1],b'\1')
+ add(agg(b'a',[]),b'\5')
+ add(agg(b'\xff',[6]),b'\1')
+ add(agg(b'\xff',[]),bytes([0,0,3,2,1,0,255,255]))
+diff --git a/specs/Lib.antt b/specs/Lib.antt
+index c91d274..fb63f70 100644
+--- a/specs/Lib.antt
++++ b/specs/Lib.antt
+@@ -61,16 +61,28 @@ wire v cause code = [ 0, v.0, v.1, v.2, cause, code ] ++ as16 v.3
+ abbrev pub refuse : ℕ → ℕ → ℕ → List ℕ
+ refuse kind cause code = wire (0, 3, kind, 65535) cause code
+ 
++-- Left-to-right search independent of the classification fold.
++abbrev pub firstSecret : ℕ → List ℕ → ℕ
++firstSecret _ [] = 65535
++firstSecret i (b ∷ bs) = cond (eqb b 5) i (firstSecret (i + 1) bs)
++
++abbrev pub secretIndex : Vote → ℕ
++secretIndex v = cond (eqb v.2 1) v.3 65535
++
++abbrev pub finalVote : ℕ → Vote → Vote
++finalVote raw v = cond (eqb raw 0) v (0, 3, 1, secretIndex v)
++
+ abbrev pub pipeline : Bool → Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+ pipeline valid blank err stages words raw cls =
++  let kind = cond (eqb raw 0) 2 1 in
+   cond valid
+-    (cond blank (refuse 2 2 0)
++    (cond blank (refuse kind 2 0)
+       (cond (eqb err 0)
+-        (cond (eqb stages 0) (refuse 2 4 0)
++        (cond (eqb stages 0) (refuse kind 4 0)
+           (cond (ltb 64 stages || ltb 512 words) [ 3 ]
+-            (cond (eqb stages (length cls)) (wire (votes initial 0 cls) 0 0) [ 5 ])))
++            (cond (eqb stages (length cls)) (wire (finalVote raw (votes initial 0 cls)) 0 0) [ 5 ])))
+         (refuse (cond (eqb err 11 || not (eqb raw 0)) 1 2) 3 err)))
+-    (refuse 2 1 0)
++    (refuse kind 1 0)
+ 
+ 
+ abbrev pub byte : List ℕ → ℕ → ℕ
+diff --git a/src/main.rt b/src/main.rt
+index edcdcc1..2dd9c05 100644
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -784,16 +784,22 @@ fn aggregate(tab: &[u8], c: &[u8], raw: u8, cls: &[u8]) -> Vec<u8>
+ fn pipeline(valid: bool, blank: bool, code: u8, stages: usize, words: usize, raw: u8, cls: &[u8]) -> Vec<u8>
+     ensures { result ≡ specs.pipeline valid blank code stages words raw cls.now }
+ {
+-    if !valid { return verdict(0,3,2,1,0,65535); }
+-    if blank { return verdict(0,3,2,2,0,65535); }
++    let kind = if raw == 0 { 2u8 } else { 1u8 };
++    if !valid { return verdict(0,3,kind,1,0,65535); }
++    if blank { return verdict(0,3,kind,2,0,65535); }
+     if code != 0 {
+-        if code == 11 || raw != 0 { return verdict(0,3,1,3,code,65535); }
+-        return verdict(0,3,2,3,code,65535);
++        if code == 11 { return verdict(0,3,1,3,code,65535); }
++        return verdict(0,3,kind,3,code,65535);
+     }
+-    if stages == 0 { return verdict(0,3,2,4,0,65535); }
++    if stages == 0 { return verdict(0,3,kind,4,0,65535); }
+     if stages > 64 || words > 512 { return status(3); }
+     if stages != cls.len() { return status(5); }
+     let (d,t,k,i) = classify(cls);
++    // Only an aggregated SECRET carries a segment index through a raw hit.
++    if raw != 0 {
++        let index = if k == 1 { i } else { 65535usize };
++        return verdict(0,3,1,0,0,index);
++    }
+     verdict(d,t,k,0,0,i)
+ }
+ 
+diff --git a/stress.py b/stress.py
+index 6f81237..5552b8a 100644
+--- a/stress.py
++++ b/stress.py
+@@ -28,6 +28,8 @@ for n in range(1,6):
+         elif max(cls): d,t,k,i=1,max(cls),0,max(i for i,c in enumerate(cls) if c)
+         else: d,t,k,i=2,0,0,65535
+         add(agg(cmd,cls),bytes([0,d,t,k,0,0])+be(i))
++        first=cls.index(5) if 5 in cls else 65535
++        add(agg(cmd,cls,1),bytes([0,0,3,1,0,0])+be(first))
+ check()
+ for n in [64,65]:
+     c=b'|'.join([b'x']*n)
+@@ -56,7 +58,7 @@ add(path(b'/',([],[b'X'],[],[],[],[])),b'\4')
+ add(agg(b' '*24577,[6]),b'\1')
+ add(agg(b' '*24577,[0]),b'\3')
+ add(agg(b'#',[0],1),bytes([0,0,3,1,3,7,255,255]))
+-add(agg(b'x',[0],1),bytes([0,2,0,0,0,0,255,255]))
++add(agg(b'x',[0],1),bytes([0,0,3,1,0,0,255,255]))
+ check()
+ print(count,'deterministic frames OK',flush=True)
+ rng=random.Random(101)

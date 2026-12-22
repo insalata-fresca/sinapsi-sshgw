@@ -1,0 +1,91 @@
+-- Formal specification of Section 6.4 (with D3 + D4): Pipeline Verdict Aggregation.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.aggregate.types use AggregateResult, ClassCountMismatch, LimitExceeded, Verdict
+use Rattle.aggregate.types as agg_types
+from Rattle.lexer.specs use lex_command_spec, lex_within_limits_spec
+use Rattle.lexer.types as lex_types
+from Rattle.unicode.specs use is_blank_utf8_spec, is_valid_utf8_spec
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌+◌, ◌||◌, ◌∷◌
+
+abbrev pub agg_loop_spec : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Verdict
+agg_loop_spec [] _ dec tier dk dsv =
+  record { decision = dec; tier = tier; deny_kind = dk; cause = 0; lex_code = 0; decisive = dsv }
+agg_loop_spec (c ∷ rest) k dec tier dk dsv =
+  cond (eqb c 5)
+    (record { decision = 0; tier = 3; deny_kind = 1; cause = 0; lex_code = 0; decisive = k })
+    (cond (eqb c 1 || eqb c 2)
+      (cond (not (eqb dec 0))
+        (let t0 = cond (eqb c 2) 2 1 in
+         let t = cond (eqb tier 2) 2 t0 in
+         agg_loop_spec rest (k + 1) 1 t 0 k)
+        (agg_loop_spec rest (k + 1) dec tier dk dsv))
+      (cond (not (eqb c 0))
+        (cond (not (eqb dec 0))
+          (agg_loop_spec rest (k + 1) 0 3 2 k)
+          (agg_loop_spec rest (k + 1) dec tier dk dsv))
+        (agg_loop_spec rest (k + 1) dec tier dk dsv)))
+
+abbrev pub first_secret_index_from : List ℕ → ℕ → ℕ
+first_secret_index_from [] _ = 65535
+first_secret_index_from (c ∷ rest) k =
+  cond (eqb c 5) k (first_secret_index_from rest (k + 1))
+
+unfoldable pub aggregate_classes_spec : List ℕ → Verdict
+aggregate_classes_spec cls = agg_loop_spec cls 0 2 0 0 65535
+
+unfoldable pub aggregate_classes_with_raw_spec : List ℕ → Bool → Verdict
+aggregate_classes_with_raw_spec cls rsh =
+  cond rsh
+    (record {
+      decision = 0;
+      tier = 3;
+      deny_kind = 1;
+      cause = 0;
+      lex_code = 0;
+      decisive = first_secret_index_from cls 0;
+    })
+    (aggregate_classes_spec cls)
+
+abbrev pub apply_raw_secret_spec : Bool → List ℕ → AggregateResult → AggregateResult
+apply_raw_secret_spec false _ r = r
+apply_raw_secret_spec true cls r =
+  elim r [
+    | agg_types.LimitExceeded ↦ LimitExceeded
+    | agg_types.ClassCountMismatch ↦ ClassCountMismatch
+    | agg_types.Ok v ↦
+        let d = cond (eqb v.cause 0) (first_secret_index_from cls 0) 65535 in
+        agg_types.Ok (record {
+          decision = 0;
+          tier = 3;
+          deny_kind = 1;
+          cause = v.cause;
+          lex_code = v.lex_code;
+          decisive = d;
+        })
+  ]
+
+unfoldable pub aggregate_pipeline_verdict_base_spec : List ℕ → Bool → List ℕ → AggregateResult
+aggregate_pipeline_verdict_base_spec cmd rsh cls =
+  cond (not (is_valid_utf8_spec cmd))
+    (agg_types.Ok (record { decision = 0; tier = 3; deny_kind = 2; cause = 1; lex_code = 0; decisive = 65535 }))
+    (cond (is_blank_utf8_spec cmd)
+      (agg_types.Ok (record { decision = 0; tier = 3; deny_kind = 2; cause = 2; lex_code = 0; decisive = 65535 }))
+      (elim (lex_command_spec cmd) [
+        | lex_types.Err code _ ↦
+            let dk = cond (eqb code 11 || rsh) 1 2 in
+            agg_types.Ok (record { decision = 0; tier = 3; deny_kind = dk; cause = 3; lex_code = code; decisive = 65535 })
+        | lex_types.Ok segs ↦
+            cond (eqb (length segs) 0)
+              (agg_types.Ok (record { decision = 0; tier = 3; deny_kind = 2; cause = 4; lex_code = 0; decisive = 65535 }))
+              (cond (not (lex_within_limits_spec segs))
+                LimitExceeded
+                (cond (not (eqb (length cls) (length segs)))
+                  ClassCountMismatch
+                  (agg_types.Ok (aggregate_classes_spec cls))))
+      ]))
+
+unfoldable pub aggregate_pipeline_verdict_spec : List ℕ → Bool → List ℕ → AggregateResult
+aggregate_pipeline_verdict_spec cmd rsh cls =
+  apply_raw_secret_spec rsh cls (aggregate_pipeline_verdict_base_spec cmd rsh cls)

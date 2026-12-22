@@ -1,0 +1,104 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.core_proto.specs use enc_bytes, enc_seg, enc_segs, enc_u16_be, encode_lexed_spec
+from Rattle.lexer.specs use total_bytes_seg, total_bytes_segs, total_tokens_segs
+from RattleGenerated.Prelude use
+    List, Some, [], drop, length, max, refl, take, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub drop_all_nil : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → drop n xs ≡ []
+drop_all_nil [] zero _ = refl
+drop_all_nil [] (suc _) _ = refl
+drop_all_nil (_ ∷ _) zero h = absurd omega
+drop_all_nil (_ ∷ xs) (suc n) h = drop_all_nil xs n omega
+
+pub take_all : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → take n xs ≡ xs
+take_all [] zero _ = refl
+take_all [] (suc _) _ = refl
+take_all (_ ∷ _) zero h = absurd omega
+take_all (x ∷ xs) (suc n) h = ap (λ ys. x ∷ ys) (take_all xs n omega)
+
+pub drop_next_eq : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_next_eq [] _ _ h = absurd cc
+drop_next_eq (y ∷ xs) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. z ∷ xs) eq
+drop_next_eq (y ∷ xs) (suc i) x h =
+  let ih : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next_eq xs i x h in
+  let eq1 : suc i + 1 ≡ suc (i + 1) = omega in
+  let step : drop (suc i + 1) (y ∷ xs) ≡ drop (i + 1) xs = ap (λ k. drop k (y ∷ xs)) eq1 in
+  ih ∙ ap (λ zs. x ∷ zs) (sym step)
+
+pub take_snoc_step : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (suc j) xs ≡ take j xs ++ [ x ]
+take_snoc_step [] _ _ h = absurd cc
+take_snoc_step (y ∷ _) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. [ z ]) eq
+take_snoc_step (y ∷ xs) (suc j) x h = ap (λ zs. y ∷ zs) (take_snoc_step xs j x h)
+
+pub take_snoc : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (j + 1) xs ≡ take j xs ++ [ x ]
+take_snoc xs j x h =
+  let s : j + 1 ≡ suc j = omega in
+  ap (λ k. take k xs) s ∙ take_snoc_step xs j x h
+
+pub length_take_le : {A : Type 0} (xs : List A) (j : ℕ) → j ≤ length xs → length (take j xs) ≡ j
+length_take_le _ zero _ = refl
+length_take_le [] (suc _) h = absurd omega
+length_take_le (_ ∷ xs) (suc j) h = omega (length_take_le xs j omega)
+
+pub length_drop_le : {A : Type 0} (xs : List A) (i : ℕ) → i ≤ length xs → length (drop i xs) ≡ length xs - i
+length_drop_le xs zero _ = omega
+length_drop_le [] (suc _) h = absurd omega
+length_drop_le (_ ∷ xs) (suc i) h = length_drop_le xs i omega ∙ omega
+
+pub get_elem?_drop : {A : Type 0} (xs : List A) (s i : ℕ) → get_elem? (drop s xs) i ≡ get_elem? xs (s + i)
+get_elem?_drop xs zero i = ap (get_elem? xs) omega
+get_elem?_drop [] (suc s) i = refl
+get_elem?_drop (x ∷ xs) (suc s) i =
+  let eq : suc s + i ≡ suc (s + i) = omega in
+  get_elem?_drop xs s i ∙ sym (ap (get_elem? (x ∷ xs)) eq)
+
+pub get_elem?_take : {A : Type 0} (xs : List A) (n i : ℕ) → i < n → get_elem? (take n xs) i ≡ get_elem? xs i
+get_elem?_take [] zero _ h = absurd omega
+get_elem?_take [] (suc _) _ _ = refl
+get_elem?_take (_ ∷ _) zero _ h = absurd omega
+get_elem?_take (_ ∷ _) (suc _) zero _ = refl
+get_elem?_take (_ ∷ xs) (suc n) (suc i) h = get_elem?_take xs n i omega
+
+pub max_assoc : (a b c : ℕ) → max (max a b) c ≡ max a (max b c)
+max_assoc a b c = grind
+
+-- Exact size bounds for encode_lexed!
+pub seg_len_le_total_tokens : (segs : List (List (List ℕ))) (i : ℕ) (seg : List (List ℕ)) → get_elem? segs i ≡ Some seg → length seg ≤ total_tokens_segs segs
+seg_len_le_total_tokens [] _ _ h = absurd cc
+seg_len_le_total_tokens (s ∷ segs) zero seg h = grind
+seg_len_le_total_tokens (s ∷ segs) (suc i) seg h = omega (seg_len_le_total_tokens segs i seg h)
+
+pub tok_len_le_seg_bytes : (seg : List (List ℕ)) (i : ℕ) (tok : List ℕ) → get_elem? seg i ≡ Some tok → length tok ≤ total_bytes_seg seg
+tok_len_le_seg_bytes [] _ _ h = absurd cc
+tok_len_le_seg_bytes (t ∷ seg) zero tok h = grind
+tok_len_le_seg_bytes (t ∷ seg) (suc i) tok h = omega (tok_len_le_seg_bytes seg i tok h)
+
+pub seg_bytes_le_total_bytes : (segs : List (List (List ℕ))) (i : ℕ) (seg : List (List ℕ)) → get_elem? segs i ≡ Some seg → total_bytes_seg seg ≤ total_bytes_segs segs
+seg_bytes_le_total_bytes [] _ _ h = absurd cc
+seg_bytes_le_total_bytes (s ∷ segs) zero seg h = grind
+seg_bytes_le_total_bytes (s ∷ segs) (suc i) seg h = omega (seg_bytes_le_total_bytes segs i seg h)
+
+pub length_enc_seg : (seg : List (List ℕ)) → length (enc_seg seg) ≡ 2 * length seg + total_bytes_seg seg
+length_enc_seg [] = refl
+length_enc_seg (tok ∷ rest) =
+  let ih = length_enc_seg rest in
+  grind (ih, lengths)
+
+pub length_enc_segs : (segs : List (List (List ℕ))) → length (enc_segs segs) ≡ 2 * length segs + 2 * total_tokens_segs segs + total_bytes_segs segs
+length_enc_segs [] = refl
+length_enc_segs (seg ∷ rest) =
+  let ih = length_enc_segs rest in
+  let ls = length_enc_seg seg in
+  grind (ih, ls, lengths)
+
+pub length_encode_lexed_spec : (segs : List (List (List ℕ))) → length (encode_lexed_spec segs) ≡ 5 + 2 * length segs + 2 * total_tokens_segs segs + total_bytes_segs segs
+length_encode_lexed_spec segs =
+  let ls = length_enc_segs segs in
+  grind (ls, lengths)

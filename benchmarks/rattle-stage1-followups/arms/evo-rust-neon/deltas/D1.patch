@@ -1,0 +1,432 @@
+diff --git a/src/glob.rs b/src/glob.rs
+index 087d503..6e49151 100644
+--- a/src/glob.rs
++++ b/src/glob.rs
+@@ -100,6 +100,13 @@ fn step_unit(
+     Some((new_lo, new_hi))
+ }
+ 
++/// D1: true iff `T = U ++ [LIT(0x002F), DSTAR]` with at least one token in `U`.
++#[inline]
++pub fn has_subtree_root_suffix(tokens: &[Token]) -> bool {
++    let m = tokens.len();
++    m >= 3 && tokens[m - 2] == Token::Lit(UNIT_SLASH) && tokens[m - 1] == Token::Dstar
++}
++
+ fn match_tokens_with_bufs(
+     tokens: &[Token],
+     key: &[u16],
+@@ -107,6 +114,7 @@ fn match_tokens_with_bufs(
+     next: &mut [bool],
+ ) -> bool {
+     let m = tokens.len();
++    let eligible = has_subtree_root_suffix(tokens);
+     dp[..=m].fill(false);
+     dp[0] = true;
+     let mut lo = 0usize;
+@@ -131,17 +139,18 @@ fn match_tokens_with_bufs(
+         }
+     }
+ 
+-    // Rule 2 if trailing LF (matches key without trailing LF), else Rule 1.
+-    if dp[m] {
++    // D1: accept row `m` or (only when eligible) row `m - 2`.
++    // Matches `x ++ [LF]` when `has_trailing_lf`, else exact `KEY(s) in A(T)`.
++    if dp[m] || (eligible && dp[m - 2]) {
+         return true;
+     }
+     if !has_trailing_lf {
+         return false;
+     }
+ 
+-    // Rule 1 with the final LF included.
++    // Exact `KEY(s) in A(T)` with the final LF consumed by the token languages.
+     match step_unit(tokens, dp, next, lo, hi, UNIT_LF) {
+-        Some(_) => next[m],
++        Some(_) => next[m] || (eligible && next[m - 2]),
+         None => false,
+     }
+ }
+diff --git a/tests/fuzz_invariants.rs b/tests/fuzz_invariants.rs
+index 99bdf35..cdd0eed 100644
+--- a/tests/fuzz_invariants.rs
++++ b/tests/fuzz_invariants.rs
+@@ -48,7 +48,7 @@ impl Rng {
+ }
+ 
+ // ---------------------------------------------------------------------------
+-// Independent memoized recursive oracle for Section 4 glob matching
++// Independent memoized recursive oracle for Section 4 + D1 glob matching
+ // ---------------------------------------------------------------------------
+ 
+ fn oracle_exact(
+@@ -91,26 +91,38 @@ fn oracle_exact(
+     res
+ }
+ 
++fn oracle_in_a(tokens: &[Token], key: &[u16]) -> bool {
++    let mut memo = HashMap::new();
++    if oracle_exact(tokens, key, 0, 0, &mut memo) {
++        return true;
++    }
++    // D1: if and only if T = U ++ [LIT('/'), DSTAR] with |U| >= 1, A(T) = L(T) U L(U) (non-recursive).
++    let m = tokens.len();
++    if m >= 3 && tokens[m - 2] == Token::Lit(b'/' as u16) && tokens[m - 1] == Token::Dstar {
++        let mut memo_u = HashMap::new();
++        if oracle_exact(&tokens[..m - 2], key, 0, 0, &mut memo_u) {
++            return true;
++        }
++    }
++    false
++}
++
+ fn oracle_glob_matches(glob: &str, s: &str) -> bool {
+     let gkey = key_of_str(glob);
+     let skey = key_of_str(s);
+     let tokens = tokenize(&gkey);
+-    let mut memo1 = HashMap::new();
+-    if oracle_exact(&tokens, &skey, 0, 0, &mut memo1) {
++    if oracle_in_a(&tokens, &skey) {
+         return true;
+     }
+-    if skey.last() == Some(&(b'\n' as u16)) {
+-        let mut memo2 = HashMap::new();
+-        if oracle_exact(&tokens, &skey[..skey.len() - 1], 0, 0, &mut memo2) {
+-            return true;
+-        }
++    if skey.last() == Some(&(b'\n' as u16)) && oracle_in_a(&tokens, &skey[..skey.len() - 1]) {
++        return true;
+     }
+     false
+ }
+ 
+ fn gen_unicode_glob_str(rng: &mut Rng, max_atoms: usize) -> String {
+     const ATOMS: &[&str] = &[
+-        "/", "a", "A", "b", "k", "*", "**", "***", "?", "\n", ".", "[", "]", "\\",
++        "/", "a", "A", "b", "k", "*", "**", "***", "****", "/**", "?", "\n", ".", "[", "]", "\\",
+         "\u{0130}", "\u{212A}", "\u{1F600}", "\u{10400}", "\u{10428}", "\u{00C4}", "\u{00E4}",
+     ];
+     let len = rng.gen_range(max_atoms + 1);
+@@ -125,8 +137,17 @@ fn gen_unicode_glob_str(rng: &mut Rng, max_atoms: usize) -> String {
+ fn fuzz_glob_differential_oracle_20k() {
+     let mut rng = Rng::new(0x51A6_E101_0000_0001);
+     for iter in 0..20_000 {
+-        let glob = gen_unicode_glob_str(&mut rng, 12);
+-        let text = gen_unicode_glob_str(&mut rng, 14);
++        let mut glob = gen_unicode_glob_str(&mut rng, 12);
++        // Frequently append D1-relevant suffixes so both DP acceptance rows are heavily exercised
++        if iter % 3 == 0 {
++            const SUFFIXES: &[&str] = &["/**", "/**/**", "/***", "/****", "//**", "/**/"];
++            glob.push_str(rng.choose(SUFFIXES));
++        }
++        let mut text = gen_unicode_glob_str(&mut rng, 14);
++        if iter % 4 == 0 {
++            const ENDINGS: &[&str] = &["", "/", "\n", "\n\n", "/\n"];
++            text.push_str(rng.choose(ENDINGS));
++        }
+         let fast = glob_matches(&glob, &text);
+         let ref_ans = oracle_glob_matches(&glob, &text);
+         assert_eq!(
+@@ -326,12 +347,18 @@ fn gen_valid_path_str(rng: &mut Rng) -> String {
+ fn gen_path_glob(rng: &mut Rng) -> String {
+     const GLOBS: &[&str] = &[
+         "/demo/**",
++        "/demo/**/**",
++        "/demo/***",
++        "/demo/****",
++        "/D?mo/**",
+         "/demo/dev/**",
+         "**/.demo-keys/**",
+         "**/secrets/**",
+         "**/app/**/*.conf",
+         "/demo/private/**",
+         "/**",
++        "//**",
++        "*/**",
+         "/demo/*",
+         "**/null",
+         "/demo/?",
+@@ -343,7 +370,14 @@ fn gen_path_glob(rng: &mut Rng) -> String {
+ }
+ 
+ fn gen_safe_entry(rng: &mut Rng) -> Vec<u8> {
+-    const SAFES: &[&[u8]] = &[b"/demo/dev/null", b"/demo/ok", b"/", b"/demo/a"];
++    const SAFES: &[&[u8]] = &[
++        b"/demo",
++        b"/demo/dev",
++        b"/demo/dev/null",
++        b"/demo/ok",
++        b"/",
++        b"/demo/a",
++    ];
+     rng.choose(SAFES).to_vec()
+ }
+ 
+@@ -378,7 +412,10 @@ fn prot_spec(s: &str, protected: &[&str], safe: &[&[u8]]) -> bool {
+     let is_safe = safe.iter().any(|&entry| {
+         key.len() == entry.len() && key.iter().zip(entry.iter()).all(|(&u, &b)| u == b as u16)
+     });
+-    !is_safe && any_glob_matches_key(protected, &key)
++    let oracle_any = protected.iter().any(|&g| oracle_glob_matches(g, s));
++    let fast_any = any_glob_matches_key(protected, &key);
++    assert_eq!(oracle_any, fast_any, "D1 PROT oracle/fast mismatch on {s:?}");
++    !is_safe && oracle_any
+ }
+ 
+ #[test]
+diff --git a/tests/spec_tests.rs b/tests/spec_tests.rs
+index 95c954f..a7fd3ad 100644
+--- a/tests/spec_tests.rs
++++ b/tests/spec_tests.rs
+@@ -256,6 +256,251 @@ fn section4_glob_edge_cases() {
+     assert!(glob_matches("/\u{10400}", "/\u{10400}"));
+ }
+ 
++// ---------------------------------------------------------------------------
++// D1: Include the subtree root
++// ---------------------------------------------------------------------------
++
++#[test]
++fn d1_glob_subtree_root_semantics() {
++    // Basic eligible suffix: U ++ [LIT('/'), DSTAR] with |U| >= 1
++    assert!(glob_matches("/demo/**", "/demo"));
++    assert!(glob_matches("/demo/**", "/demo/"));
++    assert!(glob_matches("/demo/**", "/demo/a"));
++    assert!(glob_matches("/demo/**", "/demo\n"));
++    assert!(glob_matches("/demo/**", "/demo/\n"));
++    assert!(!glob_matches("/demo/**", "/demo\n\n"));
++    assert!(!glob_matches("/demo/**", "/demo/a\nb"));
++    assert!(!glob_matches("/demo/**", "/demo2"));
++    assert!(!glob_matches("/demo/**", "/dem"));
++
++    // Case folding and wildcards inside U
++    assert!(glob_matches("/D?mo/**", "/demo"));
++    assert!(glob_matches("/D?mo/**", "/demo\n"));
++    assert!(glob_matches("/D?mo/**", "/d\nmo"));
++    assert!(glob_matches("/D?mo/**", "/d\nmo\n"));
++    assert!(!glob_matches("/D?mo/**", "/demo\n\n"));
++    assert!(glob_matches("/DEMO/**", "/demo"));
++    assert!(glob_matches("/demo/**", "/DEMO"));
++    assert!(glob_matches("/\u{212A}/**", "/k"));
++    assert!(glob_matches("/k/**", "/\u{212A}"));
++    assert!(!glob_matches("/i/**", "/\u{0130}"));
++    assert!(glob_matches("/??/**", "/\u{1F600}"));
++    assert!(!glob_matches("/?/**", "/\u{1F600}"));
++
++    // Non-eligible suffixes: no prefix, STAR suffix, two DSTARs, trailing slash
++    assert!(!glob_matches("/**", ""));
++    assert!(!glob_matches("/**", "\n"));
++    assert!(glob_matches("/**", "/"));
++    assert!(glob_matches("/**", "/\n"));
++
++    assert!(!glob_matches("/demo/***", "/demo"));
++    assert!(glob_matches("/demo/***", "/demo/"));
++    assert!(glob_matches("/demo/***", "/demo/a\nb"));
++
++    assert!(!glob_matches("/demo/****", "/demo"));
++    assert!(glob_matches("/demo/****", "/demo/"));
++
++    // Non-recursive: /demo/**/** has U = /demo/** which requires a trailing '/'
++    assert!(!glob_matches("/demo/**/**", "/demo"));
++    assert!(glob_matches("/demo/**/**", "/demo/"));
++    assert!(glob_matches("/demo/**/**", "/demo/a"));
++    assert!(glob_matches("/demo/**/**", "/demo/a/b"));
++    assert!(!glob_matches("/demo/**/**", "/demo/a\nb"));
++
++    // No token is optional elsewhere
++    assert!(!glob_matches("/demo/**/foo", "/demo/foo"));
++    assert!(glob_matches("/demo/**/foo", "/demo//foo"));
++    assert!(glob_matches("/demo/**/foo", "/demo/x/foo"));
++    assert!(!glob_matches("/demo/**/", "/demo"));
++    assert!(!glob_matches("/demo/**/", "/demo/"));
++    assert!(glob_matches("/demo/**/", "/demo//"));
++
++    // Nonempty prefix U that itself matches an empty sequence
++    assert!(glob_matches("*/**", ""));
++    assert!(glob_matches("*/**", "\n"));
++    assert!(glob_matches("*/**", "\n\n"));
++    assert!(glob_matches("*/**", "a\nb"));
++    assert!(glob_matches("*/**", "/"));
++    assert!(glob_matches("*/**", "a/b"));
++
++    assert!(glob_matches("**/**", ""));
++    assert!(glob_matches("**/**", "\n"));
++    assert!(!glob_matches("**/**", "\n\n"));
++    assert!(glob_matches("**/**", "a"));
++    assert!(glob_matches("**/**", "a\n"));
++    assert!(!glob_matches("**/**", "a\n\n"));
++
++    // Single-token prefixes
++    assert!(glob_matches("//**", "/"));
++    assert!(glob_matches("//**", "/\n"));
++    assert!(glob_matches("//**", "//"));
++    assert!(!glob_matches("//**", ""));
++    assert!(!glob_matches("//**", "/a"));
++
++    assert!(glob_matches("a/**", "a"));
++    assert!(glob_matches("a/**", "a/"));
++    assert!(glob_matches("a/**", "a\n"));
++    assert!(!glob_matches("a/**", "ab"));
++
++    // Prefix consuming LF via LIT('\n') or QMARK before final free LF
++    assert!(glob_matches("/demo\n/**", "/demo\n"));
++    assert!(glob_matches("/demo\n/**", "/demo\n\n"));
++    assert!(!glob_matches("/demo\n/**", "/demo"));
++    assert!(!glob_matches("/demo\n/**", "/demo\n\n\n"));
++
++    assert!(glob_matches("/demo/?/**", "/demo/\n"));
++    assert!(glob_matches("/demo/?/**", "/demo/\n\n"));
++    assert!(!glob_matches("/demo/?/**", "/demo/"));
++    assert!(!glob_matches("/demo/?/**", "/demo/\n\n\n"));
++
++    assert!(glob_matches("/demo/*/**", "/demo/"));
++    assert!(glob_matches("/demo/*/**", "/demo/a\nb"));
++    assert!(glob_matches("/demo/*/**", "/demo/a\nb/c")); // STAR matches "a\nb", '/' matches '/', DSTAR matches "c"
++    assert!(!glob_matches("/demo/*/**", "/demo"));
++    assert!(!glob_matches("/demo/*/**", "/demo/a/b\nc")); // DSTAR cannot cross LF
++}
++
++#[test]
++fn d1_all_spec_table_examples_and_policy_lists() {
++    // All 11 rows from deltas/D1.md Examples table via wire protocol (Opcode 0x01)
++    let table: &[(
++        &[&[u8]], // protected
++        &[&[u8]], // safe
++        &[&[u8]], // globalDeny
++        &[&[u8]], // globalAllowOverride
++        &[&[u8]], // allow
++        &[&[u8]], // deny
++        &[u8],    // path
++        PathVerdict,
++        &[u8], // canonical
++    )] = &[
++        // Row 1
++        (&[b"/demo/**"], &[], &[], &[], &[], &[], b"/demo", PathVerdict::DenyProtected, b"/demo"),
++        // Row 2
++        (&[b"/demo/**"], &[], &[], &[], &[], &[], b"/demo/", PathVerdict::DenyProtected, b"/demo"),
++        // Row 3
++        (&[b"/D?mo/**"], &[], &[], &[], &[], &[], b"/demo\n", PathVerdict::DenyProtected, b"/demo\n"),
++        // Row 4
++        (&[b"/demo/**"], &[], &[], &[], &[], &[], b"/demo\n\n", PathVerdict::Allow, b"/demo\n\n"),
++        // Row 5
++        (&[b"/demo/**"], &[], &[], &[], &[], &[], b"/demo/a\nb", PathVerdict::Allow, b"/demo/a\nb"),
++        // Row 6
++        (&[b"/demo/**/**"], &[], &[], &[], &[], &[], b"/demo", PathVerdict::Allow, b"/demo"),
++        // Row 7
++        (&[b"/demo/***"], &[], &[], &[], &[], &[], b"/demo", PathVerdict::Allow, b"/demo"),
++        // Row 8
++        (&[b"/demo/**"], &[], &[], &[], &[], &[], b"/a/../demo", PathVerdict::DenyProtected, b"/demo"),
++        // Row 9
++        (&[b"/demo/**"], &[b"/demo"], &[], &[], &[], &[], b"/demo/", PathVerdict::DenyProtected, b"/demo"),
++        // Row 10
++        (&[], &[], &[], &[], &[b"/demo/**"], &[], b"/demo", PathVerdict::Allow, b"/demo"),
++        // Row 11
++        (&[], &[], &[b"/demo/**"], &[], &[], &[], b"/demo", PathVerdict::DenyDenylist, b"/demo"),
++    ];
++
++    for (idx, &(prot, safe, gdeny, gallow, allow, deny, path, exp_verdict, exp_canon)) in
++        table.iter().enumerate()
++    {
++        let resp = process_frame(&req_path_policy(
++            path, prot, safe, gdeny, gallow, allow, deny,
++        ));
++        assert_eq!(
++            decode_path_resp(&resp),
++            (exp_verdict as u8, exp_canon.to_vec()),
++            "D1 table row {}",
++            idx + 1
++        );
++    }
++
++    // Additional Section 5 policy-list interactions under D1:
++    // 1. Safe exact key exempts /demo and /DEMO and /a/../demo (raw does not match /demo/**),
++    //    but NOT /demo/, /demo/x/.., or /demo\n.
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(decode_path_resp(&resp), (PathVerdict::Allow as u8, b"/demo".to_vec()));
++
++    let resp = process_frame(&req_path_policy(
++        b"/DEMO",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(decode_path_resp(&resp), (PathVerdict::Allow as u8, b"/DEMO".to_vec()));
++
++    let resp = process_frame(&req_path_policy(
++        b"/a/../demo",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(decode_path_resp(&resp), (PathVerdict::Allow as u8, b"/demo".to_vec()));
++
++    let resp = process_frame(&req_path_policy(
++        b"/demo/x/..",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyProtected as u8, b"/demo".to_vec())
++    );
++
++    let resp = process_frame(&req_path_policy(
++        b"/demo\n",
++        &[b"/demo/**"],
++        &[b"/demo"],
++        &[],
++        &[],
++        &[],
++        &[],
++    ));
++    assert_eq!(
++        decode_path_resp(&resp),
++        (PathVerdict::DenyProtected as u8, b"/demo\n".to_vec())
++    );
++
++    // 2. globalAllowOverride uses D1 MATCH (subtree root exempted)
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[],
++        &[],
++        &[b"/demo/**"],
++        &[b"/demo/**"],
++        &[],
++        &[],
++    ));
++    assert_eq!(decode_path_resp(&resp), (PathVerdict::Allow as u8, b"/demo".to_vec()));
++
++    // 3. Per-server deny uses D1 MATCH in allowlist mode
++    let resp = process_frame(&req_path_policy(
++        b"/demo",
++        &[],
++        &[],
++        &[],
++        &[],
++        &[b"/**"],
++        &[b"/demo/**"],
++    ));
++    assert_eq!(decode_path_resp(&resp), (PathVerdict::DenyRule as u8, b"/demo".to_vec()));
++}
++
+ // ---------------------------------------------------------------------------
+ // Section 5: Path policy
+ // ---------------------------------------------------------------------------

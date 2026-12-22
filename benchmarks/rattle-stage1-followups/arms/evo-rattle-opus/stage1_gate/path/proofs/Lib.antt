@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Security
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use Rattle.gate_path.specs as specs
+from Rattle.gate_path.crate.needs use eval-returns-clause-dominance-goal, eval-returns-clause-priority-goal
+from Rattle.gate_path.crate.proofs.Security use protected_dominance, server_deny_priority
+from Rattle.gate_path.crate.invariants use slashed
+
+pub slashed_canonical : (seg : List ℕ) (rest : List (List ℕ)) → slashed (seg ∷ rest) ≡ specs.canonical (seg ∷ rest)
+slashed_canonical seg [] = ap (λ it. 47 ∷ it) (append-nil seg)
+slashed_canonical seg (next ∷ rest) = ap (λ it. 47 ∷ seg ++ it) (slashed_canonical next rest)
+
+pub same_longer : (xs ys : List ℕ) → length xs ≢ length ys → specs.same xs ys ≡ false
+same_longer [] [] differ = absurd (differ refl)
+same_longer [] (_ ∷ _) differ = refl
+same_longer (_ ∷ _) [] differ = refl
+same_longer (x ∷ xs) (y ∷ ys) differ =
+  let more = same_longer xs ys (λ is. differ (ap suc is)) in grind_qf
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
+  slashed_canonical, same_longer)
+
+
+pub eval-returns-clause-dominance {𝓁} : eval-returns-clause-dominance-goal {𝓁}
+eval-returns-clause-dominance known =
+  subst (specs.Unprotected known.args.p.now known.args.policy.now) (sym known.staged.ensures.value)
+    (protected_dominance known.args.p.now known.args.policy.now)
+
+pub eval-returns-clause-priority {𝓁} : eval-returns-clause-priority-goal {𝓁}
+eval-returns-clause-priority known =
+  subst (specs.ServerDenyDecides known.args.p.now known.args.policy.now) (sym known.staged.ensures.value)
+    (server_deny_priority known.args.p.now known.args.policy.now)

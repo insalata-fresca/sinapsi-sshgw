@@ -1,0 +1,76 @@
+diff --git a/policy/lemmas/Lib.antt b/policy/lemmas/Lib.antt
+index 8c0a276..11ca464 100644
+--- a/policy/lemmas/Lib.antt
++++ b/policy/lemmas/Lib.antt
+@@ -30,8 +30,14 @@ i2_deny_monotonicity p c pol extra_prot extra_gdeny extra_deny (h0, hutf, hwc, h
+    λ hp. hnp_c (prot_append_left c pol.protected extra_prot pol.safe hp),
+    λ hp. hnp_p (prot_append_left p pol.protected extra_prot pol.safe hp),
+    elim hmode [
+-     | inl (hal, hma, hnd) ↦
+-         inl (hal, hma, λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
++     | inl (hal, hgd_ok, hma, hnd) ↦
++         inl (hal,
++              elim hgd_ok [
++                | inl hngd ↦ inl (λ hgd. hngd (any_glob_match_append_left pol.global_deny extra_gdeny _ hgd))
++                | inr hov ↦ inr hov
++              ],
++              hma,
++              λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
+      | inr (hae, hdef) ↦
+          inr (hae, elim hdef [
+            | inl (hngd, hnd) ↦
+diff --git a/policy/specs/Lib.antt b/policy/specs/Lib.antt
+index 3ff0f34..45a6e1c 100644
+--- a/policy/specs/Lib.antt
++++ b/policy/specs/Lib.antt
+@@ -112,11 +112,14 @@ AllowCondition p pol c =
+   × (canonicalize_stack_spec p ≡ Ok c)
+   × (¬ ProtSpec c pol.protected pol.safe)
+   × (¬ ProtSpec p pol.protected pol.safe)
+-  × (  ((0 < length pol.allow) × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
++  × (  ((0 < length pol.allow)
++        × ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)) ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
++        × AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)
++        × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
+      ⊎ ((length pol.allow ≡ 0) × (  ((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)))
+                                    ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))))
+ 
+--- Section 5.2 full L3 functional specification of EVAL(p, policy) = (verdict, canonical).
++-- Section 5.2 (with D2) full L3 functional specification of EVAL(p, policy) = (verdict, canonical).
+ abbrev pub EvalPathPolicySpec : List ℕ → Policy → ℕ × List ℕ → Type 0
+ EvalPathPolicySpec p pol res =
+   ((get_elem? p 0 ≢ Some 47) × (res ≡ (1, [])))
+@@ -129,9 +132,14 @@ EvalPathPolicySpec p pol res =
+      × (  ((ProtSpec c pol.protected pol.safe ⊎ ProtSpec p pol.protected pol.safe) × (res ≡ (5, c)))
+         ⊎ ((¬ ProtSpec c pol.protected pol.safe) × (¬ ProtSpec p pol.protected pol.safe)
+            × (  ((0 < length pol.allow)
+-                 × (  ((¬ AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)) × (res ≡ (6, c)))
+-                    ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c) × (res ≡ (7, c)))
+-                    ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)) × (res ≡ (0, c)))))
++                 × (  ((AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c)
++                        × (¬ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c)))
++                       × (res ≡ (8, c)))
++                    ⊎ (((¬ AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c))
++                        ⊎ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c))
++                       × (  ((¬ AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c)) × (res ≡ (6, c)))
++                          ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c) × (res ≡ (7, c)))
++                          ⊎ (AnyGlobMatchKeySpec pol.allow (utf8_to_key_spec c) × (¬ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c)) × (res ≡ (0, c)))))))
+               ⊎ ((length pol.allow ≡ 0)
+                  × (  (((AnyGlobMatchKeySpec pol.global_deny (utf8_to_key_spec c) ⊎ AnyGlobMatchKeySpec pol.deny (utf8_to_key_spec c))
+                         × (¬ AnyGlobMatchKeySpec pol.global_allow_override (utf8_to_key_spec c)))
+diff --git a/policy/src/lib.rt b/policy/src/lib.rt
+index f1a1549..f4068ce 100644
+--- a/policy/src/lib.rt
++++ b/policy/src/lib.rt
+@@ -229,6 +229,11 @@ pub fn evaluate_path_policy(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+         return (VERDICT_DENY_PROTECTED, c);
+     }
+     if policy.allow.len() > 0 {
++        if any_glob_match_key(&policy.global_deny, &c_key)
++            && !any_glob_match_key(&policy.global_allow_override, &c_key)
++        {
++            return (VERDICT_DENY_DENYLIST, c);
++        }
+         if !any_glob_match_key(&policy.allow, &c_key) {
+             return (VERDICT_DENY_NOT_ALLOWLISTED, c);
+         }

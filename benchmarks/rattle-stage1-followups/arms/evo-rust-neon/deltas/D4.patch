@@ -1,0 +1,817 @@
+diff --git a/src/verdict.rs b/src/verdict.rs
+index ca0430e..f1740b4 100644
+--- a/src/verdict.rs
++++ b/src/verdict.rs
+@@ -81,11 +81,45 @@ pub enum AggregateOutcome {
+     ClassCountMismatch,
+ }
+ 
+-/// Section 6.4: `AggregatePipelineVerdict`.
++/// Section 6.4 (amended by D3 and D4): `AggregatePipelineVerdict`.
+ pub fn aggregate_pipeline_verdict(
+     cmd: &[u8],
+     raw_secret_hit: bool,
+     classes: &[SegmentClass],
++) -> AggregateOutcome {
++    let base = aggregate_pipeline_verdict_base(cmd, raw_secret_hit, classes);
++    if !raw_secret_hit {
++        return base;
++    }
++    match base {
++        AggregateOutcome::LimitExceeded => AggregateOutcome::LimitExceeded,
++        AggregateOutcome::ClassCountMismatch => AggregateOutcome::ClassCountMismatch,
++        AggregateOutcome::Verdict(r) => {
++            let decisive = if r.cause == Cause::Aggregated {
++                classes
++                    .iter()
++                    .position(|&c| c == SegmentClass::Secret)
++                    .map(|k| k as u16)
++                    .unwrap_or(DECISIVE_NONE)
++            } else {
++                DECISIVE_NONE
++            };
++            AggregateOutcome::Verdict(PipelineVerdict {
++                decision: Decision::Deny,
++                tier: Tier::Unknown,
++                deny_kind: DenyKind::SecretPath,
++                cause: r.cause,
++                lex_code: r.lex_code,
++                decisive,
++            })
++        }
++    }
++}
++
++fn aggregate_pipeline_verdict_base(
++    cmd: &[u8],
++    raw_secret_hit: bool,
++    classes: &[SegmentClass],
+ ) -> AggregateOutcome {
+     // Step 1: valid UTF-8.
+     let cmd_str = match std::str::from_utf8(cmd) {
+diff --git a/tests/fuzz_invariants.rs b/tests/fuzz_invariants.rs
+index 00b042c..e7dabea 100644
+--- a/tests/fuzz_invariants.rs
++++ b/tests/fuzz_invariants.rs
+@@ -635,6 +635,11 @@ fn invariant_i3_fail_closed_10k() {
+         if let AggregateOutcome::Verdict(v) = outcome {
+             if v.decision == Decision::Allow {
+                 allow_seen += 1;
++                // D4 I3: ALLOW requires rawSecretHit == false.
++                assert!(
++                    !raw_secret,
++                    "I3/D4: ALLOW must require rawSecretHit == false: cmd={cmd:?}"
++                );
+                 let s = std::str::from_utf8(&cmd)
+                     .expect("I3: ALLOW must require valid UTF-8");
+                 assert!(!is_blank(s), "I3: ALLOW must require non-blank command");
+@@ -656,6 +661,18 @@ fn invariant_i3_fail_closed_10k() {
+                     classes.iter().all(|&c| c == SegmentClass::Read),
+                     "I3: ALLOW must require every segment to be READ"
+                 );
++                // Flipping rawSecretHit to true on an ALLOW case must deny with SECRET_PATH.
++                match aggregate_pipeline_verdict(&cmd, true, &classes) {
++                    AggregateOutcome::Verdict(v_raw) => {
++                        assert_eq!(v_raw.decision, Decision::Deny);
++                        assert_eq!(v_raw.tier, Tier::Unknown);
++                        assert_eq!(v_raw.deny_kind, DenyKind::SecretPath);
++                        assert_eq!(v_raw.cause, Cause::Aggregated);
++                        assert_eq!(v_raw.lex_code, 0);
++                        assert_eq!(v_raw.decisive, 0xFFFF);
++                    }
++                    other => panic!("I3/D4 unexpected outcome when raw=true on ALLOW: {other:?}"),
++                }
+             }
+         }
+         // D3: injecting any forbidden control byte into a command must never yield ALLOW.
+@@ -681,7 +698,11 @@ fn invariant_i3_fail_closed_10k() {
+ #[test]
+ fn invariant_i4_secret_dominance_10k() {
+     let mut rng = Rng::new(0x51A6_E106_0000_0006);
++    let mut raw_true_ok_seen = 0usize;
++
+     for iter in 0..10_000 {
++        // Part 2 of D4 I4: Whenever steps 1-4 pass and any class is SECRET, the result is
++        // DENY and SECRET_PATH with the least SECRET index, regardless of rawSecretHit.
+         let n = 1 + rng.gen_range(MAX_CLASSES.min(16));
+         let cmd: Vec<u8> = (0..n)
+             .map(|i| match (iter + i) % 4 {
+@@ -704,45 +725,64 @@ fn invariant_i4_secret_dominance_10k() {
+             .position(|&c| c == SegmentClass::Secret)
+             .unwrap() as u16;
+ 
+-        let outcome = aggregate_pipeline_verdict(&cmd, rng.gen_bool(), &classes);
+-        match outcome {
+-            AggregateOutcome::Verdict(v) => {
+-                assert_eq!(v.decision, Decision::Deny, "I4 iter {iter}");
+-                assert_eq!(v.tier, Tier::Unknown, "I4 iter {iter}");
+-                assert_eq!(v.deny_kind, DenyKind::SecretPath, "I4 iter {iter}");
+-                assert_eq!(v.cause, Cause::Aggregated, "I4 iter {iter}");
+-                assert_eq!(v.lex_code, 0, "I4 iter {iter}");
+-                assert_eq!(v.decisive, first_secret, "I4 iter {iter}");
++        for raw_hit in [false, true] {
++            let outcome = aggregate_pipeline_verdict(&cmd, raw_hit, &classes);
++            match outcome {
++                AggregateOutcome::Verdict(v) => {
++                    assert_eq!(v.decision, Decision::Deny, "I4-part2 iter {iter} raw={raw_hit}");
++                    assert_eq!(v.tier, Tier::Unknown, "I4-part2 iter {iter} raw={raw_hit}");
++                    assert_eq!(v.deny_kind, DenyKind::SecretPath, "I4-part2 iter {iter} raw={raw_hit}");
++                    assert_eq!(v.cause, Cause::Aggregated, "I4-part2 iter {iter} raw={raw_hit}");
++                    assert_eq!(v.lex_code, 0, "I4-part2 iter {iter} raw={raw_hit}");
++                    assert_eq!(v.decisive, first_secret, "I4-part2 iter {iter} raw={raw_hit}");
++                }
++                other => panic!("I4-part2 unexpected outcome at iter {iter}: {other:?}"),
+             }
+-            other => panic!("I4 unexpected outcome at iter {iter}: {other:?}"),
+         }
+ 
+-        // D3 revised steps 1-4 premise: appending a forbidden control byte prevents reaching step 5.
+-        if iter % 5 == 0 {
+-            let mut bad_cmd = cmd.clone();
+-            bad_cmd.push(0x00);
+-            let raw_hit = rng.gen_bool();
+-            let bad_out = aggregate_pipeline_verdict(&bad_cmd, raw_hit, &classes);
+-            match bad_out {
+-                AggregateOutcome::Verdict(v) => {
+-                    assert_eq!(v.decision, Decision::Deny);
+-                    assert_eq!(v.tier, Tier::Unknown);
+-                    assert_eq!(
+-                        v.deny_kind,
+-                        if raw_hit {
+-                            DenyKind::SecretPath
+-                        } else {
+-                            DenyKind::Classification
+-                        }
+-                    );
+-                    assert_eq!(v.cause, Cause::LexError);
+-                    assert_eq!(v.lex_code, LexCode::LexControlChar as u8);
+-                    assert_eq!(v.decisive, 0xFFFF);
+-                }
+-                other => panic!("I4/D3 unexpected outcome for bad_cmd at iter {iter}: {other:?}"),
++        // Part 1 of D4 I4: Every OK aggregation with rawSecretHit true returns DENY and SECRET_PATH
++        // across all causes (INVALID_UTF8, BLANK, LEX_ERROR, NO_SEGMENTS, AGGREGATED).
++        let any_cmd = match iter % 6 {
++            0 => b"\xFF\xFE".to_vec(),
++            1 => b" \t\x0B\x0C ".to_vec(),
++            2 => b"2>/dev/null".to_vec(),
++            3 => gen_shell_like_bytes(&mut rng, 14),
++            4 => {
++                let mut bad = cmd.clone();
++                bad.push(0x00);
++                bad
++            }
++            _ => cmd.clone(),
++        };
++        let cls_len = if iter % 6 == 5 {
++            n
++        } else {
++            rng.gen_range(5)
++        };
++        let any_classes: Vec<SegmentClass> = (0..cls_len)
++            .map(|_| SegmentClass::from_u8(rng.gen_range(6) as u8).unwrap())
++            .collect();
++        if let AggregateOutcome::Verdict(v) = aggregate_pipeline_verdict(&any_cmd, true, &any_classes) {
++            raw_true_ok_seen += 1;
++            assert_eq!(v.decision, Decision::Deny, "I4-part1 iter {iter}");
++            assert_eq!(v.tier, Tier::Unknown, "I4-part1 iter {iter}");
++            assert_eq!(v.deny_kind, DenyKind::SecretPath, "I4-part1 iter {iter}");
++            if v.cause != Cause::Aggregated {
++                assert_eq!(
++                    v.decisive, 0xFFFF,
++                    "I4-part1 early return must not borrow class index at iter {iter}"
++                );
++            } else {
++                let expected_d = any_classes
++                    .iter()
++                    .position(|&c| c == SegmentClass::Secret)
++                    .map(|k| k as u16)
++                    .unwrap_or(0xFFFF);
++                assert_eq!(v.decisive, expected_d, "I4-part1 aggregated decisive at iter {iter}");
+             }
+         }
+     }
++    assert!(raw_true_ok_seen > 5_000, "I4-part1 must cover many OK raw=true verdicts");
+ }
+ 
+ /// Independent reference lexer + verdict oracle for Section 6 + D3 (L3 equivalence).
+@@ -1014,6 +1054,223 @@ fn fuzz_d3_lexer_and_verdict_equivalence_10k() {
+     assert!(ctrl_err_hits > 500, "expected heavy D3 control-char coverage, got {ctrl_err_hits}");
+ }
+ 
++/// Independent reference evaluator for Section 6.4 + D3 + D4 (L3 equivalence oracle).
++fn oracle_aggregate_d4(
++    cmd: &[u8],
++    raw_secret_hit: bool,
++    classes: &[SegmentClass],
++) -> AggregateOutcome {
++    let base = match std::str::from_utf8(cmd) {
++        Err(_) => AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++            decision: Decision::Deny,
++            tier: Tier::Unknown,
++            deny_kind: DenyKind::Classification,
++            cause: Cause::InvalidUtf8,
++            lex_code: 0,
++            decisive: 0xFFFF,
++        }),
++        Ok(s) if is_blank(s) => AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++            decision: Decision::Deny,
++            tier: Tier::Unknown,
++            deny_kind: DenyKind::Classification,
++            cause: Cause::Blank,
++            lex_code: 0,
++            decisive: 0xFFFF,
++        }),
++        Ok(_) => match oracle_lex_d3(cmd) {
++            Err(e) => AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++                decision: Decision::Deny,
++                tier: Tier::Unknown,
++                deny_kind: if e.code == LexCode::PathExpansion || raw_secret_hit {
++                    DenyKind::SecretPath
++                } else {
++                    DenyKind::Classification
++                },
++                cause: Cause::LexError,
++                lex_code: e.code as u8,
++                decisive: 0xFFFF,
++            }),
++            Ok(segs) if segs.is_empty() => {
++                AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++                    decision: Decision::Deny,
++                    tier: Tier::Unknown,
++                    deny_kind: DenyKind::Classification,
++                    cause: Cause::NoSegments,
++                    lex_code: 0,
++                    decisive: 0xFFFF,
++                })
++            }
++            Ok(segs) if segs.len() > MAX_SEGMENTS || total_tokens(&segs) > MAX_TOKENS => {
++                AggregateOutcome::LimitExceeded
++            }
++            Ok(segs) if classes.len() != segs.len() => AggregateOutcome::ClassCountMismatch,
++            Ok(_) => {
++                let mut dec = Decision::Allow;
++                let mut tier = Tier::Read;
++                let mut kind = DenyKind::None;
++                let mut d = 0xFFFFu16;
++                let mut found_secret = None;
++                for (k, &c) in classes.iter().enumerate() {
++                    match c {
++                        SegmentClass::Secret => {
++                            found_secret = Some(k as u16);
++                            break;
++                        }
++                        SegmentClass::Forbidden | SegmentClass::Unknown => {
++                            if dec != Decision::Deny {
++                                dec = Decision::Deny;
++                                tier = Tier::Unknown;
++                                kind = DenyKind::Classification;
++                                d = k as u16;
++                            }
++                        }
++                        SegmentClass::WriteReversible | SegmentClass::WriteIrreversible => {
++                            if dec != Decision::Deny {
++                                if c == SegmentClass::WriteIrreversible
++                                    || tier == Tier::WriteIrreversible
++                                {
++                                    tier = Tier::WriteIrreversible;
++                                } else {
++                                    tier = Tier::WriteReversible;
++                                }
++                                dec = Decision::RequiresApproval;
++                                kind = DenyKind::None;
++                                d = k as u16;
++                            }
++                        }
++                        SegmentClass::Read => {}
++                    }
++                }
++                if let Some(sk) = found_secret {
++                    AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++                        decision: Decision::Deny,
++                        tier: Tier::Unknown,
++                        deny_kind: DenyKind::SecretPath,
++                        cause: Cause::Aggregated,
++                        lex_code: 0,
++                        decisive: sk,
++                    })
++                } else {
++                    AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++                        decision: dec,
++                        tier,
++                        deny_kind: kind,
++                        cause: Cause::Aggregated,
++                        lex_code: 0,
++                        decisive: d,
++                    })
++                }
++            }
++        },
++    };
++
++    if !raw_secret_hit {
++        return base;
++    }
++    match base {
++        AggregateOutcome::Verdict(r) => {
++            let d = if r.cause == Cause::Aggregated {
++                classes
++                    .iter()
++                    .position(|&c| c == SegmentClass::Secret)
++                    .map(|k| k as u16)
++                    .unwrap_or(0xFFFF)
++            } else {
++                0xFFFF
++            };
++            AggregateOutcome::Verdict(gate_filter::verdict::PipelineVerdict {
++                decision: Decision::Deny,
++                tier: Tier::Unknown,
++                deny_kind: DenyKind::SecretPath,
++                cause: r.cause,
++                lex_code: r.lex_code,
++                decisive: d,
++            })
++        }
++        non_ok => non_ok,
++    }
++}
++
++#[test]
++fn fuzz_d4_verdict_equivalence_10k() {
++    let mut rng = Rng::new(0x51A6_E401_0000_0009);
++    let mut causes_raw1 = [0usize; 5];
++
++    for iter in 0..10_000 {
++        let cmd = match iter % 6 {
++            0 => {
++                // Valid multi-stage command
++                let n = 1 + rng.gen_range(6);
++                (0..n)
++                    .map(|i| format!("c{i} arg{i}"))
++                    .collect::<Vec<_>>()
++                    .join(" | ")
++                    .into_bytes()
++            }
++            1 => gen_random_bytes(&mut rng, 12),
++            2 => gen_shell_like_bytes(&mut rng, 16),
++            3 => b" \t\x0B\x0C\r\n ".to_vec(),
++            4 => b"2>/dev/null".to_vec(),
++            _ => {
++                let mut b = b"a | b".to_vec();
++                b.push(0x00);
++                b
++            }
++        };
++
++        let seg_count = oracle_lex_d3(&cmd).map(|s| s.len()).unwrap_or(0);
++        let cls_len = if seg_count > 0 && seg_count <= MAX_CLASSES && rng.gen_range(3) != 0 {
++            seg_count
++        } else {
++            rng.gen_range(6)
++        };
++        let classes: Vec<SegmentClass> = (0..cls_len)
++            .map(|_| SegmentClass::from_u8(rng.gen_range(6) as u8).unwrap())
++            .collect();
++
++        for raw_hit in [false, true] {
++            let fast = aggregate_pipeline_verdict(&cmd, raw_hit, &classes);
++            let reference = oracle_aggregate_d4(&cmd, raw_hit, &classes);
++            assert_eq!(
++                fast, reference,
++                "D4 verdict mismatch at iter {iter}: cmd={cmd:?} raw={raw_hit} classes={classes:?}"
++            );
++
++            // Also cross-check wire encoding via process_frame
++            let mut req = vec![OP_AGGREGATE_PIPELINE_VERDICT];
++            enc_bytes(&mut req, &cmd);
++            req.push(u8::from(raw_hit));
++            req.extend_from_slice(&(classes.len() as u16).to_be_bytes());
++            for &c in &classes {
++                req.push(c as u8);
++            }
++            let resp = process_frame(&req);
++            match reference {
++                AggregateOutcome::LimitExceeded => assert_eq!(resp, vec![0x03]),
++                AggregateOutcome::ClassCountMismatch => assert_eq!(resp, vec![0x05]),
++                AggregateOutcome::Verdict(v) => {
++                    let mut exp = vec![
++                        STATUS_OK,
++                        v.decision as u8,
++                        v.tier as u8,
++                        v.deny_kind as u8,
++                        v.cause as u8,
++                        v.lex_code,
++                    ];
++                    exp.extend_from_slice(&v.decisive.to_be_bytes());
++                    assert_eq!(resp, exp, "D4 wire mismatch at iter {iter}");
++                    if raw_hit {
++                        causes_raw1[v.cause as usize] += 1;
++                    }
++                }
++            }
++        }
++    }
++    for (c, &cnt) in causes_raw1.iter().enumerate() {
++        assert!(cnt > 100, "expected heavy coverage for cause {c} with raw=1, got {cnt}");
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Adversarial non-backtracking stress test (L2 bounded time & stack)
+ // ---------------------------------------------------------------------------
+diff --git a/tests/spec_tests.rs b/tests/spec_tests.rs
+index f2d5d3c..77d0771 100644
+--- a/tests/spec_tests.rs
++++ b/tests/spec_tests.rs
+@@ -1414,10 +1414,12 @@ fn d3_precedence_no_prescan_caps_and_path_unchanged() {
+         vec![STATUS_LIMIT_EXCEEDED]
+     );
+ 
+-    // Opcode 0x03: BLANK (\x0B, \x0C, mixed whitespace) precedes lexing even with rawSecretHit=1.
++    // Opcode 0x03: BLANK (\x0B, \x0C, mixed whitespace) precedes lexing.
++    // Under D4, rawSecretHit=0 yields CLASSIFICATION while rawSecretHit=1 yields SECRET_PATH,
++    // both preserving Cause::Blank, lexCode=0x00, and decisive=0xFFFF.
+     for blank_cmd in [&b"\x0B"[..], &b"\x0C"[..], &b" \t\x0B\x0C\n\r "[..]] {
+         assert_eq!(
+-            decode_verdict_resp(&process_frame(&req_verdict(blank_cmd, 1, &[0]))),
++            decode_verdict_resp(&process_frame(&req_verdict(blank_cmd, 0, &[0]))),
+             (
+                 Decision::Deny as u8,
+                 Tier::Unknown as u8,
+@@ -1427,6 +1429,17 @@ fn d3_precedence_no_prescan_caps_and_path_unchanged() {
+                 DECISIVE_NONE
+             )
+         );
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(blank_cmd, 1, &[5]))),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                DenyKind::SecretPath as u8,
++                Cause::Blank as u8,
++                0x00,
++                DECISIVE_NONE
++            )
++        );
+     }
+     // Non-blank with \x0B or \x0C reaches lexer and reports LEX_CONTROL_CHAR (0x0C).
+     for cmd in [&b"a\x0B"[..], &b"a\x0C"[..]] {
+@@ -1562,9 +1575,9 @@ fn section6_4_all_spec_examples_and_rules() {
+         })
+     );
+ 
+-    // Invalid UTF-8 (ignores rawSecretHit & cls)
++    // Invalid UTF-8: rawSecretHit=false -> CLASSIFICATION; rawSecretHit=true -> SECRET_PATH (D4), never borrows class index
+     assert_eq!(
+-        aggregate_pipeline_verdict(b"\xFF", true, &[SegmentClass::Read, SegmentClass::Secret]),
++        aggregate_pipeline_verdict(b"\xFF", false, &[SegmentClass::Read, SegmentClass::Secret]),
+         AggregateOutcome::Verdict(PipelineVerdict {
+             decision: Decision::Deny,
+             tier: Tier::Unknown,
+@@ -1574,10 +1587,21 @@ fn section6_4_all_spec_examples_and_rules() {
+             decisive: DECISIVE_NONE,
+         })
+     );
++    assert_eq!(
++        aggregate_pipeline_verdict(b"\xFF", true, &[SegmentClass::Read, SegmentClass::Secret]),
++        AggregateOutcome::Verdict(PipelineVerdict {
++            decision: Decision::Deny,
++            tier: Tier::Unknown,
++            deny_kind: DenyKind::SecretPath,
++            cause: Cause::InvalidUtf8,
++            lex_code: 0,
++            decisive: DECISIVE_NONE,
++        })
++    );
+ 
+-    // Blank (Unicode whitespace)
++    // Blank (Unicode whitespace): rawSecretHit=false -> CLASSIFICATION; rawSecretHit=true -> SECRET_PATH (D4)
+     assert_eq!(
+-        aggregate_pipeline_verdict("\u{3000}\u{00A0}\t".as_bytes(), true, &[SegmentClass::Read]),
++        aggregate_pipeline_verdict("\u{3000}\u{00A0}\t".as_bytes(), false, &[SegmentClass::Read]),
+         AggregateOutcome::Verdict(PipelineVerdict {
+             decision: Decision::Deny,
+             tier: Tier::Unknown,
+@@ -1587,6 +1611,17 @@ fn section6_4_all_spec_examples_and_rules() {
+             decisive: DECISIVE_NONE,
+         })
+     );
++    assert_eq!(
++        aggregate_pipeline_verdict("\u{3000}\u{00A0}\t".as_bytes(), true, &[SegmentClass::Secret]),
++        AggregateOutcome::Verdict(PipelineVerdict {
++            decision: Decision::Deny,
++            tier: Tier::Unknown,
++            deny_kind: DenyKind::SecretPath,
++            cause: Cause::Blank,
++            lex_code: 0,
++            decisive: DECISIVE_NONE,
++        })
++    );
+ 
+     // U+200B is NOT blank -> lexes as 1 segment
+     assert_eq!(
+@@ -1638,9 +1673,9 @@ fn section6_4_all_spec_examples_and_rules() {
+         })
+     );
+ 
+-    // NO_SEGMENTS beats CLASS_COUNT_MISMATCH
++    // NO_SEGMENTS beats CLASS_COUNT_MISMATCH; D4 applies rawSecretHit to NO_SEGMENTS too
+     assert_eq!(
+-        aggregate_pipeline_verdict(b"2>/dev/null", true, &[SegmentClass::Read]),
++        aggregate_pipeline_verdict(b"2>/dev/null", false, &[SegmentClass::Secret]),
+         AggregateOutcome::Verdict(PipelineVerdict {
+             decision: Decision::Deny,
+             tier: Tier::Unknown,
+@@ -1650,6 +1685,17 @@ fn section6_4_all_spec_examples_and_rules() {
+             decisive: DECISIVE_NONE,
+         })
+     );
++    assert_eq!(
++        aggregate_pipeline_verdict(b"2>/dev/null", true, &[SegmentClass::Secret]),
++        AggregateOutcome::Verdict(PipelineVerdict {
++            decision: Decision::Deny,
++            tier: Tier::Unknown,
++            deny_kind: DenyKind::SecretPath,
++            cause: Cause::NoSegments,
++            lex_code: 0,
++            decisive: DECISIVE_NONE,
++        })
++    );
+ 
+     // CLASS_COUNT_MISMATCH
+     assert_eq!(
+@@ -1658,6 +1704,275 @@ fn section6_4_all_spec_examples_and_rules() {
+     );
+ }
+ 
++// ---------------------------------------------------------------------------
++// D4: Make raw secret hits decisive
++// ---------------------------------------------------------------------------
++
++#[test]
++fn d4_all_spec_table_examples() {
++    const R: u8 = SegmentClass::Read as u8;
++    const W: u8 = SegmentClass::WriteReversible as u8;
++    const F: u8 = SegmentClass::Forbidden as u8;
++    const S: u8 = SegmentClass::Secret as u8;
++
++    // Rows 1-8 (status OK) from deltas/D4.md Examples table via wire protocol.
++    let ok_rows: &[(&[u8], u8, &[u8], Decision, Tier, DenyKind, Cause, u8, u16)] = &[
++        (
++            b"a",
++            0,
++            &[R],
++            Decision::Allow,
++            Tier::Read,
++            DenyKind::None,
++            Cause::Aggregated,
++            0x00,
++            0xFFFF,
++        ),
++        (
++            b"a",
++            1,
++            &[R],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::Aggregated,
++            0x00,
++            0xFFFF,
++        ),
++        (
++            b"a|b",
++            1,
++            &[F, W],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::Aggregated,
++            0x00,
++            0xFFFF,
++        ),
++        (
++            b"a|b|c",
++            1,
++            &[F, S, S],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::Aggregated,
++            0x00,
++            0x0001,
++        ),
++        (
++            b"a\x00",
++            1,
++            &[S],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::LexError,
++            0x0C,
++            0xFFFF,
++        ),
++        (
++            b"\xFF",
++            1,
++            &[],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::InvalidUtf8,
++            0x00,
++            0xFFFF,
++        ),
++        (
++            b"\x0B",
++            1,
++            &[S],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::Blank,
++            0x00,
++            0xFFFF,
++        ),
++        (
++            b"2>/dev/null",
++            1,
++            &[],
++            Decision::Deny,
++            Tier::Unknown,
++            DenyKind::SecretPath,
++            Cause::NoSegments,
++            0x00,
++            0xFFFF,
++        ),
++    ];
++
++    for (idx, &(cmd, raw, classes, dec, tier, kind, cause, lex_code, decisive)) in
++        ok_rows.iter().enumerate()
++    {
++        let resp = process_frame(&req_verdict(cmd, raw, classes));
++        assert_eq!(
++            decode_verdict_resp(&resp),
++            (
++                dec as u8,
++                tier as u8,
++                kind as u8,
++                cause as u8,
++                lex_code,
++                decisive
++            ),
++            "D4 table row {}",
++            idx + 1
++        );
++    }
++
++    // Row 9: CLASS_COUNT_MISMATCH (status 0x05, empty payload) even with raw=1.
++    assert_eq!(
++        process_frame(&req_verdict(b"a", 1, &[])),
++        vec![STATUS_CLASS_COUNT_MISMATCH]
++    );
++}
++
++#[test]
++fn d4_every_exit_path_and_non_ok_status_precedence() {
++    const R: u8 = SegmentClass::Read as u8;
++    const WR: u8 = SegmentClass::WriteReversible as u8;
++    const WI: u8 = SegmentClass::WriteIrreversible as u8;
++    const F: u8 = SegmentClass::Forbidden as u8;
++    const U: u8 = SegmentClass::Unknown as u8;
++    const S: u8 = SegmentClass::Secret as u8;
++
++    // 1. AGGREGATED with no SECRET class: raw=1 overrides ALLOW, REQUIRES_APPROVAL, and CLASSIFICATION DENY
++    //    and resets decisive to 0xFFFF (never keeps a FORBIDDEN/UNKNOWN/WRITE index).
++    let no_secret_cases: &[(&[u8], &[u8], Decision, Tier, DenyKind, u16)] = &[
++        (b"a|b", &[R, R], Decision::Allow, Tier::Read, DenyKind::None, DECISIVE_NONE),
++        (b"a|b", &[R, WR], Decision::RequiresApproval, Tier::WriteReversible, DenyKind::None, 1),
++        (b"a|b", &[WI, WR], Decision::RequiresApproval, Tier::WriteIrreversible, DenyKind::None, 1),
++        (b"a|b", &[F, R], Decision::Deny, Tier::Unknown, DenyKind::Classification, 0),
++        (b"a|b", &[R, U], Decision::Deny, Tier::Unknown, DenyKind::Classification, 1),
++    ];
++    for &(cmd, classes, dec0, tier0, kind0, idx0) in no_secret_cases {
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(cmd, 0, classes))),
++            (dec0 as u8, tier0 as u8, kind0 as u8, Cause::Aggregated as u8, 0, idx0)
++        );
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(cmd, 1, classes))),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                DenyKind::SecretPath as u8,
++                Cause::Aggregated as u8,
++                0,
++                DECISIVE_NONE
++            )
++        );
++    }
++
++    // 2. AGGREGATED with SECRET class: least SECRET index preserved for both raw=0 and raw=1,
++    //    even after earlier FORBIDDEN, UNKNOWN, WRITE_REVERSIBLE, or WRITE_IRREVERSIBLE.
++    let secret_cases: &[(&[u8], &[u8], u16)] = &[
++        (b"a", &[S], 0),
++        (b"a|b|c", &[U, WI, S], 2),
++        (b"a|b|c|d", &[F, S, F, S], 1),
++        (b"a|b|c", &[S, S, S], 0),
++    ];
++    for &(cmd, classes, exp_idx) in secret_cases {
++        for raw in [0u8, 1u8] {
++            assert_eq!(
++                decode_verdict_resp(&process_frame(&req_verdict(cmd, raw, classes))),
++                (
++                    Decision::Deny as u8,
++                    Tier::Unknown as u8,
++                    DenyKind::SecretPath as u8,
++                    Cause::Aggregated as u8,
++                    0,
++                    exp_idx
++                ),
++                "secret case cmd={cmd:?} raw={raw}"
++            );
++        }
++    }
++
++    // 3. Every lexer error code (0x01..=0x0C) keeps its lexCode and decisive=0xFFFF with raw=1,
++    //    even when classes contains SECRET.
++    let lex_err_cmds: &[(&[u8], u8)] = &[
++        (b"\"\\\"\"", 0x01),
++        (b"\"$x\"", 0x02),
++        (b"a & b", 0x03),
++        (b"a ; b", 0x04),
++        (b"| a", 0x05),
++        (b"a > b", 0x06),
++        (b"# c", 0x07),
++        (b"a < b", 0x08),
++        (b"'abc", 0x09),
++        (b"a |", 0x0A),
++        (b"ls *", 0x0B),
++        (b"a\x00b", 0x0C),
++    ];
++    for &(cmd, exp_lex_code) in lex_err_cmds {
++        assert_eq!(
++            decode_verdict_resp(&process_frame(&req_verdict(cmd, 1, &[S, S]))),
++            (
++                Decision::Deny as u8,
++                Tier::Unknown as u8,
++                DenyKind::SecretPath as u8,
++                Cause::LexError as u8,
++                exp_lex_code,
++                DECISIVE_NONE
++            ),
++            "lex error cmd={cmd:?}"
++        );
++    }
++
++    // 4. Non-OK statuses remain non-OK with empty payload even when rawSecretHit=1 and SECRET classes exist.
++    // MALFORMED: invalid class byte
++    assert_eq!(
++        process_frame(&req_verdict(b"a", 1, &[S, 0x06])),
++        vec![STATUS_MALFORMED]
++    );
++    // MALFORMED: rawSecretHit > 1
++    assert_eq!(
++        process_frame(&req_verdict(b"a", 2, &[S])),
++        vec![STATUS_MALFORMED]
++    );
++    // MALFORMED: trailing byte
++    let mut trailing = req_verdict(b"a", 1, &[S]);
++    trailing.push(0x00);
++    assert_eq!(process_frame(&trailing), vec![STATUS_MALFORMED]);
++    // LIMIT_EXCEEDED: command > 24576
++    assert_eq!(
++        process_frame(&req_verdict(&vec![b'a'; MAX_COMMAND_BYTES + 1], 1, &[S])),
++        vec![STATUS_LIMIT_EXCEEDED]
++    );
++    // LIMIT_EXCEEDED: classes > 64
++    assert_eq!(
++        process_frame(&req_verdict(b"a", 1, &vec![S; MAX_CLASSES + 1])),
++        vec![STATUS_LIMIT_EXCEEDED]
++    );
++    // LIMIT_EXCEEDED: output segments > 64
++    let seg65: Vec<u8> = (0..=MAX_SEGMENTS).map(|_| "a").collect::<Vec<_>>().join("|").into_bytes();
++    assert_eq!(
++        process_frame(&req_verdict(&seg65, 1, &[S])),
++        vec![STATUS_LIMIT_EXCEEDED]
++    );
++    // LIMIT_EXCEEDED: output tokens > 512
++    let tok513: Vec<u8> = (0..=MAX_TOKENS).map(|_| "a").collect::<Vec<_>>().join(" ").into_bytes();
++    assert_eq!(
++        process_frame(&req_verdict(&tok513, 1, &[S])),
++        vec![STATUS_LIMIT_EXCEEDED]
++    );
++    // CLASS_COUNT_MISMATCH: too few and too many classes
++    assert_eq!(
++        process_frame(&req_verdict(b"a | b", 1, &[S])),
++        vec![STATUS_CLASS_COUNT_MISMATCH]
++    );
++    assert_eq!(
++        process_frame(&req_verdict(b"a", 1, &[S, S])),
++        vec![STATUS_CLASS_COUNT_MISMATCH]
++    );
++}
++
+ // ---------------------------------------------------------------------------
+ // Section 7: Wire protocol precedence & exact caps
+ // ---------------------------------------------------------------------------

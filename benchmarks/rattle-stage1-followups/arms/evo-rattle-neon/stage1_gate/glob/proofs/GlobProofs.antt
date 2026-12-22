@@ -1,0 +1,507 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.glob.specs use
+    AcceptsTokens, AnyGlobMatchKeySpec, HasSubtreePrefix, MatchGlobKeySpec, MatchTokensSpec,
+    MatchesTokens, StepRel, all_b, mt-cons, mt-nil, token_matches
+from Rattle.glob.types use DStar, GlobToken, Lit, QMark, Star
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, take,
+    true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub drop_all_nil : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → drop n xs ≡ []
+drop_all_nil [] zero _ = refl
+drop_all_nil [] (suc _) _ = refl
+drop_all_nil (_ ∷ _) zero h = absurd omega
+drop_all_nil (_ ∷ xs) (suc n) h = drop_all_nil xs n omega
+
+pub take_all : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → take n xs ≡ xs
+take_all [] zero _ = refl
+take_all [] (suc _) _ = refl
+take_all (_ ∷ _) zero h = absurd omega
+take_all (x ∷ xs) (suc n) h = ap (λ ys. x ∷ ys) (take_all xs n omega)
+
+pub take_drop_id : {A : Type 0} (xs : List A) (n : ℕ) → take n xs ++ drop n xs ≡ xs
+take_drop_id [] zero = refl
+take_drop_id [] (suc _) = refl
+take_drop_id (x ∷ xs) zero = refl
+take_drop_id (x ∷ xs) (suc n) = ap (λ ys. x ∷ ys) (take_drop_id xs n)
+
+pub take_append_len : {A : Type 0} (xs ys : List A) → take (length xs) (xs ++ ys) ≡ xs
+take_append_len [] _ = refl
+take_append_len (x ∷ xs) ys = ap (λ zs. x ∷ zs) (take_append_len xs ys)
+
+pub drop_append_len : {A : Type 0} (xs ys : List A) → drop (length xs) (xs ++ ys) ≡ ys
+drop_append_len [] _ = refl
+drop_append_len (_ ∷ xs) ys = drop_append_len xs ys
+
+pub take_take_le : {A : Type 0} (xs : List A) (i j : ℕ) → i ≤ j → take i (take j xs) ≡ take i xs
+take_take_le _ zero _ _ = refl
+take_take_le [] (suc _) zero h = absurd omega
+take_take_le [] (suc _) (suc _) _ = refl
+take_take_le (_ ∷ _) (suc _) zero h = absurd omega
+take_take_le (x ∷ xs) (suc i) (suc j) h = ap (λ zs. x ∷ zs) (take_take_le xs i j omega)
+
+pub drop_take_ge : {A : Type 0} (xs : List A) (i j : ℕ) → j ≤ i → drop i (take j xs) ≡ []
+drop_take_ge _ _ zero _ = drop_all_nil [] _ omega
+drop_take_ge [] _ (suc _) _ = drop_all_nil [] _ omega
+drop_take_ge (_ ∷ _) zero (suc _) h = absurd omega
+drop_take_ge (_ ∷ xs) (suc i) (suc j) h = drop_take_ge xs i j omega
+
+pub get_elem?_append_left : {A : Type 0} (xs ys : List A) (i : ℕ) → i < length xs → get_elem? (xs ++ ys) i ≡ get_elem? xs i
+get_elem?_append_left [] _ _ h = absurd omega
+get_elem?_append_left (_ ∷ _) _ zero _ = refl
+get_elem?_append_left (_ ∷ xs) ys (suc i) h = get_elem?_append_left xs ys i omega
+
+pub get_elem?_append_right : {A : Type 0} (xs ys : List A) (i : ℕ) → length xs ≤ i → get_elem? (xs ++ ys) i ≡ get_elem? ys (i - length xs)
+get_elem?_append_right [] ys i _ = ap (λ k. get_elem? ys k) omega
+get_elem?_append_right (_ ∷ _) _ zero h = absurd omega
+get_elem?_append_right (_ ∷ xs) ys (suc i) h =
+  let eq : i - length xs ≡ suc i - suc (length xs) = omega in
+  get_elem?_append_right xs ys i omega ∙ ap (λ k. get_elem? ys k) eq
+
+pub get_elem?_snoc_last : {A : Type 0} (xs : List A) (x : A) → get_elem? (xs ++ [ x ]) (length xs) ≡ Some x
+get_elem?_snoc_last [] _ = refl
+get_elem?_snoc_last (_ ∷ xs) x = get_elem?_snoc_last xs x
+
+pub take_snoc_step : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (suc j) xs ≡ take j xs ++ [ x ]
+take_snoc_step [] _ _ h = absurd cc
+take_snoc_step (y ∷ _) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. [ z ]) eq
+take_snoc_step (y ∷ xs) (suc j) x h = ap (λ zs. y ∷ zs) (take_snoc_step xs j x h)
+
+pub take_snoc : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (j + 1) xs ≡ take j xs ++ [ x ]
+take_snoc xs j x h =
+  let s : j + 1 ≡ suc j = omega in
+  ap (λ k. take k xs) s ∙ take_snoc_step xs j x h
+
+pub drop_append_le : {A : Type 0} (xs ys : List A) (i : ℕ) → i ≤ length xs → drop i (xs ++ ys) ≡ drop i xs ++ ys
+drop_append_le _ _ zero _ = refl
+drop_append_le [] _ (suc _) h = absurd omega
+drop_append_le (_ ∷ xs) ys (suc i) h = drop_append_le xs ys i omega
+
+pub length_take_le : {A : Type 0} (xs : List A) (j : ℕ) → j ≤ length xs → length (take j xs) ≡ j
+length_take_le _ zero _ = refl
+length_take_le [] (suc _) h = absurd omega
+length_take_le (_ ∷ xs) (suc j) h = omega (length_take_le xs j omega)
+
+pub get_elem?_lt : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem?_lt [] _ _ h = absurd cc
+get_elem?_lt (_ ∷ _) zero _ _ = omega
+get_elem?_lt (_ ∷ xs) (suc i) x h = omega (get_elem?_lt xs i x h)
+
+pub drop_take_snoc :
+    {A : Type 0} (xs : List A) (i j : ℕ) (x : A)
+    → i ≤ j → get_elem? xs j ≡ Some x
+    → drop i (take (j + 1) xs) ≡ drop i (take j xs) ++ [ x ]
+drop_take_snoc xs i j x hle hget =
+  let jlt : j < length xs = get_elem?_lt xs j x hget in
+  let ltk : length (take j xs) ≡ j = length_take_le xs j omega in
+  let p1 : drop i (take (j + 1) xs) ≡ drop i (take j xs ++ [ x ]) = ap (drop i) (take_snoc xs j x hget) in
+  let p2 : drop i (take j xs ++ [ x ]) ≡ drop i (take j xs) ++ [ x ] = drop_append_le (take j xs) [ x ] i omega in
+  p1 ∙ p2
+
+pub drop_next_eq : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_next_eq [] _ _ h = absurd cc
+drop_next_eq (y ∷ xs) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. z ∷ xs) eq
+drop_next_eq (y ∷ xs) (suc i) x h =
+  let ih : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next_eq xs i x h in
+  let eq1 : suc i + 1 ≡ suc (i + 1) = omega in
+  let step : drop (suc i + 1) (y ∷ xs) ≡ drop (i + 1) xs = ap (λ k. drop k (y ∷ xs)) eq1 in
+  ih ∙ ap (λ zs. x ∷ zs) (sym step)
+
+pub length_drop_le : {A : Type 0} (xs : List A) (i : ℕ) → i ≤ length xs → length (drop i xs) ≡ length xs - i
+length_drop_le xs zero _ = omega
+length_drop_le [] (suc _) h = absurd omega
+length_drop_le (_ ∷ xs) (suc i) h = length_drop_le xs i omega ∙ omega
+
+pub all_b_append : (p : ℕ → Bool) (xs ys : List ℕ) → all_b p (xs ++ ys) ≡ (all_b p xs && all_b p ys)
+all_b_append _ [] ys = refl
+all_b_append p (x ∷ xs) ys = grind (all_b_append p xs ys)
+
+pub token_matches_lit_inv : (u : ℕ) (xs : List ℕ) → token_matches (Lit u) xs ≡ true → xs ≡ [ u ]
+token_matches_lit_inv _ [] h = absurd cc
+token_matches_lit_inv u (x ∷ []) h = ap (λ z. [ z ]) (grind only (h))
+token_matches_lit_inv _ (_ ∷ _ ∷ _) h = absurd cc
+
+pub token_matches_qmark_inv : (xs : List ℕ) → token_matches QMark xs ≡ true → (x : ℕ) × (xs ≡ [ x ]) × (x ≢ 47)
+token_matches_qmark_inv [] h = absurd cc
+token_matches_qmark_inv (x ∷ []) h = (x, refl, grind only (h))
+token_matches_qmark_inv (_ ∷ _ ∷ _) h = absurd cc
+
+-- StepRel characterizations for Lit, QMark, Star, DStar.
+pub step_rel_lit_zero : (u : ℕ) (dp : List Bool) (key : List ℕ) → ¬ StepRel (Lit u) dp key 0
+step_rel_lit_zero u dp key (i, hle, _, hm) =
+  let nil : drop i (take 0 key) ≡ [] = drop_take_ge key i 0 omega in
+  absurd (grind only (nil, hm))
+
+pub step_rel_lit_suc :
+    (u : ℕ) (dp : List Bool) (key : List ℕ) (j x : ℕ)
+    → get_elem? key j ≡ Some x
+    → StepRel (Lit u) dp key (j + 1) ↔ ((get_elem? dp j ≡ Some true) × (x ≡ u))
+step_rel_lit_suc u dp key j x hget = (fwd, bwd)
+  where
+    fwd : StepRel (Lit u) dp key (j + 1) → (get_elem? dp j ≡ Some true) × (x ≡ u)
+    fwd (i, hle, hdp, hm) =
+      let eq1 : drop i (take (j + 1) key) ≡ [ u ] = token_matches_lit_inv u _ hm in
+      let jlt : j < length key = get_elem?_lt key j x hget in
+      let lt1 : length (take (j + 1) key) ≡ j + 1 = length_take_le key (j + 1) omega in
+      let ld : length (drop i (take (j + 1) key)) ≡ j + 1 - i =
+        length_drop_le (take (j + 1) key) i omega ∙ omega lt1
+      in
+      let eqij : i ≡ j = omega (ap length eq1, ld, hle) in
+      let d1 : drop j (take (j + 1) key) ≡ [ x ] =
+        drop_take_snoc key j j x omega hget ∙ ap (λ ys. ys ++ [ x ]) (drop_take_ge key j j omega)
+      in
+      let xu : [ x ] ≡ [ u ] = sym d1 ∙ ap (λ k. drop k (take (j + 1) key)) (sym eqij) ∙ eq1 in
+      (rw (sym eqij) hdp, cc)
+
+    bwd : (get_elem? dp j ≡ Some true) × (x ≡ u) → StepRel (Lit u) dp key (j + 1)
+    bwd (hdp, hxu) =
+      let d1 : drop j (take (j + 1) key) ≡ [ x ] =
+        drop_take_snoc key j j x omega hget ∙ ap (λ ys. ys ++ [ x ]) (drop_take_ge key j j omega)
+      in
+      (j, omega, hdp, grind only (d1, hxu))
+
+pub step_rel_qmark_zero : (dp : List Bool) (key : List ℕ) → ¬ StepRel QMark dp key 0
+step_rel_qmark_zero dp key (i, hle, _, hm) =
+  let nil : drop i (take 0 key) ≡ [] = drop_take_ge key i 0 omega in
+  absurd (grind only (nil, hm))
+
+pub step_rel_qmark_suc :
+    (dp : List Bool) (key : List ℕ) (j x : ℕ)
+    → get_elem? key j ≡ Some x
+    → StepRel QMark dp key (j + 1) ↔ ((get_elem? dp j ≡ Some true) × (x ≢ 47))
+step_rel_qmark_suc dp key j x hget = (fwd, bwd)
+  where
+    fwd : StepRel QMark dp key (j + 1) → (get_elem? dp j ≡ Some true) × (x ≢ 47)
+    fwd (i, hle, hdp, hm) =
+      let (y, eq1, hne) = token_matches_qmark_inv _ hm in
+      let jlt : j < length key = get_elem?_lt key j x hget in
+      let lt1 : length (take (j + 1) key) ≡ j + 1 = length_take_le key (j + 1) omega in
+      let ld : length (drop i (take (j + 1) key)) ≡ j + 1 - i =
+        length_drop_le (take (j + 1) key) i omega ∙ omega lt1
+      in
+      let eqij : i ≡ j = omega (ap length eq1, ld, hle) in
+      let d1 : drop j (take (j + 1) key) ≡ [ x ] =
+        drop_take_snoc key j j x omega hget ∙ ap (λ ys. ys ++ [ x ]) (drop_take_ge key j j omega)
+      in
+      let xy : [ x ] ≡ [ y ] = sym d1 ∙ ap (λ k. drop k (take (j + 1) key)) (sym eqij) ∙ eq1 in
+      (rw (sym eqij) hdp, grind only (xy, hne))
+
+    bwd : (get_elem? dp j ≡ Some true) × (x ≢ 47) → StepRel QMark dp key (j + 1)
+    bwd (hdp, hne) =
+      let d1 : drop j (take (j + 1) key) ≡ [ x ] =
+        drop_take_snoc key j j x omega hget ∙ ap (λ ys. ys ++ [ x ]) (drop_take_ge key j j omega)
+      in
+      (j, omega, hdp, grind only (d1, hne))
+
+pub step_rel_star_zero : (dp : List Bool) (key : List ℕ) → StepRel Star dp key 0 ↔ (get_elem? dp 0 ≡ Some true)
+step_rel_star_zero dp key =
+  (λ (i, hle, hdp, _). let eq0 : i ≡ 0 = omega in rw (sym eq0) hdp,
+   λ hdp. (0, omega, hdp, refl))
+
+pub step_rel_star_suc :
+    (dp : List Bool) (key : List ℕ) (j x : ℕ)
+    → get_elem? key j ≡ Some x
+    → StepRel Star dp key (j + 1) ↔ ((get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel Star dp key j × (x ≢ 47)))
+step_rel_star_suc dp key j x hget = (fwd, bwd)
+  where
+    fwd : StepRel Star dp key (j + 1) → (get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel Star dp key j × (x ≢ 47))
+    fwd (i, hle, hdp, hm) =
+      let cases : (i ≡ j + 1) ⊎ (i ≤ j) = omega in
+      elim cases [
+        | inl eq ↦ inl (rw (sym eq) hdp)
+        | inr le ↦
+            let sn : drop i (take (j + 1) key) ≡ drop i (take j key) ++ [ x ] = drop_take_snoc key i j x le hget in
+            let app : all_b (λ c. not (eqb c 47)) (drop i (take j key) ++ [ x ]) ≡ (all_b (λ c. not (eqb c 47)) (drop i (take j key)) && (not (eqb x 47) && true)) =
+              all_b_append (λ c. not (eqb c 47)) (drop i (take j key)) [ x ]
+            in
+            inr ((i, le, hdp, grind only (sn, hm, app)), grind only (sn, hm, app))
+      ]
+
+    bwd : (get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel Star dp key j × (x ≢ 47)) → StepRel Star dp key (j + 1)
+    bwd (inl hdp) =
+      let nil : drop (j + 1) (take (j + 1) key) ≡ [] = drop_take_ge key (j + 1) (j + 1) omega in
+      (j + 1, omega, hdp, grind only (nil))
+    bwd (inr ((i, le, hdp, hm), hne)) =
+      let sn : drop i (take (j + 1) key) ≡ drop i (take j key) ++ [ x ] = drop_take_snoc key i j x le hget in
+      let app : all_b (λ c. not (eqb c 47)) (drop i (take j key) ++ [ x ]) ≡ (all_b (λ c. not (eqb c 47)) (drop i (take j key)) && (not (eqb x 47) && true)) =
+        all_b_append (λ c. not (eqb c 47)) (drop i (take j key)) [ x ]
+      in
+      (i, omega, hdp, grind only (sn, hm, hne, app))
+
+pub step_rel_dstar_zero : (dp : List Bool) (key : List ℕ) → StepRel DStar dp key 0 ↔ (get_elem? dp 0 ≡ Some true)
+step_rel_dstar_zero dp key =
+  (λ (i, hle, hdp, _). let eq0 : i ≡ 0 = omega in rw (sym eq0) hdp,
+   λ hdp. (0, omega, hdp, refl))
+
+pub step_rel_dstar_suc :
+    (dp : List Bool) (key : List ℕ) (j x : ℕ)
+    → get_elem? key j ≡ Some x
+    → StepRel DStar dp key (j + 1) ↔ ((get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel DStar dp key j × (x ≢ 10)))
+step_rel_dstar_suc dp key j x hget = (fwd, bwd)
+  where
+    fwd : StepRel DStar dp key (j + 1) → (get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel DStar dp key j × (x ≢ 10))
+    fwd (i, hle, hdp, hm) =
+      let cases : (i ≡ j + 1) ⊎ (i ≤ j) = omega in
+      elim cases [
+        | inl eq ↦ inl (rw (sym eq) hdp)
+        | inr le ↦
+            let sn : drop i (take (j + 1) key) ≡ drop i (take j key) ++ [ x ] = drop_take_snoc key i j x le hget in
+            let app : all_b (λ c. not (eqb c 10)) (drop i (take j key) ++ [ x ]) ≡ (all_b (λ c. not (eqb c 10)) (drop i (take j key)) && (not (eqb x 10) && true)) =
+              all_b_append (λ c. not (eqb c 10)) (drop i (take j key)) [ x ]
+            in
+            inr ((i, le, hdp, grind only (sn, hm, app)), grind only (sn, hm, app))
+      ]
+
+    bwd : (get_elem? dp (j + 1) ≡ Some true) ⊎ (StepRel DStar dp key j × (x ≢ 10)) → StepRel DStar dp key (j + 1)
+    bwd (inl hdp) =
+      let nil : drop (j + 1) (take (j + 1) key) ≡ [] = drop_take_ge key (j + 1) (j + 1) omega in
+      (j + 1, omega, hdp, grind only (nil))
+    bwd (inr ((i, le, hdp, hm), hne)) =
+      let sn : drop i (take (j + 1) key) ≡ drop i (take j key) ++ [ x ] = drop_take_snoc key i j x le hget in
+      let app : all_b (λ c. not (eqb c 10)) (drop i (take j key) ++ [ x ]) ≡ (all_b (λ c. not (eqb c 10)) (drop i (take j key)) && (not (eqb x 10) && true)) =
+        all_b_append (λ c. not (eqb c 10)) (drop i (take j key)) [ x ]
+      in
+      (i, omega, hdp, grind only (sn, hm, hne, app))
+
+-- MatchesTokens structural lemmas.
+pub matches_tokens_nil_inv : (xs : List ℕ) → MatchesTokens [] xs → xs ≡ []
+matches_tokens_nil_inv _ mt-nil = refl
+
+pub matches_tokens_snoc_bwd :
+    (toks : List GlobToken) (tok : GlobToken) (p s : List ℕ)
+    → MatchesTokens toks p → token_matches tok s ≡ true
+    → MatchesTokens (toks ++ [ tok ]) (p ++ s)
+matches_tokens_snoc_bwd [] tok _ s mt-nil hm =
+  subst (MatchesTokens [ tok ]) (append-nil s) (mt-cons tok [] s [] hm mt-nil)
+matches_tokens_snoc_bwd (t ∷ ts) tok _ s (mt-cons _ _ xs ys ht hrest) hm =
+  subst (MatchesTokens (t ∷ (ts ++ [ tok ]))) (sym (append_assoc xs ys s))
+    (mt-cons t (ts ++ [ tok ]) xs (ys ++ s) ht (matches_tokens_snoc_bwd ts tok ys s hrest hm))
+
+pub matches_tokens_snoc_fwd :
+    (toks : List GlobToken) (tok : GlobToken) (zs : List ℕ)
+    → MatchesTokens (toks ++ [ tok ]) zs
+    → (p : List ℕ) × (s : List ℕ) × (zs ≡ p ++ s) × MatchesTokens toks p × (token_matches tok s ≡ true)
+matches_tokens_snoc_fwd [] tok zs h = go [ tok ] zs h refl
+  where
+    go : (ts : List GlobToken) (ws : List ℕ) → MatchesTokens ts ws → ts ≡ [ tok ]
+         → (p : List ℕ) × (s : List ℕ) × (ws ≡ p ++ s) × MatchesTokens [] p × (token_matches tok s ≡ true)
+    go _ _ mt-nil eq = absurd cc
+    go _ _ (mt-cons t0 rest xs ys ht hr) eq =
+      let eq1 : t0 ≡ tok = cc in
+      let eq2 : rest ≡ [] = cc in
+      let ynil : ys ≡ [] = matches_tokens_nil_inv ys (subst (λ r. MatchesTokens r ys) eq2 hr) in
+      ([], xs, grind only (ynil, append-nil), mt-nil, subst (λ tk. token_matches tk xs ≡ true) eq1 ht)
+matches_tokens_snoc_fwd (t ∷ ts) tok zs h = go (t ∷ (ts ++ [ tok ])) zs h refl (λ ws hw. matches_tokens_snoc_fwd ts tok ws hw)
+  where
+    go : (ts0 : List GlobToken) (ws : List ℕ) → MatchesTokens ts0 ws → ts0 ≡ (t ∷ (ts ++ [ tok ]))
+         → ((ws2 : List ℕ) → MatchesTokens (ts ++ [ tok ]) ws2 → (p : List ℕ) × (s : List ℕ) × (ws2 ≡ p ++ s) × MatchesTokens ts p × (token_matches tok s ≡ true))
+         → (p : List ℕ) × (s : List ℕ) × (ws ≡ p ++ s) × MatchesTokens (t ∷ ts) p × (token_matches tok s ≡ true)
+    go _ _ mt-nil eq _ = absurd cc
+    go _ _ (mt-cons t0 rest xs ys ht hr) eq ih =
+      let eq1 : t0 ≡ t = cc in
+      let eq2 : rest ≡ ts ++ [ tok ] = cc in
+      let (p, s, yeq, mp, hs) = ih ys (subst (λ r. MatchesTokens r ys) eq2 hr) in
+      (xs ++ p, s, grind only (yeq, append_assoc), mt-cons t ts xs p (subst (λ tk. token_matches tk xs ≡ true) eq1 ht) mp, hs)
+
+pub snoc_tail_eq :
+    {A : Type 0} (xs prefix : List A) (x : A)
+    → xs ≡ prefix ++ [ x ]
+    → (0 < length xs) × (get_elem? xs (length xs - 1) ≡ Some x) × (prefix ≡ take (length xs - 1) xs)
+snoc_tail_eq xs prefix x h =
+  let lxs : length xs ≡ length prefix + 1 = grind only (h, lengths) in
+  let lsub : length xs - 1 ≡ length prefix = omega in
+  let glast : get_elem? xs (length xs - 1) ≡ Some x =
+    ap (λ k. get_elem? xs k) lsub ∙ ap (λ ys. get_elem? ys (length prefix)) h ∙ get_elem?_snoc_last prefix x
+  in
+  let tpref : take (length xs - 1) xs ≡ prefix =
+    ap (λ k. take k xs) lsub ∙ ap (take (length prefix)) h ∙ take_append_len prefix [ x ]
+  in
+  (omega, glast, sym tpref)
+
+pub matches_tokens_take_snoc :
+    (toks : List GlobToken) (tok : GlobToken) (key : List ℕ) (j : ℕ)
+    → j ≤ length key
+    → MatchesTokens (toks ++ [ tok ]) (take j key)
+      ↔ ((i : ℕ) × (i ≤ j) × MatchesTokens toks (take i key) × (token_matches tok (drop i (take j key)) ≡ true))
+matches_tokens_take_snoc toks tok key j hj = (fwd, bwd)
+  where
+    fwd : MatchesTokens (toks ++ [ tok ]) (take j key)
+          → (i : ℕ) × (i ≤ j) × MatchesTokens toks (take i key) × (token_matches tok (drop i (take j key)) ≡ true)
+    fwd h =
+      let (p, s, eqps, mp, ms) = matches_tokens_snoc_fwd toks tok (take j key) h in
+      let i = length p in
+      let ltk : length (take j key) ≡ j = length_take_le key j hj in
+      let ile : i ≤ j = omega (ap length eqps, ltk, lengths) in
+      let tp : take i key ≡ p = sym (take_take_le key i j ile) ∙ ap (take i) eqps ∙ take_append_len p s in
+      let ds : drop i (take j key) ≡ s = ap (drop i) eqps ∙ drop_append_len p s in
+      (i, ile, subst (MatchesTokens toks) (sym tp) mp, subst (λ w. token_matches tok w ≡ true) (sym ds) ms)
+
+    bwd : ((i : ℕ) × (i ≤ j) × MatchesTokens toks (take i key) × (token_matches tok (drop i (take j key)) ≡ true))
+          → MatchesTokens (toks ++ [ tok ]) (take j key)
+    bwd (i, ile, mp, ms) =
+      let eq : take i key ++ drop i (take j key) ≡ take j key =
+        ap (λ w. w ++ drop i (take j key)) (sym (take_take_le key i j ile)) ∙ take_drop_id (take j key) i
+      in
+      subst (MatchesTokens (toks ++ [ tok ])) eq (matches_tokens_snoc_bwd toks tok (take i key) (drop i (take j key)) mp ms)
+
+-- D1 subtree-root suffix lemmas.
+pub has_subtree_prefix_parts :
+    (toks u : List GlobToken)
+    → HasSubtreePrefix toks u
+    → (3 ≤ length toks)
+      × (u ≡ take (length toks - 2) toks)
+      × (get_elem? toks (length toks - 2) ≡ Some (Lit 47))
+      × (get_elem? toks (length toks - 1) ≡ Some DStar)
+has_subtree_prefix_parts toks u (hge1, heq) =
+  let ltok : length toks ≡ length u + 2 = grind only (heq, lengths) in
+  let ls2 : length toks - 2 ≡ length u = omega in
+  let ls1 : length toks - 1 ≡ length u + 1 = omega in
+  let u_eq : take (length toks - 2) toks ≡ u =
+    ap (λ k. take k toks) ls2 ∙ ap (take (length u)) heq ∙ take_append_len u [ Lit 47, DStar ]
+  in
+  let z0 : length u - length u ≡ 0 = omega in
+  let z1 : (length u + 1) - length u ≡ 1 = omega in
+  let g2 : get_elem? toks (length toks - 2) ≡ Some (Lit 47) =
+    ap (λ k. get_elem? toks k) ls2
+      ∙ ap (λ ys. get_elem? ys (length u)) heq
+      ∙ get_elem?_append_right u [ Lit 47, DStar ] (length u) omega
+      ∙ ap (λ k. get_elem? [ Lit 47, DStar ] k) z0
+  in
+  let g1 : get_elem? toks (length toks - 1) ≡ Some DStar =
+    ap (λ k. get_elem? toks k) ls1
+      ∙ ap (λ ys. get_elem? ys (length u + 1)) heq
+      ∙ get_elem?_append_right u [ Lit 47, DStar ] (length u + 1) omega
+      ∙ ap (λ k. get_elem? [ Lit 47, DStar ] k) z1
+  in
+  (omega, sym u_eq, g2, g1)
+
+pub mk_has_subtree_prefix :
+    (toks : List GlobToken)
+    → 3 ≤ length toks
+    → get_elem? toks (length toks - 2) ≡ Some (Lit 47)
+    → get_elem? toks (length toks - 1) ≡ Some DStar
+    → HasSubtreePrefix toks (take (length toks - 2) toks)
+mk_has_subtree_prefix toks h3 g2 g1 =
+  let u = take (length toks - 2) toks in
+  let lu : length u ≡ length toks - 2 = length_take_le toks (length toks - 2) omega in
+  let t1 : take (length toks - 1) toks ≡ u ++ [ Lit 47 ] =
+    ap (λ k. take k toks) omega ∙ take_snoc toks (length toks - 2) (Lit 47) g2
+  in
+  let t2 : take (length toks) toks ≡ take (length toks - 1) toks ++ [ DStar ] =
+    ap (λ k. take k toks) omega ∙ take_snoc toks (length toks - 1) DStar g1
+  in
+  let tall : take (length toks) toks ≡ toks = take_all toks (length toks) omega in
+  let eq : toks ≡ u ++ [ Lit 47, DStar ] =
+    sym tall ∙ t2 ∙ ap (λ w. w ++ [ DStar ]) t1 ∙ append_assoc u [ Lit 47 ] [ DStar ]
+  in
+  (omega, eq)
+
+abbrev pub DpRowSpec : List Bool → List GlobToken → List ℕ → Type 0
+DpRowSpec dp ts key =
+  (j : ℕ) → j ≤ length key → (get_elem? dp j ≡ Some true) ↔ MatchesTokens ts (take j key)
+
+abbrev pub DpAcceptsCond : List Bool → List ℕ → Type 0
+DpAcceptsCond dp key =
+  (get_elem? dp (length key) ≡ Some true)
+  ⊎ ((0 < length key)
+     × (get_elem? key (length key - 1) ≡ Some 10)
+     × (get_elem? dp (length key - 1) ≡ Some true))
+
+abbrev pub MatchesWithOptLf : List GlobToken → List ℕ → Type 0
+MatchesWithOptLf ts key =
+  MatchesTokens ts key
+  ⊎ ((prefix : List ℕ) × (key ≡ prefix ++ [ 10 ]) × MatchesTokens ts prefix)
+
+pub dp_step_preserves_row :
+    (dp dp2 : List Bool) (ts : List GlobToken) (tok : GlobToken) (key : List ℕ)
+    → DpRowSpec dp ts key
+    → ((j : ℕ) → j ≤ length key → (get_elem? dp2 j ≡ Some true) ↔ StepRel tok dp key j)
+    → DpRowSpec dp2 (ts ++ [ tok ]) key
+dp_step_preserves_row dp dp2 ts tok key hrow hstep j hj =
+  let sn = matches_tokens_take_snoc ts tok key j hj in
+  let dp_iff = hstep j hj in
+  (λ h.
+     let (i, ile, hdp, htm) = dp_iff.0 h in
+     sn.1 (i, ile, (hrow i omega).0 hdp, htm),
+   λ hm.
+     let (i, ile, mi, htm) = sn.0 hm in
+     dp_iff.1 (i, ile, (hrow i omega).1 mi, htm))
+
+pub dp_accepts_iff_matches :
+    (dp : List Bool) (ts : List GlobToken) (key : List ℕ)
+    → DpRowSpec dp ts key
+    → DpAcceptsCond dp key ↔ MatchesWithOptLf ts key
+dp_accepts_iff_matches dp ts key hrow = (fwd, bwd)
+  where
+    fwd : DpAcceptsCond dp key → MatchesWithOptLf ts key
+    fwd (inl hn) =
+      let ka : take (length key) key ≡ key = take_all key (length key) omega in
+      inl (subst (MatchesTokens ts) ka ((hrow (length key) omega).0 hn))
+    fwd (inr (hpos, hlast, hprev)) =
+      let pref = take (length key - 1) key in
+      let hm : MatchesTokens ts pref = (hrow (length key - 1) omega).0 hprev in
+      let keq : key ≡ pref ++ [ 10 ] =
+        sym (take_all key (length key) omega)
+          ∙ ap (λ m. take m key) omega
+          ∙ take_snoc key (length key - 1) 10 hlast
+      in
+      inr (pref, keq, hm)
+
+    bwd : MatchesWithOptLf ts key → DpAcceptsCond dp key
+    bwd (inl hm) =
+      let ka : take (length key) key ≡ key = take_all key (length key) omega in
+      inl ((hrow (length key) omega).1 (subst (MatchesTokens ts) (sym ka) hm))
+    bwd (inr (pref, keq, mp)) =
+      let (hpos, hlast, hpref) = snoc_tail_eq key pref 10 keq in
+      let hdp = (hrow (length key - 1) omega).1 (subst (MatchesTokens ts) hpref mp) in
+      inr (hpos, hlast, hdp)
+
+pub match_spec_from_full :
+    (toks : List GlobToken) (key : List ℕ)
+    → MatchesWithOptLf toks key
+    → MatchTokensSpec toks key
+match_spec_from_full _ _ (inl hm) = inl (inl hm)
+match_spec_from_full _ _ (inr (pref, keq, hm)) = inr (pref, keq, inl hm)
+
+pub match_spec_from_sub :
+    (toks u : List GlobToken) (key : List ℕ)
+    → HasSubtreePrefix toks u
+    → MatchesWithOptLf u key
+    → MatchTokensSpec toks key
+match_spec_from_sub _ u _ hsub (inl hm) = inl (inr (u, hsub, hm))
+match_spec_from_sub _ u _ hsub (inr (pref, keq, hm)) = inr (pref, keq, inr (u, hsub, hm))
+
+pub match_spec_to_no_sub :
+    (toks : List GlobToken) (key : List ℕ)
+    → ¬ ((u : List GlobToken) × HasSubtreePrefix toks u)
+    → MatchTokensSpec toks key
+    → MatchesWithOptLf toks key
+match_spec_to_no_sub _ _ _ (inl (inl hm)) = inl hm
+match_spec_to_no_sub _ _ hnosub (inl (inr (u, hsub, _))) = absurd (hnosub (u, hsub))
+match_spec_to_no_sub _ _ _ (inr (pref, keq, inl hm)) = inr (pref, keq, hm)
+match_spec_to_no_sub _ _ hnosub (inr (_, _, inr (u, hsub, _))) = absurd (hnosub (u, hsub))
+
+pub match_spec_to_with_sub :
+    (toks u : List GlobToken) (key : List ℕ)
+    → HasSubtreePrefix toks u
+    → MatchTokensSpec toks key
+    → MatchesWithOptLf u key ⊎ MatchesWithOptLf toks key
+match_spec_to_with_sub toks u key hsub hm =
+  let (_, ue, _, _) = has_subtree_prefix_parts toks u hsub in
+  elim hm [
+    | inl (inl m) ↦ inr (inl m)
+    | inl (inr (u', hsub', m)) ↦
+        let (_, ue', _, _) = has_subtree_prefix_parts toks u' hsub' in
+        inl (inl (subst (λ ts. MatchesTokens ts key) (ue' ∙ sym ue) m))
+    | inr (pref, keq, inl m) ↦ inr (inr (pref, keq, m))
+    | inr (pref, keq, inr (u', hsub', m)) ↦
+        let (_, ue', _, _) = has_subtree_prefix_parts toks u' hsub' in
+        inl (inr (pref, keq, subst (λ ts. MatchesTokens ts pref) (ue' ∙ sym ue) m))
+  ]

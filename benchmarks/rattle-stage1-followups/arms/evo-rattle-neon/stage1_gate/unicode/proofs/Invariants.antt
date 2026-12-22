@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.unicode.crate.given use is_blank_utf8-given, is_valid_utf8-given, lower_u16-given, utf8_to_key-given
+from Rattle.unicode.specs use is_blank_utf8_from, is_valid_utf8_from, utf8_to_key_from
+from Rattle.unicode.types use table-LOWER_KEYS
+from RattleGenerated.Prelude use Some, length, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub lower_u16 {𝓁} : lower_u16-given {𝓁, _}
+lower_u16 = record {
+  bsearch = λ now.
+    (now.lo ≤ now.hi)
+    × (now.hi ≤ 1172)
+    × ((idx : _) → (k : _) → idx < now.lo → get_elem? table-LOWER_KEYS idx ≡ Some k → k < now.u)
+    × ((idx : _) → (k : _) → now.hi ≤ idx → get_elem? table-LOWER_KEYS idx ≡ Some k → now.u < k);
+  bsearch-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub is_valid_utf8 {𝓁} : is_valid_utf8-given {𝓁, _}
+is_valid_utf8 = record {
+  scan = λ now.
+    (now.i ≤ length now.bytes.now)
+    × (is_valid_utf8_from (length now.bytes.now - now.i) now.bytes.now now.i ≡ is_valid_utf8_from (length now.bytes.now) now.bytes.now 0);
+  scan-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub is_blank_utf8 {𝓁} : is_blank_utf8-given {𝓁, _}
+is_blank_utf8 = record {
+  scan = λ now.
+    (now.i ≤ length now.bytes.now)
+    × (is_blank_utf8_from (length now.bytes.now - now.i) now.bytes.now now.i ≡ is_blank_utf8_from (length now.bytes.now) now.bytes.now 0);
+  scan-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub utf8_to_key {𝓁} : utf8_to_key-given {𝓁, _}
+utf8_to_key = record {
+  scan = λ now.
+    (now.i ≤ length now.bytes.now)
+    × (length now.out ≤ now.i)
+    × (now.out ++ utf8_to_key_from (length now.bytes.now - now.i) now.bytes.now now.i ≡ utf8_to_key_from (length now.bytes.now) now.bytes.now 0);
+  scan-measure = λ now. length now.bytes - now.i;
+}

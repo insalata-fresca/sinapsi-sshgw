@@ -1,0 +1,218 @@
+-- Formal specification of Section 6.1: Read-Surface Command Lexer (LEX) and Output Limits.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.lexer.types use Err as LexErr, LexResult, Ok as LexOk
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not,
+    true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub is_ascii_digit : ℕ → Bool
+is_ascii_digit b = leb 48 b && leb b 57
+
+abbrev pub all_ascii_digits_spec : List ℕ → Bool
+all_ascii_digits_spec [] = true
+all_ascii_digits_spec (b ∷ rest) = is_ascii_digit b && all_ascii_digits_spec rest
+
+-- BOUND(j) := j == n or c[j] in { SP TAB | }
+abbrev pub is_bound_spec : List ℕ → ℕ → Bool
+is_bound_spec c j =
+  elim (get_elem? c j) [
+    | None ↦ true
+    | Some b ↦ eqb b 32 || eqb b 9 || eqb b 124
+  ]
+
+abbrev pub skip_digits_from : ℕ → List ℕ → ℕ → ℕ
+skip_digits_from zero _ j = j
+skip_digits_from (suc fuel) c j =
+  elim (get_elem? c j) [
+    | None ↦ j
+    | Some b ↦ cond (is_ascii_digit b) (skip_digits_from fuel c (j + 1)) j
+  ]
+
+abbrev pub skip_ws_from : ℕ → List ℕ → ℕ → ℕ
+skip_ws_from zero _ i = i
+skip_ws_from (suc fuel) c i =
+  elim (get_elem? c i) [
+    | None ↦ i
+    | Some b ↦ cond (eqb b 32 || eqb b 9) (skip_ws_from fuel c (i + 1)) i
+  ]
+
+abbrev pub is_byte_at : List ℕ → ℕ → ℕ → Bool
+is_byte_at c idx target =
+  elim (get_elem? c idx) [
+    | None ↦ false
+    | Some b ↦ eqb b target
+  ]
+
+abbrev pub is_dev_null_at : List ℕ → ℕ → Bool
+is_dev_null_at c i =
+  is_byte_at c i 47
+  && is_byte_at c (i + 1) 100
+  && is_byte_at c (i + 2) 101
+  && is_byte_at c (i + 3) 118
+  && is_byte_at c (i + 4) 47
+  && is_byte_at c (i + 5) 110
+  && is_byte_at c (i + 6) 117
+  && is_byte_at c (i + 7) 108
+  && is_byte_at c (i + 8) 108
+
+-- Section 6.1 REDIR(c, s, allowFD)
+unfoldable pub parse_redir_spec : List ℕ → ℕ → Bool → Option ℕ
+parse_redir_spec c s allow_fd =
+  let i0 = s + 1 in
+  cond (is_byte_at c i0 38)
+    (cond allow_fd
+      (let j = skip_digits_from (length c - (i0 + 1)) c (i0 + 1) in
+       cond (ltb (i0 + 1) j && is_bound_spec c j) (Some j) None)
+      None)
+    (let i1 = cond (is_byte_at c i0 62) (i0 + 1) i0 in
+     let i2 = skip_ws_from (length c - i1) c i1 in
+     cond (leb 9 (length c - i2) && is_dev_null_at c i2 && is_bound_spec c (i2 + 9))
+       (Some (i2 + 9))
+       None)
+
+-- Embedded forbidden control bytes (D3): 0x00..0x08, 0x0B..0x0C, 0x0E..0x1F, 0x7F
+abbrev pub is_lex_control_char_spec : ℕ → Bool
+is_lex_control_char_spec b =
+  leb b 8 || eqb b 11 || eqb b 12 || (leb 14 b && leb b 31) || eqb b 127
+
+-- Control bytes: { < ( ) { } ` $ \ LF CR }
+abbrev pub is_control_byte_spec : ℕ → Bool
+is_control_byte_spec b =
+  eqb b 60 || eqb b 40 || eqb b 41 || eqb b 123 || eqb b 125
+  || eqb b 96 || eqb b 36 || eqb b 92 || eqb b 10 || eqb b 13
+
+pub record LexState : Type 0 where
+  pub segs : List (List (List ℕ))
+  pub seg : List (List ℕ)
+  pub tok : List ℕ
+  pub in_tok : Bool
+  pub quoted : Bool
+  pub q : ℕ
+  pub expand : Bool
+  pub i : ℕ
+
+abbrev pub init_lex_state : LexState
+init_lex_state = record {
+  segs = [];
+  seg = [];
+  tok = [];
+  in_tok = false;
+  quoted = false;
+  q = 0;
+  expand = false;
+  i = 0;
+}
+
+abbrev pub lex_end_state : LexState → LexState
+lex_end_state st =
+  cond st.in_tok
+    (record st { seg = st.seg ++ [ st.tok ]; tok = []; in_tok = false; quoted = false })
+    st
+
+abbrev pub lex_finish : LexState → LexResult
+lex_finish st =
+  cond (not (eqb st.q 0))
+    (LexErr 9 0)
+    (let st1 = lex_end_state st in
+     cond (ltb 0 (length st1.seg))
+       (let segs2 = st1.segs ++ [ st1.seg ] in
+        cond st1.expand (LexErr 11 0) (LexOk segs2))
+       (cond (ltb 0 (length st1.segs))
+         (LexErr 10 0)
+         (cond st1.expand (LexErr 11 0) (LexOk st1.segs))))
+
+-- One iteration of the Section 6.1 LEX while-loop at `st.i < length c`.
+abbrev pub lex_step : List ℕ → LexState → Result LexState (ℕ × ℕ)
+lex_step c st =
+  elim (get_elem? c st.i) [
+    | None ↦ Ok st
+    | Some b ↦
+        cond (is_lex_control_char_spec b)
+          (Err (12, b))
+          (cond (not (eqb st.q 0))
+            -- Inside quotes
+            (cond (eqb st.q 34 && eqb b 92 && ltb (st.i + 1) (length c))
+              (elim (get_elem? c (st.i + 1)) [
+                | None ↦ Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })
+                | Some nb ↦
+                    cond (eqb nb 34)
+                      (Err (1, 0))
+                      (cond (eqb nb 92)
+                        (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 2 }))
+                        (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))
+              ])
+              (cond (eqb b st.q)
+                (Ok (record st { q = 0; i = st.i + 1 }))
+                (cond (eqb st.q 34 && (eqb b 36 || eqb b 96))
+                  (Err (2, b))
+                  (Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; i = st.i + 1 })))))
+            -- Outside quotes
+            (cond (eqb b 39 || eqb b 34)
+              (Ok (record st { q = b; in_tok = true; quoted = true; i = st.i + 1 }))
+            (cond (eqb b 32 || eqb b 9)
+              (let st1 = lex_end_state st in Ok (record st1 { i = st.i + 1 }))
+            (cond (eqb b 38)
+              (cond (ltb (st.i + 1) (length c) && is_byte_at c (st.i + 1) 62)
+                (elim (parse_redir_spec c (st.i + 1) false) [
+                  | None ↦ Err (3, 0)
+                  | Some j ↦ let st1 = lex_end_state st in Ok (record st1 { i = j })
+                ])
+                (Err (3, 0)))
+            (cond (eqb b 59)
+              (Err (4, 0))
+            (cond (eqb b 124)
+              (let st1 = lex_end_state st in
+               cond (eqb (length st1.seg) 0)
+                 (Err (5, 0))
+                 (Ok (record st1 { segs = st1.segs ++ [ st1.seg ]; seg = []; i = st.i + 1 })))
+            (cond (eqb b 62)
+              (cond (st.quoted || not (all_ascii_digits_spec st.tok))
+                (Err (6, 0))
+                (elim (parse_redir_spec c st.i true) [
+                  | None ↦ Err (6, 0)
+                  | Some j ↦ Ok (record st { tok = []; in_tok = false; i = j })
+                ]))
+            (cond (eqb b 35)
+              (cond (not st.in_tok)
+                (Err (7, 0))
+                (Ok (record st { tok = st.tok ++ [ b ]; i = st.i + 1 })))
+            (cond (is_control_byte_spec b)
+              (Err (8, b))
+              (let exp =
+                 st.expand
+                 || eqb b 42 || eqb b 63 || eqb b 91
+                 || (eqb b 126 && (not st.in_tok || (ltb 0 st.i && is_byte_at c (st.i - 1) 61)))
+               in
+               Ok (record st { tok = st.tok ++ [ b ]; in_tok = true; expand = exp; i = st.i + 1 })))))))))))
+  ]
+
+abbrev pub lex_loop : ℕ → List ℕ → LexState → LexResult
+lex_loop zero _ st = lex_finish st
+lex_loop (suc fuel) c st =
+  cond (ltb st.i (length c))
+    (elim (lex_step c st) [
+      | Err p ↦ LexErr p.0 p.1
+      | Ok st2 ↦ lex_loop fuel c st2
+    ])
+    (lex_finish st)
+
+unfoldable pub lex_command_spec : List ℕ → LexResult
+lex_command_spec c = lex_loop (length c) c init_lex_state
+
+-- Token counts and total byte sums for output caps and framing size proofs.
+abbrev pub total_tokens_segs : List (List (List ℕ)) → ℕ
+total_tokens_segs [] = 0
+total_tokens_segs (seg ∷ rest) = length seg + total_tokens_segs rest
+
+abbrev pub total_bytes_seg : List (List ℕ) → ℕ
+total_bytes_seg [] = 0
+total_bytes_seg (tok ∷ rest) = length tok + total_bytes_seg rest
+
+abbrev pub total_bytes_segs : List (List (List ℕ)) → ℕ
+total_bytes_segs [] = 0
+total_bytes_segs (seg ∷ rest) = total_bytes_seg seg + total_bytes_segs rest
+
+abbrev pub lex_within_limits_spec : List (List (List ℕ)) → Bool
+lex_within_limits_spec segs = leb (length segs) 64 && leb (total_tokens_segs segs) 512

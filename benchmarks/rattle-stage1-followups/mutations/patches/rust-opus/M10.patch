@@ -1,0 +1,11 @@
+--- a/src/aggregate.rs
++++ b/src/aggregate.rs
+@@ -149,7 +149,7 @@
+     for (k, class) in (0u16..).zip(classes) {
+         let denied = v.decision == Decision::Deny;
+         match class {
+-            Class::Secret => {
++            Class::Secret if v.decision != Decision::RequiresApproval => {
+                 let deny = Outcome::deny(DenyKind::SecretPath, Cause::Aggregated);
+                 return Outcome { decisive: Some(k), ..deny };
+             }

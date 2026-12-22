@@ -1,0 +1,211 @@
+diff --git a/BUILD.bazel b/BUILD.bazel
+index 13583cf..96e21df 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -1,2 +1,6 @@
+ load("//bazel:rules.bzl", "rattle_binary")
++load("//tests:defs.bzl", "verdict_test")
++
+ rattle_binary(name = "gate", deps = ["//library/std"], o3 = True)
++
++verdict_test(name = "verdict_test", program = ":gate")
+diff --git a/edges.py b/edges.py
+index 5baff2f..0deedd9 100644
+--- a/edges.py
++++ b/edges.py
+@@ -29,7 +29,7 @@ test(path(b'/'+b'a/../'*819),b'\0\0'+field(b'/'))
+ cmd=b'|'.join([b'x '*7+b"''"]*64)
+ test(lex(cmd),ok(*([[b'x']*7+[b'']]*64)))
+ # Independent concatenation matcher for small patterns. No reference fixtures.
+-def match(g,s):
++def ordinary(g,s):
+     @functools.lru_cache(None)
+     def m(i,j):
+         if i==len(g): return j==len(s) or s[j:]==b'\n'
+@@ -42,10 +42,13 @@ def match(g,s):
+             return False
+         return j<len(s) and (s[j]!=47 if g[i]==63 else s[j]==g[i]) and m(i+1,j+1)
+     return m(0,0)
++def match(g,s):
++    return ordinary(g,s) or (len(g)>3 and g.endswith(b'/**') and ordinary(g[:-3],s))
+ rng=random.Random(123)
+ batch=[]
+ for i in range(10000):
+     g=bytes(rng.choices(b'**?/a\nb',k=rng.randrange(14)))
++    if i%2: g+=b'/**'
+     s=b'/'+bytes(rng.choices(b'ab\n/',k=rng.randrange(13)))
+     c=b'/'+b'/'.join(filter(None,s.split(b'/')))
+     denied=match(g,s) or match(g,c)
+diff --git a/proofs/Lib.antt b/proofs/Lib.antt
+index 32c9f3a..f3e9ddd 100644
+--- a/proofs/Lib.antt
++++ b/proofs/Lib.antt
+@@ -19,7 +19,7 @@ from Rattle.gate.crate.needs use advance-returns-goal
+ from Rattle.gate.specs use advance
+ from Rattle.gate.crate.needs use one-returns-goal
+ from Rattle.gate.specs use one
+-from Rattle.gate.specs use Key, Rules, hits, exempt, policy, checks, aggregate, lex, decodeFrom, canonical, key, responsePath
++from Rattle.gate.specs use glob, Key, Rules, hits, exempt, policy, aggregate, lex, decodeFrom, canonical, key, responsePath
+ from Rattle.gate.specs use Calls, Got, Fetched, ReadError, Reading
+ from Rattle.gate.specs.Got use begin, more as gotMore
+ from Rattle.std.specs.System.Io use Reads, count_of, bytes_read, decode, StartsWith, Exchange
+@@ -41,7 +41,8 @@ from Rattle.gate.specs use Ready, Request, header, prefix, frame
+ from Rattle.gate.specs.Ready use startStream, completeFrame
+ from Rattle.gate.specs.Stream use readingHeader, readingBody, writingHeader, writingBody
+ from Rattle.gate.specs.End use headerFailure, cleanEnd, badHeader, badBody, outputFailure
+-from Rattle.gate.specs use as16
++from Rattle.gate.specs use as16, subtree, globFrom, unit
++from Rattle.gate.crate.needs use subtree-returns-goal, glob-loop-i-preserved-2-goal
+ 
+ 
+ pub ruleset default_tactic = (auto, append-nil, append_assoc)
+@@ -146,14 +147,14 @@ pub I1 : (c p : Key) (prot safe gd over allow deny : Rules) →
+   ((hits prot c && not (exempt safe c)) || (hits prot p && not (exempt safe p))) ≡ true →
+   policy c p prot safe gd over allow deny ≢ 0
+ I1 c p prot safe gd over allow deny =
+-  protected-dominates (hits prot c) (hits prot p) (exempt safe c) (exempt safe p)
++  protected-dominates (anyHit (λ g. glob g c) prot) (anyHit (λ g. glob g p) prot) (exempt safe c) (exempt safe p)
+     (hits gd c) (hits over c) (not (eqb (length allow) 0)) (hits allow c) (hits deny c)
+ 
+ pub I2 : (c p : Key) (prot safe gd over allow deny more extra suffix : Rules) →
+   policy c p (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix) ≡ 0 →
+   policy c p prot safe gd over allow deny ≡ 0
+ I2 c p prot safe gd over allow deny more extra suffix =
+-  deny-extension (checks false c) (checks false p) prot more gd extra deny suffix
++  deny-extension (λ g. glob g c) (λ g. glob g p) prot more gd extra deny suffix
+     (exempt safe c) (exempt safe p) (hits over c) (not (eqb (length allow) 0)) (hits allow c)
+ 
+ pub I3 : (tab cmd : List ℕ) (raw : ℕ) (cls tail : List ℕ) →
+@@ -337,3 +338,22 @@ I2-response tab p tail prot safe gd over allow deny more extra suffix =
+   wire-extension r.0 (policy c raw prot safe gd over allow deny)
+     (policy c raw (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix))
+     r.1 tail (I2 c raw prot safe gd over allow deny more extra suffix)
++
++pub subtree-returns {𝓁} : subtree-returns-goal {𝓁}
++unfolding subtree
++subtree-returns h = grind
++
++-- A failed root check leaves only the ordinary next token transition.
++pub continue-glob : (g key : Key) (row : List Bool) (i n : ℕ) →
++  subtree g i row key ≡ false →
++  let t = unit g i in
++  let pair = eqb t 42 && eqb (unit g (plus i 1)) 42 in
++  globFrom g key row false i (suc n) ≡
++    globFrom g key (advance row key (cond pair 65536 t)) pair (i + 1) n
++continue-glob g key row i n miss = grind
++
++pub glob-loop-i-preserved-2 {𝓁} : glob-loop-i-preserved-2-goal {𝓁}
++glob-loop-i-preserved-2 h =
++  let miss : subtree h.args.g.now h.loop-i.i h.loop-i.row h.args.key.now ≡ false = grind in
++  grind (continue-glob h.args.g.now h.args.key.now h.loop-i.row h.loop-i.i
++    (length h.args.g.now - (h.loop-i.i + 1)) miss)
+diff --git a/smoke.py b/smoke.py
+index 14bbee9..292096b 100644
+--- a/smoke.py
++++ b/smoke.py
+@@ -17,6 +17,29 @@ for p,k,c in [(b'/demo/dev/null',0,None),(b'/DEMO/DEV/NULL',0,None),(b'/demo/dev
+ for p,k in [(b'/demo/secrets/token.txt',0),(b'/demo/private/x',7),(b'/other',6),(b'/demo/dev/tty',5)]: ev(p,k,p,pol[:4]+([b'/demo/**'],pol[5]))
+ for g,p,m in [('/demo/**','/demo/a\nb',0),('/demo/*','/demo/a\nb',1),('/demo/**','/demo/a\n',1),('/demo/**','/demo/a\n\n',0),('**/x','/x',1),('/demo/?','/demo/😀',0),('/demo/??','/demo/😀',1),('**/*.key','/demo/a.Key',1),('/i','/İ',0),('/DEMO/A','/demo/a',1)]:
+     ev(p.encode(),5*m,p.encode(),([g.encode()],[],[],[],[],[]))
++# D1. Both acceptance rows, independent spellings and every glob list.
++tree = [b'/demo/**']
++for g,p,k,c in [
++    (b'/demo/**', b'/demo', 5, b'/demo'),
++    (b'/demo/**', b'/demo/', 5, b'/demo'),
++    (b'/D?mo/**', b'/demo\n', 5, b'/demo\n'),
++    (b'/demo/**', b'/demo\n\n', 0, b'/demo\n\n'),
++    (b'/demo/**/**', b'/demo', 0, b'/demo'),
++    (b'/demo/**/**', b'/demo/x', 5, b'/demo/x'),
++    (b'/demo/***', b'/demo', 0, b'/demo'),
++    (b'/demo/****', b'/demo', 0, b'/demo'),
++    (b'/demo/**', b'/a/../demo', 5, b'/demo'),
++    (b'/a/../demo/**', b'/a/../demo', 5, b'/demo'),
++    (b'/demo*/**', b'/demo\n\n', 5, b'/demo\n\n'),
++    (b'/??/**', '/😀'.encode(), 5, '/😀'.encode()),
++]:
++    ev(p,k,c,([g],[],[],[],[],[]))
++ev(b'/demo/',5,b'/demo',(tree,[b'/demo'],[],[],[],[]))
++ev(b'/demo',0,b'/demo',(tree,[b'/demo'],[],[],[],[]))
++ev(b'/demo',0,b'/demo',([],[],[],[],tree,[]))
++ev(b'/demo',8,b'/demo',([],[],tree,[],[],[]))
++ev(b'/demo',7,b'/demo',([],[],[],[],tree,tree))
++ev(b'/demo',0,b'/demo',([],[],[b'**'],tree,[],[b'**']))
+ for c,r in [(b'a "\\\\" b',ok([b'a',b'\\',b'b'])),(b'a"\\q"',ok([b'a\\q'])),(b'a"b"c \'\' d',ok([b'abc',b'',b'd'])),(b'""#',ok([b'#'])),(b'a#b',ok([b'a#b'])),(b'cat f 2>/dev/null | wc',ok([b'cat',b'f'],[b'wc'])),(b'a >\t/dev/null',ok([b'a'])),(b'a >>/dev/null|b',ok([b'a'],[b'b'])),(b'a >&2',ok([b'a'])),(b'a &>/dev/null',ok([b'a'])),(b"'x'~",ok([b'x~'])),(b'ls \xff\xfe',ok([b'ls',b'\xff\xfe'])),(b'a\0b',ok([b'a\0b'])),(b'',ok()),(b'2>/dev/null',ok())]: add(lex(c),r)
+ for c,e in [(b'#a',7),(b'a &>&1',3),(b'a x>/dev/null',6),(b'"a">/dev/null',6),(b'a 1>2',6),(b'a >/dev/null;',6),(b'a||b',5),(b'| a',5),(b'a |',10),(b'ls * ;',4),(b'ls *|',10),(b'ls ~',11),(b'a=~',11),(b'"',9),(b'"\\"',1)]: add(lex(c),bytes([0,e,0]))
+ add(lex(b'a"\\$"'),bytes([0,2,36]))
+diff --git a/specs/Lib.antt b/specs/Lib.antt
+index 1efe9c9..85fc133 100644
+--- a/specs/Lib.antt
++++ b/specs/Lib.antt
+@@ -284,12 +284,22 @@ accept row key =
+   let n = length key in
+   hit row n || (ltb 0 n && eqb (unit key (n - 1)) 10 && hit row (n - 1))
+ 
++-- D1: at a token boundary, the sole eligible suffix is LIT(/), DSTAR.
++-- Its prefix must be nonempty, but need not consume any key units.
++unfoldable pub subtree : List ℕ → ℕ → List Bool → List ℕ → Bool
++subtree g i row key =
++  ltb 0 i && ltb i (length g) && eqb (length g - i) 3 && eqb (unit g i) 47
++    && eqb (unit g (plus i 1)) 42 && eqb (unit g (plus i 2)) 42 && accept row key
++
++-- Only the final row and the row before that exact suffix may accept.
++-- Both use accept once. No optional token changes the DP transitions.
+ abbrev pub globFrom : List ℕ → List ℕ → List Bool → Bool → ℕ → ℕ → Bool
+ globFrom g key row skip i zero = accept row key
+ globFrom g key row skip i (suc n) =
+   let t = unit g i in
+   let pair = eqb t 42 && eqb (unit g (plus i 1)) 42 in
+-  globFrom g key (cond skip row (advance row key (cond pair 65536 t)))
++  (not skip && subtree g i row key) ||
++    globFrom g key (cond skip row (advance row key (cond pair 65536 t)))
+     (not skip && pair) (i + 1) n
+ 
+ abbrev pub glob : List ℕ → List ℕ → Bool
+diff --git a/src/main.rt b/src/main.rt
+index 9667257..bbeae39 100644
+--- a/src/main.rt
++++ b/src/main.rt
+@@ -273,6 +273,24 @@ fn hit(row: &[bool], n: usize) -> bool
+     n < row.len() && row[n]
+ }
+ 
++#[total]
++fn accepts(row: &[bool], key: &[usize]) -> bool
++    ensures { result ≡ specs.accept row.now key.now }
++{
++    let n = key.len();
++    hit(row,n) || (n > 0 && unit(key,n-1) == 10 && hit(row,n-1))
++}
++
++// At a token boundary, exactly three remaining units "/**" encode
++// slash followed by DSTAR. A positive offset means at least one token.
++#[total]
++fn subtree(g: &[usize], i: usize, row: &[bool], key: &[usize]) -> bool
++    ensures { result ≡ specs.subtree g.now i row.now key.now }
++{
++    i > 0 && i < g.len() && g.len() - i == 3 && unit(g,i) == 47
++        && unit(g,i.wrapping_add(1)) == 42 && unit(g,i.wrapping_add(2)) == 42 && accepts(row,key)
++}
++
+ #[total]
+ fn glob(g: &[usize], key: &[usize]) -> bool
+     ensures { result ≡ specs.glob g.now key.now }
+@@ -283,6 +301,8 @@ fn glob(g: &[usize], key: &[usize]) -> bool
+     let mut skip = false;
+     for i in 0..g.len() {
+         if skip { skip = false; continue; }
++        // This is the ordinary prefix row, before consuming the slash.
++        if subtree(g,i,&row,key) { return true; }
+         let mut t = unit(g,i);
+         if t == 42 && unit(g,i.wrapping_add(1)) == 42 {
+             t = 65536;
+@@ -290,8 +310,7 @@ fn glob(g: &[usize], key: &[usize]) -> bool
+         }
+         advance(&mut row,key,t);
+     }
+-    let n = key.len();
+-    hit(&row,n) || (n > 0 && unit(key,n-1) == 10 && hit(&row,n-1))
++    accepts(&row,key)
+ }
+ 
+ #[total]

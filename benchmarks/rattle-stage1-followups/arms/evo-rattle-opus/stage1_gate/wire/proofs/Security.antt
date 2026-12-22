@@ -1,0 +1,206 @@
+-- I3 and I4, from the definition of the aggregation alone.
+from RattleGenerated.Prelude use ThisTarget
+mod Security ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+use Rattle.gate_wire.specs as specs
+use Rattle.gate_lex.specs as lexer
+use Rattle.gate_text.specs as text
+
+combine_secret : (k d t n s : ℕ) (classes : List ℕ) → specs.has_secret classes ≡ true →
+  ((specs.combine k d t n s classes).0 ≡ 0) × ((specs.combine k d t n s classes).2 ≡ 1)
+combine_secret k d t n s [] has = absurd grind_qf
+combine_secret k d t n s (class ∷ rest) has =
+  let one = combine_secret (k + 1) d t n s rest in
+  let two = combine_secret (k + 1) 0 3 2 k rest in
+  let three = combine_secret (k + 1) 1 (cond (eqb t 2) 2 class) 0 k rest in
+  (grind_qf, grind_qf)
+
+combine_first : (k d t n s : ℕ) (classes : List ℕ) → specs.has_secret classes ≡ true →
+  (specs.combine k d t n s classes).3 ≡ specs.first_secret k classes
+combine_first k d t n s [] has = absurd grind_qf
+combine_first k d t n s (class ∷ rest) has =
+  let one = combine_first (k + 1) d t n s rest in
+  let two = combine_first (k + 1) 0 3 2 k rest in
+  let three = combine_first (k + 1) 1 (cond (eqb t 2) 2 class) 0 k rest in
+  grind_qf
+
+first_is_least : (k : ℕ) (classes : List ℕ) → specs.has_secret classes ≡ true →
+  (i : ℕ) × (specs.first_secret k classes ≡ k + i) × specs.IsLeastSecret classes i
+first_is_least k [] has = absurd grind_qf
+first_is_least k (class ∷ rest) has = go (eqb class 5) refl (λ later. first_is_least (k + 1) rest later)
+  where
+    go : (secret : Bool) → eqb class 5 ≡ secret →
+      (specs.has_secret rest ≡ true →
+        (i : ℕ) × (specs.first_secret (k + 1) rest ≡ k + 1 + i) × specs.IsLeastSecret rest i) →
+      (i : ℕ) × (specs.first_secret k (class ∷ rest) ≡ k + i) × specs.IsLeastSecret (class ∷ rest) i
+    go true is _ = (0, grind_qf, (grind_qf, λ j below. absurd omega))
+    go false is later =
+      let more = later grind_qf in
+      let moved = more.1 in
+      (suc more.0, grind_qf, (more.2.0, earlier more.0 more.2.1))
+      where
+        earlier : (i : ℕ) → ((j : ℕ) → j < i → get_elem? rest j ≢ Some 5) →
+          (j : ℕ) → j < suc i → get_elem? (class ∷ rest) j ≢ Some 5
+        earlier i none zero below = λ same. absurd grind_qf
+        earlier i none (suc j) below = none j omega
+
+combine_allow : (k d t n s : ℕ) (classes : List ℕ) → specs.all_classes classes ≡ true →
+  (specs.combine k d t n s classes).0 ≡ 2 → (d ≡ 2) × (specs.all_read classes ≡ true)
+combine_allow k d t n s [] known is = (is, refl)
+combine_allow k d t n s (class ∷ rest) known is =
+  let one = combine_allow (k + 1) d t n s rest in
+  let two = combine_allow (k + 1) 0 3 2 k rest in
+  let three = combine_allow (k + 1) 1 (cond (eqb t 2) 2 class) 0 k rest in
+  (grind_qf, grind_qf)
+
+combine_reads : (k d t n s : ℕ) (classes : List ℕ) → specs.all_read classes ≡ true →
+  specs.combine k d t n s classes ≡ (d, t, n, s)
+combine_reads k d t n s [] known = refl
+combine_reads k d t n s (class ∷ rest) known =
+  let more = combine_reads (k + 1) d t n s rest in grind_qf
+
+abbrev pub passed : List ℕ → specs.Verdict
+passed classes = ((specs.combine 0 2 0 0 65535 classes).0, (specs.combine 0 2 0 0 65535 classes).1,
+  (specs.combine 0 2 0 0 65535 classes).2, 0, 0, (specs.combine 0 2 0 0 65535 classes).3)
+
+pub judge_passed : (command classes : List ℕ) (segs : lexer.Segments) →
+  specs.Passes command classes segs → specs.judge command classes ≡ Ok (passed classes)
+judge_passed command classes segs it =
+  rw (it.is_utf8, it.not_blank, it.lexed)
+    (last (specs.within_output segs) (length segs) (length classes) it.some_segment it.in_caps it.same_count)
+  where
+    last : {A : Type 0} {a b c d : A} (w : Bool) (n m : ℕ) → 0 < n → w ≡ true → m ≡ n →
+      cond (eqb n 0) a (cond (not w) b (cond (not (eqb m n)) c d)) ≡ d
+    last w n m some caps same = grind_qf
+
+same_ok : {A B : Type 0} (default : A) (x y : A) → ◌≡◌ {A = Result A B} (Ok x) (Ok y) → x ≡ y
+same_ok default x y is = ap (λ it. elim it [ Ok v ↦ v | Err _ ↦ default ]) is
+
+raw_hit_denied : (raw_hit : Bool) (classes : List ℕ) (judged : Result specs.Verdict ℕ) →
+  specs.RawHitIsDenied raw_hit (specs.raw_rule raw_hit classes judged)
+raw_hit_denied false classes judged hit it is = absurd grind_qf
+raw_hit_denied true classes (Err code) hit it is = absurd grind_qf
+raw_hit_denied true classes (Ok v) hit it is =
+  let same = same_ok it (0, 3, 1, v.3, v.4, cond (eqb v.3 0) (specs.first_secret 0 classes) 65535) it is in
+  (sym (ap (λ v. v.0) same), sym (ap (λ v. v.2) same))
+
+no_raw_hit : (classes : List ℕ) (judged : Result specs.Verdict ℕ) → specs.raw_rule false classes judged ≡ judged
+no_raw_hit classes (Err code) = refl
+no_raw_hit classes (Ok it) = refl
+
+secret_class_denied : (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
+  specs.SecretClassIsDenied command classes (specs.aggregate command raw_hit classes)
+secret_class_denied command raw_hit classes segs passes has =
+  go raw_hit (ap (specs.raw_rule raw_hit classes) (judge_passed command classes segs passes))
+  where
+    least : specs.IsLeastSecret classes (specs.first_secret 0 classes)
+    least =
+      let it = first_is_least 0 classes has in
+      let same : it.0 ≡ specs.first_secret 0 classes = omega (it.1) in
+      subst (specs.IsLeastSecret classes) same it.2
+    go : (hit : Bool) → specs.aggregate command hit classes ≡ specs.raw_rule hit classes (Ok (passed classes)) →
+      (it : specs.Verdict) × (specs.aggregate command hit classes ≡ Ok it) × (it.0 ≡ 0) × (it.2 ≡ 1)
+      × specs.IsLeastSecret classes it.5
+    go true is = ((0, 3, 1, 0, 0, specs.first_secret 0 classes), is, refl, refl, least)
+    go false is =
+      let it = combine_secret 0 2 0 0 65535 classes has in
+      (passed classes, is, it.0, it.1,
+        subst (specs.IsLeastSecret classes) (sym (combine_first 0 2 0 0 65535 classes has)) least)
+
+pub secret_dominance : specs.SecretDominance
+secret_dominance command raw_hit classes =
+  (raw_hit_denied raw_hit classes (specs.judge command classes), secret_class_denied command raw_hit classes)
+
+pub allows_reads : specs.AllowsReads
+allows_reads command classes segs passes reads =
+  ap (specs.raw_rule false classes) (judge_passed command classes segs passes)
+  ∙ ap (λ it. Ok (it.0, it.1, it.2, 0, 0, it.3)) (combine_reads 0 2 0 0 65535 classes reads)
+
+-- Steps 2 to 6, given what the lexer and the test for blanks said.
+abbrev settled : (blank : Bool) → lexer.Lexed → List ℕ → Result specs.Verdict ℕ
+settled blank lexed classes = cond blank (Ok (0, 3, 2, 2, 0, 65535))
+    (elim lexed [
+      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535)) (Ok (0, 3, 2, 3, error.0, 65535))
+      | Ok segs ↦ cond (eqb (length segs) 0) (Ok (0, 3, 2, 4, 0, 65535))
+          (cond (not (specs.within_output segs)) (Err 3)
+          (cond (not (eqb (length classes) (length segs))) (Err 5) (Ok (passed classes))))
+    ])
+
+not_allowed : (d t n c l s : ℕ) (it : specs.Verdict) → d ≡ 0 →
+  ◌≡◌ {A = Result specs.Verdict ℕ} (Ok (d, t, n, c, l, s)) (Ok it) → it.0 ≡ 2 → ⊥
+not_allowed d t n c l s it zero_is is allows =
+  let same : d ≡ it.0 = ap (λ v. v.0) (same_ok it (d, t, n, c, l, s) it is) in absurd omega
+
+settled_allows : (blank : Bool) (lexed : lexer.Lexed) (classes : List ℕ) (it : specs.Verdict) →
+  settled blank lexed classes ≡ Ok it → it.0 ≡ 2 →
+  (blank ≡ false) × ((segs : lexer.Segments) × (lexed ≡ Ok segs) × (0 < length segs)
+    × (specs.within_output segs ≡ true) × (length classes ≡ length segs) × ((specs.combine 0 2 0 0 65535 classes).0 ≡ 2))
+settled_allows true lexed classes it is allows = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
+settled_allows false (Err error) classes it is allows =
+  refused (eqb error.0 11) is
+  where
+    refused : {C : Type 0} (path : Bool) →
+      ◌≡◌ {A = Result specs.Verdict ℕ}
+        (cond path (Ok (0, 3, 1, 3, 11, 65535)) (Ok (0, 3, 2, 3, error.0, 65535)))
+        (Ok it) → C
+    refused true same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
+    refused false same = absurd (not_allowed _ _ _ _ _ _ it refl same allows)
+settled_allows false (Ok segs) classes it is allows =
+  (refl, go (eqb (length segs) 0) refl (specs.within_output segs) refl (eqb (length classes) (length segs)) refl is)
+  where
+    go : (none : Bool) → eqb (length segs) 0 ≡ none → (caps : Bool) → specs.within_output segs ≡ caps →
+      (same : Bool) → eqb (length classes) (length segs) ≡ same →
+      ◌≡◌ {A = Result specs.Verdict ℕ}
+        (cond none (Ok (0, 3, 2, 4, 0, 65535)) (cond (not caps) (Err 3) (cond (not same) (Err 5) (Ok (passed classes))))) (Ok it) →
+      (found : lexer.Segments) × (◌≡◌ {A = lexer.Lexed} (Ok segs) (Ok found)) × (0 < length found)
+      × (specs.within_output found ≡ true) × (length classes ≡ length found) × ((specs.combine 0 2 0 0 65535 classes).0 ≡ 2)
+    go true _ caps _ same _ is = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
+    go false _ false _ same _ is = absurd grind_qf
+    go false _ true _ false _ is = absurd grind_qf
+    go false none true caps true same is =
+      (segs, refl, grind_qf only (none), caps, grind_qf only (same),
+        ap (λ v. v.0) (same_ok it (passed classes) it is) ∙ allows)
+
+judge_allows : (command classes : List ℕ) → specs.all_classes classes ≡ true → (it : specs.Verdict) →
+  specs.judge command classes ≡ Ok it → it.0 ≡ 2 →
+  (segs : lexer.Segments) × specs.Passes command classes segs × (specs.all_read classes ≡ true)
+judge_allows command classes known it is allows = go (text.decode command) refl is
+  where
+    go : (decoded : Option (List ℕ)) → text.decode command ≡ decoded →
+      ◌≡◌ {A = Result specs.Verdict ℕ} (elim decoded [
+        | None ↦ Ok (0, 3, 2, 1, 0, 65535)
+        | Some scalars ↦ settled (text.is_blank scalars) (lexer.lex command) classes
+      ]) (Ok it) →
+      (segs : lexer.Segments) × specs.Passes command classes segs × (specs.all_read classes ≡ true)
+    go None _ is = absurd (not_allowed _ _ _ _ _ _ it refl is allows)
+    go (Some scalars) decodes is =
+      let found = settled_allows (text.is_blank scalars) (lexer.lex command) classes it is allows in
+      let rest = found.1 in
+      (rest.0, record {
+        scalars = scalars;
+        is_utf8 = decodes;
+        not_blank = found.0;
+        lexed = rest.1;
+        some_segment = rest.2;
+        in_caps = rest.3;
+        same_count = rest.4;
+      }, (combine_allow 0 2 0 0 65535 classes known rest.5).1)
+
+pub fail_closed : specs.FailClosed
+fail_closed command true classes known it is allows =
+  let denied = (raw_hit_denied true classes (specs.judge command classes) refl it is).0 in absurd omega
+fail_closed command false classes known it is allows =
+  (refl, judge_allows command classes known it (sym (no_raw_hit classes (specs.judge command classes)) ∙ is) allows)

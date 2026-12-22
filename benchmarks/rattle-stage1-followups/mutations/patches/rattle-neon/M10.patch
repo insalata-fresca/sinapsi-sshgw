@@ -1,0 +1,20 @@
+--- a/aggregate/src/lib.rt
++++ b/aggregate/src/lib.rt
+@@ -77,7 +77,7 @@
+ 
+     'agg: while k < n {
+         let c = cls[k];
+-        if c == CLASS_SECRET {
++        if decision != DECISION_REQUIRES_APPROVAL && c == CLASS_SECRET {
+             return Verdict {
+                 decision: DECISION_DENY,
+                 tier: TIER_UNKNOWN,
+@@ -101,7 +101,7 @@
+                 deny_kind = DENY_KIND_NONE;
+                 decisive = k as u16;
+             }
+-        } else if c != CLASS_READ {
++        } else if c != CLASS_READ && c != CLASS_SECRET {
+             // CLASS_FORBIDDEN, CLASS_UNKNOWN (and fail-closed on any unexpected value)
+             if decision != DECISION_DENY {
+                 decision = DECISION_DENY;
