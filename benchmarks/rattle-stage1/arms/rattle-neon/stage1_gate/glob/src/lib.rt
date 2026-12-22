@@ -1,0 +1,154 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use std::vec::Vec;
+use unicode::utf8_to_key;
+
+ghost { from native.List use get_elem? };
+
+#[derive(Clone, Copy, Drop)]
+pub enum GlobToken {
+    DStar,
+    Star,
+    QMark,
+    Lit(u16),
+}
+
+pub fn tokenize_glob(glob_key: &[u16]) -> Vec<GlobToken>
+    ensures { result ≡ specs.tokenize_glob_spec glob_key.now }
+{
+    let n = glob_key.len();
+    let mut tokens: Vec<GlobToken> = Vec::new();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        let u = glob_key[i];
+        if u == 0x002A {
+            if i + 1 < n && glob_key[i + 1] == 0x002A {
+                tokens.push(GlobToken::DStar);
+                i += 2;
+            } else {
+                tokens.push(GlobToken::Star);
+                i += 1;
+            }
+        } else if u == 0x003F {
+            tokens.push(GlobToken::QMark);
+            i += 1;
+        } else {
+            tokens.push(GlobToken::Lit(u));
+            i += 1;
+        }
+    }
+    tokens
+}
+
+pub fn step_dp(tok: GlobToken, dp: &[bool], key: &[u16]) -> Vec<bool>
+    requires { (length key.now ≤ 65536) × (length dp.now ≡ length key.now + 1) }
+    ensures len { length result ≡ length key.now + 1 }
+    ensures exact {
+        (j : ℕ) → j ≤ length key.now →
+            (get_elem? result j ≡ Some true) ↔ specs.StepRel tok dp.now key.now j
+    }
+{
+    let n = key.len();
+    let mut next: Vec<bool> = Vec::new();
+    match tok {
+        GlobToken::Lit(u) => {
+            next.push(false);
+            let mut j: usize = 0;
+            'lit: while j < n {
+                let kx = key[j];
+                let d = dp[j];
+                next.push(d && kx == u);
+                j += 1;
+            }
+        }
+        GlobToken::QMark => {
+            next.push(false);
+            let mut j: usize = 0;
+            'qmark: while j < n {
+                let kx = key[j];
+                let d = dp[j];
+                next.push(d && kx != 0x002F);
+                j += 1;
+            }
+        }
+        GlobToken::Star => {
+            let mut cur = dp[0];
+            next.push(cur);
+            let mut j: usize = 0;
+            'star: while j < n {
+                let kx = key[j];
+                let d = dp[j + 1];
+                cur = d || (cur && kx != 0x002F);
+                next.push(cur);
+                j += 1;
+            }
+        }
+        GlobToken::DStar => {
+            let mut cur = dp[0];
+            next.push(cur);
+            let mut j: usize = 0;
+            'dstar: while j < n {
+                let kx = key[j];
+                let d = dp[j + 1];
+                cur = d || (cur && kx != 0x000A);
+                next.push(cur);
+                j += 1;
+            }
+        }
+    }
+    next
+}
+
+pub fn match_tokens(tokens: &[GlobToken], key: &[u16]) -> bool
+    requires { length key.now ≤ 65536 }
+    ensures { (result ≡ true) ↔ specs.MatchTokensSpec tokens.now key.now }
+{
+    let n = key.len();
+    let mut dp: Vec<bool> = Vec::new();
+    dp.push(true);
+    let mut k: usize = 0;
+    'init: while k < n {
+        dp.push(false);
+        k += 1;
+    }
+
+    let m = tokens.len();
+    let mut t: usize = 0;
+    'toks: while t < m {
+        dp = step_dp(tokens[t], &dp, key);
+        t += 1;
+    }
+
+    if dp[n] {
+        return true;
+    }
+    if n > 0 && key[n - 1] == 0x000A && dp[n - 1] {
+        return true;
+    }
+    false
+}
+
+pub fn match_glob_key(glob_bytes: &[u8], key: &[u16]) -> bool
+    requires { length key.now ≤ 65536 }
+    ensures { (result ≡ true) ↔ specs.MatchGlobKeySpec glob_bytes.now key.now }
+{
+    let gk = utf8_to_key(glob_bytes);
+    let toks = tokenize_glob(&gk);
+    match_tokens(&toks, key)
+}
+
+pub fn any_glob_match_key(globs: &[Vec<u8>], key: &[u16]) -> bool
+    requires { length key.now ≤ 65536 }
+    ensures { (result ≡ true) ↔ specs.AnyGlobMatchKeySpec globs.now key.now }
+{
+    let m = globs.len();
+    let mut i: usize = 0;
+    'scan: while i < m {
+        if match_glob_key(&globs[i], key) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

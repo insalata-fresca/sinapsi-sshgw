@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core_proto.crate.given use
+    copy_subslice-given, decode_list_bytes-given, encode_lexed-given, handle_opcode_3-given,
+    push_slice-given, validate_list_bytes-given
+from Rattle.core_proto.specs use
+    all_classes_valid, enc_seg, enc_segs, enc_u16_be, max_len_list, parse_list_bytes_items
+from RattleGenerated.Prelude use
+    None, Some, [], drop, length, max, take, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+abbrev pub push_slice {𝓁} : push_slice-given {𝓁, _}
+push_slice = record {
+  copy = λ now.
+    (now.i ≤ length now.data.now)
+    × (now.out.old ≡ now.args.out.old ++ take now.i now.data.now);
+  copy-measure = λ now. length now.data - now.i;
+}
+
+abbrev pub validate_list_bytes {𝓁} : validate_list_bytes-given {𝓁, _}
+validate_list_bytes = record {
+  items = λ now.
+    (now.i ≤ now.count)
+    × (now.pos + 2 ≤ now.cur)
+    × (now.cur ≤ length now.body.now)
+    × (elim (parse_list_bytes_items (now.count - now.i) now.body.now now.cur) [
+        | None ↦ parse_list_bytes_items now.count now.body.now (now.pos + 2) ≡ None
+        | Some q ↦
+            (items : _) × (parse_list_bytes_items now.count now.body.now (now.pos + 2) ≡ Some (items, q.1))
+            × (length items ≡ now.i + length q.0)
+            × (max_len_list items ≡ max now.max_len (max_len_list q.0))
+      ]);
+  items-measure = λ now. now.count - now.i;
+}
+
+abbrev pub copy_subslice {𝓁} : copy_subslice-given {𝓁, _}
+copy_subslice = record {
+  copy = λ now.
+    (now.i ≤ now.len)
+    × (now.out ≡ take now.i (drop now.start now.body.now));
+  copy-measure = λ now. now.len - now.i;
+}
+
+abbrev pub decode_list_bytes {𝓁} : decode_list_bytes-given {𝓁, _}
+decode_list_bytes = record {
+  items = λ now.
+    (now.i ≤ now.count)
+    × (now.pos + 2 ≤ now.cur)
+    × (now.cur ≤ length now.body.now)
+    × (elim (parse_list_bytes_items (now.count - now.i) now.body.now now.cur) [
+        | None ↦ parse_list_bytes_items now.count now.body.now (now.pos + 2) ≡ None
+        | Some q ↦ parse_list_bytes_items now.count now.body.now (now.pos + 2) ≡ Some (now.list ++ q.0, q.1)
+      ]);
+  items-measure = λ now. now.count - now.i;
+}
+
+abbrev pub encode_lexed {𝓁} : encode_lexed-given {𝓁, _}
+encode_lexed = record {
+  enc_s = λ now.
+    (now.si ≤ length now.segs.now)
+    × (now.out ++ enc_segs (drop now.si now.segs.now) ≡ [ 0, 0, 0 ] ++ enc_u16_be (length now.segs.now) ++ enc_segs now.segs.now);
+  enc_s-measure = λ now. length now.segs - now.si;
+  enc_t = λ now.
+    (now.ti ≤ now.nt)
+    × (now.out ++ enc_seg (drop now.ti now.seg.now) ++ enc_segs (drop (now.si + 1) now.segs.now)
+       ≡ [ 0, 0, 0 ] ++ enc_u16_be (length now.segs.now) ++ enc_segs now.segs.now);
+  enc_t-measure = λ now. now.nt - now.ti;
+}
+
+abbrev pub handle_opcode_3 {𝓁} : handle_opcode_3-given {𝓁, _}
+handle_opcode_3 = record {
+  check_cls = λ now.
+    (now.ci ≤ now.cls_cnt)
+    × (all_classes_valid (drop now.ci (take now.cls_cnt (drop now.p3 now.body.now)))
+       ≡ all_classes_valid (take now.cls_cnt (drop now.p3 now.body.now)));
+  check_cls-measure = λ now. now.cls_cnt - now.ci;
+}

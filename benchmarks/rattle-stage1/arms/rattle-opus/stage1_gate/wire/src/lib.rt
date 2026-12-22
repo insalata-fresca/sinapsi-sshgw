@@ -1,0 +1,483 @@
+//! The core: one frame body to one response body (specification sections 6.4 and 7).
+
+#![targets("x86_64-linux")]
+#![total]
+
+use gate_path::Policy;
+
+// Decoding a payload.
+
+fn u16_at(b: &[u8], p: usize) -> Option<usize>
+    requires { p ≤ length b.now + 1 }
+    ensures value { result ≡ specs.u16_at b.now p }
+    ensures bound { (n : ℕ) → result ≡ Some n → p + 2 ≤ length b.now }
+{
+    if b.len() < p + 2 {
+        return None;
+    }
+    Some(b[p] as usize * 256 + b[p + 1] as usize)
+}
+
+fn slice(b: &[u8], p: usize, n: usize) -> Vec<u8>
+    requires { p + n ≤ length b.now }
+    ensures { result ≡ take n (drop p b.now) }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        out.push(b[p + i]);
+        i += 1;
+    }
+    out
+}
+
+fn bytes_at(b: &[u8], p: usize) -> Option<(Vec<u8>, usize)>
+    requires { p ≤ length b.now + 1 }
+    ensures value { result ≡ specs.bytes_at b.now p }
+    ensures bound { (it : List ℕ × ℕ) → result ≡ Some it → it.1 ≤ length b.now }
+{
+    match u16_at(b, p) {
+        None => None,
+        Some(n) => {
+            if b.len() - (p + 2) < n {
+                return None;
+            }
+            Some((slice(b, p + 2, n), p + 2 + n))
+        }
+    }
+}
+
+fn list_at(b: &[u8], p: usize) -> Option<(Vec<Vec<u8>>, usize)>
+    requires { p ≤ length b.now }
+    ensures value { result ≡ specs.list_at b.now p }
+    ensures bound { (it : List (List ℕ) × ℕ) → result ≡ Some it → it.1 ≤ length b.now }
+{
+    let Some(count) = u16_at(b, p) else {
+        return None;
+    };
+    let mut items = Vec::new();
+    let mut at = p + 2;
+    let mut left = count;
+    while left > 0 {
+        match bytes_at(b, at) {
+            None => return None,
+            Some((item, next)) => {
+                items.push(item);
+                at = next;
+                left -= 1;
+            }
+        }
+    }
+    Some((items, at))
+}
+
+fn policy_at(b: &[u8], p: usize) -> Option<Policy>
+    requires { p ≤ length b.now }
+    ensures { result ≡ specs.policy_at b.now p }
+{
+    let Some((protected, p)) = list_at(b, p) else {
+        return None;
+    };
+    let Some((safe, p)) = list_at(b, p) else {
+        return None;
+    };
+    let Some((global_deny, p)) = list_at(b, p) else {
+        return None;
+    };
+    let Some((global_allow, p)) = list_at(b, p) else {
+        return None;
+    };
+    let Some((allow, p)) = list_at(b, p) else {
+        return None;
+    };
+    let Some((deny, p)) = list_at(b, p) else {
+        return None;
+    };
+    if p != b.len() {
+        return None;
+    }
+    Some(Policy { protected, safe, global_deny, global_allow, allow, deny })
+}
+
+// Caps and policy checks.
+
+fn all_short(items: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_short items.now }
+{
+    for item in items {
+        if 256 < item.len() {
+            return false;
+        }
+    }
+    true
+}
+
+fn within_caps(policy: &Policy) -> bool
+    ensures { result ≡ specs.within_caps policy.now }
+{
+    if 256 < policy.protected.len() {
+        return false;
+    }
+    if 256 < policy.global_deny.len() {
+        return false;
+    }
+    if 256 < policy.global_allow.len() {
+        return false;
+    }
+    if 256 < policy.allow.len() {
+        return false;
+    }
+    if 256 < policy.deny.len() {
+        return false;
+    }
+    let globs = policy.protected.len()
+        + policy.global_deny.len()
+        + policy.global_allow.len()
+        + policy.allow.len()
+        + policy.deny.len();
+    if 256 < globs {
+        return false;
+    }
+    if 32 < policy.safe.len() {
+        return false;
+    }
+    all_short(&policy.protected)
+        && all_short(&policy.safe)
+        && all_short(&policy.global_deny)
+        && all_short(&policy.global_allow)
+        && all_short(&policy.allow)
+        && all_short(&policy.deny)
+}
+
+fn all_utf8(items: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_utf8 items.now }
+{
+    for item in items {
+        if !gate_text::is_utf8(item) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_plain(entry: &[u8]) -> bool
+    ensures { result ≡ specs.is_plain entry.now }
+{
+    for &b in entry {
+        if b < 0x20 {
+            return false;
+        }
+        if 0x7E < b {
+            return false;
+        }
+        if 65 <= b && b <= 90 {
+            return false;
+        }
+    }
+    true
+}
+
+fn all_plain(items: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_plain items.now }
+{
+    for item in items {
+        if !is_plain(item) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_good(policy: &Policy) -> bool
+    ensures { result ≡ specs.is_good policy.now }
+{
+    all_utf8(&policy.protected)
+        && all_utf8(&policy.global_deny)
+        && all_utf8(&policy.global_allow)
+        && all_utf8(&policy.allow)
+        && all_utf8(&policy.deny)
+        && all_plain(&policy.safe)
+}
+
+// Encoding a response.
+
+fn put_u16(out: &mut Vec<u8>, n: usize)
+    ensures { out.new ≡ out.old ++ specs.u16be n }
+{
+    out.push((n / 256 % 256) as u8);
+    out.push((n % 256) as u8);
+}
+
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.put_bytes bytes.now }
+{
+    put_u16(out, bytes.len());
+    for &b in bytes {
+        out.push(b);
+    }
+}
+
+fn status(code: u8) -> Vec<u8>
+    ensures { result ≡ [ code ] }
+{
+    let mut out = Vec::new();
+    out.push(code);
+    out
+}
+
+// The operations.
+
+fn evaluate_path(b: &[u8]) -> Vec<u8>
+    requires { 0 < length b.now }
+    ensures { result ≡ specs.evaluate_path b.now }
+{
+    let Some((path, p)) = bytes_at(b, 1) else {
+        return status(1);
+    };
+    let Some(policy) = policy_at(b, p) else {
+        return status(1);
+    };
+    if 4096 < path.len() {
+        return status(3);
+    }
+    if !within_caps(&policy) {
+        return status(3);
+    }
+    if !is_good(&policy) {
+        return status(4);
+    }
+    let (verdict, canonical) = gate_path::eval(&path, &policy);
+    let mut out = status(0);
+    out.push(verdict);
+    put_bytes(&mut out, &canonical);
+    out
+}
+
+fn within_output(segs: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.within_output segs.now }
+{
+    if 64 < segs.len() {
+        return false;
+    }
+    let mut left: usize = 512;
+    for seg in segs {
+        if left < seg.len() {
+            return false;
+        }
+        left -= seg.len();
+    }
+    true
+}
+
+fn put_segments(out: &mut Vec<u8>, segs: &[Vec<Vec<u8>>])
+    ensures { out.new ≡ out.old ++ specs.put_segments segs.now }
+{
+    put_u16(out, segs.len());
+    for seg in segs {
+        put_u16(out, seg.len());
+        for tok in seg {
+            put_bytes(out, tok);
+        }
+    }
+}
+
+fn lex_command(b: &[u8]) -> Vec<u8>
+    requires { 0 < length b.now }
+    ensures { result ≡ specs.lex_command b.now }
+{
+    let Some((command, p)) = bytes_at(b, 1) else {
+        return status(1);
+    };
+    if p != b.len() {
+        return status(1);
+    }
+    if 24576 < command.len() {
+        return status(3);
+    }
+    match gate_lex::lex(&command) {
+        Err((code, detail)) => {
+            let mut out = status(0);
+            out.push(code);
+            out.push(detail);
+            out
+        }
+        Ok(segs) => {
+            if !within_output(&segs) {
+                return status(3);
+            }
+            let mut out = status(0);
+            out.push(0);
+            out.push(0);
+            put_segments(&mut out, &segs);
+            out
+        }
+    }
+}
+
+/// Section 6.4, steps 5 and 6: decision, tier, kind of denial, decisive segment.
+fn combine(classes: &[u8]) -> (u8, u8, u8, usize)
+    ensures { result ≡ specs.combine 0 2 0 0 65535 classes.now }
+{
+    let mut decision: u8 = 2;
+    let mut tier: u8 = 0;
+    let mut kind: u8 = 0;
+    let mut decisive: usize = 65535;
+    let mut k: usize = 0;
+    while k < classes.len() {
+        let class = classes[k];
+        if class == 5 {
+            return (0, 3, 1, k);
+        }
+        if class == 3 || class == 4 {
+            if decision != 0 {
+                decision = 0;
+                tier = 3;
+                kind = 2;
+                decisive = k;
+            }
+            k += 1;
+            continue;
+        }
+        if class == 1 || class == 2 {
+            if decision != 0 {
+                decision = 1;
+                if tier != 2 {
+                    tier = class;
+                }
+                kind = 0;
+                decisive = k;
+            }
+            k += 1;
+            continue;
+        }
+        k += 1;
+    }
+    (decision, tier, kind, decisive)
+}
+
+/// `AggregatePipelineVerdict`: decision, tier, kind of denial, cause, lexer code and decisive segment,
+/// or a status. The last two clauses are invariants I3 and I4.
+pub fn aggregate(command: &[u8], raw_hit: bool, classes: &[u8]) -> Result<(u8, u8, u8, u8, u8, usize), u8>
+    ensures value { result ≡ specs.aggregate command.now raw_hit classes.now }
+    ensures fail_closed { specs.AllowIsEarned command.now classes.now result }
+    ensures secret { specs.SecretIsDenied command.now classes.now result }
+{
+    verdict(command, raw_hit, classes)
+}
+
+fn verdict(command: &[u8], raw_hit: bool, classes: &[u8]) -> Result<(u8, u8, u8, u8, u8, usize), u8>
+    ensures { result ≡ specs.aggregate command.now raw_hit classes.now }
+{
+    let Some(scalars) = gate_text::decode(command) else {
+        return Ok((0, 3, 2, 1, 0, 65535));
+    };
+    if gate_text::is_blank(&scalars) {
+        return Ok((0, 3, 2, 2, 0, 65535));
+    }
+    match gate_lex::lex(command) {
+        Err((code, _)) => {
+            if code == 11 {
+                return Ok((0, 3, 1, 3, 11, 65535));
+            }
+            if raw_hit {
+                return Ok((0, 3, 1, 3, code, 65535));
+            }
+            Ok((0, 3, 2, 3, code, 65535))
+        }
+        Ok(segs) => {
+            if segs.len() == 0 {
+                return Ok((0, 3, 2, 4, 0, 65535));
+            }
+            if !within_output(&segs) {
+                return Err(3);
+            }
+            if classes.len() != segs.len() {
+                return Err(5);
+            }
+            let (decision, tier, kind, decisive) = combine(classes);
+            Ok((decision, tier, kind, 0, 0, decisive))
+        }
+    }
+}
+
+fn all_classes(classes: &[u8]) -> bool
+    ensures { result ≡ specs.all_classes classes.now }
+{
+    for &class in classes {
+        if 5 < class {
+            return false;
+        }
+    }
+    true
+}
+
+fn aggregate_verdict(b: &[u8]) -> Vec<u8>
+    requires { 0 < length b.now }
+    ensures { result ≡ specs.aggregate_verdict b.now }
+{
+    let Some((command, p)) = bytes_at(b, 1) else {
+        return status(1);
+    };
+    if p == b.len() {
+        return status(1);
+    }
+    let raw_hit = b[p];
+    if 1 < raw_hit {
+        return status(1);
+    }
+    let Some((classes, end)) = bytes_at(b, p + 1) else {
+        return status(1);
+    };
+    if end != b.len() {
+        return status(1);
+    }
+    if !all_classes(&classes) {
+        return status(1);
+    }
+    if 24576 < command.len() {
+        return status(3);
+    }
+    if 64 < classes.len() {
+        return status(3);
+    }
+    match aggregate(&command, raw_hit == 1, &classes) {
+        Err(code) => status(code),
+        Ok((decision, tier, kind, cause, code, decisive)) => {
+            let mut out = status(0);
+            out.push(decision);
+            out.push(tier);
+            out.push(kind);
+            out.push(cause);
+            out.push(code);
+            put_u16(&mut out, decisive);
+            out
+        }
+    }
+}
+
+/// One frame body to one response body, which fits a frame.
+pub fn core(body: &[u8]) -> Vec<u8>
+    ensures value { result ≡ specs.core body.now }
+    ensures fits { 1 ≤ length result × length result ≤ 65536 }
+{
+    respond(body)
+}
+
+fn respond(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.core body.now }
+{
+    if body.len() == 0 {
+        return status(2);
+    }
+    let opcode = body[0];
+    if opcode == 1 {
+        return evaluate_path(body);
+    }
+    if opcode == 2 {
+        return lex_command(body);
+    }
+    if opcode == 3 {
+        return aggregate_verdict(body);
+    }
+    status(2)
+}

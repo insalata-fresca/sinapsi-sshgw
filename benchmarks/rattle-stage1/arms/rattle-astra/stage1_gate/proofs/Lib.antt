@@ -1,0 +1,339 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, true, ℕ, length, not, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌≢◌, ◌+◌, ◌≤◌, ◌<◌
+from Rattle.gate.specs use Vote, initial, votes, step, hasSecret, allRead, decision, anyHit, pipeline, wire
+from native.List use get_elem?-eq-get_or
+from Rattle.gate.crate.needs use at-returns-goal, unit-returns-goal
+from Rattle.gate.specs use searchKey, word
+from RattleGenerated.Prelude use refl, ltb, leb, ◌/◌, ◌*◌, ◌-◌
+from Prim.Native.Nat use suc
+from Rattle.gate.crate.needs use fold-returns-then-x-u-goal, fold-loop-k-preserved-goal, fold-returns-goal
+from Rattle.gate.specs use byte, plus, skip, literal
+from Rattle.gate.crate.needs use scan-returns-goal
+from Rattle.gate.specs use scan
+from Rattle.gate.crate.needs use hit-returns-goal
+from RattleGenerated.Prelude use inl, inr
+from Rattle.gate.crate.needs use advance-returns-goal
+from Rattle.gate.specs use advance
+from Rattle.gate.crate.needs use one-returns-goal
+from Rattle.gate.specs use one
+from Rattle.gate.specs use Key, Rules, hits, exempt, policy, checks, aggregate, lex, decodeFrom, canonical, key, responsePath
+from Rattle.gate.specs use Calls, Got, Fetched, ReadError, Reading
+from Rattle.gate.specs.Got use begin, more as gotMore
+from Rattle.std.specs.System.Io use Reads, count_of, bytes_read, decode, StartsWith, Exchange
+from Rattle.std.specs.Lemmas.Io use count_is
+from Rattle.std.types use io-Errno
+from RattleGenerated.Prelude use Err, Ok, Result, take, ◌>◌
+from RattleIntegers.Integer use pos as positive, negsuc, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Path use ap, subst, sym, ◌∙◌
+from std.Logic use ◌⊎◌
+from Rattle.gate.crate.needs use fetch-loop-out-init-goal, fetch-loop-out-preserved-goal
+from Rattle.gate.crate.needs use fetch-returns-in_err-n-goal
+from native.List use replicate, lengths
+from Prim.Native.Nat use zero
+from Rattle.gate.crate.needs use main-needs
+from Rattle.std.specs.Lemmas.Claims use only_own
+from Rattle.gate.crate.needs use serve-needs
+from Rattle.gate.specs use Ready, Request, header, prefix, frame
+from Rattle.gate.specs.Ready use startStream, completeFrame
+from Rattle.gate.specs.Stream use readingHeader, readingBody, writingHeader, writingBody
+from Rattle.gate.specs.End use headerFailure, cleanEnd, badHeader, badBody, outputFailure
+from Rattle.gate.specs use as16
+
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+
+-- I1. Each protected check is independently sufficient.
+pub protected-dominates : (pc pp sc sp gd ex mode a d : Bool) →
+  ((pc && not sc) || (pp && not sp)) ≡ true → decision pc pp sc sp gd ex mode a d ≢ 0
+protected-dominates pc pp sc sp gd ex mode a d h = grind
+
+-- Append preserves a hit for any fixed matcher, including on the raw spelling.
+pub hit-extension : (f : List ℕ → Bool) (xs ys : List (List ℕ)) →
+  anyHit f xs ≡ true → anyHit f (xs ++ ys) ≡ true
+hit-extension f [] ys h = grind
+hit-extension f (x ∷ xs) ys h = grind (hit-extension f xs ys)
+
+pub monotone : (pc pp sc sp gd ex mode a d pc2 pp2 gd2 d2 : Bool) →
+  (pc ≡ true → pc2 ≡ true) → (pp ≡ true → pp2 ≡ true) →
+  (gd ≡ true → gd2 ≡ true) → (d ≡ true → d2 ≡ true) →
+  decision pc2 pp2 sc sp gd2 ex mode a d2 ≡ 0 → decision pc pp sc sp gd ex mode a d ≡ 0
+monotone pc pp sc sp gd ex mode a d pc2 pp2 gd2 d2 h i j k ok = grind
+
+-- I2. Both protected checks see the same extension.
+pub deny-extension : (c p : List ℕ → Bool) (prot more global extra deny suffix : List (List ℕ))
+  (sc sp ex mode a : Bool) →
+  decision (anyHit c (prot ++ more)) (anyHit p (prot ++ more)) sc sp
+    (anyHit c (global ++ extra)) ex mode a (anyHit c (deny ++ suffix)) ≡ 0 →
+  decision (anyHit c prot) (anyHit p prot) sc sp (anyHit c global) ex mode a (anyHit c deny) ≡ 0
+deny-extension c p prot more global extra deny suffix sc sp ex mode a =
+  monotone (anyHit c prot) (anyHit p prot) sc sp (anyHit c global) ex mode a (anyHit c deny)
+    (anyHit c (prot ++ more)) (anyHit p (prot ++ more)) (anyHit c (global ++ extra))
+    (anyHit c (deny ++ suffix)) (hit-extension c prot more) (hit-extension p prot more)
+    (hit-extension c global extra) (hit-extension c deny suffix)
+
+pub allow-fold : (xs : List ℕ) (v : Vote) (i : ℕ) →
+  (votes v i xs).0 ≡ 2 → (v.0 ≡ 2) × (allRead xs ≡ true)
+allow-fold [] v i h = grind
+allow-fold (b ∷ bs) v i h = grind (allow-fold bs (step v b i) (i + 1))
+
+pub secret-fold : (xs : List ℕ) (v : Vote) (i : ℕ) →
+  hasSecret xs ≡ true → ((votes v i xs).0 ≡ 0) × ((votes v i xs).1 ≡ 3) × ((votes v i xs).2 ≡ 1)
+secret-fold [] v i h = grind
+secret-fold (b ∷ bs) v i h = grind (secret-fold bs (step v b i) (i + 1))
+
+pub fail-closed : (valid blank : Bool) (err stages words raw : ℕ) (cls tail : List ℕ) →
+  pipeline valid blank err stages words raw cls ≡ 0 ∷ 2 ∷ tail →
+  (valid ≡ true) × (blank ≡ false) × (err ≡ 0) × (0 < stages) × (allRead cls ≡ true)
+fail-closed valid blank err stages words raw cls tail h = grind (allow-fold cls initial 0)
+
+pub secret-dominates : (stages words raw : ℕ) (cls : List ℕ) →
+  0 < stages → stages ≤ 64 → words ≤ 512 → stages ≡ length cls → hasSecret cls ≡ true →
+  pipeline true false 0 stages words raw cls ≡ wire (0, 3, 1, (votes initial 0 cls).3) 0 0
+secret-dominates stages words raw cls pos lim cap same hit = grind (secret-fold cls initial 0)
+
+
+pub at-returns {𝓁} : at-returns-goal {𝓁}
+at-returns known = grind (get_elem?-eq-get_or {A = ℕ} known.args.x.now 0)
+pub unit-returns {𝓁} : unit-returns-goal {𝓁}
+unit-returns known = grind (get_elem?-eq-get_or {A = ℕ} known.args.x.now 65537)
+
+pub search-step : (tab : List ℕ) (u lo hi n : ℕ) →
+  let mid = (lo + hi) / 2 in
+  let x = word tab (mid * 4) in
+  searchKey tab u lo hi (suc n) ≡
+    cond (leb hi lo) u (cond (eqb x u) (word tab (mid * 4 + 2))
+      (cond (ltb x u) (searchKey tab u (mid + 1) hi n) (searchKey tab u lo mid n)))
+unfolding searchKey
+search-step tab u lo hi n = refl
+
+pub search-end : (tab : List ℕ) (u lo hi : ℕ) → searchKey tab u lo hi 0 ≡ u
+unfolding searchKey
+search-end tab u lo hi = refl
+
+pub fold-returns-then-x-u {𝓁} : fold-returns-then-x-u-goal {𝓁}
+fold-returns-then-x-u h = grind (search-step h.args.tab.now h.args.u h.loop-k.a h.loop-k.b (11 - h.loop-k.k))
+
+pub fold-loop-k-preserved {𝓁} : fold-loop-k-preserved-goal {𝓁}
+fold-loop-k-preserved h = grind (search-step h.args.tab.now h.args.u h.loop-k.a h.loop-k.b (11 - h.loop-k.k))
+
+pub fold-returns {𝓁} : fold-returns-goal {𝓁}
+fold-returns h = grind (search-step h.args.tab.now h.args.u h.loop-k.a h.loop-k.b (11 - h.loop-k.k), search-end h.args.tab.now h.args.u h.loop-k.a h.loop-k.b)
+
+pub scan-returns {𝓁} : scan-returns-goal {𝓁}
+unfolding scan
+scan-returns h = h.scan_impl.ensures.value
+
+pub hit-returns {𝓁} : hit-returns-goal {𝓁}
+hit-returns h = grind (get_elem?-eq-get_or {A = Bool} h.args.row.now false)
+
+pub advance-returns {𝓁} : advance-returns-goal {𝓁}
+unfolding advance
+advance-returns h = grind
+
+pub one-returns {𝓁} : one-returns-goal {𝓁}
+unfolding one
+one-returns h = h.one_rule.ensures.value
+
+
+-- Instantiate the decision laws for the exact matcher and byte decoder
+-- used by response_path, for all canonical and raw keys.
+pub I1 : (c p : Key) (prot safe gd over allow deny : Rules) →
+  ((hits prot c && not (exempt safe c)) || (hits prot p && not (exempt safe p))) ≡ true →
+  policy c p prot safe gd over allow deny ≢ 0
+I1 c p prot safe gd over allow deny =
+  protected-dominates (hits prot c) (hits prot p) (exempt safe c) (exempt safe p)
+    (hits gd c) (hits over c) (not (eqb (length allow) 0)) (hits allow c) (hits deny c)
+
+pub I2 : (c p : Key) (prot safe gd over allow deny more extra suffix : Rules) →
+  policy c p (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix) ≡ 0 →
+  policy c p prot safe gd over allow deny ≡ 0
+I2 c p prot safe gd over allow deny more extra suffix =
+  deny-extension (checks false c) (checks false p) prot more gd extra deny suffix
+    (exempt safe c) (exempt safe p) (hits over c) (not (eqb (length allow) 0)) (hits allow c)
+
+pub I3 : (tab cmd : List ℕ) (raw : ℕ) (cls tail : List ℕ) →
+  aggregate tab cmd raw cls ≡ 0 ∷ 2 ∷ tail →
+  let d = decodeFrom tab false 0 0 0 true [] cmd in
+  let r = lex cmd in
+  (d.0 ≡ true) × (d.1 ≡ false) × (r.0 ≡ 0) × (0 < r.2.stages) × (allRead cls ≡ true)
+I3 tab cmd raw cls tail =
+  let d = decodeFrom tab false 0 0 0 true [] cmd in
+  let r = lex cmd in
+  fail-closed d.0 d.1 r.0 r.2.stages r.2.total_words raw cls tail
+
+pub I4 : (tab cmd : List ℕ) (raw : ℕ) (cls : List ℕ) →
+  let d = decodeFrom tab false 0 0 0 true [] cmd in
+  let r = lex cmd in
+  d.0 ≡ true → d.1 ≡ false → r.0 ≡ 0 → 0 < r.2.stages →
+  r.2.stages ≤ 64 → r.2.total_words ≤ 512 → r.2.stages ≡ length cls → hasSecret cls ≡ true →
+  aggregate tab cmd raw cls ≡ wire (0, 3, 1, (votes initial 0 cls).3) 0 0
+I4 tab cmd raw cls valid nonblank lexed pos lim cap same hit =
+  let r = lex cmd in
+  rw (valid, nonblank, lexed) (secret-dominates r.2.stages r.2.total_words raw cls pos lim cap same hit)
+
+abbrev errno : ℕ → Result ℕ io-Errno
+errno e = Err (record { field-0 = e })
+
+pub answer : (call : Exchange) (a : ℤ) (r : Result ℕ io-Errno) →
+  call.result ≡ a → r ≡ decode Ok errno a →
+  ((n : ℕ) × (r ≡ Ok n) × (call.result ≡ positive n)) ⊎
+  ((e : ℕ) × (r ≡ errno (suc e)) × (call.result ≡ negsuc e))
+answer call (positive n) r eq h = inl (n, h, eq)
+answer call (negsuc e) r eq h = inr (e, h, eq)
+
+pub size-zeroes : (n : ℕ) → length (replicate n zero) ≡ n
+unfolding replicate
+size-zeroes zero = refl
+size-zeroes (suc n) = ap suc (size-zeroes n)
+
+pub fetch-loop-out-init {𝓁} : fetch-loop-out-init-goal {𝓁}
+fetch-loop-out-init h = (grind, size-zeroes 4096, subst (Got h.io.old h.io.old) (sym h.new-out.ensures.value) begin)
+
+pub fetch-loop-out-preserved {𝓁} : fetch-loop-out-preserved-goal {𝓁}
+fetch-loop-out-preserved h =
+  let r = h.read-n.ensures.io in
+  let it = r.0 in
+  elim (answer it.call _ h.read-n.result refl r.2) [
+    inl (n, is, ans) ↦
+      let same : h.loop-out.out ++ bytes_read it.call ≡ h.borrow-append.new =
+        grind (r.1, count_is it.call n ans) in
+      (grind (lengths, it.has_bytes, it.at_most, count_is it.call n ans), grind lengths,
+        subst (Got h.io.old h.read-n.io) same
+          (gotMore _ _ _ _ n h.loop-out.invariant.2 it ans grind))
+    | inr (e, is, ans) ↦ absurd cc
+  ]
+pub fetch-returns-in_err-n {𝓁} : fetch-returns-in_err-n-goal {𝓁}
+fetch-returns-in_err-n h =
+  let r = h.read-n.ensures.io in
+  let it = r.0 in
+  elim (answer it.call _ h.read-n.result refl r.2) [
+    inl (n, is, ans) ↦ absurd cc
+    | inr (e, is, ans) ↦ record { plain = tt; io = (_, _, _, e, h.loop-out.invariant.2, grind lengths, it, ans) }
+  ]
+pub main {𝓁} : main-needs {𝓁}
+main = record {
+  serve-requires = λ _. record { plain = tt; io = refl };
+  serve-always = λ _ _ valid. valid;
+  returns = λ h _ ends. rw (only_own ends) (record { plain = tt; io = h.serve.ensures.io });
+}
+
+pub serve {𝓁} : serve-needs {𝓁}
+serve = record {
+  fetch-requires = λ _. record { plain = tt; io = tt };
+  fetch-2-requires = λ _. record { plain = tt; io = tt };
+  write_all-requires = λ _. record { plain = tt; io = tt };
+  write_all-2-requires = λ _. record { plain = tt; io = tt };
+  frames-init = λ h. subst (Ready h.args.tab.now) (sym h.requires.io) startStream;
+  fetch-always = λ h. own_steps λ after it. readingHeader _ after h.frames.invariant it;
+  returns-in-Err = λ h. record { plain = tt; io = headerFailure _ _ h.frames.invariant
+    (rw h.in-Err.is at h.fetch.ensures.io) };
+  returns-then-len-eq0 = λ h. record { plain = tt; io = cleanEnd _ _ h.in-Ok.field-0
+    h.frames.invariant (rw h.in-Ok.is at h.fetch.ensures.io) cc };
+  returns-then-len-ne4 = λ h. record { plain = tt; io = badHeader _ _ h.in-Ok.field-0
+    h.frames.invariant (rw h.in-Ok.is at h.fetch.ensures.io) grind (λ eq _ _. h.if-len-ne4.is cc) };
+  returns-then-n-gt65536 = λ h. record { plain = tt; io = badHeader _ _ h.in-Ok.field-0
+    h.frames.invariant (rw h.in-Ok.is at h.fetch.ensures.io) grind (λ _ low high. grind) };
+  fetch-2-always = λ h. own_steps λ after it.
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    readingBody _ _ after h.in-Ok.field-0 h.frames.invariant (rw h.in-Ok.is at h.fetch.ensures.io)
+      cc grind grind (rw e at it);
+  returns-in-Err-2 = λ h.
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    record { plain = tt; io = badBody _ _ _ h.in-Ok.field-0 h.frames.invariant
+      (rw h.in-Ok.is at h.fetch.ensures.io) cc grind grind
+      (inl (rw (h.in-Err-fetch.is, e) at h.fetch-2.ensures.io)) };
+  returns-then-len-n = λ h.
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    record { plain = tt; io = badBody _ _ _ h.in-Ok.field-0 h.frames.invariant
+      (rw h.in-Ok.is at h.fetch.ensures.io) cc grind grind
+      (inr (h.in-Ok-fetch.field-0, (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), λ eq. h.if-len-n.is cc)) };
+  write_all-always = λ h.
+    let body = h.in-Ok-fetch.field-0 in
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    let req : Request h.frames.io h.fetch-2.io body =
+      (h.fetch.io, h.in-Ok.field-0, (rw h.in-Ok.is at h.fetch.ensures.io), cc, grind, grind,
+       (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), cc) in
+    let head : h.prefix-head.result ≡ prefix (length (frame h.args.tab.now body)) = cc in
+    own_steps λ after (left, it). writingHeader _ _ after body left h.frames.invariant req (rw head at it);
+  returns-in-Err-3 = λ h.
+    let body = h.in-Ok-fetch.field-0 in
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    let req : Request h.frames.io h.fetch-2.io body =
+      (h.fetch.io, h.in-Ok.field-0, (rw h.in-Ok.is at h.fetch.ensures.io), cc, grind, grind,
+       (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), cc) in
+    let head : h.prefix-head.result ≡ prefix (length (frame h.args.tab.now body)) = cc in
+    record { plain = tt; io = outputFailure _ _ _ body h.in-Err-write_all.field-0 h.frames.invariant req (inl (rw (h.in-Err-write_all.is, head) at h.write_all.ensures.io)) };
+  write_all-2-always = λ h.
+    let body = h.in-Ok-fetch.field-0 in
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    let req : Request h.frames.io h.fetch-2.io body =
+      (h.fetch.io, h.in-Ok.field-0, (rw h.in-Ok.is at h.fetch.ensures.io), cc, grind, grind,
+       (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), cc) in
+    let head : h.prefix-head.result ≡ prefix (length (frame h.args.tab.now body)) = cc in
+    let sent = rw (h.in-Ok-write_all.is, head) at h.write_all.ensures.io in
+    let reply : h.deref-3.result.now ≡ frame h.args.tab.now body = cc in
+    own_steps λ after (left, it). writingBody _ _ _ after body left h.frames.invariant req sent (rw reply at it);
+  returns-in-Err-4 = λ h.
+    let body = h.in-Ok-fetch.field-0 in
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    let req : Request h.frames.io h.fetch-2.io body =
+      (h.fetch.io, h.in-Ok.field-0, (rw h.in-Ok.is at h.fetch.ensures.io), cc, grind, grind,
+       (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), cc) in
+    let head : h.prefix-head.result ≡ prefix (length (frame h.args.tab.now body)) = cc in
+    let sent = rw (h.in-Ok-write_all.is, head) at h.write_all.ensures.io in
+    let reply : h.deref-3.result.now ≡ frame h.args.tab.now body = cc in
+    record { plain = tt; io = outputFailure _ _ _ body h.in-Err-write_all-2.field-0 h.frames.invariant req (inr (h.write_all.io, sent, (rw (h.in-Err-write_all-2.is, reply) at h.write_all-2.ensures.io))) };
+  frames-preserved = λ h.
+    let body = h.in-Ok-fetch.field-0 in
+    let e : h.header-n.result ≡ header h.in-Ok.field-0 = cc in
+    let req : Request h.frames.io h.fetch-2.io body =
+      (h.fetch.io, h.in-Ok.field-0, (rw h.in-Ok.is at h.fetch.ensures.io), cc, grind, grind,
+       (rw (h.in-Ok-fetch.is, e) at h.fetch-2.ensures.io), cc) in
+    let head : h.prefix-head.result ≡ prefix (length (frame h.args.tab.now body)) = cc in
+    let sent = rw (h.in-Ok-write_all.is, head) at h.write_all.ensures.io in
+    let reply : h.deref-3.result.now ≡ frame h.args.tab.now body = cc in
+    completeFrame _ _ _ _ body h.frames.invariant req sent (rw (h.in-Ok-write_all-2.is, reply) at h.write_all-2.ensures.io);
+}
+
+-- Lift I1 and I2 through the canonicalization failure path and the exact
+-- path-response encoding. Both policies in I2 have identical payload tails.
+
+abbrev pathWire : ℕ → ℕ → List ℕ → List ℕ
+pathWire err d c = ([ 0, cond (eqb err 0) d err ] ++ as16 (length c)) ++ c
+
+pub wire-denied : (err d : ℕ) (c tail : List ℕ) →
+  d ≢ 0 → pathWire err d c ≢ 0 ∷ 0 ∷ tail
+wire-denied err d c tail denied allowed = grind
+
+pub wire-extension : (err earlier later : ℕ) (c tail : List ℕ) →
+  (later ≡ 0 → earlier ≡ 0) →
+  pathWire err later c ≡ 0 ∷ 0 ∷ tail → pathWire err earlier c ≡ 0 ∷ 0 ∷ tail
+wire-extension err earlier later c tail mono allowed = grind
+
+pub I1-response : (tab p tail : List ℕ) (prot safe gd over allow deny : Rules) →
+  let c = key tab (canonical tab p).1 in
+  let raw = key tab p in
+  ((hits prot c && not (exempt safe c)) || (hits prot raw && not (exempt safe raw))) ≡ true →
+  responsePath tab p prot safe gd over allow deny ≢ 0 ∷ 0 ∷ tail
+I1-response tab p tail prot safe gd over allow deny hit =
+  let r = canonical tab p in
+  let c = key tab r.1 in
+  let raw = key tab p in
+  wire-denied r.0 (policy c raw prot safe gd over allow deny) r.1 tail
+    (I1 c raw prot safe gd over allow deny hit)
+
+pub I2-response : (tab p tail : List ℕ) (prot safe gd over allow deny more extra suffix : Rules) →
+  responsePath tab p (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix) ≡ 0 ∷ 0 ∷ tail →
+  responsePath tab p prot safe gd over allow deny ≡ 0 ∷ 0 ∷ tail
+I2-response tab p tail prot safe gd over allow deny more extra suffix =
+  let r = canonical tab p in
+  let c = key tab r.1 in
+  let raw = key tab p in
+  wire-extension r.0 (policy c raw prot safe gd over allow deny)
+    (policy c raw (prot ++ more) safe (gd ++ extra) over allow (deny ++ suffix))
+    r.1 tail (I2 c raw prot safe gd over allow deny more extra suffix)

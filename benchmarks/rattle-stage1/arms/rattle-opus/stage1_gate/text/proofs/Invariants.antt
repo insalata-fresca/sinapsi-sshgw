@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gate_text.crate.given use decode-given, is_blank-given, key-given, lower-given
+from Rattle.gate_text.specs use decode_from, lookup
+use Rattle.gate_text.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, length, ℕ, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use map
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-byte = λ now.
+    (decode_from now.out now.left now.code now.low now.high now.byte-iterator ≡ decode_from [] 0 0 0 0 now.bytes.now)
+    × (now.left ≤ 3)
+    × (now.high ≤ 191)
+    × (0 < now.left → 128 ≤ now.low)
+    × (now.left ≡ 3 → now.code < 8)
+    × (now.left ≡ 2 → now.code < 512)
+    × (now.left ≡ 1 → now.code < 32768);
+}
+
+abbrev pub lower {𝓁} : lower-given {𝓁, _}
+lower = record {
+  loop-row = λ now. lookup now.row-iterator now.u ≡ specs.lower now.u;
+}
+
+abbrev pub key {𝓁} : key-given {𝓁, _}
+key = record {
+  loop-c = λ now. now.out ++ specs.key_of now.c-iterator ≡ specs.key now.bytes.now;
+}
+
+abbrev pub is_blank {𝓁} : is_blank-given {𝓁, _}
+is_blank = record {
+  loop-c = λ now. specs.is_blank now.c-iterator ≡ specs.is_blank now.scalars.now;
+}

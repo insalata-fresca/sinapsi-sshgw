@@ -1,0 +1,283 @@
+-- The caps bound every response.
+from RattleGenerated.Prelude use ThisTarget
+mod Fits ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.gate_path.types use Policy
+use Rattle.gate_wire.specs as specs
+use Rattle.gate_lex.specs as lexer
+use Rattle.gate_path.specs as path
+use Rattle.gate_text.specs as text
+
+-- ---- Paths
+
+-- Each field with a slash.
+abbrev sized : List (List ℕ) → ℕ
+sized [] = 0
+sized (item ∷ rest) = suc (length item) + sized rest
+
+sized-append : (xs ys : List (List ℕ)) → sized (xs ++ ys) ≡ sized xs + sized ys
+sized-append [] ys = omega
+sized-append (x ∷ xs) ys = omega (sized-append xs ys)
+
+sized-take : (n : ℕ) (xs : List (List ℕ)) → sized (take n xs) ≤ sized xs
+sized-take zero xs = omega
+sized-take (suc n) [] = omega
+sized-take (suc n) (x ∷ xs) = omega (sized-take n xs)
+
+sized-split : (field p : List ℕ) → sized (path.split field p) ≡ length field + length p + 1
+sized-split field [] = omega
+sized-split field (b ∷ rest) = go (eqb b 47) (sized-split [] rest) (sized-split (field ++ [ b ]) rest)
+  where
+    go : (slash : Bool) → sized (path.split [] rest) ≡ length {A = ℕ} [] + length rest + 1 →
+      sized (path.split (field ++ [ b ]) rest) ≡ length (field ++ [ b ]) + length rest + 1 →
+      sized (cond slash (field ∷ path.split [] rest) (path.split (field ++ [ b ]) rest)) ≡ length field + length (b ∷ rest) + 1
+    go true here later = omega
+    go false here later = omega (length-append field [ b ])
+
+abbrev Bounded : ℕ → Option (List (List ℕ)) → Type 0
+Bounded n None = ⊤
+Bounded n (Some stack) = sized stack ≤ n
+
+bounded_more : (n m : ℕ) (it : Option (List (List ℕ))) → n ≤ m → Bounded n it → Bounded m it
+bounded_more n m None less _ = tt
+bounded_more n m (Some stack) less small = omega
+
+resolve_bounded : (stack fields : List (List ℕ)) → Bounded (sized stack + sized fields) (path.resolve stack fields)
+resolve_bounded stack [] = omega
+resolve_bounded stack (seg ∷ rest) =
+  go (path.is_skipped seg) (path.is_parent seg) (eqb (length stack) 0)
+    (bounded_more _ _ (path.resolve stack rest) omega (resolve_bounded stack rest))
+    (bounded_more _ _ (path.resolve (take (length stack - 1) stack) rest) (omega (sized-take (length stack - 1) stack))
+      (resolve_bounded (take (length stack - 1) stack) rest))
+    (bounded_more _ _ (path.resolve (stack ++ [ seg ]) rest) (omega (sized-append stack [ seg ])) (resolve_bounded (stack ++ [ seg ]) rest))
+  where
+    go : {n : ℕ} {a b c : Option (List (List ℕ))} (skipped parent empty : Bool) → Bounded n a → Bounded n b → Bounded n c →
+      Bounded n (cond skipped a (cond parent (cond empty None b) c))
+    go true parent empty x y z = x
+    go false true true x y z = tt
+    go false true false x y z = y
+    go false false empty x y z = z
+
+length-join : (seg : List ℕ) (stack : List (List ℕ)) → length (path.join (seg ∷ stack)) + 1 ≡ sized (seg ∷ stack)
+length-join seg [] = omega
+length-join seg (next ∷ rest) = omega (length-append seg (47 ∷ path.join (next ∷ rest)), length-join next rest)
+
+length-canonical : (stack : List (List ℕ)) (n : ℕ) → sized stack ≤ n + 1 → length (path.canonical stack) ≤ n + 1
+length-canonical [] n small = omega
+length-canonical (seg ∷ stack) n small = omega (length-join seg stack)
+
+pub path_fits : specs.PathFits
+path_fits p policy =
+  go (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (not (text.is_utf8 p)) (path.has_wildcard p) (path.resolve [] (path.split [] p))
+    (bounded_more (sized [] + sized (path.split [] p)) (length p + 1) (path.resolve [] (path.split [] p)) (omega (sized-split [] p))
+      (resolve_bounded [] (path.split [] p)))
+  where
+    go : (a b c : Bool) (stack : Option (List (List ℕ))) → Bounded (length p + 1) stack →
+      length (cond {A = ℕ × List ℕ} a (1, []) (cond b (2, []) (cond c (3, []) (elim stack [
+        | None ↦ (4, [])
+        | Some stack ↦ (path.decide (text.key p) (text.key (path.canonical stack)) policy, path.canonical stack)
+      ])))).1 ≤ length p + 1
+    go true b c stack small = omega
+    go false true c stack small = omega
+    go false false true stack small = omega
+    go false false false None small = omega
+    go false false false (Some stack) small = length-canonical stack (length p) small
+
+-- ---- Tokens
+
+data Small (n : ℕ) : lexer.Lexed → Type 0 where
+  refused : (error : ℕ × ℕ) → Small n (Err error)
+  lexed : (segs : lexer.Segments) → specs.all_bytes segs ≤ n → Small n (Ok segs)
+
+either : {n : ℕ} {a b : lexer.Lexed} (test : Bool) → Small n a → Small n b → Small n (cond test a b)
+either true x y = x
+either false x y = y
+
+taking : {n : ℕ} {a : lexer.Lexed} {f : ℕ → lexer.Lexed} (it : Option ℕ) → Small n a → ((k : ℕ) → Small n (f k)) →
+  Small n (elim it [ None ↦ a | Some k ↦ f k ])
+taking None x y = x
+taking (Some k) x y = y k
+
+more : {n m : ℕ} {a : lexer.Lexed} → n ≤ m → Small n a → Small m a
+more less (refused error) = refused error
+more less (lexed segs small) = lexed segs omega
+
+bytes_of-append : (xs ys : List (List ℕ)) → specs.bytes_of (xs ++ ys) ≡ specs.bytes_of xs + specs.bytes_of ys
+bytes_of-append [] ys = omega
+bytes_of-append (x ∷ xs) ys = omega (bytes_of-append xs ys)
+
+all_bytes-append : (xs ys : lexer.Segments) → specs.all_bytes (xs ++ ys) ≡ specs.all_bytes xs + specs.all_bytes ys
+all_bytes-append [] ys = omega
+all_bytes-append (x ∷ xs) ys = omega (all_bytes-append xs ys)
+
+ended_small : (seg : List (List ℕ)) (tok : List ℕ) (in_tok : Bool) → specs.bytes_of (lexer.ended seg tok in_tok) ≤ specs.bytes_of seg + length tok
+ended_small seg tok true = omega (bytes_of-append seg [ tok ])
+ended_small seg tok false = omega
+
+finish_small : (segs : lexer.Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok : Bool) (quote : ℕ) (expand : Bool) (n : ℕ) →
+  specs.all_bytes segs + specs.bytes_of seg + length tok ≤ n → Small n (lexer.finish segs seg tok in_tok quote expand)
+finish_small segs seg tok in_tok quote expand n small =
+  either (not (eqb quote 0)) (refused _)
+    (either (not (eqb (length (lexer.ended seg tok in_tok)) 0))
+      (either expand (refused _) (lexed (segs ++ [ lexer.ended seg tok in_tok ])
+        (omega (ended_small seg tok in_tok, all_bytes-append segs [ lexer.ended seg tok in_tok ]))))
+      (either (not (eqb (length segs) 0)) (refused _) (either expand (refused _) (lexed segs omega))))
+
+lex_small : (segs : lexer.Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok quoted : Bool) (quote : ℕ)
+  (expand after_eq : Bool) (skip : ℕ) (rest : List ℕ) (n : ℕ) →
+  specs.all_bytes segs + specs.bytes_of seg + length tok + length rest ≤ n →
+  Small n (lexer.lex_from segs seg tok in_tok quoted quote expand after_eq skip rest)
+lex_small segs seg tok in_tok quoted quote expand after_eq zero [] n small = finish_small segs seg tok in_tok quote expand n omega
+lex_small segs seg tok in_tok quoted quote expand after_eq (suc skip) [] n small = finish_small segs seg tok in_tok quote expand n omega
+lex_small segs seg tok in_tok quoted quote expand after_eq (suc skip) (b ∷ rest) n small =
+  lex_small segs seg tok in_tok quoted quote expand after_eq skip rest n omega
+lex_small segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) n small =
+  let done = lexer.ended seg tok in_tok in
+  let fewer = ended_small seg tok in_tok in
+  let staged = all_bytes-append segs [ done ] in
+  let pushed = length-append tok [ b ] in
+  either (not (eqb quote 0))
+    (either (eqb quote 34 && eqb b 92)
+      (either (eqb (lexer.peek rest) 34) (refused _)
+        (lex_small segs seg (tok ++ [ 92 ]) true quoted quote expand false (cond (eqb (lexer.peek rest) 92) 1 0) rest n (omega (length-append tok [ 92 ]))))
+    (either (eqb b quote) (lex_small segs seg tok in_tok quoted 0 expand false 0 rest n omega)
+    (either (eqb quote 34 && (eqb b 36 || eqb b 96)) (refused _)
+    (lex_small segs seg (tok ++ [ b ]) true quoted quote expand false 0 rest n omega))))
+  (either (eqb b 39 || eqb b 34) (lex_small segs seg tok true true b expand false 0 rest n omega)
+  (either (eqb b 32 || eqb b 9) (lex_small segs done [] false false 0 expand false 0 rest n omega)
+  (either (eqb b 38)
+    (either (eqb (lexer.peek rest) 62)
+      (taking (lexer.redir false (drop 1 rest)) (refused _) (λ k. lex_small segs done [] false false 0 expand false (suc k) rest n omega))
+      (refused _))
+  (either (eqb b 59) (refused _)
+  (either (eqb b 124)
+    (either (eqb (length done) 0) (refused _) (lex_small (segs ++ [ done ]) [] [] false false 0 expand false 0 rest n omega))
+  (either (eqb b 62)
+    (either (quoted || not (lexer.all_digits tok)) (refused _)
+      (taking (lexer.redir true rest) (refused _) (λ k. lex_small segs seg [] false false 0 expand false k rest n omega)))
+  (either (eqb b 35)
+    (either in_tok (lex_small segs seg (tok ++ [ b ]) in_tok quoted 0 expand false 0 rest n omega) (refused _))
+  (either (lexer.is_control b) (refused _)
+  (lex_small segs seg (tok ++ [ b ]) true quoted 0 (expand || lexer.expands b in_tok after_eq) (eqb b 61) 0 rest n omega)))))))))
+
+small_ok : (n : ℕ) (it : lexer.Lexed) (segs : lexer.Segments) → Small n it → it ≡ Ok segs → specs.all_bytes segs ≤ n
+small_ok n it segs (refused error) is = absurd grind_qf
+small_ok n it segs (lexed found small) is =
+  let same : found ≡ segs = ap {A = lexer.Lexed} (λ r. elim r [ Ok v ↦ v | Err _ ↦ segs ]) is in
+  subst (λ v. specs.all_bytes v ≤ n) same small
+
+pub tokens_fit : specs.TokensFit
+tokens_fit command segs is =
+  small_ok (length command) (lexer.lex command) segs (lex_small [] [] [] false false 0 false false 0 command (length command) omega) is
+
+-- ---- Responses
+
+abbrev Short : List ℕ → Type 0
+Short response = (1 ≤ length response) × (length response ≤ 65536)
+
+choose : {a b : List ℕ} (test : Bool) → (test ≡ true → Short a) → (test ≡ false → Short b) → Short (cond test a b)
+choose true x y = x refl
+choose false x y = y refl
+
+length-put_items : (seg : List (List ℕ)) → length (specs.put_items seg) ≡ 2 * length seg + specs.bytes_of seg
+length-put_items [] = omega
+length-put_items (tok ∷ rest) = omega (length-append (specs.put_bytes tok) (specs.put_items rest), length-put_items rest)
+
+length-put_lists : (segs : lexer.Segments) →
+  length (specs.put_lists segs) ≡ 2 * length segs + 2 * specs.count_tokens segs + specs.all_bytes segs
+length-put_lists [] = omega
+length-put_lists (seg ∷ rest) =
+  omega (length-append (specs.put_items seg) (specs.put_lists rest), length-put_items seg, length-put_lists rest)
+
+evaluate_short : (b : List ℕ) → Short (specs.evaluate_path b)
+evaluate_short b = go (specs.bytes_at b 1)
+  where
+    go : (item : Option (List ℕ × ℕ)) → Short (elim item [ None ↦ [ 1 ] | Some item ↦
+      elim (specs.policy_at b item.1) [ None ↦ [ 1 ] | Some policy ↦
+      cond (ltb 4096 (length item.0) || not (specs.within_caps policy)) [ 3 ]
+      (cond (not (specs.is_good policy)) [ 4 ]
+      (0 ∷ (path.eval item.0 policy).0 ∷ specs.put_bytes (path.eval item.0 policy).1)) ] ])
+    go None = (omega, omega)
+    go (Some item) = inner (specs.policy_at b item.1)
+      where
+        inner : (it : Option Policy) → Short (elim it [ None ↦ [ 1 ] | Some policy ↦
+          cond (ltb 4096 (length item.0) || not (specs.within_caps policy)) [ 3 ]
+          (cond (not (specs.is_good policy)) [ 4 ]
+          (0 ∷ (path.eval item.0 policy).0 ∷ specs.put_bytes (path.eval item.0 policy).1)) ])
+        inner None = (omega, omega)
+        inner (Some policy) =
+          choose (ltb 4096 (length item.0) || not (specs.within_caps policy)) (λ _. (omega, omega)) (λ capped.
+            let few : length item.0 ≤ 4096 = grind only (capped) in
+            choose (not (specs.is_good policy)) (λ _. (omega, omega)) (λ _. (omega, omega (path_fits item.0 policy))))
+
+lex_short : (b : List ℕ) → Short (specs.lex_command b)
+lex_short b = go (specs.bytes_at b 1)
+  where
+    go : (item : Option (List ℕ × ℕ)) → Short (elim item [ None ↦ [ 1 ] | Some item ↦
+      cond (not (eqb item.1 (length b))) [ 1 ]
+      (cond (ltb 24576 (length item.0)) [ 3 ]
+      (elim (lexer.lex item.0) [
+        | Err error ↦ [ 0, error.0, error.1 ]
+        | Ok segs ↦ cond (specs.within_output segs) (0 ∷ 0 ∷ 0 ∷ specs.put_segments segs) [ 3 ]
+      ])) ])
+    go None = (omega, omega)
+    go (Some item) =
+      choose (not (eqb item.1 (length b))) (λ _. (omega, omega)) (λ _.
+        choose (ltb 24576 (length item.0)) (λ _. (omega, omega)) (λ capped.
+          inner (lexer.lex item.0) (λ segs is. tokens_fit item.0 segs is) (grind only (capped))))
+      where
+        inner : (it : lexer.Lexed) → ((segs : lexer.Segments) → it ≡ Ok segs → specs.all_bytes segs ≤ length item.0) →
+          length item.0 ≤ 24576 → Short (elim it [
+            | Err error ↦ [ 0, error.0, error.1 ]
+            | Ok segs ↦ cond (specs.within_output segs) (0 ∷ 0 ∷ 0 ∷ specs.put_segments segs) [ 3 ]
+          ])
+        inner (Err error) small few = (omega, omega)
+        inner (Ok segs) small few =
+          choose (specs.within_output segs) (λ capped.
+            let caps : (length segs ≤ 64) × (specs.count_tokens segs ≤ 512) = (grind only (capped), grind only (capped)) in
+            let one = caps.0 in let two = caps.1 in let three = small segs refl in
+            (omega, omega (length-put_lists segs))) (λ _. (omega, omega))
+
+aggregate_short : (b : List ℕ) → Short (specs.aggregate_verdict b)
+aggregate_short b = go (specs.bytes_at b 1)
+  where
+    verdict : (it : Result specs.Verdict ℕ) → Short (specs.put_verdict it)
+    verdict (Err code) = (omega, omega)
+    verdict (Ok it) = (omega, omega)
+    go : (item : Option (List ℕ × ℕ)) → Short (elim item [ None ↦ [ 1 ] | Some item ↦
+      cond (leb (length b) item.1 || ltb 1 (get_or b item.1 0)) [ 1 ]
+      (elim (specs.bytes_at b (item.1 + 1)) [ None ↦ [ 1 ] | Some classes ↦
+        cond (not (eqb classes.1 (length b)) || not (specs.all_classes classes.0)) [ 1 ]
+        (cond (ltb 24576 (length item.0) || ltb 64 (length classes.0)) [ 3 ]
+        (specs.put_verdict (specs.aggregate item.0 (eqb (get_or b item.1 0) 1) classes.0))) ]) ])
+    go None = (omega, omega)
+    go (Some item) = choose (leb (length b) item.1 || ltb 1 (get_or b item.1 0)) (λ _. (omega, omega)) (λ _. inner (specs.bytes_at b (item.1 + 1)))
+      where
+        inner : (classes : Option (List ℕ × ℕ)) → Short (elim classes [ None ↦ [ 1 ] | Some classes ↦
+          cond (not (eqb classes.1 (length b)) || not (specs.all_classes classes.0)) [ 1 ]
+          (cond (ltb 24576 (length item.0) || ltb 64 (length classes.0)) [ 3 ]
+          (specs.put_verdict (specs.aggregate item.0 (eqb (get_or b item.1 0) 1) classes.0))) ])
+        inner None = (omega, omega)
+        inner (Some classes) =
+          choose (not (eqb classes.1 (length b)) || not (specs.all_classes classes.0)) (λ _. (omega, omega)) (λ _.
+            choose (ltb 24576 (length item.0) || ltb 64 (length classes.0)) (λ _. (omega, omega)) (λ _.
+              verdict (specs.aggregate item.0 (eqb (get_or b item.1 0) 1) classes.0)))
+
+pub response_fits : specs.ResponseFits
+response_fits b =
+  choose (eqb (get_or b 0 0) 1) (λ _. evaluate_short b) (λ _.
+    choose (eqb (get_or b 0 0) 2) (λ _. lex_short b) (λ _.
+      choose (eqb (get_or b 0 0) 3) (λ _. aggregate_short b) (λ _. (omega, omega))))

@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.gate.crate.given use classify-given
+from Rattle.gate.specs use votes, initial
+from RattleGenerated.Prelude use length, ◌+◌, ◌≡◌
+from Rattle.gate.crate.given use append-given
+from RattleGenerated.Prelude use ◌++◌
+from Rattle.gate.crate.given use fold-given
+from RattleGenerated.Prelude use ◌-◌, ◌≤◌
+from Rattle.gate.specs use searchKey, lower
+from Rattle.gate.crate.given use decode-given
+from RattleGenerated.Prelude use true, [], ◌∷◌
+from Rattle.gate.specs use decodeFrom
+from Rattle.gate.crate.given use skip_run-given
+from Rattle.gate.crate.given use literal-given
+from Rattle.gate.specs use skip, literal as matchName
+from Rattle.gate.crate.given use lex-given
+from Rattle.gate.specs use lexFrom, lex as lexSpec
+from Rattle.gate.crate.given use advance_impl-given
+from Rattle.gate.crate.given use glob-given
+from Rattle.gate.crate.given use exact-given
+from Rattle.gate.specs use advanceFrom, advanceImpl as advanceSpec, startRow, globFrom, glob as globSpec, same, sameFrom
+from Rattle.gate.crate.given use wild-given
+from Rattle.gate.crate.given use safe_ascii-given
+from Rattle.gate.crate.given use class_ok-given
+from Rattle.gate.specs use wild as isWild, safe, classes
+from Rattle.gate.crate.given use join-given
+from Rattle.gate.crate.given use canonical-given
+from Rattle.gate.specs use join as joinSpec, canonFrom, canonical as canonicalSpec
+from Rattle.gate.crate.given use matches-given
+from Rattle.gate.specs use anyHit, checks
+from Rattle.gate.crate.given use read_rules-given
+from Rattle.gate.specs use readRules, readFrom
+from Rattle.gate.crate.given use fetch-given
+from Rattle.gate.specs use Got
+from Rattle.gate.crate.given use serve-given
+from Rattle.gate.specs use Ready
+
+
+abbrev pub classify {𝓁} : classify-given {𝓁, _}
+classify = record {
+  loop-b = λ now. (votes now.v now.i now.b-iterator ≡ votes initial 0 now.cls.now)
+    × (now.i + length now.b-iterator ≡ length now.cls.now);
+}
+
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-b = λ now. now.v.old ++ now.b-iterator ≡ now.args.v.old ++ now.s.now;
+}
+
+abbrev pub fold {𝓁} : fold-given {𝓁, _}
+fold = record {
+  loop-k = λ now. (now.a ≤ now.b) × (now.b ≤ 1172) ×
+    (searchKey now.tab.now now.u now.a now.b (12 - now.k) ≡ lower now.tab.now now.u);
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-byte = λ now. decodeFrom now.tab.now now.key now.tails now.u now.minval now.blank now.out now.byte-iterator
+    ≡ decodeFrom now.tab.now now.key 0 0 0 true [] now.s.now;
+}
+
+abbrev pub skip_run {𝓁} : skip_run-given {𝓁, _}
+skip_run = record {
+  loop-j = λ now. (now.i ≡ now.j) × (skip now.c.now now.j now.digits ≡ skip now.c.now now.start now.digits);
+}
+
+abbrev pub literal {𝓁} : literal-given {𝓁, _}
+literal = record {
+  loop-x = λ now. matchName now.c.now now.i now.x-iterator ≡ matchName now.c.now now.start now.name.now;
+}
+
+abbrev pub lex {𝓁} : lex-given {𝓁, _}
+lex = record {
+  loop-i = λ now. lexFrom now.c.now now.x now.i (length now.c.now - now.i) ≡ lexSpec now.c.now;
+}
+
+abbrev pub advance_impl {𝓁} : advance_impl-given {𝓁, _}
+advance_impl = record {
+  loop-u = λ now. advanceFrom now.row.old now.t now.j now.diag now.left now.u-iterator ≡ advanceSpec now.args.row.old now.key.now now.t;
+}
+
+abbrev pub glob {𝓁} : glob-given {𝓁, _}
+glob = record {
+  loop-x = λ now. startRow now.row now.x-iterator ≡ startRow [ true ] now.key.now;
+  loop-i = λ now. globFrom now.g.now now.key.now now.row now.skip now.i (length now.g.now - now.i) ≡ globSpec now.g.now now.key.now;
+}
+
+abbrev pub exact {𝓁} : exact-given {𝓁, _}
+exact = record {
+  loop-i = λ now. sameFrom now.g.now now.key.now now.i (length now.g.now - now.i) ≡ same now.g.now now.key.now;
+}
+
+abbrev pub wild {𝓁} : wild-given {𝓁, _}
+wild = record {
+  loop-b = λ now. isWild now.b-iterator ≡ isWild now.p.now;
+}
+
+abbrev pub safe_ascii {𝓁} : safe_ascii-given {𝓁, _}
+safe_ascii = record {
+  loop-b = λ now. safe now.b-iterator ≡ safe now.s.now;
+}
+
+abbrev pub class_ok {𝓁} : class_ok-given {𝓁, _}
+class_ok = record {
+  loop-b = λ now. classes now.b-iterator ≡ classes now.cls.now;
+}
+
+abbrev pub join {𝓁} : join-given {𝓁, _}
+join = record {
+  loop-item = λ now. joinSpec now.out now.item-iterator ≡ joinSpec [] now.stack.now;
+}
+
+abbrev pub canonical {𝓁} : canonical-given {𝓁, _}
+canonical = record {
+  loop-i = λ now. (now.start ≤ now.i) ×
+    (canonFrom now.p.now now.stack now.start now.i (length now.p.now - now.i) ≡ canonicalSpec now.tab.now now.p.now);
+}
+
+abbrev pub matches {𝓁} : matches-given {𝓁, _}
+matches = record {
+  loop-g = λ now. anyHit (checks now.literal now.key.now) now.g-iterator ≡ anyHit (checks now.literal now.key.now) now.rules.now;
+}
+
+abbrev pub read_rules {𝓁} : read_rules-given {𝓁, _}
+read_rules = record {
+  loop-j = λ now. readFrom now.tab.now now.s.now now.lit now.pos now.limit now.bad now.acc (now.n - now.j)
+    ≡ readRules now.tab.now now.s.now now.start now.lit;
+}
+
+abbrev pub fetch {𝓁} : fetch-given {𝓁, _}
+fetch = record {
+  loop-out = λ now. (length now.out ≤ now.size) × (length now.buffer ≡ 4096) × Got now.io.old now.io.now now.out;
+}
+
+abbrev pub serve {𝓁} : serve-given {𝓁, _}
+serve = record { frames = λ now. Ready now.tab.now now.io.now }

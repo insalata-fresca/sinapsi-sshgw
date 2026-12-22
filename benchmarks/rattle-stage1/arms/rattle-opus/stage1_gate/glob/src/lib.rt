@@ -1,0 +1,151 @@
+//! Glob matching over folded UTF-16 units (specification section 4).
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub enum Tok {
+    Lit(u16),
+    QMark,
+    Star,
+    DStar,
+}
+
+pub fn tokenize(key: &[u16]) -> Vec<Tok>
+    ensures { result ≡ specs.tokenize key.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < key.len() {
+        let u = key[i];
+        if u == 42 {
+            if i + 1 < key.len() {
+                if key[i + 1] == 42 {
+                    out.push(Tok::DStar);
+                    i += 2;
+                    continue;
+                }
+            }
+            out.push(Tok::Star);
+            i += 1;
+            continue;
+        }
+        if u == 63 {
+            out.push(Tok::QMark);
+            i += 1;
+            continue;
+        }
+        out.push(Tok::Lit(u));
+        i += 1;
+    }
+    out
+}
+
+/// Whether one unit is in the token's class.
+#[inline(always)]
+fn allows(tok: Tok, x: u16) -> bool
+    ensures { result ≡ specs.allows tok x }
+{
+    match tok {
+        Tok::Lit(u) => x == u,
+        Tok::QMark => x != 47,
+        Tok::Star => x != 47,
+        Tok::DStar => x != 10,
+    }
+}
+
+#[inline(always)]
+fn repeats(tok: Tok) -> bool
+    ensures { result ≡ specs.repeats tok }
+{
+    match tok {
+        Tok::Lit(_) => false,
+        Tok::QMark => false,
+        Tok::Star => true,
+        Tok::DStar => true,
+    }
+}
+
+#[inline(always)]
+fn next(tok: Tok, last: bool, before: bool, here: bool, x: u16) -> bool
+    ensures { result ≡ specs.next tok last before here x }
+{
+    let fits = allows(tok, x);
+    if repeats(tok) {
+        if here {
+            return true;
+        }
+        return last && fits;
+    }
+    before && fits
+}
+
+/// From which prefixes of `key` the tokens before `tok` match, to which the tokens up to it match.
+fn advance(tok: Tok, key: &[u16], old: &[bool]) -> Vec<bool>
+    requires { length old.now ≡ length key.now + 1 }
+    ensures { result ≡ specs.advance tok key.now old.now }
+{
+    let first = old[0];
+    let mut last = repeats(tok) && first;
+    let mut new = Vec::new();
+    new.push(last);
+    let mut j: usize = 0;
+    while j < key.len() {
+        last = next(tok, last, old[j], old[j + 1], key[j]);
+        new.push(last);
+        j += 1;
+    }
+    new
+}
+
+fn start(key: &[u16]) -> Vec<bool>
+    ensures { result ≡ specs.start key.now }
+{
+    let mut row = Vec::new();
+    row.push(true);
+    for &_x in key {
+        row.push(false);
+    }
+    row
+}
+
+/// The whole key matches, or all of it but one final LF.
+fn accepts(key: &[u16], row: &[bool]) -> bool
+    requires { length row.now ≡ length key.now + 1 }
+    ensures { result ≡ specs.accepts key.now row.now }
+{
+    let n = key.len();
+    if row[n] {
+        return true;
+    }
+    if n == 0 {
+        return false;
+    }
+    if key[n - 1] != 10 {
+        return false;
+    }
+    row[n - 1]
+}
+
+/// `MATCH`, on tokens and a key.
+pub fn matches(toks: &[Tok], key: &[u16]) -> bool
+    ensures { result ≡ specs.matches toks.now key.now }
+{
+    let mut row = start(key);
+    for &tok in toks {
+        row = advance(tok, key, &row);
+    }
+    accepts(key, &row)
+}
+
+/// `ANY`, given the input's key.
+pub fn any(globs: &[Vec<u8>], key: &[u16]) -> bool
+    ensures { result ≡ specs.any globs.now key.now }
+{
+    for glob in globs {
+        if matches(&tokenize(&gate_text::key(glob)), key) {
+            return true;
+        }
+    }
+    false
+}

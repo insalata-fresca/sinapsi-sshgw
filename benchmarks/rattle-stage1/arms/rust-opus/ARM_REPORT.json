@@ -1,0 +1,25 @@
+{
+  "arm": "rust-opus",
+  "model": "claude-opus-5-6",
+  "started_at": "2026-12-21T20:59:40Z",
+  "finished_at": "2026-12-21T21:16:19Z",
+  "wall_seconds": 999,
+  "binary_path": "arms/rust-opus/target/release/gate-filter",
+  "binary_sha256": "9f2f76125479e35b6b667a8cca00629d2fc94dbd7759f608d033e852732deda7",
+  "src_non_test_lines": 978,
+  "test_lines": 1578,
+  "unit_tests_passed": 48,
+  "fuzz_iterations": 1942000,
+  "notes": [
+    "src_non_test_lines = src/*.rs plus build.rs (raw wc -l); src/ contains no tests.",
+    "unit_tests_passed = 32 spec/protocol tests + 11 seeded property/fuzz tests + 5 tests of the compiled binary.",
+    "fuzz_iterations is one default `cargo test --release` run. A separate soak (FUZZ_SCALE=100, FUZZ_SEED=1..3) ran 582,600,000 further iterations in about 3 minutes: 0 panics, 0 invariant violations, 0 model disagreements.",
+    "Property tests compare the core with reference models in tests/common/mod.rs. The same author wrote both from the same spec, so a shared misreading would not be caught.",
+    "Test-strength check: 37 hand-written mutants of src/, all killed by the suite.",
+    "Tests also pass in debug mode with overflow checks on.",
+    "#![forbid(unsafe_code)], std only, zero dependencies, statically linked. Lowercase table SHA-256 is verified by build.rs before it is embedded.",
+    "Container toolchain is rustc 1.99.0-nightly; no nightly features are used, but the build was not checked on a stable toolchain.",
+    "Spec-silent choices: a stdin/stdout I/O error exits 2; an empty body passed directly to the core (unreachable through the wrapper) is MALFORMED.",
+    "Largest adversarial path-policy frame tested (4,096-byte path, 256 wildcard-heavy globs) took about 0.4 s."
+  ]
+}
