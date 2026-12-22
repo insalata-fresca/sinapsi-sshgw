@@ -1,0 +1,530 @@
+pub from Rattle.std.specs.System.Io use Own, all_calls, WritesOn, GivesUp
+from Rattle.std.specs.System.Io use Exchange, Reads, bytes_read
+from RattleIntegers.Integer use pos as positive, negsuc
+from native.List use set
+from Rattle.gate.types use Scan
+from native.List use get_or, take, drop
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+
+-- Section 5.2, after successful canonicalization
+abbrev pub decision : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → ℕ
+decision pc pp sc sp gd exempt mode allowed denied =
+  cond ((pc && not sc) || (pp && not sp)) 5
+    (cond mode (cond allowed (cond denied 7 0) 6)
+      (cond ((gd || denied) && not exempt) 8 0))
+
+abbrev pub cell : ℕ → ℕ → Bool → Bool → Bool → Bool
+cell t u diag left up =
+  cond (eqb t 65536) (up || (left && not (eqb u 10)))
+    (cond (eqb t 42) (up || (left && not (eqb u 47)))
+      (diag && cond (eqb t 63) (not (eqb u 47)) (eqb t u)))
+
+abbrev pub Vote : Type 0
+Vote = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub step : Vote → ℕ → ℕ → Vote
+step v b i =
+  cond (eqb b 5) (0, 3, 1, i)
+    (cond (eqb v.0 0 || eqb b 0) v
+      (cond (leb 3 b) (0, 3, 2, i) (1, cond (eqb v.1 2) 2 b, 0, i)))
+
+abbrev pub votes : Vote → ℕ → List ℕ → Vote
+votes v _ [] = v
+votes v i (b ∷ bs) = cond (eqb b 5) (0, 3, 1, i) (votes (step v b i) (i + 1) bs)
+
+abbrev pub initial : Vote
+initial = (2, 0, 0, 65535)
+
+abbrev pub allRead : List ℕ → Bool
+allRead [] = true
+allRead (b ∷ bs) = eqb b 0 && allRead bs
+
+abbrev pub hasSecret : List ℕ → Bool
+hasSecret [] = false
+hasSecret (b ∷ bs) = eqb b 5 || hasSecret bs
+
+-- A list of rules, interpreted by an arbitrary matcher on this key.
+abbrev pub anyHit : (List ℕ → Bool) → List (List ℕ) → Bool
+anyHit _ [] = false
+anyHit f (x ∷ xs) = f x || anyHit f xs
+
+abbrev pub as16 : ℕ → List ℕ
+as16 n = [ n / 256 % 256, n % 256 ]
+
+abbrev pub wire : Vote → ℕ → ℕ → List ℕ
+wire v cause code = [ 0, v.0, v.1, v.2, cause, code ] ++ as16 v.3
+
+abbrev pub refuse : ℕ → ℕ → ℕ → List ℕ
+refuse kind cause code = wire (0, 3, kind, 65535) cause code
+
+abbrev pub pipeline : Bool → Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+pipeline valid blank err stages words raw cls =
+  cond valid
+    (cond blank (refuse 2 2 0)
+      (cond (eqb err 0)
+        (cond (eqb stages 0) (refuse 2 4 0)
+          (cond (ltb 64 stages || ltb 512 words) [ 3 ]
+            (cond (eqb stages (length cls)) (wire (votes initial 0 cls) 0 0) [ 5 ])))
+        (refuse (cond (eqb err 11 || not (eqb raw 0)) 1 2) 3 err)))
+    (refuse 2 1 0)
+
+
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte s i = cond (ltb i (length s)) (get_or s i 0) 0
+
+abbrev pub unit : List ℕ → ℕ → ℕ
+unit s i = cond (ltb i (length s)) (get_or s i 65537) 65537
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus a b = (a + b) % 18446744073709551616
+
+abbrev pub word : List ℕ → ℕ → ℕ
+word s i = byte s i * 256 + byte s (plus i 1)
+
+abbrev pub slice : List ℕ → ℕ → ℕ → List ℕ
+slice s i n = cond (leb (i + n) (length s)) (take n (drop i s)) []
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between x a b = leb a x && leb x b
+
+abbrev pub white : ℕ → Bool
+white x = between x 9 13 || eqb x 32 || eqb x 133 || eqb x 160 || eqb x 5760 ||
+          between x 8192 8202 || eqb x 8232 || eqb x 8233 || eqb x 8239 || eqb x 8287 || eqb x 12288
+
+abbrev pub lead : ℕ → ℕ × ℕ × ℕ
+lead b = cond (ltb b 128) (0, b, 0)
+  (cond (ltb b 194) (0, 0, 1)
+  (cond (ltb b 224) (1, b % 32, 128)
+  (cond (ltb b 240) (2, b % 16, 2048)
+  (cond (ltb b 245) (3, b % 8, 65536) (0, 0, 1)))))
+
+abbrev pub scalar : ℕ → ℕ → Bool
+scalar x m = between x m 1114111 && not (between x 55296 57343)
+
+abbrev pub ctrl : ℕ → Bool
+ctrl b = eqb b 60 || eqb b 40 || eqb b 41 || eqb b 123 || eqb b 125 ||
+         eqb b 96 || eqb b 36 || eqb b 92 || eqb b 10 || eqb b 13
+
+abbrev pub space : ℕ → Bool
+space b = eqb b 32 || eqb b 9
+
+
+-- Search the packed big-endian table, narrowing [lo, hi) at each step.
+unfoldable pub searchKey : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+searchKey tab u lo hi zero = u
+searchKey tab u lo hi (suc fuel) =
+  let mid = (lo + hi) / 2 in
+  let x = word tab (mid * 4) in
+  cond (leb hi lo) u (cond (eqb x u) (word tab (mid * 4 + 2))
+    (cond (ltb x u) (searchKey tab u (mid + 1) hi fuel) (searchKey tab u lo mid fuel)))
+
+abbrev pub lower : List ℕ → ℕ → ℕ
+lower tab u = cond (ltb u 128) (cond (between u 65 90) (u + 32) u) (searchKey tab u 0 1172 12)
+
+
+abbrev pub encode : List ℕ → ℕ → List ℕ
+encode tab u = cond (ltb u 65536) [ lower tab u ]
+  [ 55296 + (u - 65536) / 1024, 56320 + (u - 65536) % 1024 ]
+
+abbrev pub Decoded : Type 0
+Decoded = Bool × Bool × List ℕ
+
+-- Consume one byte of RFC 3629. Pending tails carry a shortest-form threshold.
+abbrev pub decodeFrom : List ℕ → Bool → ℕ → ℕ → ℕ → Bool → List ℕ → List ℕ → Decoded
+decodeFrom tab key t u m blank out [] = (eqb t 0, blank, out)
+decodeFrom tab key t u m blank out (b ∷ bs) =
+  let part = cond (eqb t 0) (lead b) (t - 1, (u * 64 + b % 64) % 18446744073709551616, m) in
+  let complete = eqb part.0 0 in
+  let invalid = (not (eqb t 0) && not (between b 128 191)) || (complete && not (scalar part.1 part.2)) in
+  cond invalid (false, false, out)
+    (decodeFrom tab key part.0 part.1 part.2
+      (blank && (not complete || white part.1))
+      (cond (complete && key) (out ++ encode tab part.1) out) bs)
+
+
+abbrev pub initScan : Scan
+initScan = record { q = 0; skip = 0; expand = false; active = false; descriptor = true; token = []; stage = []; payload = []; words = 0; total_words = 0; stages = 0 }
+
+abbrev pub endToken : Scan → Scan
+endToken x = cond x.active
+  (record { q = x.q; skip = x.skip; expand = x.expand; active = false; descriptor = true; token = []; stage = (x.stage ++ as16 (length x.token)) ++ x.token; payload = x.payload; words = plus x.words 1; total_words = plus x.total_words 1; stages = x.stages }) x
+
+abbrev pub finishStage : Scan → Scan
+finishStage x = record { q = x.q; skip = x.skip; expand = x.expand; active = x.active; descriptor = x.descriptor; token = x.token; stage = []; payload = (x.payload ++ as16 x.words) ++ x.stage; words = 0; total_words = x.total_words; stages = plus x.stages 1 }
+
+abbrev pub ScanResult : Type 0
+ScanResult = ℕ × ℕ × Scan
+
+abbrev pub quoteStep : Scan → ℕ → ℕ → ℕ → ScanResult
+quoteStep x b next i =
+  let slash = eqb x.q 34 && eqb b 92 in
+  let y : Scan = record { q = x.q; skip = cond (slash && eqb next 92) (plus i 2) x.skip; expand = x.expand; active = x.active; descriptor = x.descriptor; token = x.token; stage = x.stage; payload = x.payload; words = x.words; total_words = x.total_words; stages = x.stages } in
+  cond (slash && eqb next 34) (1, 0, x)
+    (cond (eqb x.q b) (0, 0, record { q = 0; skip = y.skip; expand = y.expand; active = y.active; descriptor = y.descriptor; token = y.token; stage = y.stage; payload = y.payload; words = y.words; total_words = y.total_words; stages = y.stages })
+      (cond (eqb x.q 34 && (eqb b 36 || eqb b 96)) (2, b, y)
+        (0, 0, record { q = y.q; skip = y.skip; expand = y.expand; active = y.active; descriptor = y.descriptor; token = x.token ++ [ b ]; stage = y.stage; payload = y.payload; words = y.words; total_words = y.total_words; stages = y.stages })))
+
+abbrev pub bound : List ℕ → ℕ → Bool
+bound c j = eqb j (length c) || space (byte c j) || eqb (byte c j) 124
+
+abbrev pub skipRun : List ℕ → Bool → ℕ → ℕ → ℕ
+skipRun c digits i zero = i
+skipRun c digits i (suc n) =
+  cond (cond digits (between (byte c i) 48 57) (space (byte c i)))
+    (skipRun c digits (i + 1) n) i
+
+abbrev pub skip : List ℕ → ℕ → Bool → ℕ
+skip c i digits = skipRun c digits i (length c - i)
+
+abbrev pub literal : List ℕ → ℕ → List ℕ → ℕ
+literal c i [] = cond (bound c i) i 0
+literal c i (b ∷ bs) = cond (eqb (byte c i) b) (literal c (plus i 1) bs) 0
+
+abbrev pub redir : List ℕ → ℕ → Bool → ℕ
+redir c s fd =
+  let i = plus s 1 in
+  let first = plus i 1 in
+  let j = skip c first true in
+  let k = skip c (cond (eqb (byte c i) 62) first i) false in
+  cond (eqb (byte c s) 62)
+    (cond (eqb (byte c i) 38)
+       (cond (fd && ltb first j && bound c j) j 0)
+       (literal c k [ 47, 100, 101, 118, 47, 110, 117, 108, 108 ])) 0
+
+
+abbrev pub unquoted : Scan → List ℕ → ℕ → ℕ → ScanResult
+unquoted x c i b =
+  let amp = redir c (plus i 1) false in
+  let gt = redir c i true in
+  let y = endToken x in
+  let glob = eqb b 42 || eqb b 63 || eqb b 91 ||
+    (eqb b 126 && (not x.active || eqb (byte c ((i + 18446744073709551615) % 18446744073709551616)) 61)) in
+  cond (eqb b 39 || eqb b 34) (0, 0, record { q = b; skip = x.skip; expand = x.expand; active = true; descriptor = false; token = x.token; stage = x.stage; payload = x.payload; words = x.words; total_words = x.total_words; stages = x.stages })
+  (cond (space b) (0, 0, y)
+  (cond (eqb b 38) (cond (eqb amp 0) (3, 0, x) (0, 0, record { q = y.q; skip = amp; expand = y.expand; active = y.active; descriptor = y.descriptor; token = y.token; stage = y.stage; payload = y.payload; words = y.words; total_words = y.total_words; stages = y.stages }))
+  (cond (eqb b 59) (4, 0, x)
+  (cond (eqb b 124) (cond (eqb y.words 0) (5, 0, y) (0, 0, finishStage y))
+  (cond (eqb b 62) (cond (not x.descriptor || eqb gt 0) (6, 0, x)
+    (0, 0, record { q = x.q; skip = gt; expand = x.expand; active = false; descriptor = x.descriptor; token = []; stage = x.stage; payload = x.payload; words = x.words; total_words = x.total_words; stages = x.stages }))
+  (cond (eqb b 35 && not x.active) (7, 0, x)
+  (cond (ctrl b) (8, b, x)
+    (0, 0, record { q = x.q; skip = x.skip; expand = x.expand || glob; active = true; descriptor = x.descriptor && between b 48 57; token = x.token ++ [ b ]; stage = x.stage; payload = x.payload; words = x.words; total_words = x.total_words; stages = x.stages }))))))))
+
+abbrev pub scanImpl : Scan → List ℕ → ℕ → ScanResult
+scanImpl x c i = cond (eqb x.q 0) (unquoted x c i (byte c i))
+  (quoteStep x (byte c i) (byte c (plus i 1)) i)
+
+
+unfoldable pub scan : Scan → List ℕ → ℕ → ScanResult
+scan = scanImpl
+
+abbrev pub close : Scan → ScanResult
+close x =
+  let y = endToken x in
+  let z = cond (eqb y.words 0) y (finishStage y) in
+  cond (eqb x.q 0)
+    (cond (eqb y.words 0 && ltb 0 y.stages) (10, 0, y)
+      (cond z.expand (11, 0, z) (0, 0, z))) (9, 0, x)
+
+abbrev pub lexFrom : List ℕ → Scan → ℕ → ℕ → ScanResult
+lexFrom c x i zero = close x
+lexFrom c x i (suc n) =
+  let r : ScanResult = cond (ltb i x.skip) (0, 0, x) (scan x c i) in
+  cond (eqb r.0 0) (lexFrom c r.2 (i + 1) n) r
+
+abbrev pub lex : List ℕ → ScanResult
+lex c = lexFrom c initScan 0 (length c)
+
+abbrev pub lexWire : ScanResult → List ℕ
+lexWire r =
+  let x = r.2 in
+  cond (eqb r.0 0)
+    (cond (ltb 64 x.stages || ltb 512 x.total_words) [ 3 ]
+      (([ 0, 0, r.1 ] ++ as16 x.stages) ++ x.payload))
+    [ 0, r.0, r.1 ]
+
+
+abbrev pub aggregate : List ℕ → List ℕ → ℕ → List ℕ → List ℕ
+aggregate tab c raw cls =
+  let d = decodeFrom tab false 0 0 0 true [] c in
+  let r = lex c in
+  pipeline d.0 d.1 r.0 r.2.stages r.2.total_words raw cls
+
+
+-- The Boolean vector represents reachable prefix lengths. A star can
+-- extend the new row to its left or accept the old row at zero cost.
+abbrev pub hit : List Bool → ℕ → Bool
+hit row j = ltb j (length row) && get_or row j false
+
+abbrev pub startRow : List Bool → List ℕ → List Bool
+startRow acc [] = acc
+startRow acc (_ ∷ xs) = startRow (acc ++ [ false ]) xs
+
+abbrev pub advanceFrom : List Bool → ℕ → ℕ → Bool → Bool → List ℕ → List Bool
+advanceFrom row t j diag left [] = row
+advanceFrom row t j diag left (u ∷ us) =
+  let up = hit row j in
+  let ok = cell t u diag left up in
+  cond (ltb j (length row)) (advanceFrom (set row j ok) t (j + 1) up ok us) row
+
+abbrev pub advanceImpl : List Bool → List ℕ → ℕ → List Bool
+advanceImpl row key t =
+  let d = hit row 0 in
+  let l = d && (eqb t 42 || eqb t 65536) in
+  cond (eqb (length row) 0) row (advanceFrom (set row 0 l) t 1 d l key)
+
+unfoldable pub advance : List Bool → List ℕ → ℕ → List Bool
+advance = advanceImpl
+
+abbrev pub accept : List Bool → List ℕ → Bool
+accept row key =
+  let n = length key in
+  hit row n || (ltb 0 n && eqb (unit key (n - 1)) 10 && hit row (n - 1))
+
+abbrev pub globFrom : List ℕ → List ℕ → List Bool → Bool → ℕ → ℕ → Bool
+globFrom g key row skip i zero = accept row key
+globFrom g key row skip i (suc n) =
+  let t = unit g i in
+  let pair = eqb t 42 && eqb (unit g (plus i 1)) 42 in
+  globFrom g key (cond skip row (advance row key (cond pair 65536 t)))
+    (not skip && pair) (i + 1) n
+
+abbrev pub glob : List ℕ → List ℕ → Bool
+glob g key = globFrom g key (startRow [ true ] key) false 0 (length g)
+
+abbrev pub sameFrom : List ℕ → List ℕ → ℕ → ℕ → Bool
+sameFrom g key i zero = true
+sameFrom g key i (suc n) = eqb (unit g i) (unit key i) && sameFrom g key (i + 1) n
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same g key = eqb (length g) (length key) && sameFrom g key 0 (length g)
+
+
+abbrev pub wild : List ℕ → Bool
+wild [] = false
+wild (b ∷ bs) = eqb b 42 || eqb b 63 || eqb b 91 || eqb b 93 || wild bs
+
+abbrev pub safe : List ℕ → Bool
+safe [] = true
+safe (b ∷ bs) = between b 32 126 && not (between b 65 90) && safe bs
+
+abbrev pub classes : List ℕ → Bool
+classes [] = true
+classes (b ∷ bs) = leb b 5 && classes bs
+
+
+abbrev pub Stack : Type 0
+Stack = List (List ℕ)
+
+abbrev pub segment : Stack → List ℕ → Bool × Stack
+segment xs seg =
+  let dot = eqb (byte seg 0) 46 in
+  cond (eqb (length seg) 0 || (eqb (length seg) 1 && dot)) (true, xs)
+    (cond (eqb (length seg) 2 && dot && eqb (byte seg 1) 46)
+      (not (eqb (length xs) 0), take (length xs - 1) xs)
+      (true, xs ++ [ seg ]))
+
+abbrev pub join : List ℕ → Stack → List ℕ
+join out [] = cond (eqb (length out) 0) [ 47 ] out
+join out (x ∷ xs) = join ((out ++ [ 47 ]) ++ x) xs
+
+abbrev pub Canon : Type 0
+Canon = ℕ × List ℕ
+
+abbrev pub canonFrom : List ℕ → Stack → ℕ → ℕ → ℕ → Canon
+canonFrom p xs start i zero =
+  let r = segment xs (slice p start (length p - start)) in
+  cond r.0 (0, join [] r.1) (4, [])
+canonFrom p xs start i (suc n) =
+  let slash = eqb (byte p i) 47 in
+  let r = cond slash (segment xs (slice p start (i - start))) (true, xs) in
+  cond r.0 (canonFrom p r.1 (cond slash (i + 1) start) (i + 1) n) (4, [])
+
+abbrev pub canonical : List ℕ → List ℕ → Canon
+canonical tab p =
+  cond (eqb (byte p 0) 47)
+    (cond (decodeFrom tab false 0 0 0 true [] p).0
+      (cond (wild p) (3, []) (canonFrom p [] 0 0 (length p))) (2, [])) (1, [])
+
+
+-- Policies are lists of folded UTF-16 rule keys. Only safe uses exact equality.
+abbrev pub Key : Type 0
+Key = List ℕ
+
+abbrev pub Rules : Type 0
+Rules = List Key
+
+abbrev pub checks : Bool → Key → Key → Bool
+checks literal key g = cond literal (same g key) (glob g key)
+
+abbrev pub hits : Rules → Key → Bool
+hits rules key = anyHit (checks false key) rules
+
+abbrev pub exempt : Rules → Key → Bool
+exempt rules key = anyHit (checks true key) rules
+
+abbrev pub policy : Key → Key → Rules → Rules → Rules → Rules → Rules → Rules → ℕ
+policy c p prot safe gd over allow deny =
+  decision (hits prot c) (hits prot p) (exempt safe c) (exempt safe p)
+    (hits gd c) (hits over c) (not (eqb (length allow) 0)) (hits allow c) (hits deny c)
+
+
+abbrev pub key : List ℕ → List ℕ → Key
+key tab s = (decodeFrom tab true 0 0 0 true [] s).2
+
+-- pos, structurally malformed, too large, bad encoding, rules
+abbrev pub Parsed : Type 0
+Parsed = ℕ × Bool × Bool × Bool × Rules
+
+abbrev pub oneRule : List ℕ → List ℕ → Bool → ℕ → ℕ × Bool × Bool × Bool × Key
+oneRule tab s lit pos =
+  let size = word s pos in
+  let start = plus pos 2 in
+  let stop = plus start size in
+  let entry = slice s start size in
+  let d = decodeFrom tab true 0 0 0 true [] entry in
+  (stop, ltb (length s) stop, ltb 256 size, not (cond lit (safe entry) d.0), d.2)
+
+unfoldable pub one : List ℕ → List ℕ → Bool → ℕ → ℕ × Bool × Bool × Bool × Key
+one = oneRule
+
+abbrev pub readFrom : List ℕ → List ℕ → Bool → ℕ → Bool → Bool → Rules → ℕ → Parsed
+readFrom tab s lit pos limit bad acc zero = (pos, false, limit, bad, acc)
+readFrom tab s lit pos limit bad acc (suc n) =
+  let r = one tab s lit pos in
+  cond r.1 (r.0, true, limit, bad, acc)
+    (readFrom tab s lit r.0 (limit || r.2) (bad || r.3) (acc ++ [ r.4 ]) n)
+
+abbrev pub readRules : List ℕ → List ℕ → ℕ → Bool → Parsed
+readRules tab s i lit =
+  let pos = plus i 2 in
+  cond (ltb (length s) pos) (pos, true, false, false, [])
+    (readFrom tab s lit pos false false [] (word s i))
+
+
+abbrev pub responsePath : List ℕ → List ℕ → Rules → Rules → Rules → Rules → Rules → Rules → List ℕ
+responsePath tab p prot safe gd over allow deny =
+  let r = canonical tab p in
+  let d = cond (eqb r.0 0) (policy (key tab r.1) (key tab p) prot safe gd over allow deny) r.0 in
+  ([ 0, d ] ++ as16 (length r.1)) ++ r.1
+
+abbrev pub eval : List ℕ → List ℕ → ℕ → List ℕ
+eval tab s n =
+  let a = readRules tab s (plus n 3) false in
+  let b = readRules tab s a.0 true in
+  let c = readRules tab s b.0 false in
+  let d = readRules tab s c.0 false in
+  let e = readRules tab s d.0 false in
+  let f = readRules tab s e.0 false in
+  let count = plus (plus (plus (plus (length a.4) (length c.4)) (length d.4)) (length e.4)) (length f.4) in
+  cond (a.1 || b.1 || c.1 || d.1 || e.1 || f.1 || not (eqb f.0 (length s))) [ 1 ]
+    (cond (ltb 4096 n || ltb 256 count || ltb 32 (length b.4) ||
+           a.2 || b.2 || c.2 || d.2 || e.2 || f.2) [ 3 ]
+      (cond (a.3 || b.3 || c.3 || d.3 || e.3 || f.3) [ 4 ]
+        (responsePath tab (slice s 3 n) a.4 b.4 c.4 d.4 e.4 f.4)))
+
+
+-- Section 7. All offsets are bounded by 16-bit lengths in a frame.
+abbrev pub frame : List ℕ → List ℕ → List ℕ
+frame tab s =
+  let op = byte s 0 in
+  let n = word s 1 in
+  let stop = plus n 3 in
+  let c = slice s 3 n in
+  let raw = byte s stop in
+  let count = word s (plus stop 1) in
+  let start = plus stop 3 in
+  let cls = slice s start count in
+  cond (eqb op 1) (eval tab s n)
+    (cond (eqb op 2)
+      (cond (eqb stop (length s)) (cond (ltb 24576 n) [ 3 ] (lexWire (lex c))) [ 1 ])
+      (cond (eqb op 3)
+        (cond (ltb 1 raw || not (eqb (plus start count) (length s)) || not (classes cls)) [ 1 ]
+          (cond (ltb 24576 n || ltb 64 count) [ 3 ] (aggregate tab c raw cls)))
+        [ 2 ]))
+
+
+-- Input groups contain exactly successful non-empty reads. The read that
+-- detects EOF or a system error is kept separate from the successful prefix.
+abbrev pub Calls : Type 0
+Calls = List Exchange
+
+pub data Got (before : Calls) : Calls → List ℕ → Type 0 where
+  begin : Got before before []
+  more : (middle after : Calls) (bytes : List ℕ) (size count : ℕ)
+    → Got before middle bytes → (it : Reads 0 size middle after)
+    → it.call.result ≡ positive count → 0 < count
+    → Got before after (bytes ++ bytes_read it.call)
+
+abbrev pub Reading : ℕ → Calls → Calls → Type 0
+Reading n before after =
+  (middle : Calls) × (prefix : List ℕ) × (size : ℕ) × Got before middle prefix
+    × (length prefix + size ≤ n) × Reads 0 size middle after
+
+abbrev pub Fetched : ℕ → Calls → Calls → List ℕ → Type 0
+Fetched n before after bytes =
+  ((length bytes ≡ n) × Got before after bytes)
+  ⊎ ((length bytes < n) × (middle : Calls) × (size : ℕ) × Got before middle bytes
+      × (it : Reads 0 size middle after) × (it.call.result ≡ positive 0))
+
+abbrev pub ReadError : ℕ → Calls → Calls → Type 0
+ReadError n before after =
+  (middle : Calls) × (prefix : List ℕ) × (size : ℕ) × (error : ℕ) × Got before middle prefix
+  × (length prefix + size ≤ n) × (it : Reads 0 size middle after) × (it.call.result ≡ negsuc error)
+
+
+abbrev pub header : List ℕ → ℕ
+header h = byte h 0 * 16777216 + byte h 1 * 65536 + byte h 2 * 256 + byte h 3
+
+abbrev pub prefix : ℕ → List ℕ
+prefix n = [ n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256 ]
+
+abbrev pub Request : Calls → Calls → List ℕ → Type 0
+Request before after body =
+  (mid : Calls) × (h : List ℕ) × Fetched 4 before mid h × (length h ≡ 4)
+    × (0 < header h) × (header h ≤ 65536)
+    × Fetched (header h) mid after body × (length body ≡ header h)
+
+pub data Ready (tab : List ℕ) : Calls → Type 0 where
+  startStream : Ready tab []
+  completeFrame : (before read sent after : Calls) (body : List ℕ)
+    → Ready tab before → Request before read body
+    → WritesOn 1 (prefix (length (frame tab body))) read sent []
+    → WritesOn 1 (frame tab body) sent after []
+    → Ready tab after
+
+-- Every intermediate prefix is reading the header or body of exactly one
+-- new request, or writing that request's length or reply, in order.
+pub data Stream (tab : List ℕ) : Calls → Type 0 where
+  readingHeader : (before after : Calls) → Ready tab before → Reading 4 before after → Stream tab after
+  readingBody : (before mid after : Calls) (h : List ℕ) → Ready tab before
+    → Fetched 4 before mid h → length h ≡ 4 → 0 < header h → header h ≤ 65536
+    → Reading (header h) mid after → Stream tab after
+  writingHeader : (before read after : Calls) (body left : List ℕ)
+    → Ready tab before → Request before read body
+    → WritesOn 1 (prefix (length (frame tab body))) read after left → Stream tab after
+  writingBody : (before read sent after : Calls) (body left : List ℕ)
+    → Ready tab before → Request before read body
+    → WritesOn 1 (prefix (length (frame tab body))) read sent []
+    → WritesOn 1 (frame tab body) sent after left → Stream tab after
+
+pub data End (tab : List ℕ) : ℕ → Calls → Type 0 where
+  headerFailure : (before after : Calls) → Ready tab before → ReadError 4 before after → End tab 2 after
+  cleanEnd : (before after : Calls) (h : List ℕ) → Ready tab before → Fetched 4 before after h
+    → length h ≡ 0 → End tab 0 after
+  badHeader : (before after : Calls) (h : List ℕ) → Ready tab before → Fetched 4 before after h
+    → 0 < length h → ((length h ≡ 4) → 0 < header h → header h ≤ 65536 → ⊥) → End tab 2 after
+  badBody : (before mid after : Calls) (h : List ℕ) → Ready tab before → Fetched 4 before mid h
+    → length h ≡ 4 → 0 < header h → header h ≤ 65536
+    → (ReadError (header h) mid after ⊎ ((body : List ℕ) × Fetched (header h) mid after body × (length body ≢ header h)))
+    → End tab 2 after
+  outputFailure : (before read after : Calls) (body : List ℕ) (err : ℕ)
+    → Ready tab before → Request before read body
+    → (GivesUp 1 (prefix (length (frame tab body))) read after err
+      ⊎ ((sent : Calls) × WritesOn 1 (prefix (length (frame tab body))) read sent []
+        × GivesUp 1 (frame tab body) sent after err))
+    → End tab 2 after
+

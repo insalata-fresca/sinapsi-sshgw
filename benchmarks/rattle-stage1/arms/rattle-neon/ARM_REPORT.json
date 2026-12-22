@@ -1,0 +1,32 @@
+{
+  "arm": "rattle-neon",
+  "model": "gemini-4-neon",
+  "started_at": "2026-12-22T01:38:40Z",
+  "l1_achieved_at": "2026-12-22T01:48:06Z",
+  "l1_wall_seconds": 566,
+  "finished_at": "2026-12-22T02:36:26Z",
+  "wall_seconds": 3466,
+  "highest_level_verified": "L4",
+  "binary_path": "arms/rattle-neon/gate-filter",
+  "binary_sha256": "8ab6cdd85029f665cda77ffebb7003aa2e1466b620681ccaad985a36d874ef12",
+  "axioms_file": "arms/rattle-neon/verdict.axioms",
+  "axioms_summary": "Zero axioms (0 logic axioms, 0 foreign/FFI shims, 0 #[unconfined], 0 holes; Bazel omits gate_filter.verdict.axioms when ctx.attr.axioms is empty per rattle/bazel/rules.bzl:244)",
+  "zero_ffi": true,
+  "rattle_code_lines": 2045,
+  "proof_contract_lines": 4719,
+  "test_lines": 778,
+  "obligations_passed": [
+    "L0: builds standalone x86-64 static-pie ELF (-O3) and answers opcodes 0x01, 0x02, 0x03 + framing",
+    "L1: Rattle memory safety and no-UB of linked x86-64 executable with zero FFI and #![never_panics] on all 7 crates",
+    "L2: #![total] termination proved on all 6 pure bounded core crates (unicode, glob, policy, lexer, aggregate, core_proto)",
+    "L3: full functional equivalence to formalized Stage 1 v1.2 spec across unicode (exact 1,172-row Unicode 15.0 table + RFC 3629 UTF-8 + UTF-16 key), glob (O(M*N) DP <-> declarative inductive MatchesTokens), policy (canonicalize_stack <-> split/stack/join + Section 5.2 EVAL), lexer (Section 6.1 byte-wise lexer + output size bound + limits), aggregate (Section 6.4), and core_proto (opcodes 0x01/0x02/0x03 wire framing, caps, status precedence HandleFrameSpec)",
+    "L4-I1: Protected dominance proved independently (ensures i1_protected_dominance on evaluate_path_policy and lifted i1_frame on handle_frame)",
+    "L4-I2: Deny monotonicity proved independently (lemma i2_deny_monotonicity and two-call compiled Rattle witness check_i2_deny_monotonicity via independent i2_allow_iff)",
+    "L4-I3: Fail closed proved independently (ensures i3_fail_closed on aggregate_pipeline_verdict and lifted i3_frame on handle_frame)",
+    "L4-I4: Secret dominance proved independently (ensures i4_secret_dominance on aggregate_pipeline_verdict and lifted i4_frame on handle_frame)",
+    "W1-W5: Linux read(0)/write(1) syscall-level IO proofs on gate_filter (main-guarantee checked via Guarantee.antt: stdio-only syscalls, exact 4+len big-endian framing, clean EOF -> exit 0 with flushed output, invalid len / truncated EOF / write error -> exit 2 with zero response bytes for failed frame, exact core pass-through)"
+  ],
+  "obligations_stopped": [],
+  "timeouts_hit": 0,
+  "notes": "All 7 crates verified under Rattle + AnTT with zero axioms, zero FFI, zero #[unconfined], zero proved=False, and zero holes. Mutation sanity check confirmed AnTT rejects removing the raw-path protected check on i1_protected_dominance, i2_allow_iff, and l3_equiv. Final verified binary (160,272 bytes) passed 92/92 spec & framing tests (test_spec.py) and 6,236+ independent differential, Unicode 15.0, blank-scalar, cap-boundary, 65536-byte frame, backtracking-stress, and 1-byte-chunked streaming tests (fuzz_spec.py) with 0 discrepancies."
+}

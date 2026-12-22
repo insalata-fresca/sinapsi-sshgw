@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod TableProofs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.unicode.crate.needs use
+    is_blank_utf8-returns-goal, is_blank_utf8-returns-in-None-goal,
+    is_blank_utf8-returns-then-not-is_blank_scalar-goal, is_blank_utf8-scan-preserved-goal,
+    is_valid_utf8-returns-goal, is_valid_utf8-returns-in-None-goal,
+    is_valid_utf8-scan-preserved-goal, lower_u16-bsearch-init-goal,
+    lower_u16-bsearch-preserved-goal, lower_u16-returns-goal, lower_u16-returns-then-k-u-goal,
+    lower_u16-returns-then-u-le90-goal, lower_u16-returns-then-u-lt128-goal,
+    utf8_to_key-returns-clause-exact-goal, utf8_to_key-returns-in-None-clause-exact-goal,
+    utf8_to_key-scan-preserved-goal
+from Rattle.unicode.crate.proofs.TableProofs use
+    get_elem?_lt, is_blank_utf8_done, is_blank_utf8_step, is_valid_utf8_done, is_valid_utf8_step,
+    keys_length, keys_lt, lookup_pairs_hit, lookup_pairs_miss, lower_u16_ascii, utf8_to_key_done,
+    utf8_to_key_step
+from Rattle.unicode.specs use is_blank_utf8_spec, is_valid_utf8_spec, lower_u16_spec, utf8_to_key_spec
+from Rattle.unicode.types use table-LOWER_KEYS, table-LOWER_VALS
+from RattleGenerated.Prelude use inl, inr, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?-eq-none, lengths
+from std.List use append-nil, append_assoc
+from std.Path use sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-none)
+
+pub lower_u16-returns-then-u-le90 {𝓁} : lower_u16-returns-then-u-le90-goal {𝓁}
+lower_u16-returns-then-u-le90 known =
+  grind (lower_u16_ascii known.args.u omega)
+
+pub lower_u16-returns-then-u-lt128 {𝓁} : lower_u16-returns-then-u-lt128-goal {𝓁}
+lower_u16-returns-then-u-lt128 known =
+  grind (lower_u16_ascii known.args.u omega)
+
+pub lower_u16-bsearch-init {𝓁} : lower_u16-bsearch-init-goal {𝓁}
+lower_u16-bsearch-init known =
+  (omega, omega,
+   λ _ _ hlt _. absurd omega,
+   λ idx k hge hget. absurd (omega (get_elem?_lt table-LOWER_KEYS idx k hget, keys_length)))
+
+pub lower_u16-returns-then-k-u {𝓁} : lower_u16-returns-then-k-u-goal {𝓁}
+unfolding lower_u16_spec
+lower_u16-returns-then-k-u known =
+  sym (lookup_pairs_hit table-LOWER_KEYS table-LOWER_VALS known.mid.result known.args.u known.element-value-2.value
+    (grind) (grind)
+    (λ j kj hj hget.
+      let lt : kj < known.args.u = keys_lt j known.mid.result kj known.args.u hj hget (grind) in
+      omega))
+
+pub lower_u16-bsearch-preserved {𝓁} : lower_u16-bsearch-preserved-goal {𝓁}
+lower_u16-bsearch-preserved known =
+  elim known.if-k-u-else-k-u.branch [
+    | inl way ↦
+        (omega, omega,
+         λ idx kj hlt hget.
+           let cases : (idx < known.mid.result) ⊎ (idx ≡ known.mid.result) = omega in
+           elim cases [
+             | inl lt ↦
+                 let kl : kj < known.element-value.value = keys_lt idx known.mid.result kj known.element-value.value lt hget known.element-value.is in
+                 omega
+             | inr eq ↦ grind (eq, hget)
+           ],
+         λ idx kj hge hget. known.bsearch.invariant.3 idx kj omega hget)
+    | inr way ↦
+        (omega, omega,
+         λ idx kj hlt hget. known.bsearch.invariant.2 idx kj omega hget,
+         λ idx kj hge hget.
+           let cases : (known.mid.result < idx) ⊎ (idx ≡ known.mid.result) = omega in
+           elim cases [
+             | inl lt ↦
+                 let kl : known.element-value.value < kj = keys_lt known.mid.result idx known.element-value.value kj lt known.element-value.is hget in
+                 omega
+             | inr eq ↦ grind (eq, hget)
+           ])
+  ]
+
+pub lower_u16-returns {𝓁} : lower_u16-returns-goal {𝓁}
+unfolding lower_u16_spec
+lower_u16-returns known =
+  sym (lookup_pairs_miss table-LOWER_KEYS table-LOWER_VALS known.args.u
+    (λ j kj hget.
+      let cases : (j < known.bsearch.lo) ⊎ (known.bsearch.hi ≤ j) = omega in
+      elim cases [
+        | inl lt ↦ omega (known.bsearch.invariant.2 j kj lt hget)
+        | inr ge ↦ omega (known.bsearch.invariant.3 j kj ge hget)
+      ]))
+
+pub is_valid_utf8-returns-in-None {𝓁} : is_valid_utf8-returns-in-None-goal {𝓁}
+unfolding is_valid_utf8_spec
+is_valid_utf8-returns-in-None known =
+  let step = is_valid_utf8_step known.args.bytes.now known.scan.i omega in
+  grind only (step, known.in-None.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.1)
+
+pub is_valid_utf8-scan-preserved {𝓁} : is_valid_utf8-scan-preserved-goal {𝓁}
+is_valid_utf8-scan-preserved known =
+  let step = is_valid_utf8_step known.args.bytes.now known.scan.i omega in
+  (grind, grind only (step, known.in-Some.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.1))
+
+pub is_valid_utf8-returns {𝓁} : is_valid_utf8-returns-goal {𝓁}
+unfolding is_valid_utf8_spec
+is_valid_utf8-returns known =
+  let done = is_valid_utf8_done known.args.bytes.now known.scan.i omega in
+  grind only (done, known.scan.invariant.1)
+
+pub is_blank_utf8-returns-then-not-is_blank_scalar {𝓁} : is_blank_utf8-returns-then-not-is_blank_scalar-goal {𝓁}
+unfolding is_blank_utf8_spec
+is_blank_utf8-returns-then-not-is_blank_scalar known =
+  let step = is_blank_utf8_step known.args.bytes.now known.scan.i omega in
+  grind only (step, known.in-Some.is, known.decode_utf8_step.ensures.exact, known.is_blank_scalar.ensures.value, known.if-not-is_blank_scalar.is, known.scan.invariant.1)
+
+pub is_blank_utf8-returns-in-None {𝓁} : is_blank_utf8-returns-in-None-goal {𝓁}
+unfolding is_blank_utf8_spec
+is_blank_utf8-returns-in-None known =
+  let step = is_blank_utf8_step known.args.bytes.now known.scan.i omega in
+  grind only (step, known.in-None.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.1)
+
+pub is_blank_utf8-scan-preserved {𝓁} : is_blank_utf8-scan-preserved-goal {𝓁}
+is_blank_utf8-scan-preserved known =
+  let step = is_blank_utf8_step known.args.bytes.now known.scan.i omega in
+  (grind, grind only (step, known.in-Some.is, known.decode_utf8_step.ensures.exact, known.is_blank_scalar.ensures.value, known.if-not-is_blank_scalar.is, known.scan.invariant.1))
+
+pub is_blank_utf8-returns {𝓁} : is_blank_utf8-returns-goal {𝓁}
+unfolding is_blank_utf8_spec
+is_blank_utf8-returns known =
+  let done = is_blank_utf8_done known.args.bytes.now known.scan.i omega in
+  grind only (done, known.scan.invariant.1)
+
+pub utf8_to_key-returns-in-None-clause-exact {𝓁} : utf8_to_key-returns-in-None-clause-exact-goal {𝓁}
+unfolding utf8_to_key_spec
+utf8_to_key-returns-in-None-clause-exact known =
+  let step = utf8_to_key_step known.args.bytes.now known.scan.i omega in
+  grind only (step, known.in-None.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.2, append-nil)
+
+pub utf8_to_key-scan-preserved {𝓁} : utf8_to_key-scan-preserved-goal {𝓁}
+utf8_to_key-scan-preserved known =
+  let step = utf8_to_key_step known.args.bytes.now known.scan.i omega in
+  elim known.if-c-le65535.branch [
+    | inl way ↦
+        (grind, grind lengths,
+         grind only (step, known.in-Some.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.2,
+           way.if-c-le65535.is, way.lower_u16.ensures.value, way.push.ensures.value, way.out-is, append_assoc))
+    | inr way ↦
+        (grind, grind lengths,
+         grind only (step, known.in-Some.is, known.decode_utf8_step.ensures.exact, known.scan.invariant.2,
+           way.if-c-le65535.is, way.v.is, way.hi.is, way.lo.is,
+           way.push-else-c-le65535.ensures.value, way.push-else-c-le65535-2.ensures.value, way.out-is, append_assoc))
+  ]
+
+pub utf8_to_key-returns-clause-exact {𝓁} : utf8_to_key-returns-clause-exact-goal {𝓁}
+unfolding utf8_to_key_spec
+utf8_to_key-returns-clause-exact known =
+  let done = utf8_to_key_done known.args.bytes.now known.scan.i omega in
+  grind only (done, known.scan.invariant.2, append-nil)

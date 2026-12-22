@@ -1,0 +1,309 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.policy.specs use
+    canonicalize_stack_spec, is_dot_seg, is_dotdot_seg, join_stack, render_stack, run_stack,
+    run_stack_step, split_slash, split_slash_acc
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length,
+    not, refl, take, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub all_ne47_p : List ℕ → Bool
+all_ne47_p [] = true
+all_ne47_p (x ∷ xs) = not (eqb x 47) && all_ne47_p xs
+
+abbrev pub seg_valid_p : List ℕ → Bool
+seg_valid_p [] = false
+seg_valid_p (x ∷ xs) = all_ne47_p (x ∷ xs)
+
+abbrev pub all_segs_valid_p : List (List ℕ) → Bool
+all_segs_valid_p [] = true
+all_segs_valid_p (s ∷ ss) = seg_valid_p s && all_segs_valid_p ss
+
+pub drop_all_nil : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → drop n xs ≡ []
+drop_all_nil [] zero _ = refl
+drop_all_nil [] (suc _) _ = refl
+drop_all_nil (_ ∷ _) zero h = absurd omega
+drop_all_nil (_ ∷ xs) (suc n) h = drop_all_nil xs n omega
+
+pub take_all : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → take n xs ≡ xs
+take_all [] zero _ = refl
+take_all [] (suc _) _ = refl
+take_all (_ ∷ _) zero h = absurd omega
+take_all (x ∷ xs) (suc n) h = ap (λ ys. x ∷ ys) (take_all xs n omega)
+
+pub drop_next_eq : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_next_eq [] _ _ h = absurd cc
+drop_next_eq (y ∷ xs) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. z ∷ xs) eq
+drop_next_eq (y ∷ xs) (suc i) x h =
+  let ih : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next_eq xs i x h in
+  let eq1 : suc i + 1 ≡ suc (i + 1) = omega in
+  let step : drop (suc i + 1) (y ∷ xs) ≡ drop (i + 1) xs = ap (λ k. drop k (y ∷ xs)) eq1 in
+  ih ∙ ap (λ zs. x ∷ zs) (sym step)
+
+pub take_snoc_step : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (suc j) xs ≡ take j xs ++ [ x ]
+take_snoc_step [] _ _ h = absurd cc
+take_snoc_step (y ∷ _) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. [ z ]) eq
+take_snoc_step (y ∷ xs) (suc j) x h = ap (λ zs. y ∷ zs) (take_snoc_step xs j x h)
+
+pub take_snoc : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (j + 1) xs ≡ take j xs ++ [ x ]
+take_snoc xs j x h =
+  let s : j + 1 ≡ suc j = omega in
+  ap (λ k. take k xs) s ∙ take_snoc_step xs j x h
+
+pub get_elem?_lt : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem?_lt [] _ _ h = absurd cc
+get_elem?_lt (_ ∷ _) zero _ _ = omega
+get_elem?_lt (_ ∷ xs) (suc i) x h = omega (get_elem?_lt xs i x h)
+
+pub length_take_le : {A : Type 0} (xs : List A) (j : ℕ) → j ≤ length xs → length (take j xs) ≡ j
+length_take_le _ zero _ = refl
+length_take_le [] (suc _) h = absurd omega
+length_take_le (_ ∷ xs) (suc j) h = omega (length_take_le xs j omega)
+
+pub drop_append_le : {A : Type 0} (xs ys : List A) (i : ℕ) → i ≤ length xs → drop i (xs ++ ys) ≡ drop i xs ++ ys
+drop_append_le _ _ zero _ = refl
+drop_append_le [] _ (suc _) h = absurd omega
+drop_append_le (_ ∷ xs) ys (suc i) h = drop_append_le xs ys i omega
+
+pub drop_take_ge : {A : Type 0} (xs : List A) (i j : ℕ) → j ≤ i → drop i (take j xs) ≡ []
+drop_take_ge _ _ zero _ = drop_all_nil [] _ omega
+drop_take_ge [] _ (suc _) _ = drop_all_nil [] _ omega
+drop_take_ge (_ ∷ _) zero (suc _) h = absurd omega
+drop_take_ge (_ ∷ xs) (suc i) (suc j) h = drop_take_ge xs i j omega
+
+pub drop_take_snoc :
+    {A : Type 0} (xs : List A) (i j : ℕ) (x : A)
+    → i ≤ j → get_elem? xs j ≡ Some x
+    → drop i (take (j + 1) xs) ≡ drop i (take j xs) ++ [ x ]
+drop_take_snoc xs i j x hle hget =
+  let jlt : j < length xs = get_elem?_lt xs j x hget in
+  let ltk : length (take j xs) ≡ j = length_take_le xs j omega in
+  let p1 : drop i (take (j + 1) xs) ≡ drop i (take j xs ++ [ x ]) = ap (drop i) (take_snoc xs j x hget) in
+  let p2 : drop i (take j xs ++ [ x ]) ≡ drop i (take j xs) ++ [ x ] = drop_append_le (take j xs) [ x ] i omega in
+  p1 ∙ p2
+
+pub drop_split : {A : Type 0} (xs : List A) (i j : ℕ) → i ≤ j → drop i (take j xs) ++ drop j xs ≡ drop i xs
+drop_split xs zero j _ = take_drop_id xs j
+  where
+    take_drop_id : {B : Type 0} (ys : List B) (k : ℕ) → take k ys ++ drop k ys ≡ ys
+    take_drop_id [] zero = refl
+    take_drop_id [] (suc _) = refl
+    take_drop_id (y ∷ ys) zero = refl
+    take_drop_id (y ∷ ys) (suc k) = ap (λ zs. y ∷ zs) (take_drop_id ys k)
+drop_split [] (suc _) zero h = absurd omega
+drop_split [] (suc i) (suc j) h = refl
+drop_split (_ ∷ _) (suc _) zero h = absurd omega
+drop_split (_ ∷ xs) (suc i) (suc j) h = drop_split xs i j omega
+
+pub all_ne47_append : (xs ys : List ℕ) → all_ne47_p (xs ++ ys) ≡ (all_ne47_p xs && all_ne47_p ys)
+all_ne47_append [] _ = refl
+all_ne47_append (x ∷ xs) ys = grind (all_ne47_append xs ys)
+
+pub all_segs_valid_append : (xs ys : List (List ℕ)) → all_segs_valid_p (xs ++ ys) ≡ (all_segs_valid_p xs && all_segs_valid_p ys)
+all_segs_valid_append [] _ = refl
+all_segs_valid_append (x ∷ xs) ys = grind (all_segs_valid_append xs ys)
+
+pub render_stack_append : (xs ys : List (List ℕ)) → render_stack (xs ++ ys) ≡ render_stack xs ++ render_stack ys
+render_stack_append [] _ = refl
+render_stack_append (x ∷ xs) ys =
+  ap (λ zs. (47 ∷ x) ++ zs) (render_stack_append xs ys) ∙ sym (append_assoc (47 ∷ x) (render_stack xs) (render_stack ys))
+
+pub split_slash_acc_ne47 :
+    (acc seg rest : List ℕ)
+    → all_ne47_p seg ≡ true
+    → split_slash_acc acc (seg ++ rest) ≡ split_slash_acc (acc ++ seg) rest
+split_slash_acc_ne47 acc [] rest _ = ap (λ w. split_slash_acc w rest) (sym (append-nil acc))
+split_slash_acc_ne47 acc (b ∷ seg) rest hne =
+  let h1 : b ≢ 47 = grind only (hne) in
+  let h2 : all_ne47_p seg ≡ true = grind only (hne) in
+  let s1 : split_slash_acc acc (b ∷ (seg ++ rest)) ≡ split_slash_acc (acc ++ [ b ]) (seg ++ rest) = grind only (h1) in
+  let ih : split_slash_acc (acc ++ [ b ]) (seg ++ rest) ≡ split_slash_acc ((acc ++ [ b ]) ++ seg) rest =
+    split_slash_acc_ne47 (acc ++ [ b ]) seg rest h2
+  in
+  let s3 : (acc ++ [ b ]) ++ seg ≡ acc ++ (b ∷ seg) = append_assoc acc [ b ] seg in
+  s1 ∙ ih ∙ ap (λ w. split_slash_acc w rest) s3
+
+-- Key identity: advancing past a slash-free segment `seg` ending at `rest` (either [] or 47 ∷ tail).
+pub run_stack_split_seg :
+    (st : List (List ℕ)) (seg rest : List ℕ)
+    → all_ne47_p seg ≡ true
+    → ((rest ≡ []) ⊎ ((tail : List ℕ) × (rest ≡ 47 ∷ tail)))
+    → run_stack st (split_slash (seg ++ rest))
+      ≡ elim (run_stack_step st seg) [
+          | Err e ↦ Err e
+          | Ok st2 ↦ run_stack st2 (split_slash rest)
+        ]
+run_stack_split_seg st seg rest hne hrest =
+  let sp : split_slash (seg ++ rest) ≡ split_slash_acc seg rest = split_slash_acc_ne47 [] seg rest hne in
+  elim hrest [
+    | inl rnil ↦
+        let p1 : split_slash (seg ++ rest) ≡ [ seg ] = sp ∙ ap (split_slash_acc seg) rnil in
+        let p2 : split_slash rest ≡ [ [] ] = ap split_slash rnil in
+        rw (p1, p2) (elim (run_stack_step st seg) [ Err _ ↦ refl | Ok _ ↦ refl ])
+    | inr (tail, rcons) ↦
+        let p1 : split_slash (seg ++ rest) ≡ seg ∷ split_slash tail = sp ∙ ap (split_slash_acc seg) rcons in
+        let p2 : split_slash rest ≡ [] ∷ split_slash tail = ap split_slash rcons in
+        rw (p1, p2) (elim (run_stack_step st seg) [ Err _ ↦ refl | Ok _ ↦ refl ])
+  ]
+
+pub split_last : {A : Type 0} (xs : List A) → 0 < length xs → (init : List A) × (last : A) × (xs ≡ init ++ [ last ])
+split_last [] h = absurd omega
+split_last (x ∷ []) _ = ([], x, refl)
+split_last (x ∷ y ∷ xs) _ =
+  let (init, last, eq) = split_last (y ∷ xs) omega in
+  (x ∷ init, last, ap (λ zs. x ∷ zs) eq)
+
+pub take_init_snoc : {A : Type 0} (xs : List A) (x : A) → take (length (xs ++ [ x ]) - 1) (xs ++ [ x ]) ≡ xs
+take_init_snoc xs x =
+  let eq : length (xs ++ [ x ]) - 1 ≡ length xs = omega lengths in
+  ap (λ k. take k (xs ++ [ x ])) eq ∙ take_append_len xs [ x ]
+  where
+    take_append_len : {B : Type 0} (a b : List B) → take (length a) (a ++ b) ≡ a
+    take_append_len [] _ = refl
+    take_append_len (y ∷ a) b = ap (λ zs. y ∷ zs) (take_append_len a b)
+
+pub get_elem?_snoc_last : {A : Type 0} (xs : List A) (x : A) → get_elem? (xs ++ [ x ]) (length (xs ++ [ x ]) - 1) ≡ Some x
+get_elem?_snoc_last xs x =
+  let eq : length (xs ++ [ x ]) - 1 ≡ length xs = omega lengths in
+  ap (λ k. get_elem? (xs ++ [ x ]) k) eq ∙ go xs x
+  where
+    go : {B : Type 0} (ys : List B) (y : B) → get_elem? (ys ++ [ y ]) (length ys) ≡ Some y
+    go [] _ = refl
+    go (_ ∷ ys) y = go ys y
+
+pub render_stack_nil_inv : (st : List (List ℕ)) → render_stack st ≡ [] → st ≡ []
+render_stack_nil_inv [] _ = refl
+render_stack_nil_inv (_ ∷ _) h = absurd cc
+
+pub render_stack_nonempty : (st : List (List ℕ)) → 0 < length (render_stack st) → 0 < length st
+render_stack_nonempty [] h = absurd omega
+render_stack_nonempty (_ ∷ _) _ = omega
+
+pub join_stack_nonempty : (st : List (List ℕ)) → 0 < length st → join_stack st ≡ render_stack st
+join_stack_nonempty [] h = absurd omega
+join_stack_nonempty (_ ∷ _) _ = refl
+
+pub length_drop_take : {A : Type 0} (xs : List A) (i j : ℕ) → i ≤ j → j ≤ length xs → length (drop i (take j xs)) ≡ j - i
+length_drop_take xs i j hij hj =
+  let lt : length (take j xs) ≡ j = length_take_le xs j hj in
+  len_drop (take j xs) i omega ∙ omega lt
+  where
+    len_drop : {B : Type 0} (ys : List B) (k : ℕ) → k ≤ length ys → length (drop k ys) ≡ length ys - k
+    len_drop _ zero _ = omega
+    len_drop [] (suc _) h = absurd omega
+    len_drop (_ ∷ ys) (suc k) h = len_drop ys k omega ∙ omega
+
+pub seg_len_1_eq : (xs : List ℕ) (i : ℕ) (b0 : ℕ) → get_elem? xs i ≡ Some b0 → drop i (take (i + 1) xs) ≡ [ b0 ]
+seg_len_1_eq xs i b0 h0 =
+  drop_take_snoc xs i i b0 omega h0 ∙ ap (λ ys. ys ++ [ b0 ]) (drop_take_ge xs i i omega)
+
+pub seg_len_2_eq : (xs : List ℕ) (i : ℕ) (b0 b1 : ℕ) → get_elem? xs i ≡ Some b0 → get_elem? xs (i + 1) ≡ Some b1 → drop i (take (i + 2) xs) ≡ [ b0, b1 ]
+seg_len_2_eq xs i b0 b1 h0 h1 =
+  let s1 : i + 2 ≡ (i + 1) + 1 = omega in
+  ap (λ k. drop i (take k xs)) s1
+    ∙ drop_take_snoc xs i (i + 1) b1 omega h1
+    ∙ ap (λ ys. ys ++ [ b1 ]) (seg_len_1_eq xs i b0 h0)
+
+pub seg_not_dot : (seg : List ℕ) → 0 < length seg → ((length seg ≢ 1) ⊎ (get_elem? seg 0 ≢ Some 46)) → is_dot_seg seg ≡ false
+seg_not_dot [] h _ = absurd omega
+seg_not_dot (x ∷ []) _ h = elim h [ inl h1 ↦ absurd (h1 refl) | inr h2 ↦ grind only (h2) ]
+seg_not_dot (_ ∷ _ ∷ _) _ _ = refl
+
+pub seg_not_dotdot : (seg : List ℕ) → ((length seg ≢ 2) ⊎ (get_elem? seg 0 ≢ Some 46) ⊎ (get_elem? seg 1 ≢ Some 46)) → is_dotdot_seg seg ≡ false
+seg_not_dotdot [] _ = refl
+seg_not_dotdot (_ ∷ []) _ = refl
+seg_not_dotdot (x ∷ y ∷ []) h = elim h [
+  | inl h1 ↦ absurd (h1 refl)
+  | inr (inl h2) ↦ grind only (h2)
+  | inr (inr h3) ↦ grind only (h3)
+]
+seg_not_dotdot (_ ∷ _ ∷ _ ∷ _) _ = refl
+
+pub get_elem?_drop_zero : {A : Type 0} (xs : List A) (i j : ℕ) (x : A) → i < j → get_elem? xs i ≡ Some x → get_elem? (drop i (take j xs)) 0 ≡ Some x
+get_elem?_drop_zero xs i j x hij hget =
+  let eq : drop i (take j xs) ≡ x ∷ drop (i + 1) (take j xs) =
+    drop_next_eq (take j xs) i x (get_elem?_take xs i j hij ∙ hget)
+  in
+  ap (λ ys. get_elem? ys 0) eq
+  where
+    get_elem?_take : {B : Type 0} (ys : List B) (a b : ℕ) → a < b → get_elem? (take b ys) a ≡ get_elem? ys a
+    get_elem?_take [] _ zero h = absurd omega
+    get_elem?_take [] _ (suc _) _ = refl
+    get_elem?_take (_ ∷ _) _ zero h = absurd omega
+    get_elem?_take (_ ∷ _) zero (suc _) _ = refl
+    get_elem?_take (_ ∷ ys) (suc a) (suc b) h = get_elem?_take ys a b omega
+
+pub get_elem?_drop_one : {A : Type 0} (xs : List A) (i j : ℕ) (x : A) → i + 1 < j → get_elem? xs (i + 1) ≡ Some x → get_elem? (drop i (take j xs)) 1 ≡ Some x
+get_elem?_drop_one {A = A} xs i j x hij hget =
+  let eq : drop (i + 1) (take j xs) ≡ x ∷ drop ((i + 1) + 1) (take j xs) =
+    drop_next_eq (take j xs) (i + 1) x (get_elem?_take xs (i + 1) j hij ∙ hget)
+  in
+  let eqs : suc i ≡ i + 1 = omega in
+  go (take j xs) (drop ((i + 1) + 1) (take j xs)) i (ap (λ k. drop k (take j xs)) eqs ∙ eq)
+  where
+    get_elem?_take : {B : Type 0} (ys : List B) (a b : ℕ) → a < b → get_elem? (take b ys) a ≡ get_elem? ys a
+    get_elem?_take [] _ zero h = absurd omega
+    get_elem?_take [] _ (suc _) _ = refl
+    get_elem?_take (_ ∷ _) _ zero h = absurd omega
+    get_elem?_take (_ ∷ _) zero (suc _) _ = refl
+    get_elem?_take (_ ∷ ys) (suc a) (suc b) h = get_elem?_take ys a b omega
+
+    go : (ys rest : List A) (k : ℕ) → drop (suc k) ys ≡ x ∷ rest → get_elem? (drop k ys) 1 ≡ Some x
+    go [] _ _ h = absurd cc
+    go (_ ∷ ys) _ zero h = ap (λ zs. get_elem? zs 0) h
+    go (_ ∷ ys) rest (suc k) h = go ys rest k h
+
+pub pop_rem_step :
+    (init_st : List (List ℕ)) (rem c c_new : List ℕ) (b : ℕ)
+    → all_ne47_p rem ≡ true
+    → c ≡ render_stack init_st ++ (47 ∷ rem)
+    → get_elem? c (length c - 1) ≡ Some b
+    → b ≢ 47
+    → c_new ≡ take (length c - 1) c
+    → (r_init : List ℕ) × (all_ne47_p r_init ≡ true) × (c_new ≡ render_stack init_st ++ (47 ∷ r_init)) × (length c_new < length c)
+pop_rem_step init_st [] c _ b _ hrc hlast hne _ =
+  let gl : get_elem? c (length c - 1) ≡ Some 47 =
+    ap (λ xs. get_elem? xs (length xs - 1)) hrc ∙ get_elem?_snoc_last (render_stack init_st) 47
+  in
+  absurd (grind only (gl, hlast, hne))
+pop_rem_step init_st (r0 ∷ rs) c c_new _ hne hrc _ _ hrest =
+  let (r_init, r_last, req) = split_last (r0 ∷ rs) omega in
+  let c_snoc : c ≡ (render_stack init_st ++ (47 ∷ r_init)) ++ [ r_last ] =
+    hrc ∙ ap (λ r. render_stack init_st ++ (47 ∷ r)) req
+        ∙ sym (append_assoc (render_stack init_st) (47 ∷ r_init) [ r_last ])
+  in
+  let ceq : c_new ≡ render_stack init_st ++ (47 ∷ r_init) =
+    hrest ∙ ap (λ xs. take (length xs - 1) xs) c_snoc ∙ take_init_snoc (render_stack init_st ++ (47 ∷ r_init)) r_last
+  in
+  let app_ne = all_ne47_append r_init [ r_last ] in
+  (r_init, grind only (hne, req, app_ne), ceq, omega (ap length ceq, ap length c_snoc, lengths))
+
+pub pop_rem_done :
+    (init_st : List (List ℕ)) (rem c c_new : List ℕ)
+    → all_ne47_p rem ≡ true
+    → c ≡ render_stack init_st ++ (47 ∷ rem)
+    → get_elem? c (length c - 1) ≡ Some 47
+    → c_new ≡ take (length c - 1) c
+    → (c_new ≡ render_stack init_st) × (length c_new < length c)
+pop_rem_done init_st [] c c_new _ hrc _ hrest =
+  let ceq : c_new ≡ render_stack init_st =
+    hrest ∙ ap (λ xs. take (length xs - 1) xs) hrc ∙ take_init_snoc (render_stack init_st) 47
+  in
+  (ceq, omega (ap length ceq, ap length hrc, lengths))
+pop_rem_done init_st (r0 ∷ rs) c _ hne hrc hlast _ =
+  let (r_init, r_last, req) = split_last (r0 ∷ rs) omega in
+  let c_snoc : c ≡ (render_stack init_st ++ (47 ∷ r_init)) ++ [ r_last ] =
+    hrc ∙ ap (λ r. render_stack init_st ++ (47 ∷ r)) req
+        ∙ sym (append_assoc (render_stack init_st) (47 ∷ r_init) [ r_last ])
+  in
+  let gl : get_elem? c (length c - 1) ≡ Some r_last =
+    ap (λ xs. get_elem? xs (length xs - 1)) c_snoc ∙ get_elem?_snoc_last (render_stack init_st ++ (47 ∷ r_init)) r_last
+  in
+  let app_ne = all_ne47_append r_init [ r_last ] in
+  absurd (grind only (hne, req, app_ne, gl, hlast))

@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.glob.crate.given use
+    any_glob_match_key-given, match_tokens-given, step_dp-given, tokenize_glob-given
+from Rattle.glob.specs use MatchGlobKeySpec, MatchesTokens, StepRel, tokenize_glob_spec
+from Rattle.glob.types use DStar, Lit, QMark, Star
+from RattleGenerated.Prelude use Some, [], drop, length, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌↔◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub tokenize_glob {𝓁} : tokenize_glob-given {𝓁, _}
+tokenize_glob = record {
+  scan = λ now.
+    (now.i ≤ length now.glob_key.now)
+    × (now.tokens ++ tokenize_glob_spec (drop now.i now.glob_key.now) ≡ tokenize_glob_spec now.glob_key.now);
+  scan-measure = λ now. length now.glob_key - now.i;
+}
+
+abbrev pub step_dp {𝓁} : step_dp-given {𝓁, _}
+step_dp = record {
+  lit = λ now.
+    (now.j ≤ length now.key.now)
+    × (length now.next ≡ now.j + 1)
+    × ((k : ℕ) → k ≤ now.j → (get_elem? now.next k ≡ Some true) ↔ StepRel (Lit now.u) now.dp.now now.key.now k);
+  lit-measure = λ now. length now.key - now.j;
+  qmark = λ now.
+    (now.j ≤ length now.key.now)
+    × (length now.next ≡ now.j + 1)
+    × ((k : ℕ) → k ≤ now.j → (get_elem? now.next k ≡ Some true) ↔ StepRel QMark now.dp.now now.key.now k);
+  qmark-measure = λ now. length now.key - now.j;
+  star = λ now.
+    (now.j ≤ length now.key.now)
+    × (length now.next ≡ now.j + 1)
+    × ((now.cur ≡ true) ↔ StepRel Star now.dp.now now.key.now now.j)
+    × ((k : ℕ) → k ≤ now.j → (get_elem? now.next k ≡ Some true) ↔ StepRel Star now.dp.now now.key.now k);
+  star-measure = λ now. length now.key - now.j;
+  dstar = λ now.
+    (now.j ≤ length now.key.now)
+    × (length now.next ≡ now.j + 1)
+    × ((now.cur ≡ true) ↔ StepRel DStar now.dp.now now.key.now now.j)
+    × ((k : ℕ) → k ≤ now.j → (get_elem? now.next k ≡ Some true) ↔ StepRel DStar now.dp.now now.key.now k);
+  dstar-measure = λ now. length now.key - now.j;
+}
+
+abbrev pub match_tokens {𝓁} : match_tokens-given {𝓁, _}
+match_tokens = record {
+  init = λ now.
+    (now.k ≤ length now.key.now)
+    × (length now.dp ≡ now.k + 1)
+    × ((j : ℕ) → j ≤ now.k → (get_elem? now.dp j ≡ Some true) ↔ MatchesTokens [] (take j now.key.now));
+  init-measure = λ now. length now.key - now.k;
+  toks = λ now.
+    (now.t ≤ length now.tokens.now)
+    × (length now.dp ≡ length now.key.now + 1)
+    × ((j : ℕ) → j ≤ length now.key.now → (get_elem? now.dp j ≡ Some true) ↔ MatchesTokens (take now.t now.tokens.now) (take j now.key.now));
+  toks-measure = λ now. length now.tokens - now.t;
+}
+
+abbrev pub any_glob_match_key {𝓁} : any_glob_match_key-given {𝓁, _}
+any_glob_match_key = record {
+  scan = λ now.
+    (now.i ≤ length now.globs.now)
+    × ((idx : ℕ) → (g : _) → idx < now.i → get_elem? now.globs.now idx ≡ Some g → ¬ MatchGlobKeySpec g now.key.now);
+  scan-measure = λ now. length now.globs - now.i;
+}

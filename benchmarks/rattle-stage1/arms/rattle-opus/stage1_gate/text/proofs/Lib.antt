@@ -1,0 +1,81 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Meaning
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_text.specs.Table use table
+from Rattle.gate_text.specs use SameTable, decode_from, lookup, lower
+from Rattle.gate_text.crate.needs use decode-loop-byte-preserved-6-goal, lower-returns-then-u-le90-goal,
+    lower-returns-then-u-lt128-goal, lower-loop-row-init-goal, lower-returns-then-u-eq304-goal, lower-returns-then-u-le57343-goal
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+ascii : ℕ → ℕ
+ascii u = cond (leb 65 u && leb u 90) (u + 32) u
+
+agrees : ℕ → Bool
+agrees zero = true
+agrees (suc n) = eqb (lower n) (ascii n) && agrees n
+
+agrees_all : agrees 128 ≡ true
+unfolding agrees lower ascii
+agrees_all = refl
+
+agrees_at : (n u : ℕ) → u < n → agrees n ≡ true → lower u ≡ ascii u
+unfolding agrees
+agrees_at zero u lt ok = absurd omega
+agrees_at (suc n) u lt ok =
+  let cases : (u ≡ n) ⊎ (u < n) = omega in
+  elim cases [ inl same ↦ grind_qf | inr less ↦ agrees_at n u less (grind_qf) ]
+
+pub lower_ascii : (u : ℕ) → u < 128 → lower u ≡ cond (leb 65 u && leb u 90) (u + 32) u
+unfolding ascii
+lower_ascii u lt = agrees_at 128 u lt agrees_all
+
+-- The code's table is the specification's.
+pub same_table : SameTable
+same_table = refl
+
+abbrev pick : ℕ → ℕ → ℕ
+pick u t = cond (eqb u 0x130) u (cond (leb 0xD800 u && leb u 0xDFFF) u t)
+
+lower_pick : (u : ℕ) → lower u ≡ pick u (lookup table u)
+unfolding lower
+lower_pick u = refl
+
+pick_dotted : (u t : ℕ) → u ≡ 0x130 → u ≡ pick u t
+pick_dotted u t is = grind_qf
+
+pick_surrogate : (u t : ℕ) → u ≢ 0x130 → 0xD800 ≤ u → u ≤ 0xDFFF → u ≡ pick u t
+pick_surrogate u t not_dotted lo hi = grind_qf
+
+pick_other : (u t : ℕ) → u ≢ 0x130 → (u < 0xD800) ⊎ (0xDFFF < u) → t ≡ pick u t
+pick_other u t not_dotted (inl lo) = grind_qf
+pick_other u t not_dotted (inr hi) = grind_qf
+
+pub lower-returns-then-u-eq304 {𝓁} : lower-returns-then-u-eq304-goal {𝓁}
+lower-returns-then-u-eq304 known = pick_dotted _ _ known.if-u-eq304.is ∙ sym (lower_pick known.args.u)
+
+pub lower-returns-then-u-le57343 {𝓁} : lower-returns-then-u-le57343-goal {𝓁}
+lower-returns-then-u-le57343 known =
+  pick_surrogate _ _ known.if-u-eq304.is known.if-u-2.is known.if-u-le57343.is ∙ sym (lower_pick known.args.u)
+
+pub lower-loop-row-init {𝓁} : lower-loop-row-init-goal {𝓁}
+lower-loop-row-init known =
+  let side : (known.args.u < 0xD800) ⊎ (0xDFFF < known.args.u) =
+    elim known.not-then-u-2.branch [ inl way ↦ inl way.if-u-2.is | inr way ↦ inr way.if-u-le57343.is ] in
+  ap (λ t. lookup t known.args.u) (known.into_iter.ensures.value ∙ same_table)
+  ∙ pick_other _ _ known.if-u-eq304.is side ∙ sym (lower_pick known.args.u)
+
+pub lower-returns-then-u-le90 {𝓁} : lower-returns-then-u-le90-goal {𝓁}
+lower-returns-then-u-le90 known = grind_qf (lower_ascii known.args.u omega)
+
+pub lower-returns-then-u-lt128 {𝓁} : lower-returns-then-u-lt128-goal {𝓁}
+lower-returns-then-u-lt128 known = grind_qf (lower_ascii known.args.u omega)

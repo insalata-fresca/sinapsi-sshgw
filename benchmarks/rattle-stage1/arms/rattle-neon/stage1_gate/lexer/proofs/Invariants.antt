@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.lexer.crate.given use
+    all_ascii_digits-given, lex_command-given, lex_within_limits-given, parse_redir-given
+from Rattle.lexer.specs use
+    all_ascii_digits_spec, init_lex_state, lex_loop, skip_digits_from, skip_ws_from,
+    total_bytes_seg, total_bytes_segs, total_tokens_segs
+from RattleGenerated.Prelude use drop, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+
+abbrev pub all_ascii_digits {𝓁} : all_ascii_digits-given {𝓁, _}
+all_ascii_digits = record {
+  scan = λ now.
+    (now.i ≤ length now.tok.now)
+    × (all_ascii_digits_spec (drop now.i now.tok.now) ≡ all_ascii_digits_spec now.tok.now);
+  scan-measure = λ now. length now.tok - now.i;
+}
+
+abbrev pub parse_redir {𝓁} : parse_redir-given {𝓁, _}
+parse_redir = record {
+  digits = λ now.
+    (now.s + 2 ≤ now.j)
+    × (now.j ≤ length now.c.now)
+    × (skip_digits_from (length now.c.now - now.j) now.c.now now.j ≡ skip_digits_from (length now.c.now - (now.s + 2)) now.c.now (now.s + 2));
+  digits-measure = λ now. length now.c - now.j;
+  ws = λ now.
+    (now.s < now.i)
+    × (now.i ≤ length now.c.now)
+    × (skip_ws_from (length now.c.now - now.i) now.c.now now.i ≡ skip_ws_from (length now.c.now - now.i-initial) now.c.now now.i-initial);
+  ws-measure = λ now. length now.c - now.i;
+}
+
+abbrev pub lex_command {𝓁} : lex_command-given {𝓁, _}
+lex_command = record {
+  scan = λ now.
+    (now.i ≤ length now.c.now)
+    × (total_bytes_segs now.segs + total_bytes_seg now.seg + length now.tok ≤ now.i)
+    × (lex_loop (length now.c.now - now.i) now.c.now
+        (record {
+          segs = now.segs;
+          seg = now.seg;
+          tok = now.tok;
+          in_tok = now.in_tok;
+          quoted = now.quoted;
+          q = now.q;
+          expand = now.expand;
+          i = now.i;
+        })
+       ≡ lex_loop (length now.c.now) now.c.now init_lex_state);
+  scan-measure = λ now. length now.c - now.i;
+}
+
+abbrev pub lex_within_limits {𝓁} : lex_within_limits-given {𝓁, _}
+lex_within_limits = record {
+  outer = λ now.
+    (now.s ≤ length now.segs.now)
+    × (now.total_tokens ≤ 512)
+    × (now.total_tokens + total_tokens_segs (drop now.s now.segs.now) ≡ total_tokens_segs now.segs.now);
+  outer-measure = λ now. length now.segs - now.s;
+}

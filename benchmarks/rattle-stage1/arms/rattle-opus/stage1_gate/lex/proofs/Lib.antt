@@ -1,0 +1,89 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use drop-drop, get_or-drop, get_or-eq_default
+use Rattle.gate_lex.specs as specs
+from Rattle.gate_lex.crate.needs use lex-loop-i-preserved-6-goal, lex-loop-i-preserved-8-goal
+
+pub skips : (segs : specs.Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok quoted : Bool) (quote : ℕ)
+  (expand after_eq : Bool) (skip : ℕ) (rest : List ℕ) →
+  specs.lex_from segs seg tok in_tok quoted quote expand after_eq skip rest
+    ≡ specs.lex_from segs seg tok in_tok quoted quote expand after_eq 0 (drop skip rest)
+skips segs seg tok in_tok quoted quote expand after_eq zero [] = refl
+skips segs seg tok in_tok quoted quote expand after_eq (suc skip) [] = refl
+skips segs seg tok in_tok quoted quote expand after_eq zero (b ∷ rest) = refl
+skips segs seg tok in_tok quoted quote expand after_eq (suc skip) (b ∷ rest) =
+  skips segs seg tok in_tok quoted quote expand after_eq skip rest
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
+  get_or-drop, get_or-eq_default, drop-drop)
+
+after_ampersand : (segs : specs.Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok quoted expand after_eq : Bool)
+  (c : List ℕ) (i k : ℕ) → get_elem? c i ≡ Some 38 → specs.peek (drop (i + 1) c) ≡ 62 →
+  specs.redir false (drop (i + 1 + 1) c) ≡ Some k →
+  specs.lex_from segs seg tok in_tok quoted 0 expand after_eq 0 (drop i c)
+    ≡ specs.lex_from segs (specs.ended seg tok in_tok) [] false false 0 expand false 0 (drop (i + 1 + 1 + k) c)
+after_ampersand segs seg tok in_tok quoted expand after_eq c i k at_i peeks redirs =
+  let one : drop 1 (drop (i + 1) c) ≡ drop (i + 1 + 1) c = drop-drop 1 (i + 1) c in
+  let more : drop (suc k) (drop (i + 1) c) ≡ drop (i + 1 + 1 + k) c =
+    drop-drop (suc k) (i + 1) c ∙ ap (λ n. drop n c) omega in
+  rw (drop_next c i at_i, peeks, one, redirs)
+    (skips segs (specs.ended seg tok in_tok) [] false false 0 expand false (suc k) (drop (i + 1) c)
+      ∙ ap (specs.lex_from segs (specs.ended seg tok in_tok) [] false false 0 expand false 0) more)
+
+after_redirect : (segs : specs.Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok expand after_eq : Bool)
+  (c : List ℕ) (i k : ℕ) → get_elem? c i ≡ Some 62 → specs.all_digits tok ≡ true →
+  specs.redir true (drop (i + 1) c) ≡ Some k →
+  specs.lex_from segs seg tok in_tok false 0 expand after_eq 0 (drop i c)
+    ≡ specs.lex_from segs seg [] false false 0 expand false 0 (drop (i + 1 + k) c)
+after_redirect segs seg tok in_tok expand after_eq c i k at_i digits redirs =
+  rw (drop_next c i at_i, digits, redirs)
+    (skips segs seg [] false false 0 expand false k (drop (i + 1) c)
+      ∙ ap (specs.lex_from segs seg [] false false 0 expand false 0) (drop-drop k (i + 1) c))
+
+pub lex-loop-i-preserved-6 {𝓁} : lex-loop-i-preserved-6-goal {𝓁}
+lex-loop-i-preserved-6 known =
+  let c = known.args.c.now in
+  let i = known.loop-i.i in
+  let k = known.in-Some.field-0 in
+  let at_i : get_elem? c i ≡ Some 38 = known.element-c.is ∙ ap Some known.if-b-eq38.is in
+  let peeks : specs.peek (drop (i + 1) c) ≡ 62 =
+    ap (λ n. specs.peek (drop n c)) (sym known.i.is) ∙ sym known.peek.ensures.value ∙ known.if-peek-ne62.is in
+  let redirs : specs.redir false (drop (i + 1 + 1) c) ≡ Some k =
+    ap (λ n. specs.redir false (drop (n + 1) c)) (sym known.i.is) ∙ sym known.redir.ensures.value ∙ known.in-Some.is in
+  let step = after_ampersand known.loop-i.segs known.loop-i.seg known.loop-i.tok known.loop-i.in_tok known.loop-i.quoted
+    known.loop-i.expand known.loop-i.after_eq c i k at_i peeks redirs in
+  let next : known.i-2.result ≡ i + 1 + 1 + k = known.i-2.is ∙ ap (λ n. n + 1 + k) known.i.is in
+  let room : known.i.result + 1 + k ≤ length c = known.redir.ensures.bound k known.in-Some.is in
+  (grind_qf only (step, known.loop-i.invariant.0, known.ended-seg-in-Some.ensures.value, known.new-tok-in-Some.ensures.value,
+      known.if-quote-ne0.is, next),
+    omega only (room, known.i-2.is))
+
+pub lex-loop-i-preserved-8 {𝓁} : lex-loop-i-preserved-8-goal {𝓁}
+lex-loop-i-preserved-8 known =
+  let c = known.args.c.now in
+  let i = known.loop-i.i in
+  let k = known.in-Some-redir.field-0 in
+  let at_i : get_elem? c i ≡ Some 62 = known.element-c.is ∙ ap Some known.if-b-eq62.is in
+  let redirs : specs.redir true (drop (i + 1) c) ≡ Some k =
+    ap (λ n. specs.redir true (drop n c)) (sym known.i.is) ∙ sym known.redir-then-b-eq62.ensures.value ∙ known.in-Some-redir.is in
+  let digits : specs.all_digits known.loop-i.tok ≡ true =
+    grind_qf only (known.deref.ensures.value, known.all_digits.ensures.value, known.if-not-all_digits.is) in
+  let step = after_redirect known.loop-i.segs known.loop-i.seg known.loop-i.tok known.loop-i.in_tok
+    known.loop-i.expand known.loop-i.after_eq c i k at_i digits redirs in
+  let next : known.i-2.result ≡ i + 1 + k = known.i-2.is ∙ ap (λ n. n + k) known.i.is in
+  let room : known.i.result + k ≤ length c = known.redir-then-b-eq62.ensures.bound k known.in-Some-redir.is in
+  (grind_qf only (step, known.loop-i.invariant.0, known.new-tok-in-Some-2.ensures.value,
+      known.if-quoted.is, known.if-quote-ne0.is, next),
+    omega only (room, known.i-2.is))

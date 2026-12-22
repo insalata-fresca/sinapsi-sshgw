@@ -1,0 +1,238 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.lexer.specs use
+    LexState, is_ascii_digit, is_byte_at, lex_command_spec, lex_finish, lex_loop, lex_step,
+    parse_redir_spec, skip_digits_from, skip_ws_from, total_bytes_seg, total_bytes_segs,
+    total_tokens_segs
+from Rattle.lexer.types use Err as LexErr, LexResult, Ok as LexOk
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb,
+    length, ltb, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub drop_all_nil : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → drop n xs ≡ []
+drop_all_nil [] zero _ = refl
+drop_all_nil [] (suc _) _ = refl
+drop_all_nil (_ ∷ _) zero h = absurd omega
+drop_all_nil (_ ∷ xs) (suc n) h = drop_all_nil xs n omega
+
+pub drop_next_eq : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+drop_next_eq [] _ _ h = absurd cc
+drop_next_eq (y ∷ xs) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. z ∷ xs) eq
+drop_next_eq (y ∷ xs) (suc i) x h =
+  let ih : drop i xs ≡ x ∷ drop (i + 1) xs = drop_next_eq xs i x h in
+  let eq1 : suc i + 1 ≡ suc (i + 1) = omega in
+  let step : drop (suc i + 1) (y ∷ xs) ≡ drop (i + 1) xs = ap (λ k. drop k (y ∷ xs)) eq1 in
+  ih ∙ ap (λ zs. x ∷ zs) (sym step)
+
+pub get_elem?_lt : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem?_lt [] _ _ h = absurd cc
+get_elem?_lt (_ ∷ _) zero _ _ = omega
+get_elem?_lt (_ ∷ xs) (suc i) x h = omega (get_elem?_lt xs i x h)
+
+pub total_bytes_seg_snoc : (seg : List (List ℕ)) (tok : List ℕ) → total_bytes_seg (seg ++ [ tok ]) ≡ total_bytes_seg seg + length tok
+total_bytes_seg_snoc [] tok = omega
+total_bytes_seg_snoc (t ∷ seg) tok = omega (total_bytes_seg_snoc seg tok)
+
+pub total_bytes_segs_snoc : (segs : List (List (List ℕ))) (seg : List (List ℕ)) → total_bytes_segs (segs ++ [ seg ]) ≡ total_bytes_segs segs + total_bytes_seg seg
+total_bytes_segs_snoc [] seg = omega
+total_bytes_segs_snoc (s ∷ segs) seg = omega (total_bytes_segs_snoc segs seg)
+
+-- skip_digits_from fuel & bounds lemmas
+pub skip_digits_bounds : (f : ℕ) (c : List ℕ) (j : ℕ) → j ≤ length c → (j ≤ skip_digits_from f c j) × (skip_digits_from f c j ≤ length c)
+skip_digits_bounds zero _ j hj = (omega, hj)
+skip_digits_bounds (suc f) c j hj = go (get_elem? c j) refl (λ hlt. skip_digits_bounds f c (j + 1) hlt)
+  where
+    go : (o : Option ℕ) → get_elem? c j ≡ o
+         → (j + 1 ≤ length c → (j + 1 ≤ skip_digits_from f c (j + 1)) × (skip_digits_from f c (j + 1) ≤ length c))
+         → (j ≤ skip_digits_from (suc f) c j) × (skip_digits_from (suc f) c j ≤ length c)
+    go None h _ = grind only (h, hj)
+    go (Some b) h ih =
+      let jlt = get_elem?_lt c j b h in
+      let step = ih omega in
+      grind only (h, hj, step)
+
+pub skip_digits_step :
+    (c : List ℕ) (j b : ℕ)
+    → get_elem? c j ≡ Some b → is_ascii_digit b ≡ true
+    → skip_digits_from (length c - j) c j ≡ skip_digits_from (length c - (j + 1)) c (j + 1)
+skip_digits_step c j b hget hdig =
+  let jlt = get_elem?_lt c j b hget in
+  let eqf : length c - j ≡ suc (length c - (j + 1)) = omega in
+  ap (λ f. skip_digits_from f c j) eqf ∙ grind only (hget, hdig)
+
+pub skip_digits_stop :
+    (c : List ℕ) (j : ℕ)
+    → ((length c ≤ j) ⊎ ((b : ℕ) × (get_elem? c j ≡ Some b) × (is_ascii_digit b ≡ false)))
+    → skip_digits_from (length c - j) c j ≡ j
+skip_digits_stop c j (inl hge) =
+  let eq0 : length c - j ≡ 0 = omega in
+  ap (λ f. skip_digits_from f c j) eq0
+skip_digits_stop c j (inr (b, hget, hnd)) =
+  let jlt = get_elem?_lt c j b hget in
+  let eqf : length c - j ≡ suc (length c - (j + 1)) = omega in
+  ap (λ f. skip_digits_from f c j) eqf ∙ grind only (hget, hnd)
+
+-- skip_ws_from fuel & bounds lemmas
+pub skip_ws_bounds : (f : ℕ) (c : List ℕ) (i : ℕ) → i ≤ length c → (i ≤ skip_ws_from f c i) × (skip_ws_from f c i ≤ length c)
+skip_ws_bounds zero _ i hi = (omega, hi)
+skip_ws_bounds (suc f) c i hi = go (get_elem? c i) refl (λ hlt. skip_ws_bounds f c (i + 1) hlt)
+  where
+    go : (o : Option ℕ) → get_elem? c i ≡ o
+         → (i + 1 ≤ length c → (i + 1 ≤ skip_ws_from f c (i + 1)) × (skip_ws_from f c (i + 1) ≤ length c))
+         → (i ≤ skip_ws_from (suc f) c i) × (skip_ws_from (suc f) c i ≤ length c)
+    go None h _ = grind only (h, hi)
+    go (Some b) h ih =
+      let ilt = get_elem?_lt c i b h in
+      let step = ih omega in
+      grind only (h, hi, step)
+
+pub skip_ws_step :
+    (c : List ℕ) (i b : ℕ)
+    → get_elem? c i ≡ Some b → (eqb b 32 || eqb b 9) ≡ true
+    → skip_ws_from (length c - i) c i ≡ skip_ws_from (length c - (i + 1)) c (i + 1)
+skip_ws_step c i b hget hws =
+  let ilt = get_elem?_lt c i b hget in
+  let eqf : length c - i ≡ suc (length c - (i + 1)) = omega in
+  ap (λ f. skip_ws_from f c i) eqf ∙ grind only (hget, hws)
+
+pub skip_ws_stop :
+    (c : List ℕ) (i : ℕ)
+    → ((length c ≤ i) ⊎ ((b : ℕ) × (get_elem? c i ≡ Some b) × ((eqb b 32 || eqb b 9) ≡ false)))
+    → skip_ws_from (length c - i) c i ≡ i
+skip_ws_stop c i (inl hge) =
+  let eq0 : length c - i ≡ 0 = omega in
+  ap (λ f. skip_ws_from f c i) eq0
+skip_ws_stop c i (inr (b, hget, hnws)) =
+  let ilt = get_elem?_lt c i b hget in
+  let eqf : length c - i ≡ suc (length c - (i + 1)) = omega in
+  ap (λ f. skip_ws_from f c i) eqf ∙ grind only (hget, hnws)
+
+pub get_elem?_none_ge : {A : Type 0} (xs : List A) (i : ℕ) → get_elem? xs i ≡ None → length xs ≤ i
+get_elem?_none_ge [] _ _ = omega
+get_elem?_none_ge (_ ∷ _) zero h = absurd cc
+get_elem?_none_ge (_ ∷ xs) (suc i) h = omega (get_elem?_none_ge xs i h)
+
+pub i1_le_len : (c : List ℕ) (i0 : ℕ) → i0 ≤ length c → cond (is_byte_at c i0 62) (i0 + 1) i0 ≤ length c
+i1_le_len c i0 hle = go (get_elem? c i0) refl
+  where
+    go : (o : Option ℕ) → get_elem? c i0 ≡ o → cond (is_byte_at c i0 62) (i0 + 1) i0 ≤ length c
+    go None h0 = grind only (h0, hle)
+    go (Some b0) h0 = let lt = get_elem?_lt c i0 b0 h0 in grind only (h0, hle, lt)
+
+-- parse_redir_spec advances strictly past s and stays <= length c.
+pub parse_redir_spec_bounds :
+    (c : List ℕ) (s : ℕ) (allow_fd : Bool) (j : ℕ)
+    → s < length c
+    → parse_redir_spec c s allow_fd ≡ Some j
+    → (s < j) × (j ≤ length c)
+unfolding parse_redir_spec
+parse_redir_spec_bounds c s allow_fd j hs h =
+  go (get_elem? c (s + 1)) refl
+  where
+    go : (o0 : Option ℕ) → get_elem? c (s + 1) ≡ o0 → (s < j) × (j ≤ length c)
+    go None h0 =
+      let w_b = skip_ws_bounds (length c - (s + 1)) c (s + 1) omega in
+      grind only (h, h0, hs, w_b)
+    go (Some b0) h0 =
+      let lt0 = get_elem?_lt c (s + 1) b0 h0 in
+      let d_b = skip_digits_bounds (length c - (s + 2)) c (s + 2) omega in
+      let i1 = cond (eqb b0 62) (s + 2) (s + 1) in
+      let w_b = skip_ws_bounds (length c - i1) c i1 grind in
+      grind only (h, h0, hs, lt0, d_b, w_b)
+
+-- lex_step strictly advances st.i and stays <= length c.
+pub lex_step_advances :
+    (c : List ℕ) (st st2 : LexState)
+    → st.i < length c
+    → lex_step c st ≡ Ok st2
+    → (st.i < st2.i) × (st2.i ≤ length c)
+lex_step_advances c st st2 hlt h =
+  go (get_elem? c st.i) refl (get_elem? c (st.i + 1)) refl (parse_redir_spec c (st.i + 1) false) refl (parse_redir_spec c st.i true) refl
+  where
+    go : (o0 : Option ℕ) → get_elem? c st.i ≡ o0
+         → (o1 : Option ℕ) → get_elem? c (st.i + 1) ≡ o1
+         → (ro1 : Option ℕ) → parse_redir_spec c (st.i + 1) false ≡ ro1
+         → (ro2 : Option ℕ) → parse_redir_spec c st.i true ≡ ro2
+         → (st.i < st2.i) × (st2.i ≤ length c)
+    go None h0 _ _ _ _ _ _ = absurd (omega (get_elem?_none_ge c st.i h0, hlt))
+    go (Some b) h0 _ h1 None hr1 None hr2 = grind only (h, h0, h1, hr1, hr2, hlt)
+    go (Some b) h0 _ h1 None hr1 (Some j2) hr2 =
+      let b2 = parse_redir_spec_bounds c st.i true j2 hlt hr2 in
+      grind only (h, h0, h1, hr1, hr2, hlt, b2)
+    go (Some b) h0 _ h1 (Some j1) hr1 None hr2 =
+      let cases : (st.i + 1 < length c) ⊎ (length c ≤ st.i + 1) = omega in
+      elim cases [
+        | inl lt1 ↦
+            let b1 = parse_redir_spec_bounds c (st.i + 1) false j1 lt1 hr1 in
+            grind only (h, h0, h1, hr1, hr2, hlt, b1)
+        | inr ge1 ↦ grind only (h, h0, h1, hr1, hr2, hlt, ge1)
+      ]
+    go (Some b) h0 _ h1 (Some j1) hr1 (Some j2) hr2 =
+      let b2 = parse_redir_spec_bounds c st.i true j2 hlt hr2 in
+      let cases : (st.i + 1 < length c) ⊎ (length c ≤ st.i + 1) = omega in
+      elim cases [
+        | inl lt1 ↦
+            let b1 = parse_redir_spec_bounds c (st.i + 1) false j1 lt1 hr1 in
+            grind only (h, h0, h1, hr1, hr2, hlt, b1, b2)
+        | inr ge1 ↦ grind only (h, h0, h1, hr1, hr2, hlt, ge1, b2)
+      ]
+
+-- Fuel irrelevance for lex_loop.
+pub lex_loop_fuel :
+    (f1 f2 : ℕ) (c : List ℕ) (st : LexState)
+    → length c - st.i ≤ f1 → length c - st.i ≤ f2
+    → lex_loop f1 c st ≡ lex_loop f2 c st
+lex_loop_fuel zero zero _ _ _ _ = refl
+lex_loop_fuel zero (suc f2) c st h1 h2 = grind
+lex_loop_fuel (suc f1) zero c st h1 h2 = grind
+lex_loop_fuel (suc f1) (suc f2) c st h1 h2 =
+  go (lex_step c st) refl (λ st' hf1 hf2. lex_loop_fuel f1 f2 c st' hf1 hf2)
+  where
+    go : (r : Result LexState (ℕ × ℕ)) → lex_step c st ≡ r
+         → ((st' : LexState) → length c - st'.i ≤ f1 → length c - st'.i ≤ f2 → lex_loop f1 c st' ≡ lex_loop f2 c st')
+         → lex_loop (suc f1) c st ≡ lex_loop (suc f2) c st
+    go (Err p) hr _ =
+      let cases : (st.i < length c) ⊎ (length c ≤ st.i) = omega in
+      elim cases [ inl hlt ↦ grind only (hr, hlt) | inr hge ↦ grind only (hge) ]
+    go (Ok st') hr ih =
+      let cases : (st.i < length c) ⊎ (length c ≤ st.i) = omega in
+      elim cases [
+        | inr hge ↦ grind only (hge)
+        | inl hlt ↦
+            let adv = lex_step_advances c st st' hlt hr in
+            let step = ih st' omega omega in
+            grind only (hr, hlt, step)
+      ]
+
+pub lex_loop_step :
+    (c : List ℕ) (st : LexState) → st.i < length c
+    → lex_loop (length c - st.i) c st
+      ≡ elim (lex_step c st) [
+          | Err p ↦ LexErr p.0 p.1
+          | Ok st' ↦ lex_loop (length c - st'.i) c st'
+        ]
+lex_loop_step c st hlt =
+  let f = length c - st.i - 1 in
+  let eqf : length c - st.i ≡ suc f = omega in
+  ap (λ k. lex_loop k c st) eqf ∙ go (lex_step c st) refl
+  where
+    go : (r : Result LexState (ℕ × ℕ)) → lex_step c st ≡ r
+         → lex_loop (suc (length c - st.i - 1)) c st
+           ≡ elim (lex_step c st) [
+               | Err p ↦ LexErr p.0 p.1
+               | Ok st' ↦ lex_loop (length c - st'.i) c st'
+             ]
+    go (Err p) hr = grind only (hr, hlt)
+    go (Ok st') hr =
+      let adv = lex_step_advances c st st' hlt hr in
+      let fl = lex_loop_fuel (length c - st.i - 1) (length c - st'.i) c st' omega omega in
+      grind only (hr, hlt, fl)
+
+pub lex_loop_done : (c : List ℕ) (st : LexState) → length c ≤ st.i → lex_loop (length c - st.i) c st ≡ lex_finish st
+lex_loop_done c st hge =
+  let eq0 : length c - st.i ≡ 0 = omega in
+  ap (λ k. lex_loop k c st) eq0

@@ -1,0 +1,384 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod GlobProofs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.glob.crate.needs use
+    any_glob_match_key-returns-goal, match_tokens-init-init-goal, match_tokens-init-preserved-goal,
+    match_tokens-returns-goal, match_tokens-returns-then-deref-2-goal,
+    match_tokens-returns-then-deref-goal, match_tokens-toks-preserved-goal,
+    step_dp-dstar-preserved-goal, step_dp-lit-preserved-goal, step_dp-qmark-preserved-goal,
+    step_dp-star-preserved-goal, tokenize_glob-returns-goal, tokenize_glob-scan-preserved-goal
+from Rattle.glob.crate.proofs.GlobProofs use
+    drop_all_nil, drop_next_eq, get_elem?_append_left, get_elem?_lt, get_elem?_snoc_last,
+    length_take_le, matches_tokens_nil_inv, matches_tokens_take_snoc, snoc_tail_eq,
+    step_rel_dstar_suc, step_rel_dstar_zero, step_rel_lit_suc, step_rel_lit_zero,
+    step_rel_qmark_suc, step_rel_qmark_zero, step_rel_star_suc, step_rel_star_zero, take_all,
+    take_snoc
+from Rattle.glob.specs use MatchesTokens, StepRel, mt-nil, tokenize_glob_spec
+from Rattle.glob.types use DStar, Lit, QMark, Star
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌↔◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub get_some : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ Some x)
+get_some [] _ h = absurd omega
+get_some (x ∷ _) zero _ = (x, refl)
+get_some (_ ∷ xs) (suc i) h = get_some xs i omega
+
+pub drop_last_eq : (xs : List ℕ) (i u : ℕ) → get_elem? xs i ≡ Some u → length xs ≤ i + 1 → drop i xs ≡ [ u ]
+drop_last_eq xs i u hget hge =
+  drop_next_eq xs i u hget ∙ ap (λ ys. u ∷ ys) (drop_all_nil xs (i + 1) hge)
+
+pub tokenize_glob-scan-preserved {𝓁} : tokenize_glob-scan-preserved-goal {𝓁}
+tokenize_glob-scan-preserved known =
+  let d1 : drop known.scan.i known.args.glob_key.now ≡ known.element-glob_key.value ∷ drop (known.scan.i + 1) known.args.glob_key.now =
+    drop_next_eq known.args.glob_key.now known.scan.i known.element-glob_key.value known.element-glob_key.is
+  in
+  elim known.if-u-eq42.branch [
+    | inl way ↦
+        elim way.after-if-i-n.branch [
+          | inl w2 ↦
+              let d2 : drop (known.scan.i + 1) known.args.glob_key.now ≡ w2.element-glob_key-2.value ∷ drop (known.scan.i + 2) known.args.glob_key.now =
+                drop_next_eq known.args.glob_key.now (known.scan.i + 1) w2.element-glob_key-2.value w2.element-glob_key-2.is
+                  ∙ ap (λ k. w2.element-glob_key-2.value ∷ drop k known.args.glob_key.now) omega
+              in
+              (omega, grind only (d1, d2, way.if-u-eq42.is, w2.if-glob_key-eq42.is, w2.push.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc))
+          | inr w2 ↦
+              let cases : (known.scan.i + 1 ≡ length known.args.glob_key.now) ⊎ (known.scan.i + 1 < length known.args.glob_key.now) = omega in
+              elim cases [
+                | inl eq_end ↦
+                    let dlast : drop known.scan.i known.args.glob_key.now ≡ [ known.element-glob_key.value ] =
+                      drop_last_eq known.args.glob_key.now known.scan.i known.element-glob_key.value known.element-glob_key.is omega
+                    in
+                    let dnil : drop (known.scan.i + 1) known.args.glob_key.now ≡ [] =
+                      drop_all_nil known.args.glob_key.now (known.scan.i + 1) omega
+                    in
+                    (omega, grind only (dlast, dnil, way.if-u-eq42.is, w2.push-else-i-n.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc, append-nil))
+                | inr lt_end ↦
+                    elim w2.not-then-i-n.branch [
+                      | inl wn ↦ absurd omega
+                      | inr wn ↦
+                          let d2 : drop (known.scan.i + 1) known.args.glob_key.now ≡ wn.element-glob_key-2.value ∷ drop (known.scan.i + 2) known.args.glob_key.now =
+                            drop_next_eq known.args.glob_key.now (known.scan.i + 1) wn.element-glob_key-2.value wn.element-glob_key-2.is
+                              ∙ ap (λ k. wn.element-glob_key-2.value ∷ drop k known.args.glob_key.now) omega
+                          in
+                          (omega, grind only (d1, d2, way.if-u-eq42.is, wn.if-glob_key-eq42.is, w2.push-else-i-n.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc))
+                    ]
+              ]
+        ]
+    | inr way ↦
+        let cases : (known.scan.i + 1 ≡ length known.args.glob_key.now) ⊎ (known.scan.i + 1 < length known.args.glob_key.now) = omega in
+        elim cases [
+          | inl eq_end ↦
+              let dlast : drop known.scan.i known.args.glob_key.now ≡ [ known.element-glob_key.value ] =
+                drop_last_eq known.args.glob_key.now known.scan.i known.element-glob_key.value known.element-glob_key.is omega
+              in
+              let dnil : drop (known.scan.i + 1) known.args.glob_key.now ≡ [] =
+                drop_all_nil known.args.glob_key.now (known.scan.i + 1) omega
+              in
+              elim way.if-u-eq63.branch [
+                | inl w2 ↦ (omega, grind only (dlast, dnil, way.if-u-eq42.is, w2.if-u-eq63.is, w2.push-then-u-eq63.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc, append-nil))
+                | inr w2 ↦ (omega, grind only (dlast, dnil, way.if-u-eq42.is, w2.if-u-eq63.is, w2.push-else-u-eq63.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc, append-nil))
+              ]
+          | inr lt_end ↦
+              let (v2, hv2) = get_some known.args.glob_key.now (known.scan.i + 1) lt_end in
+              let d2 : drop (known.scan.i + 1) known.args.glob_key.now ≡ v2 ∷ drop (known.scan.i + 2) known.args.glob_key.now =
+                drop_next_eq known.args.glob_key.now (known.scan.i + 1) v2 hv2
+                  ∙ ap (λ k. v2 ∷ drop k known.args.glob_key.now) omega
+              in
+              elim way.if-u-eq63.branch [
+                | inl w2 ↦ (omega, grind only (d1, d2, way.if-u-eq42.is, w2.if-u-eq63.is, w2.push-then-u-eq63.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc))
+                | inr w2 ↦ (omega, grind only (d1, d2, way.if-u-eq42.is, w2.if-u-eq63.is, w2.push-else-u-eq63.ensures.value, w2.tokens-is, w2.i.is, w2.i-is, way.tokens-is, way.i-is, known.scan.invariant.1, append_assoc))
+              ]
+        ]
+  ]
+
+pub tokenize_glob-returns {𝓁} : tokenize_glob-returns-goal {𝓁}
+tokenize_glob-returns known =
+  let dnil : drop known.scan.i known.args.glob_key.now ≡ [] =
+    drop_all_nil known.args.glob_key.now known.scan.i omega
+  in
+  grind only (dnil, known.scan.invariant.1, append-nil)
+
+pub step_dp-lit-preserved {𝓁} : step_dp-lit-preserved-goal {𝓁}
+step_dp-lit-preserved known =
+  (omega, grind lengths,
+   λ k hk.
+     let cases : (k ≤ known.lit.j) ⊎ (k ≡ known.lit.j + 1) = omega in
+     elim cases [
+       | inl le ↦
+           let gl : get_elem? known.borrow-push-in-Lit.new k ≡ get_elem? known.lit.next k =
+             ap (λ ys. get_elem? ys k) known.push-in-Lit.ensures.value
+               ∙ get_elem?_append_left known.lit.next [ known.after-if-d.value ] k omega
+           in
+           (λ h. (known.lit.invariant.2 k le).0 (sym gl ∙ h),
+            λ h. gl ∙ (known.lit.invariant.2 k le).1 h)
+       | inr eq ↦
+           let gl : get_elem? known.borrow-push-in-Lit.new (known.lit.j + 1) ≡ Some known.after-if-d.value =
+             ap (λ ys. get_elem? ys (known.lit.j + 1)) known.push-in-Lit.ensures.value
+               ∙ ap (λ m. get_elem? (known.lit.next ++ [ known.after-if-d.value ]) m) (sym known.lit.invariant.1)
+               ∙ get_elem?_snoc_last known.lit.next known.after-if-d.value
+           in
+           let sr = step_rel_lit_suc known.in-Lit.field-0 known.args.dp.now known.args.key.now known.lit.j known.element-key.value known.element-key.is in
+           rw eq (λ h. sr.1 (elim known.after-if-d.branch [
+                    | inl w ↦ grind only (h, gl, known.element-dp.is, w.if-d.is, w.if-kx-u.is, w.value-is)
+                    | inr w ↦ absurd (grind only (h, gl, w.value-is))
+                  ]),
+                  λ h. let pair = sr.0 h in elim known.after-if-d.branch [
+                    | inl w ↦ grind only (gl, w.value-is)
+                    | inr w ↦ elim w.not-then-d.branch [
+                        | inl wn ↦ absurd (grind only (pair, known.element-dp.is, wn.if-d.is))
+                        | inr wn ↦ absurd (grind only (pair, wn.if-kx-u.is))
+                      ]
+                  ])
+     ])
+
+pub step_dp-qmark-preserved {𝓁} : step_dp-qmark-preserved-goal {𝓁}
+step_dp-qmark-preserved known =
+  (omega, grind lengths,
+   λ k hk.
+     let cases : (k ≤ known.qmark.j) ⊎ (k ≡ known.qmark.j + 1) = omega in
+     elim cases [
+       | inl le ↦
+           let gl : get_elem? known.borrow-push-in-QMark-2.new k ≡ get_elem? known.qmark.next k =
+             ap (λ ys. get_elem? ys k) known.push-in-QMark-2.ensures.value
+               ∙ get_elem?_append_left known.qmark.next [ known.after-if-d-in-QMark.value ] k omega
+           in
+           (λ h. (known.qmark.invariant.2 k le).0 (sym gl ∙ h),
+            λ h. gl ∙ (known.qmark.invariant.2 k le).1 h)
+       | inr eq ↦
+           let gl : get_elem? known.borrow-push-in-QMark-2.new (known.qmark.j + 1) ≡ Some known.after-if-d-in-QMark.value =
+             ap (λ ys. get_elem? ys (known.qmark.j + 1)) known.push-in-QMark-2.ensures.value
+               ∙ ap (λ m. get_elem? (known.qmark.next ++ [ known.after-if-d-in-QMark.value ]) m) (sym known.qmark.invariant.1)
+               ∙ get_elem?_snoc_last known.qmark.next known.after-if-d-in-QMark.value
+           in
+           let sr = step_rel_qmark_suc known.args.dp.now known.args.key.now known.qmark.j known.element-key.value known.element-key.is in
+           rw eq (λ h. sr.1 (elim known.after-if-d-in-QMark.branch [
+                    | inl w ↦ grind only (h, gl, known.element-dp.is, w.if-d-in-QMark.is, w.if-kx-ne47.is, w.value-is)
+                    | inr w ↦ absurd (grind only (h, gl, w.value-is))
+                  ]),
+                  λ h. let pair = sr.0 h in elim known.after-if-d-in-QMark.branch [
+                    | inl w ↦ grind only (gl, w.value-is)
+                    | inr w ↦ elim w.not-then-d-in-QMark.branch [
+                        | inl wn ↦ absurd (grind only (pair, known.element-dp.is, wn.if-d-in-QMark.is))
+                        | inr wn ↦ absurd (grind only (pair, wn.if-kx-ne47.is))
+                      ]
+                  ])
+     ])
+
+pub step_dp-star-preserved {𝓁} : step_dp-star-preserved-goal {𝓁}
+step_dp-star-preserved known =
+  let sr = step_rel_star_suc known.args.dp.now known.args.key.now known.star.j known.element-key.value known.element-key.is in
+  let cur_iff : (known.after-if-d-in-Star.value ≡ true) ↔ StepRel Star known.args.dp.now known.args.key.now (known.star.j + 1) =
+    (λ ht. elim known.after-if-d-in-Star.branch [
+       | inl w ↦ elim w.after-if-d-in-Star-2.branch [
+           | inl w2 ↦ sr.1 (inl (grind only (w2.if-d-in-Star.is, known.element-dp-2.is)))
+           | inr w2 ↦ sr.1 (inr (known.star.invariant.2.0 w2.if-cur.is, w2.if-kx-ne47-then-cur.is))
+         ]
+       | inr w ↦ absurd (grind only (ht, w.value-is))
+     ],
+     λ hsr. elim (sr.0 hsr) [
+       | inl hdp ↦ elim known.after-if-d-in-Star.branch [
+           | inl w ↦ w.value-is
+           | inr w ↦ absurd (grind only (hdp, known.element-dp-2.is, w.if-d-in-Star.is))
+         ]
+       | inr (hprev, hne) ↦
+           let ct : known.star.cur ≡ true = known.star.invariant.2.1 hprev in
+           elim known.after-if-d-in-Star.branch [
+             | inl w ↦ w.value-is
+             | inr w ↦ elim w.not-then-cur.branch [
+                 | inl w2 ↦ absurd (grind only (ct, w2.if-cur.is))
+                 | inr w2 ↦ absurd (grind only (hne, w2.if-kx-ne47-then-cur.is))
+               ]
+           ]
+     ])
+  in
+  (omega, grind lengths, rw known.j.is cur_iff,
+   λ k hk.
+     let cases : (k ≤ known.star.j) ⊎ (k ≡ known.star.j + 1) = omega in
+     elim cases [
+       | inl le ↦
+           let gl : get_elem? known.borrow-push-in-Star-2.new k ≡ get_elem? known.star.next k =
+             ap (λ ys. get_elem? ys k) known.push-in-Star-2.ensures.value
+               ∙ get_elem?_append_left known.star.next [ known.after-if-d-in-Star.value ] k omega
+           in
+           (λ h. (known.star.invariant.3 k le).0 (sym gl ∙ h),
+            λ h. gl ∙ (known.star.invariant.3 k le).1 h)
+       | inr eq ↦
+           let gl : get_elem? known.borrow-push-in-Star-2.new (known.star.j + 1) ≡ Some known.after-if-d-in-Star.value =
+             ap (λ ys. get_elem? ys (known.star.j + 1)) known.push-in-Star-2.ensures.value
+               ∙ ap (λ m. get_elem? (known.star.next ++ [ known.after-if-d-in-Star.value ]) m) (sym known.star.invariant.1)
+               ∙ get_elem?_snoc_last known.star.next known.after-if-d-in-Star.value
+           in
+           rw eq (λ h. cur_iff.0 (grind only (h, gl)),
+                  λ h. gl ∙ ap Some (cur_iff.1 h))
+     ])
+
+pub step_dp-dstar-preserved {𝓁} : step_dp-dstar-preserved-goal {𝓁}
+step_dp-dstar-preserved known =
+  let sr = step_rel_dstar_suc known.args.dp.now known.args.key.now known.dstar.j known.element-key.value known.element-key.is in
+  let cur_iff : (known.after-if-d-in-DStar.value ≡ true) ↔ StepRel DStar known.args.dp.now known.args.key.now (known.dstar.j + 1) =
+    (λ ht. elim known.after-if-d-in-DStar.branch [
+       | inl w ↦ elim w.after-if-d-in-DStar-2.branch [
+           | inl w2 ↦ sr.1 (inl (grind only (w2.if-d-in-DStar.is, known.element-dp-2.is)))
+           | inr w2 ↦ sr.1 (inr (known.dstar.invariant.2.0 w2.if-cur-else-d.is, w2.if-kx-ne10.is))
+         ]
+       | inr w ↦ absurd (grind only (ht, w.value-is))
+     ],
+     λ hsr. elim (sr.0 hsr) [
+       | inl hdp ↦ elim known.after-if-d-in-DStar.branch [
+           | inl w ↦ w.value-is
+           | inr w ↦ absurd (grind only (hdp, known.element-dp-2.is, w.if-d-in-DStar.is))
+         ]
+       | inr (hprev, hne) ↦
+           let ct : known.dstar.cur ≡ true = known.dstar.invariant.2.1 hprev in
+           elim known.after-if-d-in-DStar.branch [
+             | inl w ↦ w.value-is
+             | inr w ↦ elim w.not-then-cur-in-DStar.branch [
+                 | inl w2 ↦ absurd (grind only (ct, w2.if-cur-else-d.is))
+                 | inr w2 ↦ absurd (grind only (hne, w2.if-kx-ne10.is))
+               ]
+           ]
+     ])
+  in
+  (omega, grind lengths, rw known.j.is cur_iff,
+   λ k hk.
+     let cases : (k ≤ known.dstar.j) ⊎ (k ≡ known.dstar.j + 1) = omega in
+     elim cases [
+       | inl le ↦
+           let gl : get_elem? known.borrow-push-in-DStar-2.new k ≡ get_elem? known.dstar.next k =
+             ap (λ ys. get_elem? ys k) known.push-in-DStar-2.ensures.value
+               ∙ get_elem?_append_left known.dstar.next [ known.after-if-d-in-DStar.value ] k omega
+           in
+           (λ h. (known.dstar.invariant.3 k le).0 (sym gl ∙ h),
+            λ h. gl ∙ (known.dstar.invariant.3 k le).1 h)
+       | inr eq ↦
+           let gl : get_elem? known.borrow-push-in-DStar-2.new (known.dstar.j + 1) ≡ Some known.after-if-d-in-DStar.value =
+             ap (λ ys. get_elem? ys (known.dstar.j + 1)) known.push-in-DStar-2.ensures.value
+               ∙ ap (λ m. get_elem? (known.dstar.next ++ [ known.after-if-d-in-DStar.value ]) m) (sym known.dstar.invariant.1)
+               ∙ get_elem?_snoc_last known.dstar.next known.after-if-d-in-DStar.value
+           in
+           rw eq (λ h. cur_iff.0 (grind only (h, gl)),
+                  λ h. gl ∙ ap Some (cur_iff.1 h))
+     ])
+
+pub match_tokens-init-init {𝓁} : match_tokens-init-init-goal {𝓁}
+match_tokens-init-init known =
+  (omega, grind lengths,
+   λ j hj.
+     let eq0 : j ≡ 0 = omega in
+     rw eq0 (λ _. mt-nil, λ _. grind))
+
+pub match_tokens-init-preserved {𝓁} : match_tokens-init-preserved-goal {𝓁}
+match_tokens-init-preserved known =
+  (omega, grind lengths,
+   λ j hj.
+     let cases : (j ≤ known.init.k) ⊎ (j ≡ known.init.k + 1) = omega in
+     elim cases [
+       | inl le ↦
+           let gl : get_elem? known.borrow-push-2.new j ≡ get_elem? known.init.dp j =
+             ap (λ ys. get_elem? ys j) known.push-2.ensures.value
+               ∙ get_elem?_append_left known.init.dp [ false ] j omega
+           in
+           (λ h. (known.init.invariant.2 j le).0 (sym gl ∙ h),
+            λ h. gl ∙ (known.init.invariant.2 j le).1 h)
+       | inr eq ↦
+           let gl : get_elem? known.borrow-push-2.new (known.init.k + 1) ≡ Some false =
+             ap (λ ys. get_elem? ys (known.init.k + 1)) known.push-2.ensures.value
+               ∙ ap (λ m. get_elem? (known.init.dp ++ [ false ]) m) (sym known.init.invariant.1)
+               ∙ get_elem?_snoc_last known.init.dp false
+           in
+           rw eq (λ h. absurd (grind only (h, gl)),
+                  λ hm.
+                    let tnil : take (known.init.k + 1) known.args.key.now ≡ [] = matches_tokens_nil_inv _ hm in
+                    let lt : length (take (known.init.k + 1) known.args.key.now) ≡ known.init.k + 1 = length_take_le known.args.key.now (known.init.k + 1) omega in
+                    absurd (omega (ap length tnil, lt)))
+     ])
+
+pub match_tokens-toks-preserved {𝓁} : match_tokens-toks-preserved-goal {𝓁}
+match_tokens-toks-preserved known =
+  (omega, known.step_dp-dp.ensures.len,
+   λ j hj.
+     let ts : take known.t.result known.args.tokens.now ≡ take known.toks.t known.args.tokens.now ++ [ known.element-tokens.value ] =
+       ap (λ k. take k known.args.tokens.now) known.t.is
+         ∙ take_snoc known.args.tokens.now known.toks.t known.element-tokens.value known.element-tokens.is
+     in
+     let sn = matches_tokens_take_snoc (take known.toks.t known.args.tokens.now) known.element-tokens.value known.args.key.now j hj in
+     let dp_iff = known.step_dp-dp.ensures.exact j hj in
+     (λ h.
+        let (i, ile, hdp, htm) = dp_iff.0 h in
+        let hdp' : get_elem? known.toks.dp i ≡ Some true =
+          ap (λ ds. get_elem? ds i) (sym known.deref.ensures.value) ∙ hdp
+        in
+        let mi : MatchesTokens (take known.toks.t known.args.tokens.now) (take i known.args.key.now) =
+          (known.toks.invariant.2 i omega).0 hdp'
+        in
+        subst (λ tk. MatchesTokens tk (take j known.args.key.now)) (sym ts) (sn.1 (i, ile, mi, htm)),
+      λ hm.
+        let (i, ile, mi, htm) = sn.0 (subst (λ tk. MatchesTokens tk (take j known.args.key.now)) ts hm) in
+        let hdp' : get_elem? known.toks.dp i ≡ Some true = (known.toks.invariant.2 i omega).1 mi in
+        let hdp : get_elem? known.deref.result.now i ≡ Some true =
+          ap (λ ds. get_elem? ds i) known.deref.ensures.value ∙ hdp'
+        in
+        dp_iff.1 (i, ile, hdp, htm)))
+
+pub match_tokens-returns-then-deref {𝓁} : match_tokens-returns-then-deref-goal {𝓁}
+match_tokens-returns-then-deref known =
+  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+  let ka : take (length known.args.key.now) known.args.key.now ≡ known.args.key.now = take_all known.args.key.now (length known.args.key.now) omega in
+  let hm : MatchesTokens known.args.tokens.now known.args.key.now =
+    subst (MatchesTokens known.args.tokens.now) ka
+      (subst (λ tk. MatchesTokens tk (take (length known.args.key.now) known.args.key.now)) ta
+        ((known.toks.invariant.2 (length known.args.key.now) omega).0 (grind)))
+  in
+  (λ _. inl hm, λ _. refl)
+
+pub match_tokens-returns-then-deref-2 {𝓁} : match_tokens-returns-then-deref-2-goal {𝓁}
+match_tokens-returns-then-deref-2 known =
+  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+  let pref = take (length known.args.key.now - 1) known.args.key.now in
+  let hm : MatchesTokens known.args.tokens.now pref =
+    subst (λ tk. MatchesTokens tk pref) ta
+      ((known.toks.invariant.2 (length known.args.key.now - 1) omega).0 (grind))
+  in
+  let keq : known.args.key.now ≡ pref ++ [ 10 ] =
+    sym (take_all known.args.key.now (length known.args.key.now) omega)
+      ∙ ap (λ m. take m known.args.key.now) omega
+      ∙ take_snoc known.args.key.now (length known.args.key.now - 1) 10 (grind)
+  in
+  (λ _. inr (pref, keq, hm), λ _. refl)
+
+pub match_tokens-returns {𝓁} : match_tokens-returns-goal {𝓁}
+match_tokens-returns known =
+  let ta : take known.toks.t known.args.tokens.now ≡ known.args.tokens.now = take_all known.args.tokens.now known.toks.t omega in
+  let ka : take (length known.args.key.now) known.args.key.now ≡ known.args.key.now = take_all known.args.key.now (length known.args.key.now) omega in
+  (λ h. absurd cc,
+   λ hm. elim hm [
+     | inl m1 ↦
+         let m' = subst (MatchesTokens (take known.toks.t known.args.tokens.now)) (sym ka)
+                    (subst (λ tk. MatchesTokens tk known.args.key.now) (sym ta) m1) in
+         let hdp = (known.toks.invariant.2 (length known.args.key.now) omega).1 m' in
+         absurd (grind only (hdp, known.element-value.is, known.if-deref.is, known.deref-2.ensures.value, known.len-n.ensures.value))
+     | inr (pref, keq, mp) ↦
+         let (hpos, hlast, hpref) = snoc_tail_eq known.args.key.now pref 10 keq in
+         let m' = subst (MatchesTokens (take known.toks.t known.args.tokens.now)) hpref
+                    (subst (λ tk. MatchesTokens tk pref) (sym ta) mp) in
+         let hdp = (known.toks.invariant.2 (length known.args.key.now - 1) omega).1 m' in
+         absurd (grind (hpos, hlast, hdp))
+   ])
+
+pub any_glob_match_key-returns {𝓁} : any_glob_match_key-returns-goal {𝓁}
+any_glob_match_key-returns known =
+  (λ h. absurd cc,
+   λ (idx, g, hget, hm).
+     let lt : idx < length known.args.globs.now = get_elem?_lt known.args.globs.now idx g hget in
+     absurd (known.scan.invariant.1 idx g omega hget hm))

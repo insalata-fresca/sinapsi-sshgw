@@ -1,0 +1,42 @@
+-- Independent L4 Security Invariants I1 & I2 over Policy evaluation.
+
+from Rattle.glob.specs.Lemmas use any_glob_match_append_left
+from Rattle.policy.specs use AllowCondition, ProtSpec
+from Rattle.policy.types use Policy
+from RattleGenerated.Prelude use List, inl, inr, ℕ, ◌++◌, ◌≡◌
+
+-- Helper: ProtSpec is monotone when rules are appended to `protected`.
+pub prot_append_left :
+    (s : List ℕ) (prot extra safe : List (List ℕ))
+    → ProtSpec s prot safe
+    → ProtSpec s (prot ++ extra) safe
+prot_append_left s prot extra safe (not_safe, matched) =
+  (not_safe, any_glob_match_append_left prot extra _ matched)
+
+-- L4 Invariant I2 (Deny monotonicity):
+-- If `policy'` equals `policy` with entries appended to `deny`, `globalDeny`, or `protected`,
+-- and `AllowCondition p policy' c` holds (i.e. EVAL(p, policy') returns ALLOW),
+-- then `AllowCondition p policy c` holds (i.e. EVAL(p, policy) returns ALLOW).
+pub i2_deny_monotonicity :
+    (p c : List ℕ) (pol : Policy) (extra_prot extra_gdeny extra_deny : List (List ℕ))
+    → AllowCondition p (record pol {
+        protected = pol.protected ++ extra_prot;
+        global_deny = pol.global_deny ++ extra_gdeny;
+        deny = pol.deny ++ extra_deny;
+      }) c
+    → AllowCondition p pol c
+i2_deny_monotonicity p c pol extra_prot extra_gdeny extra_deny (h0, hutf, hwc, hcan, hnp_c, hnp_p, hmode) =
+  (h0, hutf, hwc, hcan,
+   λ hp. hnp_c (prot_append_left c pol.protected extra_prot pol.safe hp),
+   λ hp. hnp_p (prot_append_left p pol.protected extra_prot pol.safe hp),
+   elim hmode [
+     | inl (hal, hma, hnd) ↦
+         inl (hal, hma, λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
+     | inr (hae, hdef) ↦
+         inr (hae, elim hdef [
+           | inl (hngd, hnd) ↦
+               inl (λ hgd. hngd (any_glob_match_append_left pol.global_deny extra_gdeny _ hgd),
+                    λ hd. hnd (any_glob_match_append_left pol.deny extra_deny _ hd))
+           | inr hov ↦ inr hov
+         ])
+   ])

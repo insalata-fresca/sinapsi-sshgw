@@ -1,0 +1,276 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use std::vec::Vec;
+
+pub const CODE_LEXED: u8 = 0x00;
+pub const CODE_ESCAPED_DQUOTE: u8 = 0x01;
+pub const CODE_DQUOTE_EXPANSION: u8 = 0x02;
+pub const CODE_AMPERSAND: u8 = 0x03;
+pub const CODE_SEMICOLON: u8 = 0x04;
+pub const CODE_EMPTY_STAGE: u8 = 0x05;
+pub const CODE_REDIRECT: u8 = 0x06;
+pub const CODE_COMMENT: u8 = 0x07;
+pub const CODE_CONTROL: u8 = 0x08;
+pub const CODE_UNTERMINATED_QUOTE: u8 = 0x09;
+pub const CODE_EMPTY_FINAL_STAGE: u8 = 0x0A;
+pub const CODE_PATH_EXPANSION: u8 = 0x0B;
+
+pub const MAX_SEGMENTS: usize = 64;
+pub const MAX_TOKENS: usize = 512;
+
+#[derive(Drop)]
+pub enum LexResult {
+    Ok(Vec<Vec<Vec<u8>>>),
+    Err(u8, u8),
+}
+
+pub fn all_ascii_digits(tok: &[u8]) -> bool
+    ensures { result ≡ specs.all_ascii_digits_spec tok.now }
+{
+    let n = tok.len();
+    let mut i: usize = 0;
+    'scan: while i < n {
+        let b = tok[i];
+        if b < 0x30 || b > 0x39 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn is_bound(c: &[u8], j: usize) -> bool
+    requires { j ≤ length c.now }
+    ensures { result ≡ specs.is_bound_spec c.now j }
+{
+    if j == c.len() {
+        return true;
+    }
+    let b = c[j];
+    b == 0x20 || b == 0x09 || b == 0x7C
+}
+
+pub fn parse_redir(c: &[u8], s: usize, allow_fd: bool) -> Option<usize>
+    requires { s < length c.now }
+    ensures bounds {
+        elim result [
+          | None ↦ ⊤
+          | Some j ↦ (s < j) × (j ≤ length c.now)
+        ]
+    }
+    ensures exact { result ≡ specs.parse_redir_spec c.now s allow_fd }
+{
+    let n = c.len();
+    let mut i = s + 1;
+    if i < n && c[i] == 0x26 {
+        if !allow_fd {
+            return None;
+        }
+        let mut j = i + 1;
+        'digits: while j < n && c[j] >= 0x30 && c[j] <= 0x39 {
+            j += 1;
+        }
+        if j > i + 1 && is_bound(c, j) {
+            return Some(j);
+        }
+        return None;
+    }
+    if i < n && c[i] == 0x3E {
+        i += 1;
+    }
+    'ws: while i < n && (c[i] == 0x20 || c[i] == 0x09) {
+        i += 1;
+    }
+    if n - i < 9 {
+        return None;
+    }
+    if c[i] == 0x2F
+        && c[i + 1] == 0x64
+        && c[i + 2] == 0x65
+        && c[i + 3] == 0x76
+        && c[i + 4] == 0x2F
+        && c[i + 5] == 0x6E
+        && c[i + 6] == 0x75
+        && c[i + 7] == 0x6C
+        && c[i + 8] == 0x6C
+    {
+        if is_bound(c, i + 9) {
+            return Some(i + 9);
+        }
+    }
+    None
+}
+
+pub fn is_control_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_control_byte_spec b }
+{
+    b == 0x3C
+        || b == 0x28
+        || b == 0x29
+        || b == 0x7B
+        || b == 0x7D
+        || b == 0x60
+        || b == 0x24
+        || b == 0x5C
+        || b == 0x0A
+        || b == 0x0D
+}
+
+pub fn lex_command(c: &[u8]) -> LexResult
+    ensures bytes_bound {
+        elim result [
+          | types.Ok segs ↦ specs.total_bytes_segs segs ≤ length c.now
+          | types.Err _ _ ↦ ⊤
+        ]
+    }
+    ensures exact { result ≡ specs.lex_command_spec c.now }
+{
+    let n = c.len();
+    let mut segs: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut seg: Vec<Vec<u8>> = Vec::new();
+    let mut tok: Vec<u8> = Vec::new();
+    let mut in_tok: bool = false;
+    let mut quoted: bool = false;
+    let mut q: u8 = 0;
+    let mut expand: bool = false;
+    let mut i: usize = 0;
+
+    'scan: while i < n {
+        let b = c[i];
+        if q != 0 {
+            if q == 0x22 && b == 0x5C && i + 1 < n {
+                let next_b = c[i + 1];
+                if next_b == 0x22 {
+                    return LexResult::Err(CODE_ESCAPED_DQUOTE, 0);
+                }
+                if next_b == 0x5C {
+                    i += 1;
+                }
+            }
+            if b == q {
+                q = 0;
+                i += 1;
+                continue;
+            }
+            if q == 0x22 && (b == 0x24 || b == 0x60) {
+                return LexResult::Err(CODE_DQUOTE_EXPANSION, b);
+            }
+            tok.push(b);
+            in_tok = true;
+            i += 1;
+            continue;
+        }
+
+        if b == 0x27 || b == 0x22 {
+            q = b;
+            in_tok = true;
+            quoted = true;
+        } else if b == 0x20 || b == 0x09 {
+            if in_tok {
+                seg.push(tok);
+                tok = Vec::new();
+                in_tok = false;
+                quoted = false;
+            }
+        } else if b == 0x26 {
+            if i + 1 < n && c[i + 1] == 0x3E {
+                match parse_redir(c, i + 1, false) {
+                    Some(j) => {
+                        if in_tok {
+                            seg.push(tok);
+                            tok = Vec::new();
+                            in_tok = false;
+                            quoted = false;
+                        }
+                        i = j;
+                        continue;
+                    }
+                    None => return LexResult::Err(CODE_AMPERSAND, 0),
+                }
+            }
+            return LexResult::Err(CODE_AMPERSAND, 0);
+        } else if b == 0x3B {
+            return LexResult::Err(CODE_SEMICOLON, 0);
+        } else if b == 0x7C {
+            if in_tok {
+                seg.push(tok);
+                tok = Vec::new();
+                in_tok = false;
+                quoted = false;
+            }
+            if seg.len() == 0 {
+                return LexResult::Err(CODE_EMPTY_STAGE, 0);
+            }
+            segs.push(seg);
+            seg = Vec::new();
+        } else if b == 0x3E {
+            if quoted || !all_ascii_digits(&tok) {
+                return LexResult::Err(CODE_REDIRECT, 0);
+            }
+            match parse_redir(c, i, true) {
+                Some(j) => {
+                    tok.clear();
+                    in_tok = false;
+                    i = j;
+                    continue;
+                }
+                None => return LexResult::Err(CODE_REDIRECT, 0),
+            }
+        } else if b == 0x23 {
+            if !in_tok {
+                return LexResult::Err(CODE_COMMENT, 0);
+            }
+            tok.push(b);
+        } else if is_control_byte(b) {
+            return LexResult::Err(CODE_CONTROL, b);
+        } else {
+            if b == 0x2A
+                || b == 0x3F
+                || b == 0x5B
+                || (b == 0x7E && (!in_tok || (i > 0 && c[i - 1] == 0x3D)))
+            {
+                expand = true;
+            }
+            tok.push(b);
+            in_tok = true;
+        }
+        i += 1;
+    }
+
+    if q != 0 {
+        return LexResult::Err(CODE_UNTERMINATED_QUOTE, 0);
+    }
+    if in_tok {
+        seg.push(tok);
+    }
+    if seg.len() > 0 {
+        segs.push(seg);
+    } else if segs.len() > 0 {
+        return LexResult::Err(CODE_EMPTY_FINAL_STAGE, 0);
+    }
+    if expand {
+        return LexResult::Err(CODE_PATH_EXPANSION, 0);
+    }
+    LexResult::Ok(segs)
+}
+
+pub fn lex_within_limits(segs: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.lex_within_limits_spec segs.now }
+{
+    let ns = segs.len();
+    if ns > MAX_SEGMENTS {
+        return false;
+    }
+    let mut total_tokens: usize = 0;
+    let mut s: usize = 0;
+    'outer: while s < ns {
+        let nt = segs[s].len();
+        if nt > MAX_TOKENS - total_tokens {
+            return false;
+        }
+        total_tokens += nt;
+        s += 1;
+    }
+    true
+}

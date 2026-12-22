@@ -1,0 +1,91 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from std.List use map
+from Rattle.gate_text.types use table-LOWER
+
+pub mod Table
+from Rattle.gate_text.specs.Table use table
+
+-- RFC 3629, section 4: `left` more bytes belong to the scalar whose bits so far are `code`, and the next of them
+-- is within `low..=high`, which rules out long forms, surrogates and values above U+10FFFF.
+abbrev pub decode_from : (out : List ℕ) (left code low high : ℕ) → List ℕ → Option (List ℕ)
+decode_from out left _ _ _ [] = cond (eqb left 0) (Some out) None
+decode_from out left code low high (b ∷ rest) =
+  cond (eqb left 0)
+    (cond (ltb b 0x80) (decode_from (out ++ [ b ]) left code low high rest)
+    (cond (ltb b 0xC2) None
+    (cond (ltb b 0xE0) (decode_from out 1 (b - 0xC0) 0x80 0xBF rest)
+    (cond (ltb b 0xF0) (decode_from out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF) rest)
+    (cond (ltb b 0xF5) (decode_from out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF) rest)
+    None)))))
+    (cond (ltb b low || ltb high b) None
+      (decode_from (cond (eqb left 1) (out ++ [ code * 64 + (b - 0x80) ]) out) (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF rest))
+
+abbrev pub decode : List ℕ → Option (List ℕ)
+decode bytes = decode_from [] 0 0 0 0 bytes
+
+-- The code's own table is that one.
+abbrev pub SameTable : Type 0
+SameTable = table-LOWER ≡ table
+
+abbrev pub lookup : List ℕ → ℕ → ℕ
+lookup [] u = u
+lookup (row ∷ rest) u = cond (eqb (row / 65536) u) (row % 65536) (lookup rest u)
+
+unfoldable pub lower : ℕ → ℕ
+lower u =
+  cond (eqb u 0x130) u
+  (cond (leb 0xD800 u && leb u 0xDFFF) u
+  (lookup table u))
+
+abbrev pub units : List ℕ → List ℕ
+units [] = []
+units (c ∷ rest) =
+  cond (ltb c 0x10000) [ c ] [ 0xD800 + (c - 0x10000) / 1024 % 1024, 0xDC00 + (c - 0x10000) % 1024 ]
+  ++ units rest
+
+abbrev pub key_of : List ℕ → List ℕ
+key_of scalars = map lower (units scalars)
+
+abbrev pub key : List ℕ → List ℕ
+key bytes = elim (decode bytes) [ None ↦ [] | Some scalars ↦ key_of scalars ]
+
+abbrev pub is_utf8 : List ℕ → Bool
+is_utf8 bytes = elim (decode bytes) [ None ↦ false | Some _ ↦ true ]
+
+abbrev pub is_space : ℕ → Bool
+is_space c =
+  (leb 0x09 c && leb c 0x0D) || eqb c 0x20 || eqb c 0x85 || eqb c 0xA0 || eqb c 0x1680
+  || (leb 0x2000 c && leb c 0x200A) || eqb c 0x2028 || eqb c 0x2029 || eqb c 0x202F || eqb c 0x205F || eqb c 0x3000
+
+abbrev pub is_blank : List ℕ → Bool
+is_blank [] = true
+is_blank (c ∷ rest) = is_space c && is_blank rest
+
+-- ---- RFC 3629 as it is written, by encoding
+
+abbrev pub Scalar : ℕ → Type 0
+Scalar c = (c < 0xD800) ⊎ ((0xDFFF < c) × (c < 0x110000))
+
+abbrev pub encode_one : ℕ → List ℕ
+encode_one c =
+  cond (ltb c 0x80) [ c ]
+  (cond (ltb c 0x800) [ 0xC0 + c / 64, 0x80 + c % 64 ]
+  (cond (ltb c 0x10000) [ 0xE0 + c / 4096, 0x80 + c / 64 % 64, 0x80 + c % 64 ]
+  [ 0xF0 + c / 262144, 0x80 + c / 4096 % 64, 0x80 + c / 64 % 64, 0x80 + c % 64 ]))
+
+abbrev pub encode : List ℕ → List ℕ
+encode [] = []
+encode (c ∷ rest) = encode_one c ++ encode rest
+
+abbrev pub Scalars : List ℕ → Type 0
+Scalars [] = ⊤
+Scalars (c ∷ rest) = Scalar c × Scalars rest
+
+-- `decode` inverts it: it gives the scalars of just the strings that encode some.
+abbrev pub DecodeInvertsEncode : Type 0
+DecodeInvertsEncode = (bytes scalars : List ℕ) →
+  (decode bytes ≡ Some scalars) ↔ (Scalars scalars × (encode scalars ≡ bytes))

@@ -1,0 +1,368 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod PolicyProofs
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.policy.crate.needs use
+    all_valid_safe-returns-then-not-is_valid_safe_entry-goal, all_valid_safe-scan-preserved-goal,
+    all_valid_utf8-returns-then-not-is_valid_utf8-goal, all_valid_utf8-scan-preserved-goal,
+    canonicalize_stack-copy_seg-init-goal, canonicalize_stack-copy_seg-preserved-goal,
+    canonicalize_stack-outer-preserved-goal, canonicalize_stack-pop_seg-init-goal,
+    canonicalize_stack-pop_seg-preserved-goal, canonicalize_stack-returns-clause-exact-goal,
+    canonicalize_stack-returns-then-len-eq0-clause-exact-goal,
+    canonicalize_stack-seg_end-preserved-goal,
+    check_i2_deny_monotonicity-returns-clause-i2_deny_monotonicity-goal,
+    has_wildcard_byte-returns-then-b-eq93-goal, has_wildcard_byte-scan-preserved-goal,
+    is_safe_key-returns-goal, is_valid_safe_entry-returns-then-b-le90-goal,
+    is_valid_safe_entry-scan-preserved-goal, key_equals_ascii-returns-goal,
+    key_equals_ascii-scan-preserved-goal
+from Rattle.policy.crate.proofs.PolicyProofs use
+    all_ne47_append, all_ne47_p, all_segs_valid_append, all_segs_valid_p, drop_all_nil,
+    drop_next_eq, drop_split, drop_take_ge, drop_take_snoc, get_elem?_drop_one,
+    get_elem?_drop_zero, get_elem?_lt, get_elem?_snoc_last, join_stack_nonempty, length_drop_take,
+    pop_rem_done, pop_rem_step, render_stack_append, render_stack_nil_inv, render_stack_nonempty,
+    run_stack_split_seg,
+    seg_len_1_eq, seg_len_2_eq, seg_not_dot, seg_not_dotdot, split_last, take_all, take_init_snoc,
+    take_snoc
+from Rattle.policy.specs use
+    canonicalize_stack_spec, is_dot_seg, is_dotdot_seg, join_stack, render_stack, run_stack,
+    run_stack_step, split_slash
+from Rattle.policy.specs.Lemmas use i2_deny_monotonicity
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- Helper: prove `canonicalize_stack`'s outer-init uses `drop 1 p`
+pub is_valid_safe_entry-returns-then-b-le90 {𝓁} : is_valid_safe_entry-returns-then-b-le90-goal {𝓁}
+is_valid_safe_entry-returns-then-b-le90 known =
+  let d = drop_next_eq known.args.entry.now known.scan.i known.element-entry.value known.element-entry.is in
+  grind (d, known.scan.invariant.1)
+
+pub is_valid_safe_entry-scan-preserved {𝓁} : is_valid_safe_entry-scan-preserved-goal {𝓁}
+is_valid_safe_entry-scan-preserved known =
+  let d = drop_next_eq known.args.entry.now known.scan.i known.element-entry.value known.element-entry.is in
+  (omega, grind (d, known.scan.invariant.1))
+
+pub all_valid_utf8-returns-then-not-is_valid_utf8 {𝓁} : all_valid_utf8-returns-then-not-is_valid_utf8-goal {𝓁}
+all_valid_utf8-returns-then-not-is_valid_utf8 known =
+  let d = drop_next_eq known.args.list.now known.scan.i known.element-list.value known.element-list.is in
+  grind (d, known.scan.invariant.1)
+
+pub all_valid_utf8-scan-preserved {𝓁} : all_valid_utf8-scan-preserved-goal {𝓁}
+all_valid_utf8-scan-preserved known =
+  let d = drop_next_eq known.args.list.now known.scan.i known.element-list.value known.element-list.is in
+  (omega, grind (d, known.scan.invariant.1))
+
+pub all_valid_safe-returns-then-not-is_valid_safe_entry {𝓁} : all_valid_safe-returns-then-not-is_valid_safe_entry-goal {𝓁}
+all_valid_safe-returns-then-not-is_valid_safe_entry known =
+  let d = drop_next_eq known.args.list.now known.scan.i known.element-list.value known.element-list.is in
+  grind (d, known.scan.invariant.1)
+
+pub all_valid_safe-scan-preserved {𝓁} : all_valid_safe-scan-preserved-goal {𝓁}
+all_valid_safe-scan-preserved known =
+  let d = drop_next_eq known.args.list.now known.scan.i known.element-list.value known.element-list.is in
+  (omega, grind (d, known.scan.invariant.1))
+
+pub has_wildcard_byte-returns-then-b-eq93 {𝓁} : has_wildcard_byte-returns-then-b-eq93-goal {𝓁}
+has_wildcard_byte-returns-then-b-eq93 known =
+  let d = drop_next_eq known.args.p.now known.scan.i known.element-p.value known.element-p.is in
+  grind (d, known.scan.invariant.1)
+
+pub has_wildcard_byte-scan-preserved {𝓁} : has_wildcard_byte-scan-preserved-goal {𝓁}
+has_wildcard_byte-scan-preserved known =
+  let d = drop_next_eq known.args.p.now known.scan.i known.element-p.value known.element-p.is in
+  (omega, grind (d, known.scan.invariant.1))
+
+pub key_equals_ascii-scan-preserved {𝓁} : key_equals_ascii-scan-preserved-goal {𝓁}
+key_equals_ascii-scan-preserved known =
+  let tk = take_snoc known.args.key.now known.scan.i known.element-key.value known.element-key.is in
+  let ta = take_snoc known.args.ascii.now known.scan.i known.element-ascii.value known.element-ascii.is in
+  (omega, grind (tk, ta, known.scan.invariant.1))
+
+pub key_equals_ascii-returns {𝓁} : key_equals_ascii-returns-goal {𝓁}
+key_equals_ascii-returns known =
+  let tk = take_all known.args.key.now known.scan.i omega in
+  let ta = take_all known.args.ascii.now known.scan.i omega in
+  (λ _. sym tk ∙ known.scan.invariant.1 ∙ ta, λ _. refl)
+
+pub is_safe_key-returns {𝓁} : is_safe_key-returns-goal {𝓁}
+is_safe_key-returns known =
+  (λ h. absurd cc,
+   λ (idx, s, hget, heq).
+     let lt = get_elem?_lt known.args.safe.now idx s hget in
+     absurd (known.scan.invariant.1 idx s omega hget heq))
+
+-- canonicalize_stack proofs
+pub canonicalize_stack-seg_end-preserved {𝓁} : canonicalize_stack-seg_end-preserved-goal {𝓁}
+canonicalize_stack-seg_end-preserved known =
+  let sn : drop known.outer.i (take (known.seg_end.i + 1) known.args.p.now)
+           ≡ drop known.outer.i (take known.seg_end.i known.args.p.now) ++ [ known.element-p-2.value ] =
+    drop_take_snoc known.args.p.now known.outer.i known.seg_end.i known.element-p-2.value omega known.element-p-2.is
+  in
+  let app = all_ne47_append (drop known.outer.i (take known.seg_end.i known.args.p.now)) [ known.element-p-2.value ] in
+  (omega, omega, grind (sn, app, known.seg_end.invariant.2, known.i.is))
+
+pub canonicalize_stack-returns-then-len-eq0-clause-exact {𝓁} : canonicalize_stack-returns-then-len-eq0-clause-exact-goal {𝓁}
+unfolding canonicalize_stack_spec
+canonicalize_stack-returns-then-len-eq0-clause-exact known =
+  let (st, hvalid, hrc, hrun) = known.outer.invariant.4 in
+  let cnil : known.outer.c ≡ [] =
+    elim known.outer.c as (λ xs. length xs ≡ 0 → xs ≡ []) [ [] ↦ λ _. refl | _ ∷ _ ↦ λ h. absurd omega ] omega
+  in
+  let stnil : st ≡ [] = render_stack_nil_inv st (sym hrc ∙ cnil) in
+  let seg = drop known.outer.i (take known.seg_end.i known.args.p.now) in
+  let segeq : seg ≡ [ 46, 46 ] =
+    ap (λ k. drop known.outer.i (take k known.args.p.now)) omega
+      ∙ seg_len_2_eq known.args.p.now known.outer.i 46 46 (grind) (grind)
+  in
+  let rest = drop known.seg_end.i known.args.p.now in
+  let hrest : (rest ≡ []) ⊎ ((tail : List ℕ) × (rest ≡ 47 ∷ tail)) =
+    let cases : (known.seg_end.i ≡ length known.args.p.now) ⊎ (known.seg_end.i < length known.args.p.now) = omega in
+    elim cases [
+      | inl eq ↦ inl (drop_all_nil known.args.p.now known.seg_end.i omega)
+      | inr lt ↦
+          elim known.not-then-i-n.branch [
+            | inl w ↦ absurd omega
+            | inr w ↦ inr (drop (known.seg_end.i + 1) known.args.p.now, drop_next_eq known.args.p.now known.seg_end.i 47 (grind only (w.element-p-2.is, w.if-p-ne47.is)))
+          ]
+    ]
+  in
+  let ds : seg ++ rest ≡ drop known.outer.i known.args.p.now = drop_split known.args.p.now known.outer.i known.seg_end.i omega in
+  let rs = run_stack_split_seg st seg rest known.seg_end.invariant.2 hrest in
+  let rerr : run_stack [] (split_slash known.args.p.now) ≡ Err 4 =
+    sym hrun ∙ ap (λ w. run_stack st (split_slash w)) (sym ds) ∙ rs ∙ grind only (stnil, segeq)
+  in
+  grind only (rerr)
+
+pub canonicalize_stack-pop_seg-init {𝓁} : canonicalize_stack-pop_seg-init-goal {𝓁}
+canonicalize_stack-pop_seg-init known =
+  let (st, hvalid, hrc, hrun) = known.outer.invariant.4 in
+  let st_pos : 0 < length st = render_stack_nonempty st (omega (ap length hrc)) in
+  let (init_st, last, steq) = split_last st st_pos in
+  let hvalid_sp = all_segs_valid_append init_st [ last ] in
+  let hvalid_init : all_segs_valid_p init_st ≡ true = grind only (hvalid, steq, hvalid_sp) in
+  let hlast_ne47 : all_ne47_p last ≡ true =
+    elim last as (λ s. (Rattle.policy.crate.proofs.PolicyProofs.seg_valid_p s ≡ true) → all_ne47_p s ≡ true) [
+      | [] ↦ λ h. absurd cc
+      | _ ∷ _ ↦ λ h. h
+    ] (grind only (hvalid, steq, hvalid_sp))
+  in
+  let rceq : known.outer.c ≡ render_stack init_st ++ (47 ∷ last) =
+    hrc ∙ ap render_stack steq ∙ render_stack_append init_st [ last ] ∙ ap (λ w. render_stack init_st ++ w) (append-nil (47 ∷ last))
+  in
+  let seg = drop known.outer.i (take known.seg_end.i known.args.p.now) in
+  let segeq : seg ≡ [ 46, 46 ] =
+    ap (λ k. drop known.outer.i (take k known.args.p.now)) omega
+      ∙ seg_len_2_eq known.args.p.now known.outer.i 46 46 (grind) (grind)
+  in
+  let rest = drop known.seg_end.i known.args.p.now in
+  let hrest : (rest ≡ []) ⊎ ((tail : List ℕ) × (rest ≡ 47 ∷ tail)) =
+    let cases : (known.seg_end.i ≡ length known.args.p.now) ⊎ (known.seg_end.i < length known.args.p.now) = omega in
+    elim cases [
+      | inl eq ↦ inl (drop_all_nil known.args.p.now known.seg_end.i omega)
+      | inr lt ↦
+          elim known.not-then-i-n.branch [
+            | inl w ↦ absurd omega
+            | inr w ↦ inr (drop (known.seg_end.i + 1) known.args.p.now, drop_next_eq known.args.p.now known.seg_end.i 47 (grind only (w.element-p-2.is, w.if-p-ne47.is)))
+          ]
+    ]
+  in
+  let ds : seg ++ rest ≡ drop known.outer.i known.args.p.now = drop_split known.args.p.now known.outer.i known.seg_end.i omega in
+  let rs = run_stack_split_seg st seg rest known.seg_end.invariant.2 hrest in
+  let tinit : take (length st - 1) st ≡ init_st =
+    ap (λ s. take (length s - 1) s) steq ∙ take_init_snoc init_st last
+  in
+  let step_ok : run_stack_step st seg ≡ Ok init_st = grind only (st_pos, segeq, tinit) in
+  let hrun2 : run_stack init_st (split_slash rest) ≡ run_stack [] (split_slash known.args.p.now) =
+    sym (grind only (rs, step_ok)) ∙ ap (λ w. run_stack st (split_slash w)) ds ∙ hrun
+  in
+  (omega, (init_st, last, hvalid_init, hlast_ne47, rceq, hrun2))
+
+pub canonicalize_stack-pop_seg-preserved {𝓁} : canonicalize_stack-pop_seg-preserved-goal {𝓁}
+canonicalize_stack-pop_seg-preserved known =
+  let (init_st, rem, hvalid_init, hrem_ne47, hrc, hrun) = known.pop_seg.invariant.1 in
+  let (r_init, hne_init, c_new, hlt) =
+    pop_rem_step init_st rem known.pop_seg.c known.borrow-pop.new known.in-Some.field-0 hrem_ne47 hrc
+      (sym known.pop.ensures.last ∙ known.in-Some.is) known.if-b-eq47.is known.pop.ensures.rest
+  in
+  (omega (hlt, known.pop_seg.invariant.0), (init_st, r_init, hvalid_init, hne_init, c_new, hrun))
+
+pub canonicalize_stack-copy_seg-init {𝓁} : canonicalize_stack-copy_seg-init-goal {𝓁}
+canonicalize_stack-copy_seg-init known =
+  let (st, hvalid, hrc, hrun) = known.outer.invariant.4 in
+  let nil : drop known.outer.i (take known.outer.i known.args.p.now) ≡ [] =
+    drop_take_ge known.args.p.now known.outer.i known.outer.i omega
+  in
+  let ceq : known.borrow-push.new ≡ render_stack st ++ (47 ∷ drop known.outer.i (take known.outer.i known.args.p.now)) =
+    known.push.ensures.value ∙ ap (λ w. w ++ [ 47 ]) hrc ∙ ap (λ z. render_stack st ++ (47 ∷ z)) (sym nil)
+  in
+  (omega, omega, grind lengths, (st, hvalid, ceq, hrun))
+
+pub canonicalize_stack-copy_seg-preserved {𝓁} : canonicalize_stack-copy_seg-preserved-goal {𝓁}
+canonicalize_stack-copy_seg-preserved known =
+  let (st, hvalid, hrc, hrun) = known.copy_seg.invariant.3 in
+  let sn : drop known.outer.i (take (known.copy_seg.k + 1) known.args.p.now)
+           ≡ drop known.outer.i (take known.copy_seg.k known.args.p.now) ++ [ known.element-p-2.value ] =
+    drop_take_snoc known.args.p.now known.outer.i known.copy_seg.k known.element-p-2.value omega known.element-p-2.is
+  in
+  let ceq : known.borrow-push-else-seg_len-eq2.new ≡ render_stack st ++ (47 ∷ drop known.outer.i (take known.k.result known.args.p.now)) =
+    known.push-else-seg_len-eq2.ensures.value
+      ∙ ap (λ w. w ++ [ known.element-p-2.value ]) hrc
+      ∙ append_assoc (render_stack st) (47 ∷ drop known.outer.i (take known.copy_seg.k known.args.p.now)) [ known.element-p-2.value ]
+      ∙ ap (λ z. render_stack st ++ (47 ∷ z)) (sym sn ∙ ap (λ m. drop known.outer.i (take m known.args.p.now)) (sym known.k.is))
+  in
+  (omega, omega, grind lengths, (st, hvalid, ceq, hrun))
+
+pub canonicalize_stack-outer-preserved {𝓁} : canonicalize_stack-outer-preserved-goal {𝓁}
+canonicalize_stack-outer-preserved known =
+  let (st, hvalid, hrc, hrun) = known.outer.invariant.4 in
+  elim known.if-p-eq47.branch [
+    | inl way ↦
+        let d = drop_next_eq known.args.p.now known.outer.i 47 (grind only (known.element-p.is, way.if-p-eq47.is)) in
+        let hrun2 : run_stack st (split_slash (drop known.if-p-eq47.i known.args.p.now)) ≡ run_stack [] (split_slash known.args.p.now) =
+          grind only (d, hrun, way.i.is, way.i-is)
+        in
+        (omega, omega, omega (ap length way.c-is), inl (omega (ap length way.c-is)), (st, hvalid, grind only (hrc, way.c-is), hrun2))
+    | inr way ↦
+        let rest = drop way.seg_end.i known.args.p.now in
+        let seg = drop known.outer.i (take way.seg_end.i known.args.p.now) in
+        let hrest : (rest ≡ []) ⊎ ((tail : List ℕ) × (rest ≡ 47 ∷ tail)) =
+          let cases : (way.seg_end.i ≡ length known.args.p.now) ⊎ (way.seg_end.i < length known.args.p.now) = omega in
+          elim cases [
+            | inl eq ↦ inl (drop_all_nil known.args.p.now way.seg_end.i omega)
+            | inr lt ↦
+                elim way.not-then-i-n.branch [
+                  | inl w ↦ absurd omega
+                  | inr w ↦ inr (drop (way.seg_end.i + 1) known.args.p.now, drop_next_eq known.args.p.now way.seg_end.i 47 (grind only (w.element-p-2.is, w.if-p-ne47.is)))
+                ]
+          ]
+        in
+        let disj_end : (length known.if-p-eq47.c < known.if-p-eq47.i) ⊎ (get_elem? known.args.p.now known.if-p-eq47.i ≡ Some 47) ⊎ (known.if-p-eq47.i ≡ length known.args.p.now) =
+          let cases : (way.seg_end.i ≡ length known.args.p.now) ⊎ (way.seg_end.i < length known.args.p.now) = omega in
+          elim cases [
+            | inl eq ↦ inr (inr (grind only (eq, way.i-is)))
+            | inr lt ↦
+                elim way.not-then-i-n.branch [
+                  | inl w ↦ absurd omega
+                  | inr w ↦ inr (inl (grind only (w.element-p-2.is, w.if-p-ne47.is, way.i-is)))
+                ]
+          ]
+        in
+        let ds : seg ++ rest ≡ drop known.outer.i known.args.p.now = drop_split known.args.p.now known.outer.i way.seg_end.i omega in
+        let rs = run_stack_split_seg st seg rest way.seg_end.invariant.2 hrest in
+        elim way.after-if-seg_len-eq1.branch [
+          | inl wdot ↦
+              let segeq : seg ≡ [ 46 ] =
+                ap (λ k. drop known.outer.i (take k known.args.p.now)) omega
+                  ∙ seg_len_1_eq known.args.p.now known.outer.i 46 (grind only (known.element-p.is, wdot.if-p-eq46.is))
+              in
+              let hrun2 : run_stack st (split_slash (drop known.if-p-eq47.i known.args.p.now)) ≡ run_stack [] (split_slash known.args.p.now) =
+                sym (grind only (rs, segeq, way.i-is)) ∙ ap (λ w. run_stack st (split_slash w)) ds ∙ hrun
+              in
+              (omega, omega, omega (ap length (way.c-is ∙ wdot.c-is)), disj_end, (st, hvalid, grind only (hrc, wdot.c-is, way.c-is), hrun2))
+          | inr wndot ↦
+              elim wndot.after-if-seg_len-eq2.branch [
+                | inl wdd ↦
+                    elim wdd.after-pop_seg.branch [
+                      | inl wbrk ↦
+                          let (init_st, rem, hv_i, hne_r, hrc_p, hrun_p) = wdd.pop_seg.invariant.1 in
+                          let (c_new, hlt) =
+                            pop_rem_done init_st rem wdd.pop_seg.c wbrk.borrow-pop.new hne_r hrc_p
+                              (grind only (wbrk.pop.ensures.last, wbrk.in-Some.is, wbrk.if-b-eq47.is)) wbrk.pop.ensures.rest
+                          in
+                          let ceq_c : known.if-p-eq47.c ≡ wbrk.borrow-pop.new =
+                            way.c-is ∙ wndot.c-is ∙ wdd.c-is ∙ wbrk.c-is
+                          in
+                          let ceq_out : known.if-p-eq47.c ≡ render_stack init_st = ceq_c ∙ c_new in
+                          (omega, omega, omega (hlt, wdd.pop_seg.invariant.0, ap length ceq_c), disj_end,
+                           (init_st, hv_i, ceq_out, grind only (hrun_p, way.i-is)))
+                      | inr (inl wnone) ↦
+                          absurd (omega (wnone.pop.ensures.some wnone.in-None.is))
+                      | inr (inr wempty) ↦
+                          let (init_st, rem, _, _, hrc_p, _) = wdd.pop_seg.invariant.1 in
+                          absurd (omega (ap length hrc_p, lengths))
+                    ]
+                | inr wnorm ↦
+                    let (st2, hv2, hrc2, hrun2) = wnorm.copy_seg.invariant.3 in
+                    let hseg_len : length seg ≡ way.seg_len.result =
+                      length_drop_take known.args.p.now known.outer.i way.seg_end.i omega omega ∙ sym way.seg_len.is
+                    in
+                    let hseg_pos : 0 < length seg =
+                      let cases : (known.outer.i < way.seg_end.i) ⊎ (known.outer.i ≡ way.seg_end.i) = omega in
+                      elim cases [
+                        | inl lt ↦ omega hseg_len
+                        | inr eq ↦ absurd (grind only (eq, known.element-p.is, way.if-p-eq47.is, hrest, drop_next_eq known.args.p.now known.outer.i known.element-p.value known.element-p.is))
+                      ]
+                    in
+                    let hndot : is_dot_seg seg ≡ false =
+                      seg_not_dot seg hseg_pos (elim wndot.not-then-seg_len-eq1.branch [
+                        | inl w1 ↦ inl (omega (hseg_len, w1.if-seg_len-eq1.is))
+                        | inr w1 ↦ inr (grind only (get_elem?_drop_zero known.args.p.now known.outer.i way.seg_end.i known.element-p.value omega known.element-p.is, w1.if-p-eq46.is))
+                      ])
+                    in
+                    let hndd : is_dotdot_seg seg ≡ false =
+                      seg_not_dotdot seg (elim wnorm.not-then-seg_len-eq2.branch [
+                        | inl w1 ↦ inl (omega (hseg_len, w1.if-seg_len-eq2.is))
+                        | inr (inl w1) ↦ inr (inl (grind only (get_elem?_drop_zero known.args.p.now known.outer.i way.seg_end.i known.element-p.value omega known.element-p.is, w1.if-p-eq46-then-seg_len-eq2.is)))
+                        | inr (inr w1) ↦ inr (inr (grind only (get_elem?_drop_one known.args.p.now known.outer.i way.seg_end.i w1.element-p-2.value omega w1.element-p-2.is, w1.if-p-eq46-then-p-eq46.is)))
+                      ])
+                    in
+                    let st_new = st2 ++ [ seg ] in
+                    let hseg_v : Rattle.policy.crate.proofs.PolicyProofs.seg_valid_p seg ≡ true =
+                      elim seg as (λ s. 0 < length s → all_ne47_p s ≡ true → Rattle.policy.crate.proofs.PolicyProofs.seg_valid_p s ≡ true) [
+                        | [] ↦ λ hp _. absurd omega
+                        | _ ∷ _ ↦ λ _ ha. ha
+                      ] hseg_pos way.seg_end.invariant.2
+                    in
+                    let hv_new : all_segs_valid_p st_new ≡ true =
+                      all_segs_valid_append st2 [ seg ] ∙ grind only (hv2, hseg_v)
+                    in
+                    let c_eq : known.if-p-eq47.c ≡ render_stack st_new =
+                      way.c-is ∙ wndot.c-is ∙ wnorm.c-is ∙ hrc2
+                        ∙ ap (λ m. render_stack st2 ++ (47 ∷ drop known.outer.i (take m known.args.p.now))) omega
+                        ∙ ap (λ w. render_stack st2 ++ w) (sym (append-nil (47 ∷ seg)))
+                        ∙ sym (render_stack_append st2 [ seg ])
+                    in
+                    let rs2 = run_stack_split_seg st2 seg rest way.seg_end.invariant.2 hrest in
+                    let step_push : run_stack_step st2 seg ≡ Ok st_new = grind only (hndot, hndd) in
+                    let hrun_new : run_stack st_new (split_slash (drop known.if-p-eq47.i known.args.p.now)) ≡ run_stack [] (split_slash known.args.p.now) =
+                      sym (grind only (rs2, step_push, way.i-is)) ∙ ap (λ w. run_stack st2 (split_slash w)) ds ∙ hrun2
+                    in
+                    (omega, omega, omega (ap length (way.c-is ∙ wndot.c-is ∙ wnorm.c-is)), disj_end, (st_new, hv_new, c_eq, hrun_new))
+              ]
+        ]
+  ]
+
+pub canonicalize_stack-returns-clause-exact {𝓁} : canonicalize_stack-returns-clause-exact-goal {𝓁}
+unfolding canonicalize_stack_spec
+canonicalize_stack-returns-clause-exact known =
+  let (st, _, hrc, hrun) = known.outer.invariant.4 in
+  let dnil : drop known.outer.i known.args.p.now ≡ [] = drop_all_nil known.args.p.now known.outer.i omega in
+  let r_ok : run_stack [] (split_slash known.args.p.now) ≡ Ok st = sym hrun ∙ ap (λ w. run_stack st (split_slash w)) dnil in
+  elim known.if-len-eq0-2.branch [
+    | inl w ↦
+        let cnil : known.outer.c ≡ [] =
+          elim known.outer.c as (λ xs. length xs ≡ 0 → xs ≡ []) [ [] ↦ λ _. refl | _ ∷ _ ↦ λ h. absurd omega ] omega
+        in
+        let stnil : st ≡ [] = render_stack_nil_inv st (sym hrc ∙ cnil) in
+        grind only (r_ok, stnil, w.push-then-len-eq0.ensures.value, w.c-is, cnil)
+    | inr w ↦
+        let st_pos : 0 < length st = render_stack_nonempty st (omega (ap length hrc)) in
+        let jeq : join_stack st ≡ render_stack st = join_stack_nonempty st st_pos in
+        grind only (r_ok, jeq, hrc, w.c-is)
+  ]
+
+pub check_i2_deny_monotonicity-returns-clause-i2_deny_monotonicity {𝓁} : check_i2_deny_monotonicity-returns-clause-i2_deny_monotonicity-goal {𝓁}
+check_i2_deny_monotonicity-returns-clause-i2_deny_monotonicity known h_ext =
+  let (_, extra_p, extra_gd, extra_d, pol_eq) = known.requires in
+  let (c, ac_ext) = known.evaluate_path_policy-v_ext.ensures.i2_allow_iff.0 h_ext in
+  let ac_ext' = subst (λ pol. Rattle.policy.specs.AllowCondition known.args.p.now pol c) pol_eq ac_ext in
+  let ac_base = i2_deny_monotonicity known.args.p.now c known.args.policy_base.now extra_p extra_gd extra_d ac_ext' in
+  known.evaluate_path_policy-v_base.ensures.i2_allow_iff.1 (c, ac_base)

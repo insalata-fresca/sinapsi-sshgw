@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.aggregate.crate.given use aggregate_classes-given
+from Rattle.aggregate.specs use agg_loop_spec
+from RattleGenerated.Prelude use Some, drop, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub aggregate_classes {𝓁} : aggregate_classes-given {𝓁, _}
+aggregate_classes = record {
+  agg = λ now.
+    (now.k ≤ length now.cls.now)
+    -- Independent L4 I3 invariant
+    × (now.decision ≡ 2 → (j : ℕ) → j < now.k → get_elem? now.cls.now j ≡ Some 0)
+    -- Independent L4 I4 invariant
+    × ((j : ℕ) → j < now.k → get_elem? now.cls.now j ≢ Some 5)
+    -- L3 invariant
+    × (agg_loop_spec (drop now.k now.cls.now) now.k now.decision now.tier now.deny_kind now.decisive
+       ≡ agg_loop_spec now.cls.now 0 2 0 0 65535);
+  agg-measure = λ now. length now.cls - now.k;
+}

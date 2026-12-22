@@ -1,0 +1,25 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.glob.specs use AnyGlobMatchKeySpec
+from RattleGenerated.Prelude use List, Some, [], refl, ℕ, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length
+from std.Path use ◌∙◌
+
+pub get_elem?_lt_l : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem?_lt_l [] _ _ h = absurd cc
+get_elem?_lt_l (_ ∷ _) zero _ _ = omega
+get_elem?_lt_l (_ ∷ xs) (suc i) x h = omega (get_elem?_lt_l xs i x h)
+
+pub get_elem?_append_l : {A : Type 0} (xs ys : List A) (i : ℕ) → i < length xs → get_elem? (xs ++ ys) i ≡ get_elem? xs i
+get_elem?_append_l [] _ _ h = absurd omega
+get_elem?_append_l (_ ∷ _) _ zero _ = refl
+get_elem?_append_l (_ ∷ xs) ys (suc i) h = get_elem?_append_l xs ys i omega
+
+-- Monotonicity of ANY(list, k) under appending extra rules (used by L4 Invariant I2).
+pub any_glob_match_append_left :
+    (xs ys : List (List ℕ)) (k : List ℕ)
+    → AnyGlobMatchKeySpec xs k
+    → AnyGlobMatchKeySpec (xs ++ ys) k
+any_glob_match_append_left xs ys k (idx, g, hget, hm) =
+  let lt : idx < length xs = get_elem?_lt_l xs idx g hget in
+  let hget2 : get_elem? (xs ++ ys) idx ≡ Some g = get_elem?_append_l xs ys idx lt ∙ hget in
+  (idx, g, hget2, hm)

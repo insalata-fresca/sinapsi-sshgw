@@ -1,0 +1,225 @@
+-- Formal specification of Section 7: Wire Protocol Core (Opcodes 0x01, 0x02, 0x03, Precedence & Caps).
+
+from Prim.Native.Nat use suc, zero
+from Rattle.aggregate.specs use aggregate_pipeline_verdict_spec
+use Rattle.aggregate.types as agg_types
+from Rattle.lexer.specs use lex_command_spec, lex_within_limits_spec, total_bytes_segs, total_tokens_segs
+use Rattle.lexer.types as lex_types
+from Rattle.policy.specs use EvalPathPolicySpec, ProtSpec, canonicalize_stack_spec, validate_policy_spec
+from Rattle.policy.types use Policy
+from Rattle.unicode.specs use is_blank_utf8_spec, is_valid_utf8_spec
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, not,
+    take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+abbrev pub enc_u16_be : ℕ → List ℕ
+enc_u16_be v = [ v / 256, v % 256 ]
+
+abbrev pub enc_bytes : List ℕ → List ℕ
+enc_bytes bs = enc_u16_be (length bs) ++ bs
+
+abbrev pub enc_seg : List (List ℕ) → List ℕ
+enc_seg [] = []
+enc_seg (tok ∷ rest) = enc_bytes tok ++ enc_seg rest
+
+abbrev pub enc_segs : List (List (List ℕ)) → List ℕ
+enc_segs [] = []
+enc_segs (seg ∷ rest) = enc_u16_be (length seg) ++ enc_seg seg ++ enc_segs rest
+
+abbrev pub encode_lexed_spec : List (List (List ℕ)) → List ℕ
+encode_lexed_spec segs = [ 0, 0, 0 ] ++ enc_u16_be (length segs) ++ enc_segs segs
+
+abbrev pub read_u16_be_spec : List ℕ → ℕ → ℕ
+read_u16_be_spec body pos = get_or body pos 0 * 256 + get_or body (pos + 1) 0
+
+abbrev pub parse_bytes_spec : List ℕ → ℕ → Option (List ℕ × ℕ)
+parse_bytes_spec body pos =
+  cond (leb (pos + 2) (length body))
+    (let len = read_u16_be_spec body pos in
+     cond (leb (pos + 2 + len) (length body))
+       (Some (take len (drop (pos + 2) body), pos + 2 + len))
+       None)
+    None
+
+abbrev pub parse_list_bytes_items : ℕ → List ℕ → ℕ → Option (List (List ℕ) × ℕ)
+parse_list_bytes_items zero _ pos = Some ([], pos)
+parse_list_bytes_items (suc count) body pos =
+  elim (parse_bytes_spec body pos) [
+    | None ↦ None
+    | Some p ↦
+        elim (parse_list_bytes_items count body p.1) [
+          | None ↦ None
+          | Some q ↦ Some (p.0 ∷ q.0, q.1)
+        ]
+  ]
+
+abbrev pub parse_list_bytes_spec : List ℕ → ℕ → Option (List (List ℕ) × ℕ)
+parse_list_bytes_spec body pos =
+  cond (leb (pos + 2) (length body))
+    (parse_list_bytes_items (read_u16_be_spec body pos) body (pos + 2))
+    None
+
+abbrev pub max_len_list : List (List ℕ) → ℕ
+max_len_list [] = 0
+max_len_list (x ∷ rest) = max (length x) (max_len_list rest)
+
+abbrev pub all_classes_valid : List ℕ → Bool
+all_classes_valid [] = true
+all_classes_valid (b ∷ rest) = leb b 5 && all_classes_valid rest
+
+-- Decoded Opcode 0x01 payload
+pub record DecodedOp1 : Type 0 where
+  pub path : List ℕ
+  pub pol : Policy
+
+abbrev pub decode_op1_spec : List ℕ → Option DecodedOp1
+decode_op1_spec body =
+  elim (parse_bytes_spec body 1) [
+    | None ↦ None
+    | Some r1 ↦
+        elim (parse_list_bytes_spec body r1.1) [
+          | None ↦ None
+          | Some r2 ↦
+              elim (parse_list_bytes_spec body r2.1) [
+                | None ↦ None
+                | Some r3 ↦
+                    elim (parse_list_bytes_spec body r3.1) [
+                      | None ↦ None
+                      | Some r4 ↦
+                          elim (parse_list_bytes_spec body r4.1) [
+                            | None ↦ None
+                            | Some r5 ↦
+                                elim (parse_list_bytes_spec body r5.1) [
+                                  | None ↦ None
+                                  | Some r6 ↦
+                                      elim (parse_list_bytes_spec body r6.1) [
+                                        | None ↦ None
+                                        | Some r7 ↦
+                                            cond (eqb r7.1 (length body))
+                                              (Some (record {
+                                                path = r1.0;
+                                                pol = record {
+                                                  protected = r2.0;
+                                                  safe = r3.0;
+                                                  global_deny = r4.0;
+                                                  global_allow_override = r5.0;
+                                                  allow = r6.0;
+                                                  deny = r7.0;
+                                                };
+                                              }))
+                                              None
+                                      ]
+                                ]
+                          ]
+                    ]
+              ]
+        ]
+  ]
+
+abbrev pub op1_within_caps : DecodedOp1 → Bool
+op1_within_caps d =
+  leb (length d.path) 4096
+  && leb (length d.pol.protected + length d.pol.global_deny + length d.pol.global_allow_override + length d.pol.allow + length d.pol.deny) 256
+  && leb (max_len_list d.pol.protected) 256
+  && leb (max_len_list d.pol.global_deny) 256
+  && leb (max_len_list d.pol.global_allow_override) 256
+  && leb (max_len_list d.pol.allow) 256
+  && leb (max_len_list d.pol.deny) 256
+  && leb (length d.pol.safe) 32
+  && leb (max_len_list d.pol.safe) 256
+
+abbrev pub HandleOpcode1Spec : List ℕ → List ℕ → Type 0
+HandleOpcode1Spec body resp =
+  elim (decode_op1_spec body) [
+    | None ↦ resp ≡ [ 1 ]
+    | Some d ↦
+        cond (not (op1_within_caps d))
+          (resp ≡ [ 3 ])
+          (cond (not (validate_policy_spec d.pol))
+            (resp ≡ [ 4 ])
+            ((verdict : ℕ) × (canon : List ℕ)
+             × EvalPathPolicySpec d.path d.pol (verdict, canon)
+             × (resp ≡ [ 0, verdict ] ++ enc_bytes canon)))
+  ]
+
+-- Decoded Opcode 0x02 payload
+abbrev pub decode_op2_spec : List ℕ → Option (List ℕ)
+decode_op2_spec body =
+  elim (parse_bytes_spec body 1) [
+    | None ↦ None
+    | Some r1 ↦ cond (eqb r1.1 (length body)) (Some r1.0) None
+  ]
+
+abbrev pub HandleOpcode2Spec : List ℕ → List ℕ
+HandleOpcode2Spec body =
+  elim (decode_op2_spec body) [
+    | None ↦ [ 1 ]
+    | Some cmd ↦
+        cond (not (leb (length cmd) 24576))
+          [ 3 ]
+          (elim (lex_command_spec cmd) [
+            | lex_types.Err code detail ↦ [ 0, code, detail ]
+            | lex_types.Ok segs ↦
+                cond (not (lex_within_limits_spec segs))
+                  [ 3 ]
+                  (encode_lexed_spec segs)
+          ])
+  ]
+
+-- Decoded Opcode 0x03 payload
+pub record DecodedOp3 : Type 0 where
+  pub cmd : List ℕ
+  pub rsh : ℕ
+  pub cls : List ℕ
+
+abbrev pub decode_op3_spec : List ℕ → Option DecodedOp3
+decode_op3_spec body =
+  elim (parse_bytes_spec body 1) [
+    | None ↦ None
+    | Some r1 ↦
+        elim (get_elem? body r1.1) [
+          | None ↦ None
+          | Some rsh ↦
+              cond (leb rsh 1)
+                (let p2 = r1.1 + 1 in
+                 cond (leb (p2 + 2) (length body))
+                   (let cnt = read_u16_be_spec body p2 in
+                    let p3 = p2 + 2 in
+                    cond (eqb (length body - p3) cnt)
+                      (let cls = take cnt (drop p3 body) in
+                       cond (all_classes_valid cls)
+                         (Some (record { cmd = r1.0; rsh = rsh; cls = cls }))
+                         None)
+                      None)
+                   None)
+                None
+        ]
+  ]
+
+abbrev pub HandleOpcode3Spec : List ℕ → List ℕ
+HandleOpcode3Spec body =
+  elim (decode_op3_spec body) [
+    | None ↦ [ 1 ]
+    | Some d ↦
+        cond (not (leb (length d.cmd) 24576 && leb (length d.cls) 64))
+          [ 3 ]
+          (elim (aggregate_pipeline_verdict_spec d.cmd (eqb d.rsh 1) d.cls) [
+            | agg_types.LimitExceeded ↦ [ 3 ]
+            | agg_types.ClassCountMismatch ↦ [ 5 ]
+            | agg_types.Ok v ↦
+                [ 0, v.decision, v.tier, v.deny_kind, v.cause, v.lex_code ] ++ enc_u16_be v.decisive
+          ])
+  ]
+
+-- Section 7 full core specification for handle_frame.
+abbrev pub HandleFrameSpec : List ℕ → List ℕ → Type 0
+HandleFrameSpec body resp =
+  elim (get_elem? body 0) [
+    | None ↦ resp ≡ [ 2 ]
+    | Some op ↦
+        cond (eqb op 1) (HandleOpcode1Spec body resp)
+          (cond (eqb op 2) (resp ≡ HandleOpcode2Spec body)
+            (cond (eqb op 3) (resp ≡ HandleOpcode3Spec body)
+              (resp ≡ [ 2 ])))
+  ]

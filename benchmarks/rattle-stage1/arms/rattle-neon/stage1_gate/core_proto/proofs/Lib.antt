@@ -1,0 +1,157 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod ProtoProofs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_proto.crate.needs use
+    copy_subslice-copy-preserved-goal, encode_lexed-cast-nt-goal, encode_lexed-cast-tl-goal,
+    encode_lexed-enc_s-preserved-goal, encode_lexed-enc_t-init-goal,
+    encode_lexed-enc_t-preserved-goal, encode_lexed-returns-clause-len_bound-goal,
+    handle_opcode_3-check_cls-preserved-goal, handle_opcode_3-returns-clause-i3_wire-goal,
+    handle_opcode_3-returns-clause-l3_equiv-goal,
+    handle_opcode_3-returns-then-body-gt5-clause-i4_wire-goal,
+    handle_opcode_3-returns-then-body-gt5-clause-l3_equiv-goal,
+    handle_opcode_3-returns-then-cls_cnt-gt64-clause-l3_equiv-goal,
+    push_slice-copy-preserved-goal, push_slice-returns-goal
+from Rattle.core_proto.crate.proofs.ProtoProofs use
+    drop_all_nil, drop_next_eq, get_elem?_drop, get_elem?_take, length_drop_le,
+    length_encode_lexed_spec, length_take_le, seg_bytes_le_total_bytes, seg_len_le_total_tokens,
+    take_all, take_snoc, tok_len_le_seg_bytes
+from RattleGenerated.Prelude use Some, [], drop, inl, inr, length, take, true, ◌++◌, ◌+◌, ◌≡◌
+from native.List use get_elem?, get_elem?-eq-get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, lengths)
+
+pub push_slice-copy-preserved {𝓁} : push_slice-copy-preserved-goal {𝓁}
+push_slice-copy-preserved known =
+  let ts = take_snoc known.args.data.now known.copy.i known.element-data.value known.element-data.is in
+  (omega, grind (ts, known.copy.invariant.1, append_assoc))
+
+pub push_slice-returns {𝓁} : push_slice-returns-goal {𝓁}
+push_slice-returns known =
+  let ta = take_all known.args.data.now known.copy.i omega in
+  grind (ta, known.copy.invariant.1)
+
+pub copy_subslice-copy-preserved {𝓁} : copy_subslice-copy-preserved-goal {𝓁}
+copy_subslice-copy-preserved known =
+  let gd : get_elem? (drop known.args.start known.args.body.now) known.copy.i ≡ Some known.element-body.value =
+    get_elem?_drop known.args.body.now known.args.start known.copy.i ∙ known.element-body.is
+  in
+  let ts = take_snoc (drop known.args.start known.args.body.now) known.copy.i known.element-body.value gd in
+  (omega, grind (ts, known.copy.invariant.1))
+
+pub encode_lexed-cast-nt {𝓁} : encode_lexed-cast-nt-goal {𝓁}
+encode_lexed-cast-nt known =
+  let le = seg_len_le_total_tokens known.args.segs.now known.enc_s.si known.element-segs.value known.element-segs.is in
+  omega (le, known.len-nt.ensures.value, known.requires.1)
+
+pub encode_lexed-enc_t-init {𝓁} : encode_lexed-enc_t-init-goal {𝓁}
+encode_lexed-enc_t-init known =
+  let d = drop_next_eq known.args.segs.now known.enc_s.si known.element-segs.value known.element-segs.is in
+  (omega, grind (d, known.enc_s.invariant.1, append_assoc))
+
+pub encode_lexed-cast-tl {𝓁} : encode_lexed-cast-tl-goal {𝓁}
+encode_lexed-cast-tl known =
+  let g : get_elem? known.element-segs.value known.enc_t.ti ≡ Some known.element-value.value =
+    grind only (known.deref-tok.ensures.value, known.element-value.is)
+  in
+  let l1 = tok_len_le_seg_bytes known.element-segs.value known.enc_t.ti known.element-value.value g in
+  let l2 = seg_bytes_le_total_bytes known.args.segs.now known.enc_s.si known.element-segs.value known.element-segs.is in
+  omega (l1, l2, known.len-tl.ensures.value, known.requires.2)
+
+pub encode_lexed-enc_t-preserved {𝓁} : encode_lexed-enc_t-preserved-goal {𝓁}
+encode_lexed-enc_t-preserved known =
+  let g : get_elem? known.element-segs.value known.enc_t.ti ≡ Some known.element-value.value =
+    grind only (known.deref-tok.ensures.value, known.element-value.is)
+  in
+  let d = drop_next_eq known.element-segs.value known.enc_t.ti known.element-value.value g in
+  (omega, grind (d, known.enc_t.invariant.1, append_assoc))
+
+pub encode_lexed-enc_s-preserved {𝓁} : encode_lexed-enc_s-preserved-goal {𝓁}
+encode_lexed-enc_s-preserved known =
+  let dnil = drop_all_nil known.element-segs.value known.enc_t.ti omega in
+  (omega, grind (dnil, known.enc_t.invariant.1, append-nil))
+
+pub encode_lexed-returns-clause-len_bound {𝓁} : encode_lexed-returns-clause-len_bound-goal {𝓁}
+encode_lexed-returns-clause-len_bound known =
+  let dnil = drop_all_nil known.args.segs.now known.enc_s.si omega in
+  let eq_out : known.enc_s.out ≡ Rattle.core_proto.specs.encode_lexed_spec known.args.segs.now =
+    grind (dnil, known.enc_s.invariant.1, append-nil)
+  in
+  let lspec = length_encode_lexed_spec known.args.segs.now in
+  (omega (ap length eq_out, lspec, known.requires.0, known.requires.1, known.requires.2),
+   omega (ap length eq_out, lspec, known.requires.0, known.requires.1, known.requires.2))
+
+pub handle_opcode_3-returns-then-body-gt5-clause-i4_wire {𝓁} : handle_opcode_3-returns-then-body-gt5-clause-i4_wire-goal {𝓁}
+handle_opcode_3-returns-then-body-gt5-clause-i4_wire known d hd =
+  let g1 : get_elem? (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci ≡ Some known.element-body-2.value =
+    get_elem?_take (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result known.check_cls.ci omega
+      ∙ get_elem?_drop known.args.body.now known.p3.result known.check_cls.ci
+      ∙ known.element-body-2.is
+  in
+  let dn = drop_next_eq (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci known.element-body-2.value g1 in
+  absurd (grind (dn, known.check_cls.invariant.1, hd))
+
+pub handle_opcode_3-returns-then-body-gt5-clause-l3_equiv {𝓁} : handle_opcode_3-returns-then-body-gt5-clause-l3_equiv-goal {𝓁}
+handle_opcode_3-returns-then-body-gt5-clause-l3_equiv known =
+  let g1 : get_elem? (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci ≡ Some known.element-body-2.value =
+    get_elem?_take (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result known.check_cls.ci omega
+      ∙ get_elem?_drop known.args.body.now known.p3.result known.check_cls.ci
+      ∙ known.element-body-2.is
+  in
+  let dn = drop_next_eq (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci known.element-body-2.value g1 in
+  grind (dn, known.check_cls.invariant.1)
+
+pub handle_opcode_3-check_cls-preserved {𝓁} : handle_opcode_3-check_cls-preserved-goal {𝓁}
+handle_opcode_3-check_cls-preserved known =
+  let g1 : get_elem? (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci ≡ Some known.element-body-2.value =
+    get_elem?_take (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result known.check_cls.ci omega
+      ∙ get_elem?_drop known.args.body.now known.p3.result known.check_cls.ci
+      ∙ known.element-body-2.is
+  in
+  let dn = drop_next_eq (take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now)) known.check_cls.ci known.element-body-2.value g1 in
+  (omega, grind (dn, known.check_cls.invariant.1))
+
+pub handle_opcode_3-returns-then-cls_cnt-gt64-clause-l3_equiv {𝓁} : handle_opcode_3-returns-then-cls_cnt-gt64-clause-l3_equiv-goal {𝓁}
+handle_opcode_3-returns-then-cls_cnt-gt64-clause-l3_equiv known =
+  let cls = take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now) in
+  let lcls : length cls ≡ known.read_u16_be-cls_cnt.result =
+    length_take_le (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result
+      (omega (length_drop_le known.args.body.now known.p3.result omega))
+  in
+  let dnil = drop_all_nil cls known.check_cls.ci omega in
+  grind (dnil, lcls, known.check_cls.invariant.1)
+
+pub handle_opcode_3-returns-clause-i3_wire {𝓁} : handle_opcode_3-returns-clause-i3_wire-goal {𝓁}
+handle_opcode_3-returns-clause-i3_wire known h0 h1 =
+  let cls = take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now) in
+  let lcls : length cls ≡ known.read_u16_be-cls_cnt.result =
+    length_take_le (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result
+      (omega (length_drop_le known.args.body.now known.p3.result omega))
+  in
+  let dnil = drop_all_nil cls known.check_cls.ci omega in
+  let all_ok : Rattle.core_proto.specs.all_classes_valid cls ≡ true = grind (dnil, known.check_cls.invariant.1) in
+  elim known.match-aggregate_pipeline_verdict.branch [
+    | inl w ↦ absurd (grind only (h0, w.value-is, w.status_resp-in-LimitExceeded.ensures.value))
+    | inr (inl w) ↦ absurd (grind only (h0, w.value-is, w.status_resp-in-ClassCountMismatch.ensures.value))
+    | inr (inr w) ↦
+        let v = w.in-Ok.field-0 in
+        let dec2 : v.decision ≡ 2 = grind (h1, w.value-is, w.new-out.ensures.value, w.push.ensures.value, w.push-in-Ok.ensures.value, w.push-in-Ok-2.ensures.value, w.push-in-Ok-3.ensures.value, w.push-in-Ok-4.ensures.value, w.push-in-Ok-5.ensures.value, w.push_u16_be.ensures.value) in
+        let i3 = known.aggregate_pipeline_verdict.ensures.i3_fail_closed v w.in-Ok.is dec2 in
+        let d : Rattle.core_proto.specs.DecodedOp3 = record { cmd = known.deref.result.now; rsh = known.element-body.value; cls = known.deref-2.result.now } in
+        (d, grind (all_ok, lcls), i3.0, i3.1, (i3.2.0, i3.2.1, i3.2.2, i3.2.4), i3.3)
+  ]
+
+pub handle_opcode_3-returns-clause-l3_equiv {𝓁} : handle_opcode_3-returns-clause-l3_equiv-goal {𝓁}
+handle_opcode_3-returns-clause-l3_equiv known =
+  let cls = take known.read_u16_be-cls_cnt.result (drop known.p3.result known.args.body.now) in
+  let lcls : length cls ≡ known.read_u16_be-cls_cnt.result =
+    length_take_le (drop known.p3.result known.args.body.now) known.read_u16_be-cls_cnt.result
+      (omega (length_drop_le known.args.body.now known.p3.result omega))
+  in
+  let dnil = drop_all_nil cls known.check_cls.ci omega in
+  let all_ok : Rattle.core_proto.specs.all_classes_valid cls ≡ true = grind (dnil, known.check_cls.invariant.1) in
+  grind (all_ok, lcls)

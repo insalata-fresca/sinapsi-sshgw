@@ -1,0 +1,211 @@
+-- Helper lemmas for Linux stdin/stdout syscall logs in `gate_filter` (W1–W5).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.gate_filter.specs use
+    AlwaysWrapper, AtBoundary, CleanBoundaryEof, EndsWith, FramesProcessed, ReadingState, StdioOnly,
+    ValidFramePair, WriteFailed, WritingState, enc_u32_be, fp-nil, fp-snoc, frame_bytes, is_stdio
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, append_assoc, append_nothing, count_is, is_a_read, is_a_write, or_true,
+    read_adds_input, read_adds_no_output, take-drop, write_adds_no_input, write_adds_output
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, StartsWith, Writes, bytes_in, bytes_out, bytes_read, count_of, decode,
+    is_transfer
+from Rattle.std.types use io-Errno
+from RattleGenerated.Prelude use Err, Ok, Result, Some, drop, length, take
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use all
+from native.List use get_elem?, replicate
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub as_error : ℕ → Result ℕ io-Errno
+as_error error = Err (record { field-0 = error })
+
+pub take_all : {A : Type 0} (xs : List A) (n : ℕ) → length xs ≤ n → take n xs ≡ xs
+take_all [] zero _ = refl
+take_all [] (suc _) _ = refl
+take_all (_ ∷ _) zero h = absurd omega
+take_all (x ∷ xs) (suc n) h = ap (λ ys. x ∷ ys) (take_all xs n omega)
+
+pub take_snoc_step : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (suc j) xs ≡ take j xs ++ [ x ]
+take_snoc_step [] _ _ h = absurd cc
+take_snoc_step (y ∷ _) zero x h =
+  let eq : y ≡ x = cc in
+  ap (λ z. [ z ]) eq
+take_snoc_step (y ∷ xs) (suc j) x h = ap (λ zs. y ∷ zs) (take_snoc_step xs j x h)
+
+pub take_snoc : {A : Type 0} (xs : List A) (j : ℕ) (x : A) → get_elem? xs j ≡ Some x → take (j + 1) xs ≡ take j xs ++ [ x ]
+take_snoc xs j x h =
+  let s : j + 1 ≡ suc j = omega in
+  ap (λ k. take k xs) s ∙ take_snoc_step xs j x h
+
+pub empty_if_no_length : (bytes : List ℕ) → length bytes ≡ 0 → bytes ≡ []
+empty_if_no_length [] _ = refl
+empty_if_no_length (_ ∷ _) h = absurd omega
+
+pub length_replicate : (count byte : ℕ) → length (replicate count byte) ≡ count
+unfolding replicate
+length_replicate zero _ = refl
+length_replicate (suc count) byte = ap suc (length_replicate count byte)
+
+pub length_take_le : {A : Type 0} (n : ℕ) (xs : List A) → length (take n xs) ≤ length xs
+length_take_le zero _ = omega
+length_take_le (suc _) [] = omega
+length_take_le (suc n) (_ ∷ xs) = omega only (length_take_le n xs)
+
+pub length_take_le_n : {A : Type 0} (n : ℕ) (xs : List A) → length (take n xs) ≤ n
+length_take_le_n zero _ = omega
+length_take_le_n (suc _) [] = omega
+length_take_le_n (suc n) (_ ∷ xs) = omega only (length_take_le_n n xs)
+
+pub length_append : {A : Type 0} (xs ys : List A) → length (xs ++ ys) ≡ length xs + length ys
+length_append [] _ = omega
+length_append (_ ∷ xs) ys = omega only (length_append xs ys)
+
+-- 4-byte header round-trip: if hdr has length 4 and each byte < 256, hdr ≡ enc_u32_be(len).
+pub hdr_eq_enc_u32 :
+    (hdr : List ℕ) (b0 b1 b2 b3 : ℕ)
+    → length hdr ≡ 4
+    → get_elem? hdr 0 ≡ Some b0 → b0 < 256
+    → get_elem? hdr 1 ≡ Some b1 → b1 < 256
+    → get_elem? hdr 2 ≡ Some b2 → b2 < 256
+    → get_elem? hdr 3 ≡ Some b3 → b3 < 256
+    → hdr ≡ enc_u32_be (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+hdr_eq_enc_u32 (x0 ∷ x1 ∷ x2 ∷ x3 ∷ []) b0 b1 b2 b3 _ h0 hb0 h1 hb1 h2 hb2 h3 hb3 =
+  let n = b0 * 16777216 + b1 * 65536 + b2 * 256 + b3 in
+  let e0 : x0 ≡ (n / 16777216) % 256 = grind only (h0, hb0, hb1, hb2, hb3) in
+  let e1 : x1 ≡ (n / 65536) % 256 = grind only (h1, hb0, hb1, hb2, hb3) in
+  let e2 : x2 ≡ (n / 256) % 256 = grind only (h2, hb0, hb1, hb2, hb3) in
+  let e3 : x3 ≡ n % 256 = grind only (h3, hb0, hb1, hb2, hb3) in
+  grind only (e0, e1, e2, e3)
+hdr_eq_enc_u32 [] _ _ _ _ hl _ _ _ _ _ _ _ _ = absurd omega
+hdr_eq_enc_u32 (_ ∷ []) _ _ _ _ hl _ _ _ _ _ _ _ _ = absurd omega
+hdr_eq_enc_u32 (_ ∷ _ ∷ []) _ _ _ _ hl _ _ _ _ _ _ _ _ = absurd omega
+hdr_eq_enc_u32 (_ ∷ _ ∷ _ ∷ []) _ _ _ _ hl _ _ _ _ _ _ _ _ = absurd omega
+hdr_eq_enc_u32 (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ _ hl _ _ _ _ _ _ _ _ = absurd omega
+
+pub at_boundary_is_reading : (calls : List Exchange) → AtBoundary calls → ReadingState calls
+at_boundary_is_reading calls (hs, hfp) =
+  (hs, bytes_in 0 calls, bytes_out 1 calls, [], hfp, sym (append_nothing (bytes_in 0 calls)), refl)
+
+pub writing_done_is_boundary : (calls : List Exchange) → WritingState calls [] → AtBoundary calls
+writing_done_is_boundary calls (hs, in_d, out_d, req, resp, hfp, hpair, hin, hout) =
+  let hout2 : bytes_out 1 calls ≡ out_d ++ frame_bytes resp = sym (append_nothing (bytes_out 1 calls)) ∙ hout in
+  (hs, subst (λ ob. FramesProcessed (bytes_in 0 calls) ob) (sym hout2)
+         (subst (λ ib. FramesProcessed ib (out_d ++ frame_bytes resp)) (sym hin)
+           (fp-snoc in_d out_d req resp hfp hpair)))
+
+mod _ (io after : List Exchange) where
+  still_stdio : (call : Exchange)
+      → io ++ [ call ] ≡ after
+      → is_stdio call ≡ true
+      → all is_stdio after ≡ all is_stdio io
+  still_stdio call is_next ok =
+    ap (all is_stdio) (sym is_next) ∙ all_and_one_more is_stdio io call ok
+
+  reading_stdio : {size : ℕ} (it : Reads 0 size io after) → is_stdio it.call ≡ true
+  reading_stdio it = ap (◌|| is_transfer "write" 1 it.call) (is_a_read it)
+
+  writing_stdio : {bytes : List ℕ} (it : Writes 1 bytes io after) → is_stdio it.call ≡ true
+  writing_stdio it = ap (is_transfer "read" 0 it.call ||◌) (is_a_write it) ∙ or_true _
+
+  pub read_preserves_reading :
+      {size : ℕ} (it : Reads 0 size io after) → ReadingState io → ReadingState after
+  read_preserves_reading it (hs, in_d, out_d, pend, hfp, hin, hout) =
+    (still_stdio it.call it.is_next (reading_stdio it) ∙ hs,
+     in_d, out_d, pend ++ bytes_read it.call, hfp,
+     read_adds_input it ∙ ap (◌++ bytes_read it.call) hin ∙ append_assoc in_d pend (bytes_read it.call),
+     read_adds_no_output it 1 ∙ append_nothing (bytes_out 1 io) ∙ hout)
+
+  pub read_step_always :
+      (size : ℕ) → ReadingState io → Reads 0 size io after → AlwaysWrapper after
+  read_step_always _ rs it = inl (read_preserves_reading it rs)
+
+  pub write_preserves_writing :
+      {waiting : List ℕ} (it : Writes 1 waiting io after)
+      → WritingState io waiting
+      → WritingState after (drop (count_of it.call) waiting)
+  write_preserves_writing {waiting} it (hs, in_d, out_d, req, resp, hfp, hpair, hin, hout) =
+    let count = count_of it.call in
+    (still_stdio it.call it.is_next (writing_stdio it) ∙ hs,
+     in_d, out_d, req, resp, hfp, hpair,
+     write_adds_no_input it 0 ∙ append_nothing (bytes_in 0 io) ∙ hin,
+     ap (◌++ drop count waiting) (write_adds_output it)
+       ∙ append_assoc (bytes_out 1 io) _ _
+       ∙ ap (bytes_out 1 io ++◌) (take-drop count waiting)
+       ∙ hout)
+
+  pub write_step_always :
+      (waiting : List ℕ) → WritingState io waiting → Writes 1 waiting io after → AlwaysWrapper after
+  write_step_always waiting ws it = inr (drop (count_of it.call) waiting, write_preserves_writing it ws)
+
+  mod _ (result : Result ℕ io-Errno) where
+    pub was_read :
+        (size : ℕ) (buffer : List ℕ)
+        → ReadingState io
+        → (it : Reads 0 size io after) × StartsWith buffer it.call
+          × (result ≡ decode Ok as_error it.call.result)
+        → ((count : ℕ) × (result ≡ Ok count) × ReadingState after
+           × (bytes_in 0 after ≡ bytes_in 0 io ++ take count buffer)
+           × (bytes_out 1 after ≡ bytes_out 1 io)
+           × (count ≡ 0 → EndsWith after (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))))
+          ⊎ ((error : io-Errno) × (result ≡ Err error) × ReadingState after
+             × (bytes_in 0 after ≡ bytes_in 0 io)
+             × (bytes_out 1 after ≡ bytes_out 1 io))
+    was_read _ buffer rs (it, starts, is) = go it.call.result refl is
+      where
+        go : (ans : ℤ) → it.call.result ≡ ans → result ≡ decode Ok as_error ans
+             → ((count : ℕ) × (result ≡ Ok count) × ReadingState after
+                × (bytes_in 0 after ≡ bytes_in 0 io ++ take count buffer)
+                × (bytes_out 1 after ≡ bytes_out 1 io)
+                × (count ≡ 0 → EndsWith after (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))))
+               ⊎ ((error : io-Errno) × (result ≡ Err error) × ReadingState after
+                  × (bytes_in 0 after ≡ bytes_in 0 io)
+                  × (bytes_out 1 after ≡ bytes_out 1 io))
+        go (pos count) answered is_ok =
+          let br : bytes_read it.call ≡ take count buffer =
+            sym starts ∙ ap (λ n. take n buffer) (count_is it.call count answered)
+          in
+          inl (count, is_ok, read_preserves_reading it rs,
+               read_adds_input it ∙ ap (bytes_in 0 io ++◌) br,
+               read_adds_no_output it 1 ∙ append_nothing (bytes_out 1 io),
+               λ z. (io, it.call, it.is_next, (is_a_read it, answered ∙ ap pos z)))
+        go (negsuc err) answered is_err =
+          let c0 : count_of it.call ≡ 0 =
+            ap (λ r. elim r [ pos n ↦ n | negsuc _ ↦ 0 ]) answered
+          in
+          let br0 : bytes_read it.call ≡ [] =
+            empty_if_no_length (bytes_read it.call) (it.has_bytes ∙ c0)
+          in
+          inr (record { field-0 = suc err }, is_err, read_preserves_reading it rs,
+               read_adds_input it ∙ ap (bytes_in 0 io ++◌) br0 ∙ append_nothing (bytes_in 0 io),
+               read_adds_no_output it 1 ∙ append_nothing (bytes_out 1 io))
+
+    pub was_written :
+        (waiting : List ℕ)
+        → WritingState io waiting
+        → (it : Writes 1 waiting io after) × (result ≡ decode Ok as_error it.call.result)
+        → ((count : ℕ) × (result ≡ Ok count) × WritingState after (drop count waiting)
+           × (count ≡ 0 → WriteFailed after))
+          ⊎ ((error : io-Errno) × (result ≡ Err error) × WritingState after waiting × WriteFailed after)
+    was_written waiting ws (it, is) = go it.call.result refl is
+      where
+        go : (ans : ℤ) → it.call.result ≡ ans → result ≡ decode Ok as_error ans
+             → ((count : ℕ) × (result ≡ Ok count) × WritingState after (drop count waiting)
+                × (count ≡ 0 → WriteFailed after))
+               ⊎ ((error : io-Errno) × (result ≡ Err error) × WritingState after waiting × WriteFailed after)
+        go (pos count) answered is_ok =
+          let ws2 = subst (λ n. WritingState after (drop n waiting)) (count_is it.call count answered) (write_preserves_writing it ws) in
+          inl (count, is_ok, ws2,
+               λ z. (still_stdio it.call it.is_next (writing_stdio it) ∙ ws.0,
+                     (io, it.call, it.is_next, (is_a_write it, inl (answered ∙ ap pos z)))))
+        go (negsuc err) answered is_err =
+          let c0 : count_of it.call ≡ 0 =
+            ap (λ r. elim r [ pos n ↦ n | negsuc _ ↦ 0 ]) answered
+          in
+          let ws2 = subst (λ n. WritingState after (drop n waiting)) c0 (write_preserves_writing it ws) in
+          inr (record { field-0 = suc err }, is_err, ws2,
+               (still_stdio it.call it.is_next (writing_stdio it) ∙ ws.0,
+                (io, it.call, it.is_next, (is_a_write it, inr (err, answered)))))
