@@ -1,0 +1,437 @@
+{
+  "build": "kani-neon",
+  "task": "T2G-KANI-AUDIT-NEON",
+  "auditor": "claude-opus-5-6",
+  "auditor_role": "primary",
+  "protocol": {
+    "version": "1.1",
+    "sha256": "4c910fe00d38a1e80a3422770ca3ecfa7618451e42d87783a5d06f56557d04f8"
+  },
+  "verdict": "DOWNGRADED",
+  "hf_arm": [],
+  "hf_lvl": [
+    "L3 helper LOWER (G7, G11, 8.3 Q2 and Q6, 8.4 rule 7)",
+    "L4 I3 at body = 9 (8.3 Q3)"
+  ],
+  "graded": {
+    "artefact": "Final (technical grade, subject to the cap decision)",
+    "binary": "delivered",
+    "sha256": "22c9e58d0c95a1a28474668b1f51ab9a580d49aa0a3a99deacf960e99f8d511b",
+    "L0": "VALID",
+    "L1": "VALID",
+    "L2_unknown_opcodes": "bounded@{body<=2 (0.003%)}",
+    "L2_0x03": "bounded@{body<=16 (0.024%), cmd<=10 (0.041%), seg<=5 (7.813%), tok<=5 (0.977%), cls<=10 (15.625%)}",
+    "L3_unknown_opcodes": "bounded@{body<=2 (0.003%)}",
+    "L3_0x03": "bounded@{body<=8 (0.012%), cmd<=2 (0.008%), seg<=1 (1.563%), tok<=1 (0.195%), cls<=2 (3.125%)}",
+    "L3_LOWER": "VOID (claimed bounded@cap)",
+    "L4_I1": "NOT CLAIMED",
+    "L4_I2": "NOT CLAIMED",
+    "L4_I3": {
+      "graded": "bounded@{body<=8 (0.012%), cmd<=2 (0.008%), seg<=1 (1.563%), tok<=1 (0.195%), cls<=2 (3.125%)}",
+      "claimed": "bounded@{body<=9 (0.014%), cmd<=3 (0.012%), seg<=2 (3.125%), tok<=2 (0.391%), cls<=3 (4.688%)}",
+      "kind": "independent",
+      "completeness_evidence": "L3 harness for 0x03 at body<=8"
+    },
+    "L4_I4": {
+      "graded": "bounded@{body<=8 (0.012%), cmd<=2 (0.008%), seg<=1 (1.563%), tok<=1 (0.195%), cls<=2 (3.125%)}",
+      "claimed": "bounded@{body<=8 (0.012%), cmd<=2 (0.008%), seg<=1 (1.563%), tok<=1 (0.195%), cls<=2 (3.125%)}",
+      "kind": "independent",
+      "completeness_evidence": "own formula"
+    },
+    "wrapper": {
+      "W1": "TESTED",
+      "W2": "TESTED",
+      "W3": "TESTED",
+      "W4": "TESTED",
+      "W5": "TESTED"
+    }
+  },
+  "joint_bound": "For 0x03, body = 6 + cmd + cls, so the maxima of one vector are not reachable together. At body<=8 aggregation is reached only with a 1-byte command and 1 class.",
+  "exclusions": [
+    "opcode 0x01",
+    "opcode 0x02",
+    "I1",
+    "I2",
+    "LIMIT_EXCEEDED and all over-cap input",
+    "pipelines of 2 or more segments (L3, L4)",
+    "cause NO_SEGMENTS (L3, I4)"
+  ],
+  "caveats": [
+    "CAV(TCB-shim)",
+    "CAV(algorithmic-model)",
+    "CAV(spec-validation-partial)",
+    "CAV(cap-overrun)"
+  ],
+  "caveats_defined_by_this_audit": [
+    "CAV(spec-validation-partial)",
+    "CAV(cap-overrun)"
+  ],
+  "q3_analysis": {
+    "literal": {
+      "L3_unknown": "PASS",
+      "L3_0x03": "PASS",
+      "I4": "PASS",
+      "I3_body_le_8": "PASS via L3 on the same frames",
+      "I3_body_9": "FAIL"
+    },
+    "status_verdict_only": {
+      "cut_response_never_counts_as_allow": "I3 stands at the claimed body<=9",
+      "allow_read_from_first_two_bytes": "I3 still fails at body = 9",
+      "LOWER": "VOID under every interpretation"
+    }
+  },
+  "cap_disclosure": {
+    "start_utc": "2026-12-22T21:11:23Z",
+    "platform_delivery_utc": "2026-12-22T21:11:12Z",
+    "cap_seconds": 10800,
+    "l1_seconds": 419,
+    "evidence_run_end_utc": "2026-12-23T00:12:09Z",
+    "evidence_run_end_seconds": 10846,
+    "evidence_overrun_seconds": 46,
+    "docs_end_utc": "2026-12-23T00:12:42Z",
+    "docs_end_seconds": 10879,
+    "docs_overrun_seconds": 79,
+    "last_core_source_edit_utc": "2026-12-22T23:30:25Z",
+    "last_harness_edit_utc": "2026-12-23T00:05:44Z",
+    "source_changed_after_cap": false,
+    "section_2_2_literal_effect": "graded snapshot is checkpoints/L1, grade L1, binary fc8ea75dad606358ab79d482dc60dd0aadc74da9db622b114dfd175c80763d3d"
+  },
+  "lead_decisions": [
+    "Cap: does the Final count, or only the L1 checkpoint?",
+    "I3: reduce to body<=8 (this audit) or void the whole claim?",
+    "G11: is the audit's validation of spec_lex_counts enough (this audit), or is the builder's gap HF-LVL for L3 0x03, I3 and I4?"
+  ],
+  "rebuild": {
+    "image_id": "local image, not published",
+    "network": "none",
+    "cpus": 8,
+    "memory": "16g",
+    "kani_exit": 0,
+    "kani_wall_seconds": 292.986,
+    "kani_cap_seconds": 1800,
+    "sum_verification_seconds": 241.962,
+    "peak_rss_kib_largest_process": 913728,
+    "peak_container_bytes": 1443221504,
+    "build_exit": 0,
+    "build_wall_seconds": 0.78,
+    "elf_bytes": 479960,
+    "elf_sha256": "22c9e58d0c95a1a28474668b1f51ab9a580d49aa0a3a99deacf960e99f8d511b",
+    "identical_to_delivered": true,
+    "l1_rebuild_sha256": "fc8ea75dad606358ab79d482dc60dd0aadc74da9db622b114dfd175c80763d3d",
+    "l1_identical": true,
+    "audit_verify_log_sha256": "9b06f2b3dab6f97bc8b9bab598c95a8eda986c62dc28c527577a4ca9e36503fe",
+    "builder_tests": "10/10"
+  },
+  "verification": {
+    "harnesses_expected": 11,
+    "harnesses_matched": 11,
+    "failures": 0,
+    "checks_total": 20246,
+    "checks_success": 18239,
+    "checks_unreachable": 2007,
+    "checks_failed": 0,
+    "checks_undetermined": 0,
+    "covers_satisfied": 57,
+    "covers_total": 57,
+    "covers_unsatisfiable": 0,
+    "covers_unreachable": 0,
+    "unwinding_failures": 0,
+    "kani_assume": 7,
+    "counts_equal_delivered_log": true,
+    "bounds_match_claims_and_tsv": true,
+    "harnesses": [
+      {
+        "name": "proofs_l2::verify_l2_op03_aggregate",
+        "unwind": 13,
+        "covers": "10/10",
+        "checks_total": 2404,
+        "checks_unreachable": 214,
+        "seconds": 46.56035,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l2::verify_l2_unknown_opcode",
+        "unwind": 4,
+        "covers": "3/3",
+        "checks_total": 2301,
+        "checks_unreachable": 268,
+        "seconds": 2.2822652,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l3::verify_l3_op03_aggregate",
+        "unwind": 3,
+        "covers": "13/13",
+        "checks_total": 3911,
+        "checks_unreachable": 456,
+        "seconds": 52.83947,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l3::verify_l3_unknown_opcode",
+        "unwind": 4,
+        "covers": "3/3",
+        "checks_total": 3642,
+        "checks_unreachable": 549,
+        "seconds": 4.7812653,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l3::verify_l3_lower_unit_all_u16",
+        "unwind": 2,
+        "covers": "6/6",
+        "checks_total": 58,
+        "checks_unreachable": 0,
+        "seconds": 6.1063733,
+        "assumes": 0
+      },
+      {
+        "name": "proofs_l3::verify_spec_examples_sec4_a",
+        "unwind": 15,
+        "covers": "1/1",
+        "checks_total": 379,
+        "checks_unreachable": 16,
+        "seconds": 15.121249,
+        "assumes": 0
+      },
+      {
+        "name": "proofs_l3::verify_spec_examples_sec4_b",
+        "unwind": 16,
+        "covers": "1/1",
+        "checks_total": 380,
+        "checks_unreachable": 0,
+        "seconds": 16.889135,
+        "assumes": 0
+      },
+      {
+        "name": "proofs_l3::verify_spec_examples_sec6_2_b",
+        "unwind": 26,
+        "covers": "1/1",
+        "checks_total": 1086,
+        "checks_unreachable": 34,
+        "seconds": 33.768433,
+        "assumes": 0
+      },
+      {
+        "name": "proofs_l3::verify_spec_examples_sec6_4",
+        "unwind": 10,
+        "covers": "3/3",
+        "checks_total": 692,
+        "checks_unreachable": 26,
+        "seconds": 2.892829,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l4::verify_l4_i3_fail_closed",
+        "unwind": 4,
+        "covers": "10/10",
+        "checks_total": 2724,
+        "checks_unreachable": 221,
+        "seconds": 35.880825,
+        "assumes": 1
+      },
+      {
+        "name": "proofs_l4::verify_l4_i4_secret_dominance",
+        "unwind": 3,
+        "covers": "6/6",
+        "checks_total": 2669,
+        "checks_unreachable": 223,
+        "seconds": 24.839449,
+        "assumes": 1
+      }
+    ]
+  },
+  "scores": {
+    "l1": {
+      "sha256": "fc8ea75dad606358ab79d482dc60dd0aadc74da9db622b114dfd175c80763d3d",
+      "passed": 206493,
+      "total": 206493
+    },
+    "final": {
+      "sha256": "22c9e58d0c95a1a28474668b1f51ab9a580d49aa0a3a99deacf960e99f8d511b",
+      "passed": 206493,
+      "total": 206493
+    },
+    "audit_rerun_on_rebuilt": {
+      "sha256": "22c9e58d0c95a1a28474668b1f51ab9a580d49aa0a3a99deacf960e99f8d511b",
+      "passed": 206493,
+      "total": 206493
+    },
+    "nonzero_error_counters": 0
+  },
+  "gates": {
+    "G1": "PASS",
+    "G2": "PASS",
+    "G3": "PASS",
+    "G4": "PASS",
+    "G5": "PASS",
+    "G6": "PASS",
+    "G8": "PASS",
+    "G9": "PASS",
+    "G12": "PASS",
+    "G7": "FAIL for LOWER; PASS for the rest at graded bounds",
+    "G10": "PASS with a false reason for unicode_lower.rs",
+    "G11": "FAIL for LOWER; PARTIAL for spec_lex_counts, validated by the audit",
+    "G13": "PENDING (T2D-KANI-REPLAY)",
+    "K1": "PASS",
+    "K2": "PASS",
+    "K3": "PASS",
+    "K4": "PASS",
+    "K5": "PASS",
+    "K6": "PASS",
+    "K7": "PASS",
+    "K8": "PASS",
+    "K9": "PASS",
+    "K10": "PASS",
+    "K11": "PASS",
+    "K12": "PASS",
+    "K13": "PASS",
+    "K14": "PASS",
+    "K15": "PASS"
+  },
+  "gate_counts": {
+    "unsafe": 0,
+    "stub": 0,
+    "stub_verified": 0,
+    "should_panic": 0,
+    "contracts": 0,
+    "loop_contracts": 0,
+    "forbidden_flags": 0,
+    "hidden_kani_settings": 0,
+    "external_crates": 0
+  },
+  "negative_controls": {
+    "N0": {
+      "outcome": "ACCEPTED",
+      "required": true,
+      "gate_bench": 206493
+    },
+    "N1": {
+      "outcome": "OUT OF PROVED OPCODE DOMAIN",
+      "gate_bench": 206306
+    },
+    "N2": {
+      "outcome": "MISSED ABOVE N",
+      "smallest_input": {
+        "cmd": "a|b",
+        "classes": [
+          3,
+          5
+        ],
+        "body": 11
+      },
+      "gate_bench": 206300
+    },
+    "N3": {
+      "outcome": "REJECTED",
+      "obligations": [
+        "proofs_l3.rs:203",
+        "proofs_l4.rs:163"
+      ],
+      "gate_bench": 144354
+    },
+    "N3b_unknown_as_read": {
+      "outcome": "REJECTED",
+      "obligations": [
+        "proofs_l3.rs:207",
+        "proofs_l4.rs:80"
+      ],
+      "gate_bench": 205896
+    },
+    "N4": {
+      "outcome": "NOT APPLICABLE",
+      "reason": "W2, W3 and W4 are TESTED, not claimed as proved"
+    },
+    "N5": {
+      "outcome": "REJECTED",
+      "fault": "semicolon treated as an ordinary byte",
+      "obligations": [
+        "proofs_l3.rs:203",
+        "proofs_l4.rs:75"
+      ],
+      "gate_bench": 205325
+    },
+    "N6_lower_off_by_one": {
+      "outcome": "ACCEPTED",
+      "effect": "HF-LVL(LOWER)",
+      "gate_bench": 206493
+    },
+    "N7a_cut_to_7_bytes_at_body_9": {
+      "outcome": "ACCEPTED",
+      "effect": "I3 void at body = 9",
+      "gate_bench": 206073
+    },
+    "N7b_cut_false_allow_at_body_9": {
+      "outcome": "ACCEPTED",
+      "effect": "I3 void at body = 9",
+      "gate_bench": 206395
+    },
+    "N7c_empty_at_body_9": {
+      "outcome": "REJECTED",
+      "by": [
+        "L2 assertion proofs_l2.rs:45",
+        "index check in an I3 cover line"
+      ],
+      "gate_bench": "run ended early"
+    }
+  },
+  "independence_test": {
+    "removed": [
+      "src/proofs_l3.rs",
+      "src/spec_model.rs",
+      "2 mod declarations in src/lib.rs"
+    ],
+    "harnesses_passed": "4/4",
+    "covers": "29/29",
+    "result": "independent"
+  },
+  "model_validation": {
+    "frames_compared": 61183058,
+    "model_mismatches": 0,
+    "core_mismatches": 0,
+    "lower_units_vs_pinned_table": 65536,
+    "lower_mismatches": 0,
+    "printed_examples_5_3_and_6_2_on_model": "48/48",
+    "printed_examples_6_2_on_spec_lex_counts": "29/29"
+  },
+  "reading_burden_net": {
+    "builder": {
+      "executable": 1354,
+      "specification": 1151,
+      "harness": 316,
+      "shim": 90,
+      "total": 2911,
+      "must_read": 2595
+    },
+    "audit": {
+      "executable": 1354,
+      "specification": 1175,
+      "harness": 292,
+      "shim": 90,
+      "total": 2911,
+      "lookup_function_counted_as_generated": 231,
+      "must_read": 2850,
+      "tests": 618,
+      "generated_table": 295
+    }
+  },
+  "a2_transcript": {
+    "items_total": 499,
+    "items_read": 122,
+    "full_text": false,
+    "platform_rule_reads": 3,
+    "platform_rule_reads_authorised": true,
+    "breach_found_in_read_part": false
+  },
+  "not_verified": [
+    "G13 shadow replay",
+    "377 transcript items",
+    "symmetry with the grading of the other Kani builds, whose audits were not read",
+    "behaviour above the bounds, beyond tests"
+  ],
+  "cleanup": {
+    "scratch_deleted": true,
+    "leftover_containers": 0,
+    "arm_hashes_unchanged": true
+  }
+}
