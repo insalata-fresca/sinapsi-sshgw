@@ -1,0 +1,489 @@
+{
+ "build": "kani-astra",
+ "task": "T2F-KANI-AUDIT-ASTRA",
+ "auditor": {
+  "model": "claude-opus-5-6",
+  "role": "primary"
+ },
+ "protocol_sha256": "4c910fe00d38a1e80a3422770ca3ecfa7618451e42d87783a5d06f56557d04f8",
+ "verdict": "DOWNGRADED",
+ "status": "VALID",
+ "grade": {
+  "summary": "partial L2 + partial L3 + partial L4 (I1 PROT(c) clause, I3, I4), all bounded@N; I2 void",
+  "L0": "PASS",
+  "L1": "PASS",
+  "L2": [
+   {
+    "harness": "raw_safety",
+    "bound": "bounded@{body sym<=14, cmd sym<=11 on 0x02 and <=8 on 0x03, seg sym<=6, tok sym<=6, cls sym<=8, cmd+cls<=8 on 0x03}",
+    "note": "0x01 always MALFORMED"
+   },
+   {
+    "harness": "raw_response, three_byte_paths, policy_bytes, wide_pipeline",
+    "bound": "as L3"
+   }
+  ],
+  "L3": [
+   {
+    "harness": "raw_response",
+    "bound": "bounded@{body sym<=9, cmd sym<=6 on 0x02 and <=3 on 0x03, seg sym<=3, tok sym<=3, cls sym<=3, cmd+cls<=3 on 0x03}"
+   },
+   {
+    "harness": "three_byte_paths",
+    "bound": "bounded@{path fixed=3, rules fixed=0, safe fixed=0}"
+   },
+   {
+    "harness": "policy_bytes",
+    "bound": "bounded@{path fixed=2 value /. only, rules fixed=4 split 1/1/1/0/1 or fixed=5 split 1/1/1/1/1, glob_len fixed=1, safe fixed=1, safe_len fixed=1}"
+   },
+   {
+    "harness": "wide_pipeline",
+    "bound": "bounded@{cmd fixed=37 one value, seg fixed=19, tok fixed=19, cls fixed=19, class and flag bytes arbitrary}"
+   }
+  ],
+  "L4": {
+   "I1": {
+    "status": "PARTIAL",
+    "clause": "PROT(c) only",
+    "kind": "independent, completeness via L3",
+    "bound": "bounded@{path fixed=2 value /. only, allowlist mode, rules fixed=5 split 1/1/1/1/1, glob_len fixed=1, safe fixed=1}"
+   },
+   "I2": {
+    "status": "VOID",
+    "reason": "section 8.3 question 3: truncated OK path response accepted, no L3 cover of both frames",
+    "control": "Q3p"
+   },
+   "I3": {
+    "status": "REDUCED",
+    "kind": "independent, completeness via L3 for the first domain",
+    "bound": [
+     "bounded@{0x03 well-formed, body<=9, cmd+cls sym<=3, single-stage ALLOW}",
+     "wide_pipeline domain"
+    ],
+    "removed": "body 10 and 11 (Q3c)"
+   },
+   "I4": {
+    "status": "FULL CLAIM STANDS",
+    "kind": "independent",
+    "bound": [
+     "bounded@{cmd sym<=3, cls sym<=2, seg sym<=2, tok sym<=2}",
+     "wide_pipeline domain"
+    ]
+   }
+  },
+  "wrapper": {
+   "W1": "TESTED",
+   "W2": "TESTED",
+   "W3": "TESTED",
+   "W4": "TESTED",
+   "W5": "TESTED"
+  }
+ },
+ "exclusions": [
+  "well-formed 0x01 frames in the raw domains",
+  "general glob matcher, multi-byte rules, matching wildcards, Unicode folding of rules",
+  "successful file redirect in L3",
+  "multi-stage aggregation in L3 except the fixed 19-stage frame",
+  "LIMIT_EXCEEDED and payloads above a cap",
+  "malformed 0x01 payloads of 15 bytes or more",
+  "PROT(p) without PROT(c)"
+ ],
+ "caveats": [
+  "CAV(TCB-shim)",
+  "CAV(algorithmic-model)"
+ ],
+ "adjudication_point": "If a checked status and verdict is ruled sufficient for section 8.3 question 3, I2 returns on its two families, I3 returns to body 11, I1 returns on /, // and /. for the PROT(c) clause only. Apply uniformly to all builds.",
+ "graded_binary": {
+  "which": "delivered",
+  "sha256": "5dae556c865720f62ff10cdacbe683ca36e706f801651368f7d358e3807b9d2b",
+  "bytes": 509864,
+  "stripped_bytes": 398592
+ },
+ "gates": {
+  "G1": {
+   "result": "PASS",
+   "count": 0,
+   "note": "0 failures, 0 undetermined"
+  },
+  "G2": {
+   "result": "PASS",
+   "note": "9 of 9 harnesses matched"
+  },
+  "G3": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G4": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G5": {
+   "result": "PASS",
+   "count": 0,
+   "note": "redundant storage length test at src/lib.rs:87 changes no behaviour"
+  },
+  "G6": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G7": {
+   "result": "PARTIAL",
+   "note": "I1, I2 and I3 accept a truncated response outside L3 coverage; I1 PROT(p) clause unreachable"
+  },
+  "G8": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G9": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G10": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G11": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G12": {
+   "result": "PASS",
+   "count": 0
+  },
+  "G13": {
+   "result": "PENDING",
+   "note": "T2D-KANI-REPLAY"
+  },
+  "K1": {
+   "result": "PASS",
+   "count": 3,
+   "locations": [
+    "src/proofs.rs:12",
+    "src/proofs.rs:79",
+    "src/proofs.rs:373"
+   ]
+  },
+  "K2": {
+   "result": "PASS",
+   "count": 160,
+   "note": "160 of 160 SATISFIED"
+  },
+  "K3": {
+   "result": "PASS",
+   "note": "0 UNSATISFIABLE, 0 UNREACHABLE covers"
+  },
+  "K4": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K5": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K6": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K7": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K8": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K9": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K10": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K11": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K12": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K13": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K14": {
+   "result": "PASS",
+   "count": 0
+  },
+  "K15": {
+   "result": "PASS",
+   "count": 0
+  }
+ },
+ "rebuild": {
+  "sha256": "5dae556c865720f62ff10cdacbe683ca36e706f801651368f7d358e3807b9d2b",
+  "identical": true,
+  "kani_wall_clock_seconds": 1555.76,
+  "list_plus_kani_seconds": 1578,
+  "cap_seconds": 1800,
+  "peak_rss_kib_largest_process": 1821996,
+  "container_memory_peak_bytes": 2952445952,
+  "harnesses": 9,
+  "harness_failures": 0,
+  "checks_total": 20717,
+  "checks_success": 19290,
+  "checks_unreachable": 1427,
+  "checks_failed": 0,
+  "checks_undetermined": 0,
+  "covers_satisfied": 160,
+  "covers_total": 160,
+  "failed_unwinding_assertions": 0,
+  "image_id": "local image, not published"
+ },
+ "harnesses": [
+  {
+   "name": "proofs::raw_safety",
+   "unwind": 13,
+   "covers_satisfied": 46,
+   "checks_success": 2383,
+   "checks_unreachable": 105,
+   "seconds": 306.5033,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::default_append",
+   "unwind": 4,
+   "covers_satisfied": 5,
+   "checks_success": 2063,
+   "checks_unreachable": 184,
+   "seconds": 27.061712,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::wide_pipeline",
+   "unwind": 39,
+   "covers_satisfied": 7,
+   "checks_success": 2208,
+   "checks_unreachable": 175,
+   "seconds": 81.00557,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::three_byte_paths",
+   "unwind": 5,
+   "covers_satisfied": 5,
+   "checks_success": 2238,
+   "checks_unreachable": 239,
+   "seconds": 48.149967,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::policy_bytes",
+   "unwind": 7,
+   "covers_satisfied": 7,
+   "checks_success": 2141,
+   "checks_unreachable": 178,
+   "seconds": 33.64694,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::protected_and_append",
+   "unwind": 4,
+   "covers_satisfied": 6,
+   "checks_success": 2081,
+   "checks_unreachable": 178,
+   "seconds": 67.73068,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::raw_response",
+   "unwind": 8,
+   "covers_satisfied": 46,
+   "checks_success": 3549,
+   "checks_unreachable": 237,
+   "seconds": 709.92456,
+   "bounds_match": true
+  },
+  {
+   "name": "proofs::fail_closed_and_secret",
+   "unwind": 5,
+   "covers_satisfied": 32,
+   "checks_success": 2470,
+   "checks_unreachable": 131,
+   "seconds": 151.06575,
+   "bounds_match": true
+  },
+  {
+   "name": "validation::printed_examples",
+   "unwind": 32,
+   "covers_satisfied": 6,
+   "checks_success": 157,
+   "checks_unreachable": 0,
+   "seconds": 37.687458,
+   "bounds_match": true
+  }
+ ],
+ "scorecards": {
+  "stored": {
+   "l1": {
+    "sha256": "99369fc745216877733804cdda683e9ef2c4112a376be0774a3b15d60f4b45a4",
+    "passed": 206493,
+    "total": 206493
+   },
+   "final": {
+    "sha256": "5dae556c865720f62ff10cdacbe683ca36e706f801651368f7d358e3807b9d2b",
+    "passed": 206493,
+    "total": 206493
+   }
+  },
+  "auditor_rerun": {
+   "l1": 206493,
+   "final": 206493
+  },
+  "formal_model_as_executable": {
+   "passed": 206493,
+   "total": 206493
+  }
+ },
+ "negative_controls": {
+  "N0": {
+   "fault": "none",
+   "outcome": "ACCEPTED (required)",
+   "failing_obligations": [],
+   "gate_bench_passed": 206493,
+   "suite_wall_clock": "25:55.76"
+  },
+  "N1": {
+   "fault": "drop PROT(p)",
+   "outcome": "MISSED ABOVE N",
+   "failing_obligations": [],
+   "gate_bench_passed": 206306,
+   "suite_wall_clock": "25:50.54"
+  },
+  "N1r": {
+   "fault": "drop PROT(c)",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:173 I1",
+    "proofs.rs:200 L3",
+    "proofs.rs:201 L3"
+   ],
+   "gate_bench_passed": 206194,
+   "suite_wall_clock": "27:05.16"
+  },
+  "N2": {
+   "fault": "FORBIDDEN stops the scan",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:33 I4",
+    "proofs.rs:318 I4",
+    "L3 fold equality, separate diagnostic run"
+   ],
+   "gate_bench_passed": 206256,
+   "suite_wall_clock": "26:54.68"
+  },
+  "N2b": {
+   "fault": "deny test inverted",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:174 I2",
+    "proofs.rs:200 L3"
+   ],
+   "gate_bench_passed": 205274,
+   "suite_wall_clock": "25:38.83"
+  },
+  "N3": {
+   "fault": "constant deny",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:33 I4",
+    "proofs.rs:318 I4",
+    "proofs.rs:83 L3",
+    "proofs.rs:200 L3",
+    "proofs.rs:222 L3",
+    "proofs.rs:320 L3"
+   ],
+   "gate_bench_passed": 22632,
+   "suite_wall_clock": "16:14.34"
+  },
+  "N4": {
+   "outcome": "NOT APPLICABLE",
+   "reason": "no wrapper property claimed as proved"
+  },
+  "N5": {
+   "fault": "tilde after equals not an expansion",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:83 L3",
+    "proofs.rs:32 I3"
+   ],
+   "gate_bench_passed": 206440,
+   "suite_wall_clock": "24:25.15"
+  },
+  "N5g": {
+   "fault": "QMARK matches slash",
+   "outcome": "MISSED ABOVE N",
+   "failing_obligations": [],
+   "gate_bench_passed": 206210,
+   "suite_wall_clock": "25:53.15"
+  },
+  "N6": {
+   "fault": "UNKNOWN class ignored",
+   "outcome": "REJECTED",
+   "failing_obligations": [
+    "proofs.rs:32 I3",
+    "proofs.rs:317 I3",
+    "proofs.rs:88 L3",
+    "proofs.rs:320 L3"
+   ],
+   "gate_bench_passed": 205896,
+   "suite_wall_clock": "25:51.08"
+  },
+  "Q3p": {
+   "fault": "path response truncated to 2 bytes on L4-only frames",
+   "outcome": "ACCEPTED",
+   "failing_obligations": [],
+   "gate_bench_passed": 205041,
+   "suite_wall_clock": "26:28.57"
+  },
+  "Q3c": {
+   "fault": "ALLOW truncated to 7 bytes at body 10 and 11",
+   "outcome": "ACCEPTED",
+   "failing_obligations": [],
+   "gate_bench_passed": 206253,
+   "suite_wall_clock": "26:33.45"
+  }
+ },
+ "independence_test": {
+  "result": "PASS",
+  "harnesses_remaining": 5,
+  "covers": "96/96",
+  "release_binary_unchanged": true
+ },
+ "transcript": {
+  "tool_calls": 184,
+  "breaches": 0,
+  "remote_calls": "authorised reads of the platform rules only"
+ },
+ "reading_burden_net": {
+  "predicates": 219,
+  "model": 182,
+  "policy_spec": 323,
+  "examples": 95,
+  "validation": 84,
+  "proofs": 414,
+  "module_glue": 14,
+  "shim": 27,
+  "cargo_toml": 14,
+  "subtotal_without_core": 1372,
+  "core": 527,
+  "total_with_core": 1899,
+  "protocol_6_3_must_read": 1664
+ },
+ "not_verified": [
+  "G13 shadow replay",
+  "common line script and 50-line sample",
+  "wrapper fault injection"
+ ]
+}

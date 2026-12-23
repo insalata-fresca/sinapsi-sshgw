@@ -1,0 +1,518 @@
+{
+  "manifest_version": "1.1",
+  "created_utc": "2026-12-22T18:06:00Z",
+  "retention_end_date": "2026-12-29",
+  "protocol": {
+    "version": "1.1",
+    "STAGE3_PROTOCOL.md": "4c910fe00d38a1e80a3422770ca3ecfa7618451e42d87783a5d06f56557d04f8",
+    "STAGE3_PROTOCOL_v1_0_superseded": "fc7ceab189bc4ce11ee7c3424d1bcc9e0f977ab6e0ddcd4ed20f64c579643fbc",
+    "builder_briefs": {
+      "STAGE3_BUILDER_VERUS.md": "acf3d504851338d052bf22336044927b988781ee06d0af2bf12149898eaad071",
+      "STAGE3_BUILDER_KANI.md": "b707a6bfed04b7b92e56d3a7a75f76c30288d1244a28a2462e9cb00a0018c89b",
+      "STAGE3_BUILDER_LEAN4.md": "984fe16caccb840a5dc36d3062d018b8f640a13738de0453bde3fa3881e81c38"
+    }
+  },
+  "resource_limits": {
+    "host_vcpus": 32,
+    "host_memory_gib": 96,
+    "per_build_vcpus": 8,
+    "per_build_memory_gib": 16,
+    "per_build_memory_bytes": 17179869184,
+    "per_build_wall_clock_cap_seconds": 10800,
+    "per_wave_cpu_limits": {
+      "wave_1_verus": 8,
+      "wave_2_kani": 8,
+      "wave_3_lean4": 8
+    },
+    "verifier_invocation_timeout_seconds": {
+      "verus": 600,
+      "kani": 1800,
+      "lean4": 600
+    },
+    "podman_network": "none",
+    "max_concurrent_builds": 3
+  },
+  "fixtures": {
+    "rattle-stage1-spec.md": {
+      "path": "<stage1>/spec-frozen/rattle-stage1-spec.md",
+      "sha256": "e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd"
+    },
+    "rattle-stage1-unicode15-lower.tsv": {
+      "path": "<stage1>/spec-frozen/rattle-stage1-unicode15-lower.tsv",
+      "sha256": "9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf"
+    },
+    "gate-bench": {
+      "path": "<stage1>/bin/gate-bench",
+      "sha256": "72a1ec365d8abebf07c5afc7aac5f4228e999f6e796b6cb8b67a3a8625fa34ee"
+    },
+    "gate-bench-ref": {
+      "path": "<stage1>/bin/gate-bench-ref",
+      "sha256": "a5e255c1ce3b783792273a76d3615c7279f32df1fc65008fb216bd7d4aba295d"
+    },
+    "replay-run": {
+      "path": "<stage2>/track-a/bin/replay-run",
+      "sha256": "de516d9e2ce9a62b0ca01f6e3cfa4a5e7ff6ca99767b2b8eaf87ca97e75bbf1d"
+    },
+    "stage1-heldout.bin": {
+      "path": "<private>/stage1-heldout.bin",
+      "sha256": "ebf0c1c23445b99a2a7337370a4353fae74df3159931f37c21a29672f93e1582"
+    },
+    "vectors.jsonl.gz": {
+      "path": "<private>/golden/vectors.jsonl.gz",
+      "sha256": "26ebffbe3b75f843288ee562eff4e555c7e97d51a3a5fc468a59971e8623db2a"
+    },
+    "divergences.jsonl": {
+      "path": "<private>/golden/divergences.jsonl",
+      "sha256": "3bb6c3cd3d72b3927178b2094002affba96339f755b70414dd5afe5f0fb5899f"
+    }
+  },
+  "stage2_replay_frame_hashes": {
+    "ctl.bin": {
+      "bytes": 26494,
+      "sha256": "c8e46318f287c1fc74d0a073a7d5215aebf37264f6492b9c9c894baead650b03"
+    },
+    "real.bin": {
+      "bytes": 12588468,
+      "sha256": "4928b3d5a5c7df5a9ae9df34af123197191ce53ad1f46b9de4d2cb23dd9f065e"
+    },
+    "real.meta.jsonl": {
+      "bytes": 5125584,
+      "sha256": "f8684d3b337debfa550f5558ba61aadfa0fcf7ed70d553982eefbe20ad29a5fe"
+    },
+    "stress.bin": {
+      "bytes": 19223299,
+      "sha256": "0b8d2b3e3b13833dba8f22479d2f3ae279bb8bd484f78bb03cec4a0394d461dd"
+    }
+  },
+  "waves": {
+    "wave_1_verus": {
+      "image": "localhost/stage3-verus-sandbox:latest",
+      "image_id": "local image, not published",
+      "oci_digest": "local image, not published",
+      "verus_version": "0.2026.12.20.7c69201",
+      "z3_version": "4.16.0",
+      "rustc_version": "1.100.1",
+      "host_cc": "cc (Debian 14.2.0-19) 14.2.0",
+      "host_ld": "GNU ld (GNU Binutils for Debian) 2.44",
+      "evidence_verify_and_compile_cmd": "verus --no-cheating --compile -O --crate-type=lib --crate-name gate_core --output-json --time-expanded core/lib.rs -o out/libgate_core.rlib >out/verify.json 2>out/verify.log",
+      "evidence_link_shim_cmd": "rustc --edition=2021 -O --crate-name gate shim/main.rs --extern gate_core=out/libgate_core.rlib -L dependency=/opt/verus -o out/gate",
+      "vcpus": 8,
+      "memory_gib": 16,
+      "bootstrap_metrics": {
+        "start_utc": "2026-12-22T17:35:37Z",
+        "end_utc": "2026-12-22T17:37:51Z",
+        "wall_clock_seconds": 134,
+        "image": "localhost/stage3-verus-sandbox:latest",
+        "image_id": "local image, not published",
+        "image_size_bytes": 1092760115,
+        "base_image": "docker.io/library/rust@sha256:997d77b94b731f0a9fb2ece9f9f7619dd524f7239b141e6d5d6b39ef1b218a1b",
+        "release_tag": "release/0.2026.12.20.7c69201",
+        "release_url": "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip",
+        "release": {
+          "profile": "release",
+          "version": "0.2026.12.20.7c69201",
+          "platform": {
+            "os": "linux",
+            "arch": "x86_64"
+          },
+          "toolchain": "1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)",
+          "commit": "7c69201dc9760da87be2306d74fc2f281a4fbf50"
+        },
+        "versions": {
+          "verus": "Verus\n  Version: 0.2026.12.20.7c69201\n  Profile: release\n  Platform: linux_x86_64\n  Toolchain: 1.100.1-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)",
+          "z3": "Z3 version 4.16.0 - 64 bit",
+          "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+          "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+        },
+        "sha256": {
+          "/opt/verus/cargo-verus": "0c1b4a23ad31bd3b19dafb9b65bc0a140d9e0b09dc2377c1fdcbcfcb6c39d3a4",
+          "/opt/verus/libverus_builtin.rlib": "0bcec024e8a386129355508fdcd72369a867d6c7523ff6e19c06fc6d42f53eae",
+          "/opt/verus/libverus_builtin_macros.so": "16343159c9d0ec025ced9fbb8f5af6fc9d2ec16d3d0cce7ebec246eab48abc2f",
+          "/opt/verus/libverus_state_machines_macros.so": "5eedb090a7665dfdc153b83f963eb00963b86ed29abc39b3d6ae71dc28b537ed",
+          "/opt/verus/libvstd.rlib": "4b8720ff4a9770ba9235ff0623fa5240c31ffd35f2a9e40e180f04415b99e175",
+          "/opt/verus/rust_verify": "e2c9adb90db2b5c5421601a7ce015fa1a7dffbbbc40c7aed49871772de52e18e",
+          "/opt/verus/version.json": "0b9c19ddff20ce8320b86e4a8be7caa38fbcf05387badec23338a9586ba416d1",
+          "/opt/verus/verus": "e3ae645e2621ca57ad29425dbd440fde8ea6e9616b051daf8d08951849530cb8",
+          "/opt/verus/vstd.vir": "a14503644128c174e29f47060b3777ead9a73cafe68f872ea36de31f204f067b",
+          "/opt/verus/z3": "e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765",
+          "/usr/local/rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin/rustc": "4b5fa0c9e8728ad557ac46724cfeee63b8e5849dd3c3e93f9f21ff32967730df",
+          "/usr/local/rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin/cargo": "f5feea24962b670205ff7e8d9d465e4a2444f8e5b741beb063d3060d09c40f7f",
+          "/usr/bin/time": "efc0d1112e36ec76c14bf7508e287935cf1631d9d0d91fb532802d07aef51cea"
+        },
+        "input_sha256": {
+          "inputs/verus.zip": "eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365",
+          "inputs/time.deb": "10257c6fe888e6578550b1f20705d282dd630b76f8df0c006aec3031fefe5e23",
+          "Containerfile": "7b7c46df755e6a329fd0583561db9f31ead4702ff3077408a249b77526ca91f1",
+          "build.sh": "ccedd6410d3650044e36e07e75c5e12bce286b143252264e89de567010bb7eb9",
+          "smoke/cat.rs": "ee03f2b76fd889c2e888abdf80e4ae8cb6a48a49855e4292290c6e53219a4ac1",
+          "smoke/bad.rs": "7226b9135a696f212192d61a9a8b163a23b0b55cb99c301731b4be7223cb231b",
+          "smoke/run.sh": "fbaae5971265a106f338964119cf2fe3564aab43ff027cc91d13c36b5ddd4144"
+        },
+        "smoke_exit_code": 0,
+        "compile_exit_code": 0,
+        "echo_exit_code": 0,
+        "negative_control_exit_code": 1,
+        "negative_diagnostic": "postcondition not satisfied",
+        "peak_rss_kib": 295984,
+        "rss_method": "/usr/bin/time -v bash /opt/smoke/run.sh",
+        "compared_bytes": [
+          0,
+          16393
+        ],
+        "elf_sha256": "7cc3d831824e135047198a3be7c03fa25c7e7e43a90573aafe56e4bae335fc02",
+        "offline_commands": {
+          "smoke": "podman run --rm --network=none localhost/stage3-verus-sandbox:latest",
+          "verify": "verus /src/cat.rs",
+          "compile": "verus --compile -O /opt/smoke/cat.rs -o /tmp/echo-cat",
+          "negative": "verus /opt/smoke/bad.rs",
+          "wave1": "podman run --rm --network=none -v \"$PWD/smoke:/src:ro\" localhost/stage3-verus-sandbox:latest bash -ec 'verus /src/cat.rs && verus --compile -O /src/cat.rs -o /tmp/program && printf \"offline\\n\" | /tmp/program'"
+        }
+      },
+      "source_commit": "7c69201dc9760da87be2306d74fc2f281a4fbf50"
+    },
+    "wave_2_kani": {
+      "image": "localhost/stage3-kani-sandbox:latest",
+      "image_id": "local image, not published",
+      "oci_digest": "local image, not published",
+      "kani_version": "0.68.0",
+      "cbmc_version": "6.11.0",
+      "sat_solvers": [
+        "CaDiCaL (default)",
+        "MiniSat",
+        "Kissat 4.0.1"
+      ],
+      "rustc_version": "1.100.0-nightly (nightly-2026-08-21)",
+      "host_cc": "cc (Debian 12.2.0-14+deb12u1) 12.2.0",
+      "host_ld": "GNU ld (GNU Binutils for Debian) 2.40",
+      "evidence_list_cmd": "CARGO_NET_OFFLINE=true cargo kani list --format json",
+      "evidence_verify_cmd": "CARGO_NET_OFFLINE=true cargo kani >verify.log 2>&1",
+      "evidence_build_cmd": "cargo build --release --offline",
+      "vcpus": 8,
+      "memory_gib": 16,
+      "bootstrap_metrics": {
+        "task": "T0B-BOOT-KANI",
+        "bootstrap": {
+          "start_utc": "2026-12-22T17:35:27Z",
+          "end_utc": "2026-12-22T17:44:00Z",
+          "wall_clock_seconds": 513,
+          "image_build_start_utc": "2026-12-22T17:36:33Z",
+          "image_build_end_utc": "2026-12-22T17:38:33Z",
+          "image_build_seconds": 120,
+          "failed_build_attempts": 1,
+          "failed_build_reason": "container network helper not available; solved with --network=host at build time only"
+        },
+        "image": {
+          "tag": "localhost/stage3-kani-sandbox:latest",
+          "id": "local image, not published",
+          "digest": "local image, not published",
+          "size_bytes": 1459912150,
+          "base": "docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+          "containerfile_sha256": "65649e184133d9a2504ddca6d97d3d32fb57e93161d8382d8088be080c480859",
+          "build_command": "podman build --network=host --no-cache --layers=false -t localhost/stage3-kani-sandbox:latest -f Containerfile ."
+        },
+        "versions": {
+          "kani": "0.68.0",
+          "cargo_kani_version_output": "Kani Rust Verifier 0.68.0 (cargo plugin)\nCBMC 6.11.0",
+          "cbmc": "6.11.0 (cbmc-6.11.0)",
+          "kissat": "4.0.1",
+          "rustc": "rustc 1.100.0-nightly (8925ea358 2026-08-20)",
+          "cargo": "cargo 1.100.0-nightly (514c56dd7 2026-08-19)",
+          "rustup": "rustup 1.28.2 (e4f3ad6f8 2025-04-28)",
+          "gcc": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+          "rust_toolchain": "nightly-2026-08-21-x86_64-unknown-linux-gnu",
+          "sat_solvers": [
+            "cadical (built into cbmc, default)",
+            "minisat (built into cbmc)",
+            "kissat 4.0.1"
+          ]
+        },
+        "sha256": {
+          "kani_release_bundle": "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3",
+          "rustup_init": "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c",
+          "binaries": {
+            "/usr/local/cargo/bin/cargo-kani": "0cea3ad51f47e3372118c1cde3b9d898361984c25efe6866789f4323a42aa5d5",
+            "/usr/local/cargo/bin/kani": "13527ad5fddcc76b7bf2bbed7e4c0610f9a5454b30ff78ed5c551d3dca35d639",
+            "/opt/kani/kani-0.68.0/bin/cbmc": "01ae2ae74a9dc5673631e42256f780393081650f4a22d6f4220566c0deb1643a",
+            "/opt/kani/kani-0.68.0/bin/goto-analyzer": "1086e4a638070edff88a89222410353e4292d4c965e81af242b85f1939c42e1e",
+            "/opt/kani/kani-0.68.0/bin/goto-cc": "8e58405a2a1c7ec56db52d955cdd0f54a5cca1be09dfdd4f754ea72d111b8215",
+            "/opt/kani/kani-0.68.0/bin/goto-instrument": "3b4ac9c5d41f72db7c455d45f9f7de5dc7240d3b020a1c68a6b210ad435d4c0c",
+            "/opt/kani/kani-0.68.0/bin/kani-compiler": "d627c15f3e46f2ffd95a08a2e16e0c1d7dbbe1cb7ee9c05d69a8bd14a4336b71",
+            "/opt/kani/kani-0.68.0/bin/kani-cov": "635bb17e2077d7eddf81c4e71643c8582e557a65d81a3f8b163bf8ae44ac6598",
+            "/opt/kani/kani-0.68.0/bin/kani-driver": "a0f84272664e45a6b9f1ad7671c2e20aa4523676fb57f5310c18b0a359278a6d",
+            "/opt/kani/kani-0.68.0/bin/kissat": "53e430eed32027184b787e1450672e6ac40b3b806c13e1c3ea272232098fecab",
+            "/usr/local/rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/bin/rustc": "d28cb0e099f1c7fe85910e03eaea7b04cdcb0ce88b393acd17cfa9e849fda820",
+            "/usr/local/rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/bin/cargo": "1a250b85e3f34609580bbfe63144bf5da20af95202c0d6c62a386c967887ad89"
+          },
+          "smoke_release_elf": "58461bfc6676e843cd7b87ab04f37cf5594d60acce56622d7bff80de7ff3b898"
+        },
+        "offline_invocation": {
+          "proof": "podman run --rm --network=none -v \"$PWD\":/work localhost/stage3-kani-sandbox:latest cargo kani",
+          "release_build": "podman run --rm --network=none -v \"$PWD\":/work localhost/stage3-kani-sandbox:latest cargo build --release --offline",
+          "mechanism": "CARGO_NET_OFFLINE=true is set in the image",
+          "cargo_kani_dash_dash_offline_supported": false,
+          "note": "cargo kani --offline exits 2 in Kani 0.68.0; cargo --offline kani runs but does not forward the flag to Kani"
+        },
+        "smoke": {
+          "overall": "SMOKE: PASS",
+          "checks_ok": 39,
+          "checks_wrong": 0,
+          "pass_exit_code": 0,
+          "release_build_exit_code": 0,
+          "negative_control_exit_codes": {
+            "neg-all": 1,
+            "neg-assert": 1,
+            "neg-overflow": 1,
+            "neg-bounds": 1
+          },
+          "peak_rss_kib": 195548,
+          "peak_rss_method": "/usr/bin/time -v, largest single process",
+          "runs": {
+            "kani-pass": {
+              "command": "cargo kani",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 195548,
+              "wall_seconds": 3.11
+            },
+            "release-build": {
+              "command": "cargo build --release --offline",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 60116,
+              "wall_seconds": 0.26
+            },
+            "neg-all": {
+              "command": "cargo kani",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 79840,
+              "wall_seconds": 1.07
+            },
+            "neg-assert": {
+              "command": "cargo kani --harness broken_assert",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 77448,
+              "wall_seconds": 0.5
+            },
+            "neg-overflow": {
+              "command": "cargo kani --harness broken_overflow",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 77024,
+              "wall_seconds": 0.45
+            },
+            "neg-bounds": {
+              "command": "cargo kani --harness broken_out_of_bounds",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 77784,
+              "wall_seconds": 0.48
+            },
+            "flag-offline-after-kani": {
+              "command": "cargo kani --offline",
+              "exit_code": 2,
+              "expected_exit_code": 2,
+              "peak_rss_kib": 22056,
+              "wall_seconds": 0.07
+            },
+            "flag-enable-unstable": {
+              "command": "cargo kani --enable-unstable",
+              "exit_code": 2,
+              "expected_exit_code": 2,
+              "peak_rss_kib": 23320,
+              "wall_seconds": 0.14
+            },
+            "unwind-attr-9": {
+              "command": "cargo kani --harness exact",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 76336,
+              "wall_seconds": 0.58
+            },
+            "unwind-attr-8": {
+              "command": "cargo kani --harness too_small",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 76300,
+              "wall_seconds": 0.52
+            },
+            "unwind-default-9-no-attr": {
+              "command": "cargo kani --harness no_attribute --default-unwind 9",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 76204,
+              "wall_seconds": 0.43
+            },
+            "unwind-default-8-no-attr": {
+              "command": "cargo kani --harness no_attribute --default-unwind 8",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 23716,
+              "wall_seconds": 0.35
+            },
+            "unwind-default-3-attr-9": {
+              "command": "cargo kani --harness exact --default-unwind 3",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 23408,
+              "wall_seconds": 0.37
+            },
+            "unwind-override-3-attr-9": {
+              "command": "cargo kani --harness exact --unwind 3",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 22856,
+              "wall_seconds": 0.37
+            },
+            "unwind-no-harness": {
+              "command": "cargo kani --unwind 9",
+              "exit_code": 2,
+              "expected_exit_code": 2,
+              "peak_rss_kib": 22152,
+              "wall_seconds": 0.08
+            },
+            "unwind-unbounded-timeout": {
+              "command": "cargo kani --harness no_bound_diverges -Z unstable-options --harness-timeout 5s",
+              "exit_code": 1,
+              "expected_exit_code": 1,
+              "peak_rss_kib": 102544,
+              "wall_seconds": 5.41
+            },
+            "solver-kissat": {
+              "command": "cargo kani --solver kissat",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 44688,
+              "wall_seconds": 3.02
+            },
+            "solver-minisat": {
+              "command": "cargo kani --solver minisat",
+              "exit_code": 0,
+              "expected_exit_code": 0,
+              "peak_rss_kib": 44280,
+              "wall_seconds": 2.03
+            }
+          }
+        }
+      },
+      "source_commit": "0d2328a93f0e0ff66132d6bfa1a7d884877cf862",
+      "source_tag": "kani-0.68.0"
+    },
+    "wave_3_lean4": {
+      "image": "localhost/stage3-lean4-sandbox:latest",
+      "image_id": "local image, not published",
+      "oci_digest": "local image, not published",
+      "lean_version": "4.37.1 (6be762c4573d467cf3159beda61a8e74cc269a36)",
+      "lake_version": "5.0.0-src+6be762c",
+      "elan_version": "4.5.0",
+      "mathlib_files": 0,
+      "host_cc": "cc (Debian 12.2.0-14+deb12u1) 12.2.0",
+      "host_ld": "GNU ld (GNU Binutils for Debian) 2.40",
+      "evidence_build_cmd": "lake build Gate gate >verify.log 2>&1",
+      "evidence_replay_cmd": "lake env leanchecker $(cat MODULES.txt) >>verify.log 2>&1",
+      "evidence_axioms_cmd": "lake env lean CheckAxioms.lean >AXIOMS.txt 2>&1",
+      "vcpus": 8,
+      "memory_gib": 16,
+      "bootstrap_metrics": {
+        "task_id": "T0C-BOOT-LEAN4",
+        "prover": "lean4",
+        "image": {
+          "name": "localhost/stage3-lean4-sandbox:latest",
+          "id": "local image, not published",
+          "digest": "local image, not published",
+          "size_bytes": 4274637699,
+          "virtual_size_bytes": 4274637699,
+          "created_utc": "2026-12-22T17:41:42Z",
+          "base_image": "docker.io/library/debian:bookworm-slim@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b",
+          "mathlib_files_count": 0
+        },
+        "bootstrap_timing": {
+          "start_utc": "2026-12-22T17:38:29Z",
+          "end_utc": "2026-12-22T17:41:44Z",
+          "wall_clock_seconds": 194.328,
+          "build_flags": "--network=host --no-cache"
+        },
+        "versions": {
+          "elan": "elan 4.5.0 (36ddaff58 2026-11-30)",
+          "elan_tag": "v4.5.0",
+          "lean_toolchain": "leanprover/lean4:v4.37.1",
+          "lean": "Lean (version 4.37.1, x86_64-unknown-linux-gnu, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)",
+          "lake": "Lake version 5.0.0-src+6be762c (Lean version 4.37.1)",
+          "gcc": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+          "clang": "Debian clang version 14.0.6"
+        },
+        "sha256": {
+          "archives": {
+            "elan-x86_64-unknown-linux-gnu.tar.gz": "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4",
+            "lean-4.37.1-linux.tar.zst": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1"
+          },
+          "binaries": {
+            "/opt/elan/bin/elan": "674e7425922f6c337df38afb90d0ea81903e99edd1eb57a13520dafa6b82b7ca",
+            "/opt/elan/toolchains/leanprover--lean4---v4.37.1/bin/lean": "d42bdbe506509e88ecadfef183c0df6f55ddb4dd0c7a9933cb224000c0688490",
+            "/opt/elan/toolchains/leanprover--lean4---v4.37.1/bin/lake": "2242a9c340f63af2aab8b8475030e2fcffaa3f24a46ce6851747a797e9e6b429",
+            "/opt/elan/toolchains/leanprover--lean4---v4.37.1/bin/leanc": "d89b2e86402c95183f2d4dd3d457fef652af778dd18c96618497829176b467ce",
+            "/usr/bin/gcc": "75e997ec62297a6484f491bae28ab0ccb489daba23e398fd10fe68e9e6f0def8",
+            "/usr/bin/clang": "71b0de1b06b1ffe3a68f1b15f3bfff1f80ba3351ac679be346fb515327494157"
+          },
+          "smoke_elf": "c9b03b84759bd6c13ab3475d9944ae005abb487aad4396861d79d1730395624c"
+        },
+        "smoke_test": {
+          "network_mode": "none",
+          "lake_build_exit_code": 0,
+          "lake_build_wall_clock_seconds": 1.07,
+          "lake_build_peak_rss_kib": 275680,
+          "lake_build_warnings": 0,
+          "elf_file_type": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.6.32, with debug_info, not stripped",
+          "elf_size_human": "5.9M",
+          "binary_io_tests_passed": 4,
+          "binary_io_tests_total": 4,
+          "binary_io_cases": [
+            {
+              "name": "empty",
+              "bytes": 0,
+              "nul_bytes": 0,
+              "passed": true
+            },
+            {
+              "name": "nul_and_high_bytes",
+              "bytes": 19,
+              "nul_bytes": 6,
+              "passed": true
+            },
+            {
+              "name": "all_256_bytes",
+              "bytes": 256,
+              "nul_bytes": 1,
+              "passed": true
+            },
+            {
+              "name": "multi_chunk_65537",
+              "bytes": 65537,
+              "nul_bytes": 3693,
+              "passed": true
+            }
+          ],
+          "runtime_peak_rss_kib": 8184,
+          "axiom_audit": {
+            "exit_code": 0,
+            "forbidden_axioms_detected": [],
+            "theorems": {
+              "SmokeLib.frameHeaderLen_gt": [],
+              "SmokeLib.copyBytes_length": []
+            }
+          }
+        },
+        "negative_control": {
+          "false_theorem_exit_code": 1,
+          "false_theorem_rejected": true,
+          "sorry_axiom_exit_code": 0,
+          "sorry_axiom_reported_sorryAx": true
+        }
+      },
+      "source_commit": "6be762c4573d467cf3159beda61a8e74cc269a36",
+      "evidence_inventory_cmd": "find . -name '*.lean' -not -path './.lake/*' -not -name CheckAxioms.lean -not -name lakefile.lean | sed -e 's|^\\./||' -e 's|\\.lean$||' -e 's|/|.|g' | sort >MODULES.txt",
+      "evidence_diff_cmd": "(cd .lake/build/lib/lean && find . -name \"*.olean\") | sed -e \"s|^\\./||\" -e \"s|\\.olean$||\" -e \"s|/|.|g\" | sort | diff MODULES.txt -"
+    }
+  }
+}

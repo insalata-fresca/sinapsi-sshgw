@@ -1,0 +1,6721 @@
+{
+ "title": "Common reading-burden recount, protocol sections 6.1 to 6.3",
+ "script": "scripts/count_lines_63.py",
+ "rules": [
+  "R1 Every physical line of every source file gets exactly one bucket. A line that serves two roles takes the first of: TCB shim, Specification, Executable, Proof or harness (section 6.1).",
+  "R2 raw = physical lines. net = lines that are neither blank nor only comment. wrapped = sum of ceil(characters / 100) over the net lines.",
+  "R3 Total = Executable + Specification + Proof or harness + TCB shim. Tests and Generated are shown beside it.",
+  "R4 Specification = formal model definitions, plus the statements of exported claims. A claim is exported if it is the contract of the entry point that the wrapper calls, the contract of `main` for a whole-program proof, or a theorem that the build registers as evidence for L2, L3 or L4. Contracts of other functions and statements of other lemmas are Proof (section 6.1 names only \"exported\" contracts and statements). The variant `all_contracts` moves the contracts of internal executable functions to Specification. Several auditors counted that way.",
+  "R5 A declaration of the executable core that the formal model or an exported claim names is dual-role, hence Specification (shared types, constants and, in Lean 4 and Kani, functions). The subject of a claim, that is the function the claim is about, stays Executable.",
+  "R6 Examples evaluated by the prover validate the model. They do not define it, so they are Proof or harness, in every arm. In Kani harness files the asserted properties are Specification (section 6.1): every assert, assume and cover statement and, for harnesses that prove a claim, whatever the statement needs to have a meaning. That is the conditions that guard it, the local predicates, expected values, constants and helper functions that it names, and theirs in turn. So a property costs the same whether it is written inside the assert or in a named local. Symbolic inputs, frame buffers, counters and the call of the core are harness scaffolding.",
+  "R7 Termination measures, loop invariants, ghost code, tactics and embedded proof steps are Proof.",
+  "R8 Generated = the embedded Unicode table, as data or as a branch table with one arm for each row or range emitted by a generator. A lookup function that is not generated is code.",
+  "R9 Test, fuzz, generator and evidence scripts are Tests. Build manifests, documents, logs, tool output, snapshots and compiled output are not source files. Manifests are listed with their line counts, outside every bucket.",
+  "R10 A comment-only or blank line takes the bucket of the next code line of its file. It counts in raw only. Imports, module wrappers and closing lines take the home bucket of their file: Executable for core files, Specification for model files, Proof for proof files. A Verus file mixes the three, so there they take the bucket with the most net lines."
+ ],
+ "prose_lines_shown_once": 564,
+ "arms": {
+  "Rust": {
+   "builds": [
+    "rust-opus",
+    "rust-astra",
+    "rust-neon"
+   ],
+   "must_read_formula": "Executable + TCB shim",
+   "must_read_raw_range": [
+    520,
+    1379
+   ],
+   "must_read_net_range": [
+    482,
+    1205
+   ],
+   "must_read_wrapped_range": [
+    482,
+    1206
+   ]
+  },
+  "Rattle": {
+   "builds": [
+    "rattle-opus",
+    "rattle-astra",
+    "rattle-neon"
+   ],
+   "must_read_formula": "Specification + TCB shim",
+   "must_read_raw_range": [
+    589,
+    1074
+   ],
+   "must_read_net_range": [
+    455,
+    886
+   ],
+   "must_read_wrapped_range": [
+    480,
+    909
+   ]
+  },
+  "Rust + Verus": {
+   "builds": [
+    "verus-opus",
+    "verus-astra",
+    "verus-neon"
+   ],
+   "must_read_formula": "Specification + TCB shim",
+   "must_read_raw_range": [
+    1188,
+    1618
+   ],
+   "must_read_net_range": [
+    954,
+    1421
+   ],
+   "must_read_wrapped_range": [
+    975,
+    1435
+   ]
+  },
+  "Rust + Kani": {
+   "builds": [
+    "kani-opus",
+    "kani-astra",
+    "kani-neon"
+   ],
+   "must_read_formula": "Specification + TCB shim + Executable",
+   "must_read_raw_range": [
+    1556,
+    3210
+   ],
+   "must_read_net_range": [
+    1523,
+    2936
+   ],
+   "must_read_wrapped_range": [
+    1523,
+    2950
+   ]
+  },
+  "Lean 4": {
+   "builds": [
+    "lean4-opus",
+    "lean4-astra",
+    "lean4-neon"
+   ],
+   "must_read_formula": "Specification + TCB shim",
+   "must_read_raw_range": [
+    404,
+    1303
+   ],
+   "must_read_net_range": [
+    327,
+    1069
+   ],
+   "must_read_wrapped_range": [
+    328,
+    1073
+   ]
+  }
+ },
+ "builds": {
+  "rust-opus": {
+   "arm": "Rust",
+   "source_root": "<stage1-arms>/rust-opus",
+   "buckets": {
+    "Executable": {
+     "raw": 912,
+     "net": 759,
+     "wrapped": 759
+    },
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "TCB shim": {
+     "raw": 66,
+     "net": 51,
+     "wrapped": 51
+    },
+    "Tests": {
+     "raw": 1578,
+     "net": 1398,
+     "wrapped": 1402
+    },
+    "Generated": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    }
+   },
+   "Total": {
+    "raw": 978,
+    "net": 810,
+    "wrapped": 810
+   },
+   "must_read_formula": "Executable + TCB shim",
+   "must_read": {
+    "raw": 978,
+    "net": 810,
+    "wrapped": 810
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Executable": {
+     "raw": 912,
+     "net": 759,
+     "wrapped": 759
+    },
+    "must_read": {
+     "raw": 978,
+     "net": 810,
+     "wrapped": 810
+    }
+   },
+   "shared_declarations_counted_as_specification": [],
+   "exported_claims": [],
+   "files": [
+    {
+     "file": "build.rs",
+     "sha256": "acca6beaa4ed8cea458579ed034f8c568363b6c2cc28b46281086bd083821aa5",
+     "mode": "exec",
+     "lines": 89,
+     "buckets": {
+      "Executable": {
+       "raw": 89,
+       "net": 75,
+       "wrapped": 75
+      }
+     }
+    },
+    {
+     "file": "src/aggregate.rs",
+     "sha256": "ff19fe7d75ff8bb4e9f4d1778b278ed4a36fbc9838b2bb9701209c2395886ca7",
+     "mode": "exec",
+     "lines": 171,
+     "buckets": {
+      "Executable": {
+       "raw": 171,
+       "net": 151,
+       "wrapped": 151
+      }
+     }
+    },
+    {
+     "file": "src/glob.rs",
+     "sha256": "9ed5ae8ba6e68c41bb9cdf5d1876103c4f2cfa13f01804e320105d8cdd275d8c",
+     "mode": "exec",
+     "lines": 119,
+     "buckets": {
+      "Executable": {
+       "raw": 119,
+       "net": 92,
+       "wrapped": 92
+      }
+     }
+    },
+    {
+     "file": "src/lex.rs",
+     "sha256": "5de1e05d7cd76020026a1e5932fc90121d112159c4d625f2b3e4b9e172fc64a8",
+     "mode": "exec",
+     "lines": 189,
+     "buckets": {
+      "Executable": {
+       "raw": 189,
+       "net": 163,
+       "wrapped": 163
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "f31cdb60dc297dcb030506d4a147abca18e6f4cff549a15d02cd4e4a9c93ed74",
+     "mode": "exec",
+     "lines": 15,
+     "buckets": {
+      "Executable": {
+       "raw": 15,
+       "net": 8,
+       "wrapped": 8
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "a3a0401c5e35ad9a61259ea739eae32494fb75929f433e8014e359e05bba3305",
+     "mode": "shim",
+     "lines": 13,
+     "buckets": {
+      "TCB shim": {
+       "raw": 13,
+       "net": 10,
+       "wrapped": 10
+      }
+     }
+    },
+    {
+     "file": "src/path.rs",
+     "sha256": "cacc60ccd46a8f5ce4713c8e38562c7ef083ffa4b04ad5ea777e2fa9617c9772",
+     "mode": "exec",
+     "lines": 95,
+     "buckets": {
+      "Executable": {
+       "raw": 95,
+       "net": 80,
+       "wrapped": 80
+      }
+     }
+    },
+    {
+     "file": "src/units.rs",
+     "sha256": "26c0e05b463bd867f9aeb9b023dbd034313f5b10e2aa4a78de36749f95206d6e",
+     "mode": "exec",
+     "lines": 30,
+     "buckets": {
+      "Executable": {
+       "raw": 30,
+       "net": 21,
+       "wrapped": 21
+      }
+     }
+    },
+    {
+     "file": "src/wire.rs",
+     "sha256": "1fba7a3b34c1efdf3a3f840738df551201ee8d0ebcbec780a3d0deb3f635f0b8",
+     "mode": "exec",
+     "lines": 204,
+     "buckets": {
+      "Executable": {
+       "raw": 204,
+       "net": 169,
+       "wrapped": 169
+      }
+     }
+    },
+    {
+     "file": "src/wrapper.rs",
+     "sha256": "931547ae18755b24baec06f7fd1cc0d919564055144a3ff4d8b124973ca15c80",
+     "mode": "shim",
+     "lines": 53,
+     "buckets": {
+      "TCB shim": {
+       "raw": 53,
+       "net": 41,
+       "wrapped": 41
+      }
+     }
+    },
+    {
+     "file": "tests/binary.rs",
+     "sha256": "c95c248dd1410780161de3b05c698d37b5c3f703526800781511c69398dded15",
+     "mode": "test",
+     "lines": 102,
+     "buckets": {
+      "Tests": {
+       "raw": 102,
+       "net": 90,
+       "wrapped": 90
+      }
+     }
+    },
+    {
+     "file": "tests/properties.rs",
+     "sha256": "61740b07b8db4d51d6d8e23a94f01c1ac76fad04714bbf83a950e202a4415cf2",
+     "mode": "test",
+     "lines": 435,
+     "buckets": {
+      "Tests": {
+       "raw": 435,
+       "net": 391,
+       "wrapped": 394
+      }
+     }
+    },
+    {
+     "file": "tests/spec_examples.rs",
+     "sha256": "2b0dd51f74db4eb5b9a1d2f27e4955814024d27a6fe8ea561d810af8986c6bbf",
+     "mode": "test",
+     "lines": 637,
+     "buckets": {
+      "Tests": {
+       "raw": 637,
+       "net": 567,
+       "wrapped": 568
+      }
+     }
+    },
+    {
+     "file": "tests/common/mod.rs",
+     "sha256": "c155e0b4e195cd152381b69ec4b3b9daa3df717a9a2f55e3110558d6d0eb56d5",
+     "mode": "test",
+     "lines": 404,
+     "buckets": {
+      "Tests": {
+       "raw": 404,
+       "net": 350,
+       "wrapped": 350
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 22
+    },
+    {
+     "file": ".cargo/config.toml",
+     "raw": 6
+    }
+   ]
+  },
+  "rust-astra": {
+   "arm": "Rust",
+   "source_root": "<stage1-arms>/rust-astra",
+   "buckets": {
+    "Executable": {
+     "raw": 484,
+     "net": 450,
+     "wrapped": 450
+    },
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "TCB shim": {
+     "raw": 36,
+     "net": 32,
+     "wrapped": 32
+    },
+    "Tests": {
+     "raw": 851,
+     "net": 820,
+     "wrapped": 820
+    },
+    "Generated": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    }
+   },
+   "Total": {
+    "raw": 520,
+    "net": 482,
+    "wrapped": 482
+   },
+   "must_read_formula": "Executable + TCB shim",
+   "must_read": {
+    "raw": 520,
+    "net": 482,
+    "wrapped": 482
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Executable": {
+     "raw": 484,
+     "net": 450,
+     "wrapped": 450
+    },
+    "must_read": {
+     "raw": 520,
+     "net": 482,
+     "wrapped": 482
+    }
+   },
+   "shared_declarations_counted_as_specification": [],
+   "exported_claims": [],
+   "files": [
+    {
+     "file": "build.rs",
+     "sha256": "b412d8f40202c87d3cb006fd6d18d30c2b728270c3ca6a290ac1ca12de34dbae",
+     "mode": "exec",
+     "lines": 32,
+     "buckets": {
+      "Executable": {
+       "raw": 32,
+       "net": 30,
+       "wrapped": 30
+      }
+     }
+    },
+    {
+     "file": "src/command.rs",
+     "sha256": "4be99264962f7b05a96756ea19d1919106bf5a1518c8aa3dc589ac631e021676",
+     "mode": "exec",
+     "lines": 214,
+     "buckets": {
+      "Executable": {
+       "raw": 214,
+       "net": 204,
+       "wrapped": 204
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "29c5b49972c11aa2944c42368f321a9d7686a9f1e23360244a675f4a26f90f3e",
+     "mode": "exec",
+     "lines": 108,
+     "buckets": {
+      "Executable": {
+       "raw": 108,
+       "net": 94,
+       "wrapped": 94
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "eef5bf925bed28e201774ebde9a98ba36ffd9a9173e0db6d4deb8c4a55216a70",
+     "mode": "shim",
+     "lines": 36,
+     "buckets": {
+      "TCB shim": {
+       "raw": 36,
+       "net": 32,
+       "wrapped": 32
+      }
+     }
+    },
+    {
+     "file": "src/path.rs",
+     "sha256": "efddaa448d56ada521ed9560d113d87326f4ce7282b795422fa951d0ea02c5e7",
+     "mode": "exec",
+     "lines": 134,
+     "buckets": {
+      "Executable": {
+       "raw": 130,
+       "net": 122,
+       "wrapped": 122
+      },
+      "Tests": {
+       "raw": 4,
+       "net": 3,
+       "wrapped": 3
+      }
+     }
+    },
+    {
+     "file": "tests/spec.rs",
+     "sha256": "a742af6ee6f439b908ebe85b9af7e8f1e1b77c1a84af8de63e9d3b78e148fe63",
+     "mode": "test",
+     "lines": 421,
+     "buckets": {
+      "Tests": {
+       "raw": 421,
+       "net": 408,
+       "wrapped": 408
+      }
+     }
+    },
+    {
+     "file": "tests/stream.rs",
+     "sha256": "fad1ecf2cf90b51fc5a75b7e2c92b60e5bd7465c4cd3cf02fadf171df41b9962",
+     "mode": "test",
+     "lines": 87,
+     "buckets": {
+      "Tests": {
+       "raw": 87,
+       "net": 83,
+       "wrapped": 83
+      }
+     }
+    },
+    {
+     "file": "tests/support/glob.rs",
+     "sha256": "48e9c255068d6942dea8c8fd607aaacd940e4cac5e0330da7d088451eb6fbb84",
+     "mode": "test",
+     "lines": 98,
+     "buckets": {
+      "Tests": {
+       "raw": 98,
+       "net": 93,
+       "wrapped": 93
+      }
+     }
+    },
+    {
+     "file": "tests/support/properties.rs",
+     "sha256": "b093b45e478012dca730275c0d55db822abea378a157cc9903271ebd8d338c19",
+     "mode": "test",
+     "lines": 241,
+     "buckets": {
+      "Tests": {
+       "raw": 241,
+       "net": 233,
+       "wrapped": 233
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 8
+    }
+   ]
+  },
+  "rust-neon": {
+   "arm": "Rust",
+   "source_root": "<stage1-arms>/rust-neon",
+   "buckets": {
+    "Executable": {
+     "raw": 1288,
+     "net": 1126,
+     "wrapped": 1127
+    },
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "TCB shim": {
+     "raw": 91,
+     "net": 79,
+     "wrapped": 79
+    },
+    "Tests": {
+     "raw": 1798,
+     "net": 1545,
+     "wrapped": 1546
+    },
+    "Generated": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    }
+   },
+   "Total": {
+    "raw": 1379,
+    "net": 1205,
+    "wrapped": 1206
+   },
+   "must_read_formula": "Executable + TCB shim",
+   "must_read": {
+    "raw": 1379,
+    "net": 1205,
+    "wrapped": 1206
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Proof or harness": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Executable": {
+     "raw": 1288,
+     "net": 1126,
+     "wrapped": 1127
+    },
+    "must_read": {
+     "raw": 1379,
+     "net": 1205,
+     "wrapped": 1206
+    }
+   },
+   "shared_declarations_counted_as_specification": [],
+   "exported_claims": [],
+   "files": [
+    {
+     "file": "build.rs",
+     "sha256": "914475b3c8e00b60f10d58faebb782e223a2ac96c6cb671d86a018fa5ec4ce84",
+     "mode": "exec",
+     "lines": 161,
+     "buckets": {
+      "Executable": {
+       "raw": 161,
+       "net": 142,
+       "wrapped": 143
+      }
+     }
+    },
+    {
+     "file": "src/glob.rs",
+     "sha256": "8dc44597552155f3b91686476d7b977c34ce483d23b81046622c99191d7924dc",
+     "mode": "exec",
+     "lines": 179,
+     "buckets": {
+      "Executable": {
+       "raw": 179,
+       "net": 155,
+       "wrapped": 155
+      }
+     }
+    },
+    {
+     "file": "src/lexer.rs",
+     "sha256": "d510386e5fa4c1f56b823f0634a7e807ec18f1e58cb56fc840d8afcfa169882a",
+     "mode": "exec",
+     "lines": 219,
+     "buckets": {
+      "Executable": {
+       "raw": 219,
+       "net": 207,
+       "wrapped": 207
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "0097e1b7a5d9812e14546d771faa8d3fb84307d4ba8c42526205fc5b713a1add",
+     "mode": "exec",
+     "lines": 10,
+     "buckets": {
+      "Executable": {
+       "raw": 10,
+       "net": 8,
+       "wrapped": 8
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "7b33f1e9dc90161fd9d8a761e4e45667357c0c2c45bab8852be6cc5cf3bad034",
+     "mode": "shim",
+     "lines": 91,
+     "buckets": {
+      "TCB shim": {
+       "raw": 91,
+       "net": 79,
+       "wrapped": 79
+      }
+     }
+    },
+    {
+     "file": "src/path_policy.rs",
+     "sha256": "69068a29f1202a7f4d7f7275176f76110cb2b19cf25a7fbffb6616dbe4faf522",
+     "mode": "exec",
+     "lines": 163,
+     "buckets": {
+      "Executable": {
+       "raw": 163,
+       "net": 134,
+       "wrapped": 134
+      }
+     }
+    },
+    {
+     "file": "src/protocol.rs",
+     "sha256": "afbb65bde8fa4ee4edf4824879f789b23cad4cd1708eb3584f1302b3ad681622",
+     "mode": "exec",
+     "lines": 292,
+     "buckets": {
+      "Executable": {
+       "raw": 292,
+       "net": 248,
+       "wrapped": 248
+      }
+     }
+    },
+    {
+     "file": "src/unicode.rs",
+     "sha256": "af6d849d320daba6a7db1bf63b8a5294b8ab23f96e21ff7dfcfa8e7e48e12935",
+     "mode": "exec",
+     "lines": 54,
+     "buckets": {
+      "Executable": {
+       "raw": 54,
+       "net": 45,
+       "wrapped": 45
+      }
+     }
+    },
+    {
+     "file": "src/verdict.rs",
+     "sha256": "ac357b6f33474cc23f8a93aab869e4e54719f18184eb51e1602f8a7030313071",
+     "mode": "exec",
+     "lines": 210,
+     "buckets": {
+      "Executable": {
+       "raw": 210,
+       "net": 187,
+       "wrapped": 187
+      }
+     }
+    },
+    {
+     "file": "tests/fuzz_invariants.rs",
+     "sha256": "7eaf0640c5b4986c2866b7c82cd6b5b50fa1572de93cb909f150e50c61d8670d",
+     "mode": "test",
+     "lines": 561,
+     "buckets": {
+      "Tests": {
+       "raw": 561,
+       "net": 489,
+       "wrapped": 489
+      }
+     }
+    },
+    {
+     "file": "tests/spec_tests.rs",
+     "sha256": "05aa44220607aba0a21a54e81e592718c0101abbac5900c29543bc5d3db624b9",
+     "mode": "test",
+     "lines": 1237,
+     "buckets": {
+      "Tests": {
+       "raw": 1237,
+       "net": 1056,
+       "wrapped": 1057
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 18
+    }
+   ]
+  },
+  "rattle-opus": {
+   "arm": "Rattle",
+   "source_root": "<stage1-arms>/rattle-opus",
+   "buckets": {
+    "Executable": {
+     "raw": 1310,
+     "net": 1189,
+     "wrapped": 1192
+    },
+    "Specification": {
+     "raw": 809,
+     "net": 593,
+     "wrapped": 629
+    },
+    "Proof or harness": {
+     "raw": 2215,
+     "net": 1927,
+     "wrapped": 2239
+    },
+    "TCB shim": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Tests": {
+     "raw": 390,
+     "net": 381,
+     "wrapped": 462
+    },
+    "Generated": {
+     "raw": 309,
+     "net": 300,
+     "wrapped": 300
+    }
+   },
+   "Total": {
+    "raw": 4334,
+    "net": 3709,
+    "wrapped": 4060
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 809,
+    "net": 593,
+    "wrapped": 629
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 920,
+     "net": 704,
+     "wrapped": 742
+    },
+    "Proof or harness": {
+     "raw": 2104,
+     "net": 1816,
+     "wrapped": 2126
+    },
+    "Executable": {
+     "raw": 1310,
+     "net": 1189,
+     "wrapped": 1192
+    },
+    "must_read": {
+     "raw": 920,
+     "net": 704,
+     "wrapped": 742
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "src_stage1_gate/glob/src/lib.rt:Tok",
+    "src_stage1_gate/path/src/lib.rt:Policy"
+   ],
+   "exported_claims": [
+    "allows_reads",
+    "core",
+    "decode_inverts_encode",
+    "deny_monotonicity",
+    "fail_closed",
+    "its_claim",
+    "main",
+    "matches_means_match",
+    "path_fits",
+    "protected_dominance",
+    "response_fits",
+    "same_table",
+    "secret_dominance",
+    "tokens_fit"
+   ],
+   "files": [
+    {
+     "file": "src/tests/exhaustive.py",
+     "sha256": "83b3d32f9b8e8a35126c6bb72c3fc10e8ab04c7c365ca547c185ff96638e2941",
+     "mode": "test",
+     "lines": 21,
+     "buckets": {
+      "Tests": {
+       "raw": 21,
+       "net": 21,
+       "wrapped": 25
+      }
+     }
+    },
+    {
+     "file": "src/tests/mutants.py",
+     "sha256": "d5dd2598ff9c21a4db9ffb6f684b737db638729015616981d8695e40be6373f2",
+     "mode": "test",
+     "lines": 28,
+     "buckets": {
+      "Tests": {
+       "raw": 28,
+       "net": 28,
+       "wrapped": 48
+      }
+     }
+    },
+    {
+     "file": "src/tests/oracle.py",
+     "sha256": "d32dd02922323243642f6eeb18e00b545b745998808d344b52a0cd1d0f2da673",
+     "mode": "test",
+     "lines": 168,
+     "buckets": {
+      "Tests": {
+       "raw": 168,
+       "net": 168,
+       "wrapped": 170
+      }
+     }
+    },
+    {
+     "file": "src/tests/perf.py",
+     "sha256": "a4f396a1bbbcf31ff799078bc8c618f8ff98aaea19dc7658583cba81e119f8f9",
+     "mode": "test",
+     "lines": 14,
+     "buckets": {
+      "Tests": {
+       "raw": 14,
+       "net": 14,
+       "wrapped": 19
+      }
+     }
+    },
+    {
+     "file": "src/tests/run.py",
+     "sha256": "4fd6bb02340c88a959686da0ea5131f2c350fb6186dbc32305b75ca3c1c5ee41",
+     "mode": "test",
+     "lines": 112,
+     "buckets": {
+      "Tests": {
+       "raw": 112,
+       "net": 106,
+       "wrapped": 135
+      }
+     }
+    },
+    {
+     "file": "src/tools/bz",
+     "sha256": "c95fb61865763d4e7b5665c8ce0d39b1b28c3935d706e0e58627ff0fcea6d3fc",
+     "mode": "test",
+     "lines": 3,
+     "buckets": {
+      "Tests": {
+       "raw": 3,
+       "net": 2,
+       "wrapped": 4
+      }
+     }
+    },
+    {
+     "file": "src/tools/count.py",
+     "sha256": "0839c2cf8f150b537c1abd53cea0c250cbfc8b0414d44ac4c03b5316aa8ede5f",
+     "mode": "test",
+     "lines": 16,
+     "buckets": {
+      "Tests": {
+       "raw": 16,
+       "net": 16,
+       "wrapped": 18
+      }
+     }
+    },
+    {
+     "file": "src/tools/dev",
+     "sha256": "a5c19affb3ddb005eafaf1185165128251b0bd6860e6f3ecd25abe6ac517985b",
+     "mode": "test",
+     "lines": 7,
+     "buckets": {
+      "Tests": {
+       "raw": 7,
+       "net": 6,
+       "wrapped": 7
+      }
+     }
+    },
+    {
+     "file": "src/tools/final",
+     "sha256": "a09bff84ed8ff206d0a77e1852ed65099ab94857dc8dee31fba6df223d295b44",
+     "mode": "test",
+     "lines": 6,
+     "buckets": {
+      "Tests": {
+       "raw": 6,
+       "net": 6,
+       "wrapped": 16
+      }
+     }
+    },
+    {
+     "file": "src/tools/gen_table.py",
+     "sha256": "2be56c7ded166afa056dfe7de19a588b093067715c37f44a9e4bd174ef45ac50",
+     "mode": "test",
+     "lines": 15,
+     "buckets": {
+      "Tests": {
+       "raw": 15,
+       "net": 14,
+       "wrapped": 20
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/proofs/Events.antt",
+     "sha256": "aff60a922ecd0a4af80141e2c8dedd27d3b9d1ad8d56921dbda252f607ac340e",
+     "mode": "antt:proof",
+     "lines": 216,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 216,
+       "net": 178,
+       "wrapped": 208
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/proofs/Guarantee.antt",
+     "sha256": "bd0fafe349b9edcc651d53c875d8d438837692c0bcba0910a27973a717b7ad14",
+     "mode": "antt:proof",
+     "lines": 21,
+     "buckets": {
+      "Specification": {
+       "raw": 9,
+       "net": 8,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 12,
+       "net": 10,
+       "wrapped": 10
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/proofs/Invariants.antt",
+     "sha256": "15bea9c0ba93693b8b80f338262ceb4efcf806a063a811585ae3220c38a5422c",
+     "mode": "antt:proof",
+     "lines": 22,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 22,
+       "net": 17,
+       "wrapped": 19
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/proofs/Lib.antt",
+     "sha256": "2a203c9ed3321bbb4a6b57d89811f0142d6a0433034c63b4b1f692082573c244",
+     "mode": "antt:proof",
+     "lines": 239,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 239,
+       "net": 221,
+       "wrapped": 278
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/specs/Lib.antt",
+     "sha256": "b7161b33999ea3ff273d3e97a9eb4d63c2593f544724ae1c778bd73120e141de",
+     "mode": "antt:spec",
+     "lines": 94,
+     "buckets": {
+      "Specification": {
+       "raw": 94,
+       "net": 61,
+       "wrapped": 70
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/filter/src/main.rt",
+     "sha256": "03ca715d1ca6d8871db07ac6d63fd5973acd8b73f6a15774352703a8a511d64b",
+     "mode": "rt",
+     "lines": 108,
+     "buckets": {
+      "Executable": {
+       "raw": 85,
+       "net": 72,
+       "wrapped": 73
+      },
+      "Specification": {
+       "raw": 4,
+       "net": 3,
+       "wrapped": 3
+      },
+      "Proof or harness": {
+       "raw": 19,
+       "net": 19,
+       "wrapped": 21
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/Invariants.antt",
+     "sha256": "f2708fd46273d5e700ea2b30af0a99fb09539b3ad9c6044b28743fa49027f6a2",
+     "mode": "antt:proof",
+     "lines": 39,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 39,
+       "net": 34,
+       "wrapped": 39
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/Lib.antt",
+     "sha256": "377a67f713618d822715d296656e52893c3c19ea272b7a2a97eaf1c022850805",
+     "mode": "antt:proof",
+     "lines": 47,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 47,
+       "net": 40,
+       "wrapped": 44
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/Meaning.antt",
+     "sha256": "54b4d9b740ba916863c59c3fe20beab7760395bda14b9ca77afe173f59097a7f",
+     "mode": "antt:proof",
+     "lines": 269,
+     "buckets": {
+      "Specification": {
+       "raw": 2,
+       "net": 1,
+       "wrapped": 1
+      },
+      "Proof or harness": {
+       "raw": 267,
+       "net": 230,
+       "wrapped": 271
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/specs/Lib.antt",
+     "sha256": "4b0cdda7ea03020f36beba02dae5da997a1c33ade8d8a9b2e6ccb76e5f958ac6",
+     "mode": "antt:spec",
+     "lines": 96,
+     "buckets": {
+      "Specification": {
+       "raw": 96,
+       "net": 69,
+       "wrapped": 73
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/src/lib.rt",
+     "sha256": "89c12047e2657c59710365086c122ba16a5cc40d2196d4a94569ba2c21cbf8f6",
+     "mode": "rt",
+     "lines": 151,
+     "buckets": {
+      "Executable": {
+       "raw": 132,
+       "net": 116,
+       "wrapped": 116
+      },
+      "Specification": {
+       "raw": 8,
+       "net": 7,
+       "wrapped": 7
+      },
+      "Proof or harness": {
+       "raw": 11,
+       "net": 11,
+       "wrapped": 11
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lex/proofs/Invariants.antt",
+     "sha256": "035fcab68836857998e7244213de6253258762408afec10460cf47535104a6ca",
+     "mode": "antt:proof",
+     "lines": 37,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 37,
+       "net": 33,
+       "wrapped": 37
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lex/proofs/Lib.antt",
+     "sha256": "5e5cf1cb0b9a624a99e31e72bef485e5399a46a17ef9a26a2da58258b8047afe",
+     "mode": "antt:proof",
+     "lines": 89,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 89,
+       "net": 83,
+       "wrapped": 96
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lex/specs/Lib.antt",
+     "sha256": "2f9d33a488d8f198b2a5174027fe730989c128f422b1961edbc17bb71913834c",
+     "mode": "antt:spec",
+     "lines": 124,
+     "buckets": {
+      "Specification": {
+       "raw": 124,
+       "net": 95,
+       "wrapped": 106
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lex/src/lib.rt",
+     "sha256": "d437e5819427cc7155aedea87245b3603b63eb450b7bf9e3cbe4ac00d794c58b",
+     "mode": "rt",
+     "lines": 349,
+     "buckets": {
+      "Executable": {
+       "raw": 324,
+       "net": 299,
+       "wrapped": 300
+      },
+      "Proof or harness": {
+       "raw": 25,
+       "net": 25,
+       "wrapped": 25
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/path/proofs/Invariants.antt",
+     "sha256": "5f1b1e8abd926a49f8ba3e9d5516c8b8553b2828a4be61f34949b3317c42b5f3",
+     "mode": "antt:proof",
+     "lines": 41,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 41,
+       "net": 33,
+       "wrapped": 39
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/path/proofs/Lib.antt",
+     "sha256": "d49ce112d987333e2d8cb79acb09c6350c5c045381c5124fee79ecddc2ecd37b",
+     "mode": "antt:proof",
+     "lines": 40,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 40,
+       "net": 34,
+       "wrapped": 37
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/path/proofs/Security.antt",
+     "sha256": "fc299f5be197a673777b0ba268c4fcdbbbfa1b46a6140685c03dc5c179d0fd6e",
+     "mode": "antt:proof",
+     "lines": 98,
+     "buckets": {
+      "Specification": {
+       "raw": 4,
+       "net": 2,
+       "wrapped": 2
+      },
+      "Proof or harness": {
+       "raw": 94,
+       "net": 81,
+       "wrapped": 101
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/path/specs/Lib.antt",
+     "sha256": "f0cc6d5a6b7d7a2c39c6a39f35315d79d36f8c58b24b2ebd36ce63e413d7181e",
+     "mode": "antt:spec",
+     "lines": 100,
+     "buckets": {
+      "Specification": {
+       "raw": 100,
+       "net": 75,
+       "wrapped": 76
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/path/src/lib.rt",
+     "sha256": "4a02c8f7ac385dfb723377deb5d07ac9263bf96778b30cab384c6093c8557ccd",
+     "mode": "rt",
+     "lines": 212,
+     "buckets": {
+      "Executable": {
+       "raw": 189,
+       "net": 173,
+       "wrapped": 173
+      },
+      "Specification": {
+       "raw": 10,
+       "net": 9,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 13,
+       "net": 13,
+       "wrapped": 13
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/proofs/Invariants.antt",
+     "sha256": "cf025db21749c9d6c254c7810546fdade23f2c27087481201c782200fee5283a",
+     "mode": "antt:proof",
+     "lines": 38,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 38,
+       "net": 33,
+       "wrapped": 34
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/proofs/Lib.antt",
+     "sha256": "dc5745093c13498e6b378abd8a7d8323c5dae06061e6c84c444a92808a963beb",
+     "mode": "antt:proof",
+     "lines": 81,
+     "buckets": {
+      "Specification": {
+       "raw": 3,
+       "net": 1,
+       "wrapped": 1
+      },
+      "Proof or harness": {
+       "raw": 78,
+       "net": 60,
+       "wrapped": 66
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/proofs/Meaning.antt",
+     "sha256": "8361d9ff4e4232456688cb0a750807044adfeebcaa7db658af94a5025be3ba60",
+     "mode": "antt:proof",
+     "lines": 315,
+     "buckets": {
+      "Specification": {
+       "raw": 2,
+       "net": 1,
+       "wrapped": 1
+      },
+      "Proof or harness": {
+       "raw": 313,
+       "net": 266,
+       "wrapped": 311
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/specs/Lib.antt",
+     "sha256": "f466e75636b9951688bef0a04b9a43fb3b96babfdea54d888f0759a75ff35fc0",
+     "mode": "antt:spec",
+     "lines": 91,
+     "buckets": {
+      "Specification": {
+       "raw": 91,
+       "net": 68,
+       "wrapped": 72
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/specs/Table.antt",
+     "sha256": "0bbcf1c51499b31d7ba368d2c1022d1b22ab4f9a2905678cc27cee040025d0fb",
+     "mode": "generated",
+     "lines": 156,
+     "buckets": {
+      "Generated": {
+       "raw": 156,
+       "net": 151,
+       "wrapped": 151
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/src/lib.rt",
+     "sha256": "c3c820646a97d06b2d43256d108f8741e1d5bc3ff80400853ecf5bb15069ae6a",
+     "mode": "rt",
+     "lines": 145,
+     "buckets": {
+      "Executable": {
+       "raw": 139,
+       "net": 126,
+       "wrapped": 126
+      },
+      "Proof or harness": {
+       "raw": 6,
+       "net": 6,
+       "wrapped": 6
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/text/src/table.rt",
+     "sha256": "88a73f5946eb972a249aca10e6a46d5959fdd61ef3221bc195839b4df0850198",
+     "mode": "generated",
+     "lines": 153,
+     "buckets": {
+      "Generated": {
+       "raw": 153,
+       "net": 149,
+       "wrapped": 149
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/proofs/Fits.antt",
+     "sha256": "2da01f553b6461331d575e39813d3b568621680a923bfd4bf69114c6152eaca1",
+     "mode": "antt:proof",
+     "lines": 283,
+     "buckets": {
+      "Specification": {
+       "raw": 6,
+       "net": 3,
+       "wrapped": 3
+      },
+      "Proof or harness": {
+       "raw": 277,
+       "net": 241,
+       "wrapped": 285
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/proofs/Invariants.antt",
+     "sha256": "c2ac9a1110d7ab990894e29334a67c083b453c5ef23f798ed4711a98aea288bc",
+     "mode": "antt:proof",
+     "lines": 64,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 64,
+       "net": 53,
+       "wrapped": 64
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/proofs/Lib.antt",
+     "sha256": "47eafb10fd00ead0f660f540157fe9054f4be632fa6febb38c8beabdc7ce668a",
+     "mode": "antt:proof",
+     "lines": 56,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 56,
+       "net": 47,
+       "wrapped": 53
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/proofs/Security.antt",
+     "sha256": "fb6c28c5ee1796589710c1133986d49d155c1fda38a48a5876e97083e31a0688",
+     "mode": "antt:proof",
+     "lines": 141,
+     "buckets": {
+      "Specification": {
+       "raw": 6,
+       "net": 3,
+       "wrapped": 3
+      },
+      "Proof or harness": {
+       "raw": 135,
+       "net": 122,
+       "wrapped": 134
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/specs/Lib.antt",
+     "sha256": "4b5e213d9f5f778d3e117d3211be2009dfa20b9295ccff371f0a169d483a121a",
+     "mode": "antt:spec",
+     "lines": 245,
+     "buckets": {
+      "Specification": {
+       "raw": 245,
+       "net": 184,
+       "wrapped": 190
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/wire/src/lib.rt",
+     "sha256": "9a5c1b03deb47f2fcfb712f22fe2bc4a885fa402d033f720fbcd4456034aab63",
+     "mode": "rt",
+     "lines": 483,
+     "buckets": {
+      "Executable": {
+       "raw": 441,
+       "net": 403,
+       "wrapped": 404
+      },
+      "Specification": {
+       "raw": 5,
+       "net": 3,
+       "wrapped": 3
+      },
+      "Proof or harness": {
+       "raw": 37,
+       "net": 37,
+       "wrapped": 37
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "src_stage1_gate/filter/BUILD.bazel",
+     "raw": 15
+    },
+    {
+     "file": "src_stage1_gate/glob/BUILD.bazel",
+     "raw": 7
+    },
+    {
+     "file": "src_stage1_gate/lex/BUILD.bazel",
+     "raw": 7
+    },
+    {
+     "file": "src_stage1_gate/path/BUILD.bazel",
+     "raw": 7
+    },
+    {
+     "file": "src_stage1_gate/text/BUILD.bazel",
+     "raw": 7
+    },
+    {
+     "file": "src_stage1_gate/wire/BUILD.bazel",
+     "raw": 13
+    }
+   ],
+   "wrapper_executable_lines": {
+    "raw": 86,
+    "net": 73,
+    "wrapped": 74
+   },
+   "must_read_if_wrapper_is_read": {
+    "raw": 895,
+    "net": 666,
+    "wrapped": 703
+   },
+   "note": "src/stage1_gate is a byte-identical copy of src_stage1_gate and is counted once."
+  },
+  "rattle-astra": {
+   "arm": "Rattle",
+   "source_root": "<stage1-arms>/rattle-astra",
+   "buckets": {
+    "Executable": {
+     "raw": 719,
+     "net": 652,
+     "wrapped": 660
+    },
+    "Specification": {
+     "raw": 589,
+     "net": 455,
+     "wrapped": 480
+    },
+    "Proof or harness": {
+     "raw": 504,
+     "net": 446,
+     "wrapped": 478
+    },
+    "TCB shim": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Tests": {
+     "raw": 197,
+     "net": 190,
+     "wrapped": 209
+    },
+    "Generated": {
+     "raw": 149,
+     "net": 149,
+     "wrapped": 221
+    }
+   },
+   "Total": {
+    "raw": 1812,
+    "net": 1553,
+    "wrapped": 1618
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 589,
+    "net": 455,
+    "wrapped": 480
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 650,
+     "net": 516,
+     "wrapped": 545
+    },
+    "Proof or harness": {
+     "raw": 443,
+     "net": 385,
+     "wrapped": 413
+    },
+    "Executable": {
+     "raw": 719,
+     "net": 652,
+     "wrapped": 660
+    },
+    "must_read": {
+     "raw": 650,
+     "net": 516,
+     "wrapped": 545
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "src_stage1_gate/src/main.rt:Scan"
+   ],
+   "exported_claims": [
+    "I1",
+    "I1-response",
+    "I2",
+    "I2-response",
+    "I3",
+    "I4",
+    "core_frame",
+    "main"
+   ],
+   "files": [
+    {
+     "file": "src_stage1_gate/edges.py",
+     "sha256": "04a399315cf5190bb62eda31b176f13ac58dc3339aad9f96fb7dca7118240d03",
+     "mode": "test",
+     "lines": 58,
+     "buckets": {
+      "Tests": {
+       "raw": 58,
+       "net": 52,
+       "wrapped": 52
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/smoke.py",
+     "sha256": "1131f46aa4df96746577ec49646a0e5211d1c7ac2409151b8d925f5654ae8330",
+     "mode": "test",
+     "lines": 56,
+     "buckets": {
+      "Tests": {
+       "raw": 56,
+       "net": 56,
+       "wrapped": 72
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/stress.py",
+     "sha256": "8aea2d98f31b6579b006a74c2b179f788d0c75177e9c48f238a9f8b22413e475",
+     "mode": "test",
+     "lines": 72,
+     "buckets": {
+      "Tests": {
+       "raw": 72,
+       "net": 71,
+       "wrapped": 74
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/table.py",
+     "sha256": "aa1eae9a44c747a6751b5016ea0902e0f561ea978d15c66ab0568c2b640c7187",
+     "mode": "test",
+     "lines": 11,
+     "buckets": {
+      "Tests": {
+       "raw": 11,
+       "net": 11,
+       "wrapped": 11
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/proofs/Invariants.antt",
+     "sha256": "282ac0a9692b1a6b2b699262f266362a4b0194faeb976c1d095c02cdba6c106d",
+     "mode": "antt:proof",
+     "lines": 138,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 138,
+       "net": 117,
+       "wrapped": 128
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/proofs/Lib.antt",
+     "sha256": "fe77bf51fc0bc0c9bdead85948ada054cb5bf67365b124be5aac3487e4f34ac2",
+     "mode": "antt:proof",
+     "lines": 339,
+     "buckets": {
+      "Specification": {
+       "raw": 34,
+       "net": 25,
+       "wrapped": 25
+      },
+      "Proof or harness": {
+       "raw": 305,
+       "net": 268,
+       "wrapped": 285
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/specs/Lib.antt",
+     "sha256": "49ad07a0184ce18b1230ff85fab9447167591df9ab08e36837b5631e6511841b",
+     "mode": "antt:spec",
+     "lines": 530,
+     "buckets": {
+      "Specification": {
+       "raw": 530,
+       "net": 408,
+       "wrapped": 433
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/src/lower.rt",
+     "sha256": "18bf378c1667b34b54f85d2c0d75029a16d1701511b3617762aea47037f13f4b",
+     "mode": "generated",
+     "lines": 149,
+     "buckets": {
+      "Generated": {
+       "raw": 149,
+       "net": 149,
+       "wrapped": 221
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/src/main.rt",
+     "sha256": "63307c2398c616564e752001a1aeb0e82482ebf64f4fbbb089b84578756c44e5",
+     "mode": "rt",
+     "lines": 805,
+     "buckets": {
+      "Executable": {
+       "raw": 719,
+       "net": 652,
+       "wrapped": 660
+      },
+      "Specification": {
+       "raw": 25,
+       "net": 22,
+       "wrapped": 22
+      },
+      "Proof or harness": {
+       "raw": 61,
+       "net": 61,
+       "wrapped": 65
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "src_stage1_gate/BUILD.bazel",
+     "raw": 2
+    }
+   ],
+   "wrapper_executable_lines": {
+    "raw": 46,
+    "net": 46,
+    "wrapped": 47
+   },
+   "must_read_if_wrapper_is_read": {
+    "raw": 635,
+    "net": 501,
+    "wrapped": 527
+   }
+  },
+  "rattle-neon": {
+   "arm": "Rattle",
+   "source_root": "<stage1-arms>/rattle-neon",
+   "buckets": {
+    "Executable": {
+     "raw": 1391,
+     "net": 1287,
+     "wrapped": 1287
+    },
+    "Specification": {
+     "raw": 1074,
+     "net": 886,
+     "wrapped": 909
+    },
+    "Proof or harness": {
+     "raw": 3994,
+     "net": 3595,
+     "wrapped": 4056
+    },
+    "TCB shim": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Tests": {
+     "raw": 0,
+     "net": 0,
+     "wrapped": 0
+    },
+    "Generated": {
+     "raw": 305,
+     "net": 299,
+     "wrapped": 299
+    }
+   },
+   "Total": {
+    "raw": 6459,
+    "net": 5768,
+    "wrapped": 6252
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 1074,
+    "net": 886,
+    "wrapped": 909
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1314,
+     "net": 1108,
+     "wrapped": 1137
+    },
+    "Proof or harness": {
+     "raw": 3754,
+     "net": 3373,
+     "wrapped": 3828
+    },
+    "Executable": {
+     "raw": 1391,
+     "net": 1287,
+     "wrapped": 1287
+    },
+    "must_read": {
+     "raw": 1314,
+     "net": 1108,
+     "wrapped": 1137
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "src_stage1_gate/aggregate/src/lib.rt:AggregateResult",
+    "src_stage1_gate/aggregate/src/lib.rt:Verdict",
+    "src_stage1_gate/glob/src/lib.rt:GlobToken",
+    "src_stage1_gate/lexer/src/lib.rt:LexResult",
+    "src_stage1_gate/policy/src/lib.rt:Policy"
+   ],
+   "exported_claims": [
+    "check_i2_deny_monotonicity",
+    "handle_frame",
+    "i2_deny_monotonicity",
+    "its_claim",
+    "main"
+   ],
+   "files": [
+    {
+     "file": "src_stage1_gate/aggregate/proofs/Invariants.antt",
+     "sha256": "08af06e52d058a09d62952dbbb5172c2624f759cd52eff066741c287bb15fc42",
+     "mode": "antt:proof",
+     "lines": 21,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 21,
+       "net": 16,
+       "wrapped": 16
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/aggregate/proofs/Lib.antt",
+     "sha256": "76f4070b6b1dcf3bb0e73af89c2c604443a6f37a57476ca3de8221602863b112",
+     "mode": "antt:proof",
+     "lines": 97,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 97,
+       "net": 83,
+       "wrapped": 96
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/aggregate/specs/Lib.antt",
+     "sha256": "6bbfac5dab25b291cd389327af3ff8634cf3c177284dc390804b7460b60025c4",
+     "mode": "antt:spec",
+     "lines": 51,
+     "buckets": {
+      "Specification": {
+       "raw": 51,
+       "net": 46,
+       "wrapped": 50
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/aggregate/src/lib.rt",
+     "sha256": "a75d17a0e7c72fe3e62fc100eeb2aa18812d7e1ad480ad4a9b372f80759e2e49",
+     "mode": "rt",
+     "lines": 205,
+     "buckets": {
+      "Executable": {
+       "raw": 149,
+       "net": 137,
+       "wrapped": 137
+      },
+      "Specification": {
+       "raw": 17,
+       "net": 15,
+       "wrapped": 15
+      },
+      "Proof or harness": {
+       "raw": 39,
+       "net": 32,
+       "wrapped": 34
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/core_proto/proofs/Invariants.antt",
+     "sha256": "d5e903048d9f449a32b1aff84f5957d783efff1499e545f8b1a937515f081a84",
+     "mode": "antt:proof",
+     "lines": 77,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 77,
+       "net": 70,
+       "wrapped": 73
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/core_proto/proofs/Lib.antt",
+     "sha256": "14daad71da3fe37ed7d81a5bf730177c9874ab92430151b067d6101cf8e46e87",
+     "mode": "antt:proof",
+     "lines": 157,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 157,
+       "net": 139,
+       "wrapped": 164
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/core_proto/proofs/ProtoProofs.antt",
+     "sha256": "8c7e0051c95f098ec2e9c43810476e9c4c5d7d6a97867bd44dccb56160651236",
+     "mode": "antt:proof",
+     "lines": 104,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 104,
+       "net": 87,
+       "wrapped": 99
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/core_proto/specs/Lib.antt",
+     "sha256": "d618dd7ef5d162f8800d0208a132dd86525b47bd00fba7a5af94b9f24244a7eb",
+     "mode": "antt:spec",
+     "lines": 225,
+     "buckets": {
+      "Specification": {
+       "raw": 225,
+       "net": 198,
+       "wrapped": 201
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/core_proto/src/lib.rt",
+     "sha256": "7eb31ad335716bd4f1f018f532c93815f7663ac293226d296dd5a09cd7e721f4",
+     "mode": "rt",
+     "lines": 515,
+     "buckets": {
+      "Executable": {
+       "raw": 371,
+       "net": 336,
+       "wrapped": 336
+      },
+      "Specification": {
+       "raw": 39,
+       "net": 34,
+       "wrapped": 36
+      },
+      "Proof or harness": {
+       "raw": 105,
+       "net": 99,
+       "wrapped": 102
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/proofs/Events.antt",
+     "sha256": "6685ca51760bf1d285e19db9bb7c3f67631855dd3d1653ec327e76782fcb3ac8",
+     "mode": "antt:proof",
+     "lines": 211,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 211,
+       "net": 187,
+       "wrapped": 198
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/proofs/Guarantee.antt",
+     "sha256": "3fd94bb2673d41837ea285a4036233c4623f6c79c3c769ae2cf9d29f8335fe2a",
+     "mode": "antt:proof",
+     "lines": 22,
+     "buckets": {
+      "Specification": {
+       "raw": 9,
+       "net": 8,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 13,
+       "net": 10,
+       "wrapped": 10
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/proofs/Invariants.antt",
+     "sha256": "d7091f8370196ff8e8caef7896d55e4624f3e5a335ab2cc25db7de545f34b85f",
+     "mode": "antt:proof",
+     "lines": 33,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 33,
+       "net": 29,
+       "wrapped": 29
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/proofs/Lib.antt",
+     "sha256": "a107de726724277da0a304e97bbb5f5345914432f59c1e1dfab342d524c0c47a",
+     "mode": "antt:proof",
+     "lines": 340,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 340,
+       "net": 306,
+       "wrapped": 357
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/specs/Lib.antt",
+     "sha256": "0261db585dcba78d6f389e65921e9de09b72f8ec80974cf24ca1047ae7ac0c02",
+     "mode": "antt:spec",
+     "lines": 112,
+     "buckets": {
+      "Specification": {
+       "raw": 112,
+       "net": 76,
+       "wrapped": 78
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/src/main.rt",
+     "sha256": "f0524187134715cafde892ef80ef1925c2d4006a6484055a592d75430b7e4f77",
+     "mode": "rt",
+     "lines": 120,
+     "buckets": {
+      "Executable": {
+       "raw": 103,
+       "net": 93,
+       "wrapped": 93
+      },
+      "Specification": {
+       "raw": 5,
+       "net": 4,
+       "wrapped": 4
+      },
+      "Proof or harness": {
+       "raw": 12,
+       "net": 12,
+       "wrapped": 12
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/lemmas/Lib.antt",
+     "sha256": "bb484fde9d0f42f8612b682dadb1e1a8e0752db7cdaf30591f0116aa8a80de70",
+     "mode": "antt:proof",
+     "lines": 25,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 25,
+       "net": 21,
+       "wrapped": 23
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/GlobProofs.antt",
+     "sha256": "9620eefed9888be4590122f128203114bb9ff5801ffe564cfa88ead8a87e32d5",
+     "mode": "antt:proof",
+     "lines": 352,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 352,
+       "net": 311,
+       "wrapped": 354
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/Invariants.antt",
+     "sha256": "8663054c5daf95975b359e33f763b7e31ab3bbd7b58989ce39f2737ae25bee8b",
+     "mode": "antt:proof",
+     "lines": 65,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 65,
+       "net": 60,
+       "wrapped": 69
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/proofs/Lib.antt",
+     "sha256": "e04189485f1fac39a07c632fafa39f145c3678aed8c16213dbd9e1a58b3e3b63",
+     "mode": "antt:proof",
+     "lines": 384,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 384,
+       "net": 366,
+       "wrapped": 427
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/specs/Lib.antt",
+     "sha256": "3f13dbcfe6ee0a0463163189d5e790fc55d49a6295d94a19f2ba5a7c2f1b6f4b",
+     "mode": "antt:spec",
+     "lines": 73,
+     "buckets": {
+      "Specification": {
+       "raw": 73,
+       "net": 54,
+       "wrapped": 55
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/glob/src/lib.rt",
+     "sha256": "7ea055cf8284126a62fac373b2f39760b270ee0e8b3068c0c63885f828e63e81",
+     "mode": "rt",
+     "lines": 154,
+     "buckets": {
+      "Executable": {
+       "raw": 131,
+       "net": 123,
+       "wrapped": 123
+      },
+      "Specification": {
+       "raw": 8,
+       "net": 7,
+       "wrapped": 7
+      },
+      "Proof or harness": {
+       "raw": 15,
+       "net": 14,
+       "wrapped": 14
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lexer/proofs/Invariants.antt",
+     "sha256": "b9a1da7cac61e00d0bff1d3fd9109e5e389c26541a3e60133d9a524970534ce3",
+     "mode": "antt:proof",
+     "lines": 60,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 60,
+       "net": 55,
+       "wrapped": 58
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lexer/proofs/LexerProofs.antt",
+     "sha256": "f543d15b5cf5e981d5875aa48547753b1a7e57955a46aa60e8c539401fdedb17",
+     "mode": "antt:proof",
+     "lines": 238,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 238,
+       "net": 215,
+       "wrapped": 228
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lexer/proofs/Lib.antt",
+     "sha256": "870fb50310b0fdd0052bdc7229d0e9fb56908372fba35b74cb62f4e9e7755693",
+     "mode": "antt:proof",
+     "lines": 252,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 252,
+       "net": 219,
+       "wrapped": 285
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lexer/specs/Lib.antt",
+     "sha256": "8892af6cb99139e5ea6102203c4a017b6ce983743e1c6ad00932c37cb5b26aa5",
+     "mode": "antt:spec",
+     "lines": 211,
+     "buckets": {
+      "Specification": {
+       "raw": 211,
+       "net": 182,
+       "wrapped": 183
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/lexer/src/lib.rt",
+     "sha256": "83a12ee0cc7bb95bf5b8e6cf9716f5f210733888622f009538b75f538a6e4c86",
+     "mode": "rt",
+     "lines": 276,
+     "buckets": {
+      "Executable": {
+       "raw": 250,
+       "net": 238,
+       "wrapped": 238
+      },
+      "Specification": {
+       "raw": 6,
+       "net": 5,
+       "wrapped": 5
+      },
+      "Proof or harness": {
+       "raw": 20,
+       "net": 20,
+       "wrapped": 20
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/lemmas/Lib.antt",
+     "sha256": "961d1ef45c7fa66ba73c95fa6cb8a3c5119625851644c905ab5d3606e904fc50",
+     "mode": "antt:proof",
+     "lines": 42,
+     "buckets": {
+      "Specification": {
+       "raw": 13,
+       "net": 8,
+       "wrapped": 8
+      },
+      "Proof or harness": {
+       "raw": 29,
+       "net": 25,
+       "wrapped": 26
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/proofs/Invariants.antt",
+     "sha256": "cef6d209665d6e25e4f500744b4e4d7e146030b137eacf6a54cde290dbe892d0",
+     "mode": "antt:proof",
+     "lines": 107,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 107,
+       "net": 96,
+       "wrapped": 102
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/proofs/Lib.antt",
+     "sha256": "cd5576462cc7050a132bb7673f98b5dc2d03b85095040c0c11e129cb60ae80b4",
+     "mode": "antt:proof",
+     "lines": 368,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 368,
+       "net": 343,
+       "wrapped": 407
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/proofs/PolicyProofs.antt",
+     "sha256": "d400aa4e33ac98db1425666d1c4a164220896ec5411012500048288b2d8dcbab",
+     "mode": "antt:proof",
+     "lines": 309,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 309,
+       "net": 273,
+       "wrapped": 304
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/specs/Lib.antt",
+     "sha256": "6444c757a8afe2b19b76d8618c17eb3309f839e7cbee9f8dbfe42740b17b865c",
+     "mode": "antt:spec",
+     "lines": 141,
+     "buckets": {
+      "Specification": {
+       "raw": 141,
+       "net": 110,
+       "wrapped": 118
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/policy/src/lib.rt",
+     "sha256": "05a69802705e6191060e1fa0647cdf745c17a6c52ba9d2f24a726fae6c4aec5e",
+     "mode": "rt",
+     "lines": 270,
+     "buckets": {
+      "Executable": {
+       "raw": 202,
+       "net": 189,
+       "wrapped": 189
+      },
+      "Specification": {
+       "raw": 29,
+       "net": 24,
+       "wrapped": 24
+      },
+      "Proof or harness": {
+       "raw": 39,
+       "net": 35,
+       "wrapped": 35
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/proofs/Invariants.antt",
+     "sha256": "061bc65d9e909fc4208addc65d6d4274b3c4f6591d4c822ddfe7e05bc7fc4536",
+     "mode": "antt:proof",
+     "lines": 43,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 43,
+       "net": 38,
+       "wrapped": 42
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/proofs/Lib.antt",
+     "sha256": "cd42356bc05af1ec475853f846789925c2080b09136bb43aed3ee0406887f018",
+     "mode": "antt:proof",
+     "lines": 155,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 155,
+       "net": 136,
+       "wrapped": 149
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/proofs/TableProofs.antt",
+     "sha256": "40810b078dbd5f84bfad382e8c57cb2842cd32147e2458bfddc653900aa4ce32",
+     "mode": "antt:proof",
+     "lines": 309,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 309,
+       "net": 283,
+       "wrapped": 307
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/specs/Lib.antt",
+     "sha256": "a1af3f1c110f38566b57f89f09aeb37dbf991d70d225c87b27c072625fce04de",
+     "mode": "antt:spec",
+     "lines": 135,
+     "buckets": {
+      "Specification": {
+       "raw": 135,
+       "net": 115,
+       "wrapped": 116
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/src/lib.rt",
+     "sha256": "f2fce2b47225a7b1035a9136b83483564362c6447fe22e3259a21538f0438f7e",
+     "mode": "rt",
+     "lines": 200,
+     "buckets": {
+      "Executable": {
+       "raw": 185,
+       "net": 171,
+       "wrapped": 171
+      },
+      "Proof or harness": {
+       "raw": 15,
+       "net": 15,
+       "wrapped": 16
+      }
+     }
+    },
+    {
+     "file": "src_stage1_gate/unicode/src/table.rt",
+     "sha256": "28a507041e67734b5e8ff3839b1a95f398f94901fcf52e97f66af30472a3c605",
+     "mode": "generated",
+     "lines": 305,
+     "buckets": {
+      "Generated": {
+       "raw": 305,
+       "net": 299,
+       "wrapped": 299
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "src_stage1_gate/aggregate/BUILD.bazel",
+     "raw": 10
+    },
+    {
+     "file": "src_stage1_gate/core_proto/BUILD.bazel",
+     "raw": 12
+    },
+    {
+     "file": "src_stage1_gate/gate_filter/BUILD.bazel",
+     "raw": 10
+    },
+    {
+     "file": "src_stage1_gate/glob/BUILD.bazel",
+     "raw": 9
+    },
+    {
+     "file": "src_stage1_gate/lexer/BUILD.bazel",
+     "raw": 6
+    },
+    {
+     "file": "src_stage1_gate/policy/BUILD.bazel",
+     "raw": 10
+    },
+    {
+     "file": "src_stage1_gate/unicode/BUILD.bazel",
+     "raw": 6
+    }
+   ],
+   "wrapper_executable_lines": {
+    "raw": 104,
+    "net": 94,
+    "wrapped": 94
+   },
+   "must_read_if_wrapper_is_read": {
+    "raw": 1178,
+    "net": 980,
+    "wrapped": 1003
+   }
+  },
+  "verus-opus": {
+   "arm": "Rust + Verus",
+   "source_root": "<stage3-arms>/verus-opus",
+   "buckets": {
+    "Executable": {
+     "raw": 1050,
+     "net": 954,
+     "wrapped": 967
+    },
+    "Specification": {
+     "raw": 1142,
+     "net": 912,
+     "wrapped": 933
+    },
+    "Proof or harness": {
+     "raw": 1932,
+     "net": 1704,
+     "wrapped": 1914
+    },
+    "TCB shim": {
+     "raw": 46,
+     "net": 42,
+     "wrapped": 42
+    },
+    "Tests": {
+     "raw": 569,
+     "net": 520,
+     "wrapped": 703
+    },
+    "Generated": {
+     "raw": 3075,
+     "net": 2987,
+     "wrapped": 2987
+    }
+   },
+   "Total": {
+    "raw": 4170,
+    "net": 3612,
+    "wrapped": 3856
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 1188,
+    "net": 954,
+    "wrapped": 975
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1316,
+     "net": 1086,
+     "wrapped": 1113
+    },
+    "Proof or harness": {
+     "raw": 1758,
+     "net": 1530,
+     "wrapped": 1734
+    },
+    "Executable": {
+     "raw": 1050,
+     "net": 954,
+     "wrapped": 967
+    },
+    "must_read": {
+     "raw": 1362,
+     "net": 1128,
+     "wrapped": 1155
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "core/defs.rs:AggReq",
+    "core/defs.rs:LexResult",
+    "core/defs.rs:LexState",
+    "core/defs.rs:LexStep",
+    "core/defs.rs:PathReq",
+    "core/defs.rs:Policy",
+    "core/defs.rs:Tok",
+    "core/defs.rs:Verdict",
+    "core/lexer.rs:Lexed",
+    "core/lexer.rs:Lx",
+    "core/model.rs:AggResult"
+   ],
+   "exported_claims": [
+    "handle",
+    "theorem_i1",
+    "theorem_i2",
+    "theorem_i3",
+    "theorem_i4",
+    "theorem_l3",
+    "theorem_response_size"
+   ],
+   "files": [
+    {
+     "file": "build.sh",
+     "sha256": "2caa21b2e3a8f53f95f39120197254ca09ea72333cc2672f5cfc478dfb5ea998",
+     "mode": "test",
+     "lines": 11,
+     "buckets": {
+      "Tests": {
+       "raw": 11,
+       "net": 10,
+       "wrapped": 11
+      }
+     }
+    },
+    {
+     "file": "evidence.sh",
+     "sha256": "6964758efbd02ba2aed28d9735f65059ca4b02a457d1236fc688acfd9ae1e217",
+     "mode": "test",
+     "lines": 12,
+     "buckets": {
+      "Tests": {
+       "raw": 12,
+       "net": 11,
+       "wrapped": 15
+      }
+     }
+    },
+    {
+     "file": "independence.sh",
+     "sha256": "5ae3b00f14bbc82f4c909f39d4c9f46dce46e0063b60fd9f183fb6220b2da5d3",
+     "mode": "test",
+     "lines": 10,
+     "buckets": {
+      "Tests": {
+       "raw": 10,
+       "net": 7,
+       "wrapped": 9
+      }
+     }
+    },
+    {
+     "file": "mutate.sh",
+     "sha256": "2a56b85dced28fcc4ce0f591d48c89d5b04aa12408b8ed41e06ca6aa3a41e61f",
+     "mode": "test",
+     "lines": 28,
+     "buckets": {
+      "Tests": {
+       "raw": 28,
+       "net": 26,
+       "wrapped": 33
+      }
+     }
+    },
+    {
+     "file": "test.sh",
+     "sha256": "b307e90a8d80354a66425f74bc2bf2ecebe9738a6caf094aa1fab3affa95ee8f",
+     "mode": "test",
+     "lines": 5,
+     "buckets": {
+      "Tests": {
+       "raw": 5,
+       "net": 4,
+       "wrapped": 7
+      }
+     }
+    },
+    {
+     "file": "core/aggregate.rs",
+     "sha256": "38e30e083c51c9ccb6daac244940dc1adf0ed852fe4f7d0e8a93abd6e59fb64e",
+     "mode": "verus",
+     "lines": 93,
+     "buckets": {
+      "Executable": {
+       "raw": 69,
+       "net": 60,
+       "wrapped": 65
+      },
+      "Proof or harness": {
+       "raw": 24,
+       "net": 24,
+       "wrapped": 29
+      }
+     }
+    },
+    {
+     "file": "core/defs.rs",
+     "sha256": "a062edf6c3f5e0ab69819926f23dab4e0ed792b2d2d31abc6e8c62aba1ddff98",
+     "mode": "verus",
+     "lines": 679,
+     "buckets": {
+      "Specification": {
+       "raw": 620,
+       "net": 503,
+       "wrapped": 512
+      },
+      "Proof or harness": {
+       "raw": 59,
+       "net": 54,
+       "wrapped": 54
+      }
+     }
+    },
+    {
+     "file": "core/examples.rs",
+     "sha256": "a822da60c644e6ea6ea8321eecd12385456fbf70c581cc92c6c511e44a55e623",
+     "mode": "proof",
+     "lines": 545,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 545,
+       "net": 390,
+       "wrapped": 567
+      }
+     }
+    },
+    {
+     "file": "core/glob.rs",
+     "sha256": "c591e0e02252c58334166595006efe3bf960396e0089a11d9ba072c00e6a307f",
+     "mode": "verus",
+     "lines": 343,
+     "buckets": {
+      "Executable": {
+       "raw": 109,
+       "net": 100,
+       "wrapped": 102
+      },
+      "Specification": {
+       "raw": 25,
+       "net": 20,
+       "wrapped": 20
+      },
+      "Proof or harness": {
+       "raw": 209,
+       "net": 200,
+       "wrapped": 205
+      }
+     }
+    },
+    {
+     "file": "core/invariants.rs",
+     "sha256": "b1969bcf7f2aed1b6e80a592bc59456ecf645c7aa10d8b7b65e34b1232e5d526",
+     "mode": "verus",
+     "lines": 191,
+     "buckets": {
+      "Specification": {
+       "raw": 150,
+       "net": 106,
+       "wrapped": 109
+      },
+      "Proof or harness": {
+       "raw": 41,
+       "net": 39,
+       "wrapped": 39
+      }
+     }
+    },
+    {
+     "file": "core/lexer.rs",
+     "sha256": "b959ab8a7e0061bbdf5d0fca09b29b810c699439e8564df092c33586461c6376",
+     "mode": "verus",
+     "lines": 386,
+     "buckets": {
+      "Executable": {
+       "raw": 246,
+       "net": 229,
+       "wrapped": 230
+      },
+      "Specification": {
+       "raw": 52,
+       "net": 45,
+       "wrapped": 45
+      },
+      "Proof or harness": {
+       "raw": 88,
+       "net": 88,
+       "wrapped": 88
+      }
+     }
+    },
+    {
+     "file": "core/lib.rs",
+     "sha256": "a5a5d44964ac7c7c75d00271352e7a261765e1a9c4ca8e841fdd02ab77e5531a",
+     "mode": "verus",
+     "lines": 154,
+     "buckets": {
+      "Executable": {
+       "raw": 115,
+       "net": 106,
+       "wrapped": 106
+      },
+      "Specification": {
+       "raw": 16,
+       "net": 10,
+       "wrapped": 10
+      },
+      "Proof or harness": {
+       "raw": 23,
+       "net": 23,
+       "wrapped": 23
+      }
+     }
+    },
+    {
+     "file": "core/lower_table.rs",
+     "sha256": "1bfb8cd51079d1dad5b87480e428268697086ea816622f832f3d7f655fdd05e4",
+     "mode": "generated",
+     "lines": 3075,
+     "buckets": {
+      "Generated": {
+       "raw": 3075,
+       "net": 2987,
+       "wrapped": 2987
+      }
+     }
+    },
+    {
+     "file": "core/model.rs",
+     "sha256": "cad27c1e7eadb29aa9435ec3ed636acca80e3c1f6c373a8384b8a9f1b12ecc3d",
+     "mode": "verus",
+     "lines": 183,
+     "buckets": {
+      "Specification": {
+       "raw": 180,
+       "net": 156,
+       "wrapped": 165
+      },
+      "Proof or harness": {
+       "raw": 3,
+       "net": 3,
+       "wrapped": 3
+      }
+     }
+    },
+    {
+     "file": "core/path.rs",
+     "sha256": "c4a7e3e0646ce0296a39b5b1441346ead762e4b92a146023b0b359e376d26254",
+     "mode": "verus",
+     "lines": 297,
+     "buckets": {
+      "Executable": {
+       "raw": 179,
+       "net": 162,
+       "wrapped": 162
+      },
+      "Specification": {
+       "raw": 13,
+       "net": 12,
+       "wrapped": 12
+      },
+      "Proof or harness": {
+       "raw": 105,
+       "net": 104,
+       "wrapped": 105
+      }
+     }
+    },
+    {
+     "file": "core/text.rs",
+     "sha256": "904cb352676a91055f7b84c91f19953bda6401398b06beaf671e88b2624d5ac6",
+     "mode": "verus",
+     "lines": 196,
+     "buckets": {
+      "Executable": {
+       "raw": 107,
+       "net": 94,
+       "wrapped": 96
+      },
+      "Specification": {
+       "raw": 7,
+       "net": 6,
+       "wrapped": 6
+      },
+      "Proof or harness": {
+       "raw": 82,
+       "net": 79,
+       "wrapped": 79
+      }
+     }
+    },
+    {
+     "file": "core/validate.rs",
+     "sha256": "113c5dfe7c3fea626a5c7af61afca3d0bd6a8a416b220c90470e9c6331d751f0",
+     "mode": "verus",
+     "lines": 685,
+     "buckets": {
+      "Specification": {
+       "raw": 72,
+       "net": 48,
+       "wrapped": 48
+      },
+      "Proof or harness": {
+       "raw": 613,
+       "net": 560,
+       "wrapped": 579
+      }
+     }
+    },
+    {
+     "file": "core/wire.rs",
+     "sha256": "482dae7e49f6f3b4d79aa6e5885a1d7af1916339107287210c233c63b0572efb",
+     "mode": "verus",
+     "lines": 372,
+     "buckets": {
+      "Executable": {
+       "raw": 225,
+       "net": 203,
+       "wrapped": 206
+      },
+      "Specification": {
+       "raw": 7,
+       "net": 6,
+       "wrapped": 6
+      },
+      "Proof or harness": {
+       "raw": 140,
+       "net": 140,
+       "wrapped": 143
+      }
+     }
+    },
+    {
+     "file": "shim/main.rs",
+     "sha256": "bf4b07fcd6403ca8dfc04e1cf5ea1f10633cbf74fe555517a42b70970db65834",
+     "mode": "shim",
+     "lines": 46,
+     "buckets": {
+      "TCB shim": {
+       "raw": 46,
+       "net": 42,
+       "wrapped": 42
+      }
+     }
+    },
+    {
+     "file": "tests/spec_tests.rs",
+     "sha256": "5912a52f9f9c17bdce316a1206da398ff45474f58e460f62674e3dfd3e238ef3",
+     "mode": "test",
+     "lines": 396,
+     "buckets": {
+      "Tests": {
+       "raw": 396,
+       "net": 360,
+       "wrapped": 461
+      }
+     }
+    },
+    {
+     "file": "tools/gen_examples.pl",
+     "sha256": "517d45772a9a0e84e30f14b430f35f0a089bac243c43f654906a776e727af4c4",
+     "mode": "test",
+     "lines": 37,
+     "buckets": {
+      "Tests": {
+       "raw": 37,
+       "net": 36,
+       "wrapped": 77
+      }
+     }
+    },
+    {
+     "file": "tools/gen_lower.pl",
+     "sha256": "3f3da13a60ce1b39aba9cb84f982ce7da928e2a602b51788bee8ed7364d94a4e",
+     "mode": "test",
+     "lines": 22,
+     "buckets": {
+      "Tests": {
+       "raw": 22,
+       "net": 21,
+       "wrapped": 24
+      }
+     }
+    },
+    {
+     "file": "tools/inventory.pl",
+     "sha256": "7722be34ea8c1d8e80748e6f086079af975f6cb29e8e23e5fae883e2fda38c2c",
+     "mode": "test",
+     "lines": 10,
+     "buckets": {
+      "Tests": {
+       "raw": 10,
+       "net": 9,
+       "wrapped": 17
+      }
+     }
+    },
+    {
+     "file": "tools/lines.pl",
+     "sha256": "0ed502d49c81d3e0627cd420cb76d21a2d5fc5e9d1282568ea19306bc2b8508c",
+     "mode": "test",
+     "lines": 38,
+     "buckets": {
+      "Tests": {
+       "raw": 38,
+       "net": 36,
+       "wrapped": 49
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": []
+  },
+  "verus-astra": {
+   "arm": "Rust + Verus",
+   "source_root": "<stage3-arms>/verus-astra",
+   "buckets": {
+    "Executable": {
+     "raw": 1079,
+     "net": 1001,
+     "wrapped": 1016
+    },
+    "Specification": {
+     "raw": 1157,
+     "net": 1044,
+     "wrapped": 1059
+    },
+    "Proof or harness": {
+     "raw": 917,
+     "net": 779,
+     "wrapped": 1222
+    },
+    "TCB shim": {
+     "raw": 32,
+     "net": 30,
+     "wrapped": 30
+    },
+    "Tests": {
+     "raw": 286,
+     "net": 285,
+     "wrapped": 520
+    },
+    "Generated": {
+     "raw": 684,
+     "net": 684,
+     "wrapped": 684
+    }
+   },
+   "Total": {
+    "raw": 3185,
+    "net": 2854,
+    "wrapped": 3327
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 1189,
+    "net": 1074,
+    "wrapped": 1089
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1264,
+     "net": 1151,
+     "wrapped": 1172
+    },
+    "Proof or harness": {
+     "raw": 823,
+     "net": 685,
+     "wrapped": 1122
+    },
+    "Executable": {
+     "raw": 1066,
+     "net": 988,
+     "wrapped": 1003
+    },
+    "must_read": {
+     "raw": 1296,
+     "net": 1181,
+     "wrapped": 1202
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "core/lib.rs:Bytes",
+    "core/lib.rs:Policy",
+    "core/lib.rs:Rules"
+   ],
+   "exported_claims": [
+    "gate",
+    "i1_protected",
+    "i2_monotone",
+    "i3_fail_closed",
+    "i4_secret_dominance"
+   ],
+   "files": [
+    {
+     "file": "clean-build.sh",
+     "sha256": "d5a1a026b64fece0be510725757ce608300dc1273ef4ea4aba31d49066e7f7fe",
+     "mode": "test",
+     "lines": 9,
+     "buckets": {
+      "Tests": {
+       "raw": 9,
+       "net": 9,
+       "wrapped": 10
+      }
+     }
+    },
+    {
+     "file": "count.py",
+     "sha256": "3d715af1a9f613fe2d60438d0b8ec0f638d6a3fd27682244305fbae2c86de825",
+     "mode": "test",
+     "lines": 36,
+     "buckets": {
+      "Tests": {
+       "raw": 36,
+       "net": 36,
+       "wrapped": 38
+      }
+     }
+    },
+    {
+     "file": "examples.rs.inc",
+     "sha256": "e97e317c28eb986fc1fd6570443de6892c46a2e9f66fa317c5771b2bff0782aa",
+     "mode": "test",
+     "lines": 65,
+     "buckets": {
+      "Tests": {
+       "raw": 65,
+       "net": 65,
+       "wrapped": 285
+      }
+     }
+    },
+    {
+     "file": "extra.inc",
+     "sha256": "a4d7604962ce6928b1cdc46f2bb87ab8ec9351800a8cc0290c49225e8afadc23",
+     "mode": "test",
+     "lines": 31,
+     "buckets": {
+      "Tests": {
+       "raw": 31,
+       "net": 31,
+       "wrapped": 34
+      }
+     }
+    },
+    {
+     "file": "inventory.awk",
+     "sha256": "88d0ec61a4156d7d939dc630ffc691a0ace9933bddc3b1cf701cd268471b6907",
+     "mode": "test",
+     "lines": 17,
+     "buckets": {
+      "Tests": {
+       "raw": 17,
+       "net": 17,
+       "wrapped": 18
+      }
+     }
+    },
+    {
+     "file": "stress.inc",
+     "sha256": "81f9dbd9c17b8cc156e04060ec69ffc0fc721dae724513a54a8d02ae6d9ecc21",
+     "mode": "test",
+     "lines": 18,
+     "buckets": {
+      "Tests": {
+       "raw": 18,
+       "net": 17,
+       "wrapped": 17
+      }
+     }
+    },
+    {
+     "file": "strip.py",
+     "sha256": "7b8a58fb2c37a7f73c887096477bfc7c2f9a61e3b563e723215f535683aaeacd",
+     "mode": "test",
+     "lines": 11,
+     "buckets": {
+      "Tests": {
+       "raw": 11,
+       "net": 11,
+       "wrapped": 12
+      }
+     }
+    },
+    {
+     "file": "tests.rs",
+     "sha256": "622ec75656765b0daf380afef6bc7b99591ee21128ac0b8122bf41d23d909111",
+     "mode": "test",
+     "lines": 99,
+     "buckets": {
+      "Tests": {
+       "raw": 99,
+       "net": 99,
+       "wrapped": 106
+      }
+     }
+    },
+    {
+     "file": "core/lib.rs",
+     "sha256": "be8603e94be21a63f7f468663240d3fda241c2b38238ad8010931194140ace14",
+     "mode": "verus",
+     "lines": 3837,
+     "buckets": {
+      "Executable": {
+       "raw": 1079,
+       "net": 1001,
+       "wrapped": 1016
+      },
+      "Specification": {
+       "raw": 1157,
+       "net": 1044,
+       "wrapped": 1059
+      },
+      "Proof or harness": {
+       "raw": 917,
+       "net": 779,
+       "wrapped": 1222
+      },
+      "Generated": {
+       "raw": 684,
+       "net": 684,
+       "wrapped": 684
+      }
+     }
+    },
+    {
+     "file": "shim/main.rs",
+     "sha256": "036e4b85eec133d53310bbf7feb6e925819a4e428c81769da49e447cb83839ff",
+     "mode": "shim",
+     "lines": 32,
+     "buckets": {
+      "TCB shim": {
+       "raw": 32,
+       "net": 30,
+       "wrapped": 30
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": []
+  },
+  "verus-neon": {
+   "arm": "Rust + Verus",
+   "source_root": "<stage3-arms>/verus-neon",
+   "buckets": {
+    "Executable": {
+     "raw": 1318,
+     "net": 1225,
+     "wrapped": 1232
+    },
+    "Specification": {
+     "raw": 1521,
+     "net": 1335,
+     "wrapped": 1349
+    },
+    "Proof or harness": {
+     "raw": 2243,
+     "net": 2083,
+     "wrapped": 2200
+    },
+    "TCB shim": {
+     "raw": 97,
+     "net": 86,
+     "wrapped": 86
+    },
+    "Tests": {
+     "raw": 623,
+     "net": 551,
+     "wrapped": 571
+    },
+    "Generated": {
+     "raw": 835,
+     "net": 817,
+     "wrapped": 817
+    }
+   },
+   "Total": {
+    "raw": 5179,
+    "net": 4729,
+    "wrapped": 4867
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 1618,
+    "net": 1421,
+    "wrapped": 1435
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1817,
+     "net": 1624,
+     "wrapped": 1644
+    },
+    "Proof or harness": {
+     "raw": 1947,
+     "net": 1794,
+     "wrapped": 1905
+    },
+    "Executable": {
+     "raw": 1318,
+     "net": 1225,
+     "wrapped": 1232
+    },
+    "must_read": {
+     "raw": 1914,
+     "net": 1710,
+     "wrapped": 1730
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "core/aggregate.rs:AggExecResult",
+    "core/aggregate.rs:AggVerdict",
+    "core/lexer.rs:LexExecResult",
+    "core/path_policy.rs:PolicySpans",
+    "core/path_policy.rs:Span",
+    "core/spec_primitives.rs:CAUSE_AGGREGATED",
+    "core/spec_primitives.rs:CAUSE_BLANK",
+    "core/spec_primitives.rs:CAUSE_INVALID_UTF8",
+    "core/spec_primitives.rs:CAUSE_LEX_ERROR",
+    "core/spec_primitives.rs:CAUSE_NO_SEGMENTS",
+    "core/spec_primitives.rs:CLASS_FORBIDDEN",
+    "core/spec_primitives.rs:CLASS_READ",
+    "core/spec_primitives.rs:CLASS_SECRET",
+    "core/spec_primitives.rs:CLASS_UNKNOWN",
+    "core/spec_primitives.rs:CLASS_WRITE_IRREVERSIBLE",
+    "core/spec_primitives.rs:CLASS_WRITE_REVERSIBLE",
+    "core/spec_primitives.rs:DECISIVE_NONE",
+    "core/spec_primitives.rs:DEC_ALLOW",
+    "core/spec_primitives.rs:DEC_DENY",
+    "core/spec_primitives.rs:DEC_REQUIRES_APPROVAL",
+    "core/spec_primitives.rs:DENY_KIND_CLASSIFICATION",
+    "core/spec_primitives.rs:DENY_KIND_NONE",
+    "core/spec_primitives.rs:DENY_KIND_SECRET_PATH",
+    "core/spec_primitives.rs:GlobTok",
+    "core/spec_primitives.rs:LEX_AMPERSAND",
+    "core/spec_primitives.rs:LEX_COMMENT",
+    "core/spec_primitives.rs:LEX_CONTROL",
+    "core/spec_primitives.rs:LEX_DQUOTE_EXPANSION",
+    "core/spec_primitives.rs:LEX_EMPTY_FINAL_STAGE",
+    "core/spec_primitives.rs:LEX_EMPTY_STAGE",
+    "core/spec_primitives.rs:LEX_ESCAPED_DQUOTE",
+    "core/spec_primitives.rs:LEX_LEXED",
+    "core/spec_primitives.rs:LEX_PATH_EXPANSION",
+    "core/spec_primitives.rs:LEX_REDIRECT",
+    "core/spec_primitives.rs:LEX_SEMICOLON",
+    "core/spec_primitives.rs:LEX_UNTERMINATED_QUOTE",
+    "core/spec_primitives.rs:LexResultSpec",
+    "core/spec_primitives.rs:LexStateSpec",
+    "core/spec_primitives.rs:MAX_CLASSES",
+    "core/spec_primitives.rs:MAX_CMD_LEN",
+    "core/spec_primitives.rs:MAX_FRAME_LEN",
+    "core/spec_primitives.rs:MAX_GLOB_COUNT",
+    "core/spec_primitives.rs:MAX_GLOB_LEN",
+    "core/spec_primitives.rs:MAX_PATH_LEN",
+    "core/spec_primitives.rs:MAX_SAFE_COUNT",
+    "core/spec_primitives.rs:MAX_SEGS",
+    "core/spec_primitives.rs:MAX_TOKENS",
+    "core/spec_primitives.rs:OP_AGGREGATE_VERDICT",
+    "core/spec_primitives.rs:OP_EVAL_PATH",
+    "core/spec_primitives.rs:OP_LEX_COMMAND",
+    "core/spec_primitives.rs:PolicySpec",
+    "core/spec_primitives.rs:STATUS_BAD_POLICY",
+    "core/spec_primitives.rs:STATUS_CLASS_COUNT_MISMATCH",
+    "core/spec_primitives.rs:STATUS_LIMIT_EXCEEDED",
+    "core/spec_primitives.rs:STATUS_MALFORMED",
+    "core/spec_primitives.rs:STATUS_OK",
+    "core/spec_primitives.rs:STATUS_UNKNOWN_OPCODE",
+    "core/spec_primitives.rs:TIER_READ",
+    "core/spec_primitives.rs:TIER_UNKNOWN",
+    "core/spec_primitives.rs:TIER_WRITE_IRREVERSIBLE",
+    "core/spec_primitives.rs:TIER_WRITE_REVERSIBLE",
+    "core/spec_primitives.rs:VERDICT_ALLOW",
+    "core/spec_primitives.rs:VERDICT_DENY_DENYLIST",
+    "core/spec_primitives.rs:VERDICT_DENY_NOT_ALLOWLISTED",
+    "core/spec_primitives.rs:VERDICT_DENY_PROTECTED",
+    "core/spec_primitives.rs:VERDICT_DENY_RULE",
+    "core/spec_primitives.rs:VERDICT_REFUSED_ESCAPES_ROOT",
+    "core/spec_primitives.rs:VERDICT_REFUSED_INVALID_UTF8",
+    "core/spec_primitives.rs:VERDICT_REFUSED_RELATIVE",
+    "core/spec_primitives.rs:VERDICT_REFUSED_WILDCARD"
+   ],
+   "exported_claims": [
+    "handle_frame",
+    "theorem_i1_protected_dominance",
+    "theorem_i2_deny_monotonicity",
+    "theorem_i3_fail_closed",
+    "theorem_i4_secret_dominance"
+   ],
+   "files": [
+    {
+     "file": "core/aggregate.rs",
+     "sha256": "53a03b073046cf667e937c41670bb0302f6f9f6561c18b33d35ddfc35efb0b4c",
+     "mode": "verus",
+     "lines": 215,
+     "buckets": {
+      "Executable": {
+       "raw": 135,
+       "net": 119,
+       "wrapped": 119
+      },
+      "Specification": {
+       "raw": 28,
+       "net": 25,
+       "wrapped": 26
+      },
+      "Proof or harness": {
+       "raw": 52,
+       "net": 46,
+       "wrapped": 49
+      }
+     }
+    },
+    {
+     "file": "core/glob.rs",
+     "sha256": "2cbfae1b60005a5e3d56f24efade9b474fe386b80c1f93bebfb0451c8757addc",
+     "mode": "verus",
+     "lines": 533,
+     "buckets": {
+      "Executable": {
+       "raw": 142,
+       "net": 134,
+       "wrapped": 134
+      },
+      "Proof or harness": {
+       "raw": 391,
+       "net": 380,
+       "wrapped": 402
+      }
+     }
+    },
+    {
+     "file": "core/l4_invariants.rs",
+     "sha256": "841c731eac7f40e76abc12ad42d87a68e2014e8993dc3d2648f52889b34f85a8",
+     "mode": "verus",
+     "lines": 201,
+     "buckets": {
+      "Specification": {
+       "raw": 133,
+       "net": 94,
+       "wrapped": 94
+      },
+      "Proof or harness": {
+       "raw": 68,
+       "net": 66,
+       "wrapped": 66
+      }
+     }
+    },
+    {
+     "file": "core/lexer.rs",
+     "sha256": "d346b233d0ad2e6ef896866610ca817d3fe27f025a70c0fe2a4c22f39ec3f2de",
+     "mode": "verus",
+     "lines": 486,
+     "buckets": {
+      "Executable": {
+       "raw": 246,
+       "net": 235,
+       "wrapped": 235
+      },
+      "Specification": {
+       "raw": 38,
+       "net": 32,
+       "wrapped": 32
+      },
+      "Proof or harness": {
+       "raw": 202,
+       "net": 197,
+       "wrapped": 198
+      }
+     }
+    },
+    {
+     "file": "core/lib.rs",
+     "sha256": "f344752fe03ffaa76ad54dbada8ba3d7b1a62af27f68410876618c30e00d747e",
+     "mode": "verus",
+     "lines": 147,
+     "buckets": {
+      "Executable": {
+       "raw": 81,
+       "net": 76,
+       "wrapped": 76
+      },
+      "Specification": {
+       "raw": 66,
+       "net": 56,
+       "wrapped": 58
+      }
+     }
+    },
+    {
+     "file": "core/path_policy.rs",
+     "sha256": "0e84a22ac33ef5dc5307b863fcd0a8d08bfaf5e4e92e8378c1216356f486992a",
+     "mode": "verus",
+     "lines": 605,
+     "buckets": {
+      "Executable": {
+       "raw": 225,
+       "net": 198,
+       "wrapped": 198
+      },
+      "Specification": {
+       "raw": 95,
+       "net": 80,
+       "wrapped": 81
+      },
+      "Proof or harness": {
+       "raw": 285,
+       "net": 269,
+       "wrapped": 281
+      }
+     }
+    },
+    {
+     "file": "core/spec_examples.rs",
+     "sha256": "0f14ae15581d4a9403f715aeab890d26fc517ecf9e378d003c2e6157b07e6cef",
+     "mode": "proof",
+     "lines": 657,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 657,
+       "net": 558,
+       "wrapped": 630
+      }
+     }
+    },
+    {
+     "file": "core/spec_l3.rs",
+     "sha256": "72b053a8d3a82d96330450045fe584a774127686ae9aa0c9a6ab5ac7f8097d6c",
+     "mode": "verus",
+     "lines": 218,
+     "buckets": {
+      "Specification": {
+       "raw": 217,
+       "net": 207,
+       "wrapped": 211
+      },
+      "Proof or harness": {
+       "raw": 1,
+       "net": 1,
+       "wrapped": 1
+      }
+     }
+    },
+    {
+     "file": "core/spec_primitives.rs",
+     "sha256": "fb851b6c7d3c9eef520399aabbd7fa66370fbf6d3121ffc38a9a9020d5d28d80",
+     "mode": "verus",
+     "lines": 935,
+     "buckets": {
+      "Specification": {
+       "raw": 920,
+       "net": 822,
+       "wrapped": 827
+      },
+      "Proof or harness": {
+       "raw": 15,
+       "net": 15,
+       "wrapped": 15
+      }
+     }
+    },
+    {
+     "file": "core/unicode_table.rs",
+     "sha256": "d24679f7abf307ad8f0e054078cfbdf013ddd020ffea99f1013c7504937b97a2",
+     "mode": "generated",
+     "lines": 835,
+     "buckets": {
+      "Generated": {
+       "raw": 835,
+       "net": 817,
+       "wrapped": 817
+      }
+     }
+    },
+    {
+     "file": "core/utf8.rs",
+     "sha256": "7082e483fb460a70b41c402d9577755382920679fb36831c1626fd5340920973",
+     "mode": "verus",
+     "lines": 434,
+     "buckets": {
+      "Executable": {
+       "raw": 210,
+       "net": 204,
+       "wrapped": 204
+      },
+      "Proof or harness": {
+       "raw": 224,
+       "net": 210,
+       "wrapped": 212
+      }
+     }
+    },
+    {
+     "file": "core/wire.rs",
+     "sha256": "d24a2146817348c8620d7c0331c073181c4ed9b3ecda64373bc14409a3ab07f3",
+     "mode": "verus",
+     "lines": 651,
+     "buckets": {
+      "Executable": {
+       "raw": 279,
+       "net": 259,
+       "wrapped": 266
+      },
+      "Specification": {
+       "raw": 24,
+       "net": 19,
+       "wrapped": 20
+      },
+      "Proof or harness": {
+       "raw": 348,
+       "net": 341,
+       "wrapped": 346
+      }
+     }
+    },
+    {
+     "file": "shim/main.rs",
+     "sha256": "375f0ff69b07c1c4756623185ceb21db2c90b598f83cea69474ab40a044825e3",
+     "mode": "shim",
+     "lines": 97,
+     "buckets": {
+      "TCB shim": {
+       "raw": 97,
+       "net": 86,
+       "wrapped": 86
+      }
+     }
+    },
+    {
+     "file": "tests/test_binary.rs",
+     "sha256": "b40da6f1c94514c6323b483e085c7bfdb700ceb542718d2626a8233577fb388d",
+     "mode": "test",
+     "lines": 488,
+     "buckets": {
+      "Tests": {
+       "raw": 488,
+       "net": 429,
+       "wrapped": 442
+      }
+     }
+    },
+    {
+     "file": "tests/test_core.rs",
+     "sha256": "302d67d5ee98550a233eb0743d7f24b2a5a64014e7e912d0b79495efb086d3b0",
+     "mode": "test",
+     "lines": 135,
+     "buckets": {
+      "Tests": {
+       "raw": 135,
+       "net": 122,
+       "wrapped": 129
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": []
+  },
+  "kani-opus": {
+   "arm": "Rust + Kani",
+   "source_root": "<stage3-arms>/kani-opus",
+   "buckets": {
+    "Executable": {
+     "raw": 949,
+     "net": 820,
+     "wrapped": 825
+    },
+    "Specification": {
+     "raw": 1063,
+     "net": 900,
+     "wrapped": 904
+    },
+    "Proof or harness": {
+     "raw": 259,
+     "net": 205,
+     "wrapped": 209
+    },
+    "TCB shim": {
+     "raw": 57,
+     "net": 50,
+     "wrapped": 50
+    },
+    "Tests": {
+     "raw": 574,
+     "net": 520,
+     "wrapped": 557
+    },
+    "Generated": {
+     "raw": 1519,
+     "net": 1515,
+     "wrapped": 1515
+    }
+   },
+   "Total": {
+    "raw": 2328,
+    "net": 1975,
+    "wrapped": 1988
+   },
+   "must_read_formula": "Specification + TCB shim + Executable",
+   "must_read": {
+    "raw": 2069,
+    "net": 1770,
+    "wrapped": 1779
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1063,
+     "net": 900,
+     "wrapped": 904
+    },
+    "Proof or harness": {
+     "raw": 259,
+     "net": 205,
+     "wrapped": 209
+    },
+    "Executable": {
+     "raw": 949,
+     "net": 820,
+     "wrapped": 825
+    },
+    "must_read": {
+     "raw": 2069,
+     "net": 1770,
+     "wrapped": 1779
+    }
+   },
+   "shared_declarations_counted_as_specification": [],
+   "exported_claims": [
+    "respond"
+   ],
+   "files": [
+    {
+     "file": "src/agg.rs",
+     "sha256": "7aeb01e08bd5f1c9cfe4e7cd433076959fcbf63c54562eb38e090e971be65196",
+     "mode": "exec",
+     "lines": 48,
+     "buckets": {
+      "Executable": {
+       "raw": 48,
+       "net": 40,
+       "wrapped": 42
+      }
+     }
+    },
+    {
+     "file": "src/defs.rs",
+     "sha256": "9dc64a956f81ed3b4a0603070f077cdb18b78bbfbf47628b61129db9577e4e0c",
+     "mode": "spec",
+     "lines": 642,
+     "buckets": {
+      "Specification": {
+       "raw": 642,
+       "net": 536,
+       "wrapped": 537
+      }
+     }
+    },
+    {
+     "file": "src/examples.rs",
+     "sha256": "21493518ffe1676743330b002c5b8fc8367fa8b34497c0fd7b47c1dccc877c71",
+     "mode": "proof",
+     "lines": 123,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 123,
+       "net": 103,
+       "wrapped": 105
+      }
+     }
+    },
+    {
+     "file": "src/lex.rs",
+     "sha256": "140959050a890cb383014cd53de587135d09ec399cf1e16de9da14fd3c119e31",
+     "mode": "exec",
+     "lines": 264,
+     "buckets": {
+      "Executable": {
+       "raw": 264,
+       "net": 234,
+       "wrapped": 236
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "c96f49c26959ffdaa6340b003494e102713a5194a45f11831644bdebdf1c083e",
+     "mode": "exec",
+     "lines": 217,
+     "buckets": {
+      "Executable": {
+       "raw": 200,
+       "net": 179,
+       "wrapped": 180
+      },
+      "Proof or harness": {
+       "raw": 15,
+       "net": 14,
+       "wrapped": 14
+      },
+      "Tests": {
+       "raw": 2,
+       "net": 2,
+       "wrapped": 2
+      }
+     }
+    },
+    {
+     "file": "src/lower.rs",
+     "sha256": "4f1da85715e0a73c4675c376129836f6e85d88800040935584317df83b99b125",
+     "mode": "generated",
+     "lines": 343,
+     "buckets": {
+      "Generated": {
+       "raw": 343,
+       "net": 340,
+       "wrapped": 340
+      }
+     }
+    },
+    {
+     "file": "src/lower_table.rs",
+     "sha256": "fad47be8350b6cdb9c8337ae3ab3504cc5b27dd1afefc8662e5b61a5a04d07fc",
+     "mode": "generated",
+     "lines": 1176,
+     "buckets": {
+      "Generated": {
+       "raw": 1176,
+       "net": 1175,
+       "wrapped": 1175
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "363d48ef1d1e1219243fef96c97bfdd4057656fed954145171a9a705de520d92",
+     "mode": "shim",
+     "lines": 57,
+     "buckets": {
+      "TCB shim": {
+       "raw": 57,
+       "net": 50,
+       "wrapped": 50
+      }
+     }
+    },
+    {
+     "file": "src/model.rs",
+     "sha256": "c12299029b769cde893b848c91df2c3d0ce659b7753c064ec79725a5d9a3a3d4",
+     "mode": "spec",
+     "lines": 343,
+     "buckets": {
+      "Specification": {
+       "raw": 343,
+       "net": 294,
+       "wrapped": 296
+      }
+     }
+    },
+    {
+     "file": "src/path.rs",
+     "sha256": "4894e3ba01821251c626c6e2d0c1b6ccaa9b22fabe18d82909107855ebd1b1cf",
+     "mode": "exec",
+     "lines": 319,
+     "buckets": {
+      "Executable": {
+       "raw": 319,
+       "net": 273,
+       "wrapped": 273
+      }
+     }
+    },
+    {
+     "file": "src/proofs_base.rs",
+     "sha256": "ce50fee0453d72578941cdcbfdfe55dda00b15fdc705d4c07a2c398882da3524",
+     "mode": "harness",
+     "lines": 49,
+     "buckets": {
+      "Specification": {
+       "raw": 9,
+       "net": 9,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 40,
+       "net": 29,
+       "wrapped": 30
+      }
+     }
+    },
+    {
+     "file": "src/proofs_l3.rs",
+     "sha256": "a81a37a189817494e67ab39587fc782a54e4128dded2db0a70a3fd3a5d2e521b",
+     "mode": "harness",
+     "lines": 93,
+     "buckets": {
+      "Specification": {
+       "raw": 36,
+       "net": 33,
+       "wrapped": 33
+      },
+      "Proof or harness": {
+       "raw": 57,
+       "net": 45,
+       "wrapped": 46
+      }
+     }
+    },
+    {
+     "file": "src/proofs_l4.rs",
+     "sha256": "6579534adba2cfe53779559bc91d84a80361ce675f89b5b9af0f9fd99ff6ad6b",
+     "mode": "harness",
+     "lines": 57,
+     "buckets": {
+      "Specification": {
+       "raw": 33,
+       "net": 28,
+       "wrapped": 29
+      },
+      "Proof or harness": {
+       "raw": 24,
+       "net": 14,
+       "wrapped": 14
+      }
+     }
+    },
+    {
+     "file": "src/tests.rs",
+     "sha256": "afed2011d5e54e92bd92d5400162eeee8739460593941c3cddefb45fa7dad1b2",
+     "mode": "test",
+     "lines": 280,
+     "buckets": {
+      "Tests": {
+       "raw": 280,
+       "net": 256,
+       "wrapped": 272
+      }
+     }
+    },
+    {
+     "file": "src/text.rs",
+     "sha256": "ec68870687ada32802c7fe8c85ac336ff5c824cc7eb17a3a14f5a1a0cf546273",
+     "mode": "exec",
+     "lines": 118,
+     "buckets": {
+      "Executable": {
+       "raw": 118,
+       "net": 94,
+       "wrapped": 94
+      }
+     }
+    },
+    {
+     "file": "tests/final_binary.rs",
+     "sha256": "7d1615bb6c4213696fb24a880d4e47aaade8d58309e297068e32c6bb652459a6",
+     "mode": "test",
+     "lines": 97,
+     "buckets": {
+      "Tests": {
+       "raw": 97,
+       "net": 83,
+       "wrapped": 87
+      }
+     }
+    },
+    {
+     "file": "tests/wire.rs",
+     "sha256": "1e15c6f16d43a2df3b7fa998ac4a37a941c52a4c5e31ce16d89fb61feee5347f",
+     "mode": "test",
+     "lines": 60,
+     "buckets": {
+      "Tests": {
+       "raw": 60,
+       "net": 53,
+       "wrapped": 56
+      }
+     }
+    },
+    {
+     "file": "tools/gen_lower.rs",
+     "sha256": "0cc84b481c1039a97bf9c03503c082509915f63448ffcd395e159dcd2699e1a6",
+     "mode": "test",
+     "lines": 76,
+     "buckets": {
+      "Tests": {
+       "raw": 76,
+       "net": 72,
+       "wrapped": 74
+      }
+     }
+    },
+    {
+     "file": "tools/inventory.sh",
+     "sha256": "32316b69f3a730569be08edeabc9b00aafc234c39e22464a5363349207ab50c6",
+     "mode": "test",
+     "lines": 30,
+     "buckets": {
+      "Tests": {
+       "raw": 30,
+       "net": 28,
+       "wrapped": 39
+      }
+     }
+    },
+    {
+     "file": "tools/lines.sh",
+     "sha256": "ce02c99f8073ad63ee0b02c71b2034918f682df0d2d93b4c2729c4a45a3b4c56",
+     "mode": "test",
+     "lines": 29,
+     "buckets": {
+      "Tests": {
+       "raw": 29,
+       "net": 26,
+       "wrapped": 27
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 18
+    }
+   ]
+  },
+  "kani-astra": {
+   "arm": "Rust + Kani",
+   "source_root": "<stage3-arms>/kani-astra",
+   "buckets": {
+    "Executable": {
+     "raw": 543,
+     "net": 527,
+     "wrapped": 527
+    },
+    "Specification": {
+     "raw": 986,
+     "net": 969,
+     "wrapped": 969
+    },
+    "Proof or harness": {
+     "raw": 373,
+     "net": 360,
+     "wrapped": 360
+    },
+    "TCB shim": {
+     "raw": 27,
+     "net": 27,
+     "wrapped": 27
+    },
+    "Tests": {
+     "raw": 460,
+     "net": 458,
+     "wrapped": 480
+    },
+    "Generated": {
+     "raw": 1175,
+     "net": 1175,
+     "wrapped": 1175
+    }
+   },
+   "Total": {
+    "raw": 1929,
+    "net": 1883,
+    "wrapped": 1883
+   },
+   "must_read_formula": "Specification + TCB shim + Executable",
+   "must_read": {
+    "raw": 1556,
+    "net": 1523,
+    "wrapped": 1523
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 986,
+     "net": 969,
+     "wrapped": 969
+    },
+    "Proof or harness": {
+     "raw": 373,
+     "net": 360,
+     "wrapped": 360
+    },
+    "Executable": {
+     "raw": 543,
+     "net": 527,
+     "wrapped": 527
+    },
+    "must_read": {
+     "raw": 1556,
+     "net": 1523,
+     "wrapped": 1523
+    }
+   },
+   "shared_declarations_counted_as_specification": [],
+   "exported_claims": [
+    "respond"
+   ],
+   "files": [
+    {
+     "file": "report.pl",
+     "sha256": "77859075cd4becaf6de30d4635f385b5502688f5aec034ffbdf81e532f9fccbe",
+     "mode": "test",
+     "lines": 73,
+     "buckets": {
+      "Tests": {
+       "raw": 73,
+       "net": 73,
+       "wrapped": 95
+      }
+     }
+    },
+    {
+     "file": "table.pl",
+     "sha256": "96502b33cae6016261f7a85126d770b9751aa131542ebeef6b76c8668a268022",
+     "mode": "test",
+     "lines": 11,
+     "buckets": {
+      "Tests": {
+       "raw": 11,
+       "net": 11,
+       "wrapped": 11
+      }
+     }
+    },
+    {
+     "file": "src/differential.rs",
+     "sha256": "249a5046d1b5be357798285f26c14358c9417c85fcc5a3212241820697df2e1d",
+     "mode": "test",
+     "lines": 99,
+     "buckets": {
+      "Tests": {
+       "raw": 99,
+       "net": 99,
+       "wrapped": 99
+      }
+     }
+    },
+    {
+     "file": "src/examples.rs",
+     "sha256": "60d79589606987b311b1f84e01fe5fd1490ca491fd8f9d280dda57436d7eeafa",
+     "mode": "proof",
+     "lines": 95,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 95,
+       "net": 95,
+       "wrapped": 95
+      }
+     }
+    },
+    {
+     "file": "src/lex.rs",
+     "sha256": "a23c56e6184aa8aa7d1f6d0558a7aae796b16aee9569d8a628e3743ac6d88858",
+     "mode": "exec",
+     "lines": 173,
+     "buckets": {
+      "Executable": {
+       "raw": 173,
+       "net": 171,
+       "wrapped": 171
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "f7537bfe22b8618206ca6d36a504e1f5bc6dc0f1f097bf31482ec0bd642a65af",
+     "mode": "exec",
+     "lines": 165,
+     "buckets": {
+      "Executable": {
+       "raw": 150,
+       "net": 144,
+       "wrapped": 144
+      },
+      "Proof or harness": {
+       "raw": 12,
+       "net": 12,
+       "wrapped": 12
+      },
+      "Tests": {
+       "raw": 3,
+       "net": 2,
+       "wrapped": 2
+      }
+     }
+    },
+    {
+     "file": "src/lower.rs",
+     "sha256": "99c634b22f5a34fb6a72ee97e78e735f692d0b968b67405431dc23de5e035593",
+     "mode": "generated",
+     "lines": 1175,
+     "buckets": {
+      "Generated": {
+       "raw": 1175,
+       "net": 1175,
+       "wrapped": 1175
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "71fcb59feb39ce040237ed61f29a354dc25a1aca517e18657c86cb809015f3e1",
+     "mode": "shim",
+     "lines": 27,
+     "buckets": {
+      "TCB shim": {
+       "raw": 27,
+       "net": 27,
+       "wrapped": 27
+      }
+     }
+    },
+    {
+     "file": "src/model.rs",
+     "sha256": "dc765016b7933cde08759ae3938d1f66586c56a8867c0957fc97bb9d081a2793",
+     "mode": "spec",
+     "lines": 186,
+     "buckets": {
+      "Specification": {
+       "raw": 186,
+       "net": 182,
+       "wrapped": 182
+      }
+     }
+    },
+    {
+     "file": "src/path.rs",
+     "sha256": "9f99ed3a59ac48ea8e9474dd30cf10c74e80b04d805d5e9ff3fb900d3d64bf23",
+     "mode": "exec",
+     "lines": 227,
+     "buckets": {
+      "Executable": {
+       "raw": 220,
+       "net": 212,
+       "wrapped": 212
+      },
+      "Tests": {
+       "raw": 7,
+       "net": 7,
+       "wrapped": 7
+      }
+     }
+    },
+    {
+     "file": "src/policy_spec.rs",
+     "sha256": "9a9b7e31644758cff8133f16a60df33825d341d601fb01ddfb0c2bf3e1e1d7a2",
+     "mode": "spec",
+     "lines": 330,
+     "buckets": {
+      "Specification": {
+       "raw": 330,
+       "net": 323,
+       "wrapped": 323
+      }
+     }
+    },
+    {
+     "file": "src/predicates.rs",
+     "sha256": "29cda495b3d4681dde6b53eb91dfa023021f34c9332be90e6cc546362086453c",
+     "mode": "spec",
+     "lines": 223,
+     "buckets": {
+      "Specification": {
+       "raw": 223,
+       "net": 219,
+       "wrapped": 219
+      }
+     }
+    },
+    {
+     "file": "src/proofs.rs",
+     "sha256": "d7e12d6c63f21d7ecad55e527deeeee0eab8a9f47849274fd1034e239e6a7ec6",
+     "mode": "harness",
+     "lines": 427,
+     "buckets": {
+      "Specification": {
+       "raw": 219,
+       "net": 217,
+       "wrapped": 217
+      },
+      "Proof or harness": {
+       "raw": 208,
+       "net": 197,
+       "wrapped": 197
+      }
+     }
+    },
+    {
+     "file": "src/validation.rs",
+     "sha256": "74610842a6fcd00a0526ff86e0662adbe2593540b8ced1801439c3f235a860aa",
+     "mode": "harness",
+     "lines": 86,
+     "buckets": {
+      "Specification": {
+       "raw": 28,
+       "net": 28,
+       "wrapped": 28
+      },
+      "Proof or harness": {
+       "raw": 58,
+       "net": 56,
+       "wrapped": 56
+      }
+     }
+    },
+    {
+     "file": "tests/spec.rs",
+     "sha256": "7424c16c96f8280aedd94f1542e6f597dc8600cc3dffd874c4ebd25e9d04262f",
+     "mode": "test",
+     "lines": 267,
+     "buckets": {
+      "Tests": {
+       "raw": 267,
+       "net": 266,
+       "wrapped": 266
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 18
+    }
+   ]
+  },
+  "kani-neon": {
+   "arm": "Rust + Kani",
+   "source_root": "<stage3-arms>/kani-neon",
+   "buckets": {
+    "Executable": {
+     "raw": 1506,
+     "net": 1354,
+     "wrapped": 1356
+    },
+    "Specification": {
+     "raw": 1605,
+     "net": 1492,
+     "wrapped": 1504
+    },
+    "Proof or harness": {
+     "raw": 255,
+     "net": 206,
+     "wrapped": 206
+    },
+    "TCB shim": {
+     "raw": 99,
+     "net": 90,
+     "wrapped": 90
+    },
+    "Tests": {
+     "raw": 710,
+     "net": 618,
+     "wrapped": 618
+    },
+    "Generated": {
+     "raw": 298,
+     "net": 295,
+     "wrapped": 295
+    }
+   },
+   "Total": {
+    "raw": 3465,
+    "net": 3142,
+    "wrapped": 3156
+   },
+   "must_read_formula": "Specification + TCB shim + Executable",
+   "must_read": {
+    "raw": 3210,
+    "net": 2936,
+    "wrapped": 2950
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1605,
+     "net": 1492,
+     "wrapped": 1504
+    },
+    "Proof or harness": {
+     "raw": 255,
+     "net": 206,
+     "wrapped": 206
+    },
+    "Executable": {
+     "raw": 1506,
+     "net": 1354,
+     "wrapped": 1356
+    },
+    "must_read": {
+     "raw": 3210,
+     "net": 2936,
+     "wrapped": 2950
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "src/unicode_lower.rs:lookup_unicode15_lower"
+   ],
+   "exported_claims": [
+    "handle_frame"
+   ],
+   "files": [
+    {
+     "file": "src/aggregate.rs",
+     "sha256": "1f5e51d291cd3c8deb457719fa9355e6d589efe4d7ce0026f77548e484526a6e",
+     "mode": "exec",
+     "lines": 175,
+     "buckets": {
+      "Executable": {
+       "raw": 175,
+       "net": 157,
+       "wrapped": 157
+      }
+     }
+    },
+    {
+     "file": "src/glob.rs",
+     "sha256": "08bf42329d7d82dc4785743798a572b17f66fd75996d987084ecdd849b267fe1",
+     "mode": "exec",
+     "lines": 142,
+     "buckets": {
+      "Executable": {
+       "raw": 142,
+       "net": 126,
+       "wrapped": 126
+      }
+     }
+    },
+    {
+     "file": "src/lexer.rs",
+     "sha256": "bb1533021075e2974ebbb1858b6e3922ef8a55882e9cbe624ef3cc45bf1f7443",
+     "mode": "exec",
+     "lines": 451,
+     "buckets": {
+      "Executable": {
+       "raw": 451,
+       "net": 409,
+       "wrapped": 411
+      }
+     }
+    },
+    {
+     "file": "src/lib.rs",
+     "sha256": "394b2817b3f374001c201c4ed6f89be40b5435b5e47105cd49d023fd59c73c3f",
+     "mode": "exec",
+     "lines": 22,
+     "buckets": {
+      "Executable": {
+       "raw": 11,
+       "net": 9,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 11,
+       "net": 10,
+       "wrapped": 10
+      }
+     }
+    },
+    {
+     "file": "src/main.rs",
+     "sha256": "5f3c49c96ec3cb0a1283228cfa6d385876f9be6155eeaa7601b988182ff4b061",
+     "mode": "shim",
+     "lines": 99,
+     "buckets": {
+      "TCB shim": {
+       "raw": 99,
+       "net": 90,
+       "wrapped": 90
+      }
+     }
+    },
+    {
+     "file": "src/path_policy.rs",
+     "sha256": "0fbf61a8705866cfd4fbc92878323bde8847fdedcf4746cf64b122d3bbc187c7",
+     "mode": "exec",
+     "lines": 189,
+     "buckets": {
+      "Executable": {
+       "raw": 189,
+       "net": 168,
+       "wrapped": 168
+      }
+     }
+    },
+    {
+     "file": "src/proofs_l2.rs",
+     "sha256": "ae20efbe9b67644e1e521ba27bd220924c545f885d92e4e2f173f56d7e0eeaab",
+     "mode": "harness",
+     "lines": 56,
+     "buckets": {
+      "Specification": {
+       "raw": 19,
+       "net": 18,
+       "wrapped": 19
+      },
+      "Proof or harness": {
+       "raw": 37,
+       "net": 29,
+       "wrapped": 29
+      }
+     }
+    },
+    {
+     "file": "src/proofs_l3.rs",
+     "sha256": "66f495589763ed708797497460b925ad54449387f98702254bd4f2bd121fc011",
+     "mode": "harness",
+     "lines": 240,
+     "buckets": {
+      "Specification": {
+       "raw": 98,
+       "net": 94,
+       "wrapped": 99
+      },
+      "Proof or harness": {
+       "raw": 142,
+       "net": 116,
+       "wrapped": 116
+      }
+     }
+    },
+    {
+     "file": "src/proofs_l4.rs",
+     "sha256": "6a8968d287c0c51626141edb98ad5f049e3e247a97ae235d98972070852ee89b",
+     "mode": "harness",
+     "lines": 180,
+     "buckets": {
+      "Specification": {
+       "raw": 115,
+       "net": 104,
+       "wrapped": 106
+      },
+      "Proof or harness": {
+       "raw": 65,
+       "net": 51,
+       "wrapped": 51
+      }
+     }
+    },
+    {
+     "file": "src/spec_model.rs",
+     "sha256": "3dc6e113392467935d4b316399ec3fae31a5f2eeaac230f424d7043ee9c5db43",
+     "mode": "spec",
+     "lines": 393,
+     "buckets": {
+      "Specification": {
+       "raw": 393,
+       "net": 361,
+       "wrapped": 362
+      }
+     }
+    },
+    {
+     "file": "src/spec_predicates.rs",
+     "sha256": "83c38a0a785b15ca471d6f0136288bf80c04d875665ba7e51e55cd0328a880d5",
+     "mode": "spec",
+     "lines": 746,
+     "buckets": {
+      "Specification": {
+       "raw": 746,
+       "net": 684,
+       "wrapped": 687
+      }
+     }
+    },
+    {
+     "file": "src/unicode_lower.rs",
+     "sha256": "09844fa5e265e1214fb767ec35ae2faf7f4d0e4a0ba45756ad167e9894111669",
+     "mode": "exec",
+     "lines": 532,
+     "buckets": {
+      "Specification": {
+       "raw": 234,
+       "net": 231,
+       "wrapped": 231
+      },
+      "Generated": {
+       "raw": 298,
+       "net": 295,
+       "wrapped": 295
+      }
+     }
+    },
+    {
+     "file": "src/utf8.rs",
+     "sha256": "555d46e7974c3ebdbe0561492493ea3fc73652f8ddc4a035a3d170d59673857d",
+     "mode": "exec",
+     "lines": 166,
+     "buckets": {
+      "Executable": {
+       "raw": 166,
+       "net": 149,
+       "wrapped": 149
+      }
+     }
+    },
+    {
+     "file": "src/wire.rs",
+     "sha256": "09b4c6278316d5e19b835703a4a7729d3290b5c761a45001be0cfed34273d7b6",
+     "mode": "exec",
+     "lines": 372,
+     "buckets": {
+      "Executable": {
+       "raw": 372,
+       "net": 336,
+       "wrapped": 336
+      }
+     }
+    },
+    {
+     "file": "tests/spec_tests.rs",
+     "sha256": "e008787a77fa1beb3f1a0d25624487174728aade421ec7e38dc67666cc716162",
+     "mode": "test",
+     "lines": 597,
+     "buckets": {
+      "Tests": {
+       "raw": 597,
+       "net": 526,
+       "wrapped": 526
+      }
+     }
+    },
+    {
+     "file": "tests/wrapper_tests.rs",
+     "sha256": "07de62174a247da6b34dfcf9bb2064877b20b8cb70b4106eb56146a8ccb653b8",
+     "mode": "test",
+     "lines": 113,
+     "buckets": {
+      "Tests": {
+       "raw": 113,
+       "net": 92,
+       "wrapped": 92
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "Cargo.lock",
+     "raw": 7
+    },
+    {
+     "file": "Cargo.toml",
+     "raw": 18
+    }
+   ]
+  },
+  "lean4-opus": {
+   "arm": "Lean 4",
+   "source_root": "<stage3-arms>/lean4-opus",
+   "buckets": {
+    "Executable": {
+     "raw": 457,
+     "net": 345,
+     "wrapped": 345
+    },
+    "Specification": {
+     "raw": 565,
+     "net": 386,
+     "wrapped": 386
+    },
+    "Proof or harness": {
+     "raw": 3028,
+     "net": 2686,
+     "wrapped": 2709
+    },
+    "TCB shim": {
+     "raw": 28,
+     "net": 23,
+     "wrapped": 23
+    },
+    "Tests": {
+     "raw": 618,
+     "net": 594,
+     "wrapped": 709
+    },
+    "Generated": {
+     "raw": 244,
+     "net": 239,
+     "wrapped": 239
+    }
+   },
+   "Total": {
+    "raw": 4078,
+    "net": 3440,
+    "wrapped": 3463
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 593,
+    "net": 409,
+    "wrapped": 409
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 565,
+     "net": 386,
+     "wrapped": 386
+    },
+    "Proof or harness": {
+     "raw": 3028,
+     "net": 2686,
+     "wrapped": 2709
+    },
+    "Executable": {
+     "raw": 457,
+     "net": 345,
+     "wrapped": 345
+    },
+    "must_read": {
+     "raw": 593,
+     "net": 409,
+     "wrapped": 409
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "Gate/Types.lean:Gate.Bytes",
+    "Gate/Types.lean:Gate.Policy"
+   ],
+   "exported_claims": [
+    "Gate.Proof.I1_protected_dominance",
+    "Gate.Proof.I2_deny_monotonicity",
+    "Gate.Proof.I3_fail_closed",
+    "Gate.Proof.I4_secret_dominance",
+    "Gate.Proof.L2_response_bounds",
+    "Gate.Proof.L3_equivalence",
+    "Gate.gate"
+   ],
+   "files": [
+    {
+     "file": "CheckAxioms.lean",
+     "sha256": "f075fecf6bda8cdb02911f67cb977ddadf5cc0349e2116ec378749d681d6f69c",
+     "mode": "proof",
+     "lines": 256,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 256,
+       "net": 249,
+       "wrapped": 249
+      }
+     }
+    },
+    {
+     "file": "Gate.lean",
+     "sha256": "bc6c4e26398792e7a9562f716713d74c7351757a7b15f4b64a73ea92b9eda3fc",
+     "mode": "proof",
+     "lines": 16,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 16,
+       "net": 16,
+       "wrapped": 16
+      }
+     }
+    },
+    {
+     "file": "Main.lean",
+     "sha256": "0d88cca14dc2f9d6a370ed95ff6a89edc38f17e9b890b14d5f587e46a7508d47",
+     "mode": "shim",
+     "lines": 28,
+     "buckets": {
+      "TCB shim": {
+       "raw": 28,
+       "net": 23,
+       "wrapped": 23
+      }
+     }
+    },
+    {
+     "file": "dev.sh",
+     "sha256": "773e70dd0ef5961ca95df753a6fa34b5b1ee3b629c5d378d33e40a8789d5bb0d",
+     "mode": "test",
+     "lines": 3,
+     "buckets": {
+      "Tests": {
+       "raw": 3,
+       "net": 2,
+       "wrapped": 3
+      }
+     }
+    },
+    {
+     "file": "verify.sh",
+     "sha256": "131554e397b0c314196240d9b9f528bac8233cfc571ce612c91b4269097e99de",
+     "mode": "test",
+     "lines": 15,
+     "buckets": {
+      "Tests": {
+       "raw": 15,
+       "net": 14,
+       "wrapped": 15
+      }
+     }
+    },
+    {
+     "file": "Gate/Core.lean",
+     "sha256": "db6b5ad1bffb8e67f6c4fa209fb49956568103cc8eccb8af1af8044012681a4c",
+     "mode": "lean:exec",
+     "lines": 496,
+     "buckets": {
+      "Executable": {
+       "raw": 453,
+       "net": 343,
+       "wrapped": 343
+      },
+      "Proof or harness": {
+       "raw": 43,
+       "net": 39,
+       "wrapped": 40
+      }
+     }
+    },
+    {
+     "file": "Gate/Table.lean",
+     "sha256": "48e3016a9ecdb380a5f8b168a1810209f870a5a03505166d9370811d81e8713a",
+     "mode": "generated",
+     "lines": 244,
+     "buckets": {
+      "Generated": {
+       "raw": 244,
+       "net": 239,
+       "wrapped": 239
+      }
+     }
+    },
+    {
+     "file": "Gate/Types.lean",
+     "sha256": "970837d2e829254efa741b23601bbefc7e71afe0637d19389a652b9a953bcdb8",
+     "mode": "lean:exec",
+     "lines": 16,
+     "buckets": {
+      "Executable": {
+       "raw": 4,
+       "net": 2,
+       "wrapped": 2
+      },
+      "Specification": {
+       "raw": 12,
+       "net": 9,
+       "wrapped": 9
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Glob.lean",
+     "sha256": "f58779a6918315d9c755e49a53f6383b602002d93ad0d32e3ca428d1d15ac19d",
+     "mode": "lean:proof",
+     "lines": 360,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 360,
+       "net": 305,
+       "wrapped": 305
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/L2.lean",
+     "sha256": "3ff27862df0f1be9de071a66121cf47ad34d273a6747ab1b2a0b8c415a921c54",
+     "mode": "lean:proof",
+     "lines": 248,
+     "buckets": {
+      "Specification": {
+       "raw": 5,
+       "net": 2,
+       "wrapped": 2
+      },
+      "Proof or harness": {
+       "raw": 243,
+       "net": 212,
+       "wrapped": 213
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/L3.lean",
+     "sha256": "088679e966fc34419c53e81dab920dd56af86c8608598bade39b9b4b51c813b9",
+     "mode": "lean:proof",
+     "lines": 501,
+     "buckets": {
+      "Specification": {
+       "raw": 5,
+       "net": 2,
+       "wrapped": 2
+      },
+      "Proof or harness": {
+       "raw": 496,
+       "net": 450,
+       "wrapped": 451
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/L4.lean",
+     "sha256": "4b81e8b58efcf73ef9d94998fea675c5eb3fa6e36349219a12eab5d0ff41f00d",
+     "mode": "lean:proof",
+     "lines": 380,
+     "buckets": {
+      "Specification": {
+       "raw": 42,
+       "net": 26,
+       "wrapped": 26
+      },
+      "Proof or harness": {
+       "raw": 338,
+       "net": 307,
+       "wrapped": 309
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Lex.lean",
+     "sha256": "dde64dca8cb6739baff58527abeae1cf366de006a00c1cbc5c7032d5f3b45114",
+     "mode": "lean:proof",
+     "lines": 438,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 438,
+       "net": 405,
+       "wrapped": 406
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Text.lean",
+     "sha256": "93b1f58ea1cf12db25e9fe50bb0ba9417e6f0963247fca46ec129f71fdc90d4f",
+     "mode": "lean:proof",
+     "lines": 166,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 166,
+       "net": 139,
+       "wrapped": 140
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Validation.lean",
+     "sha256": "9666e16db6c4bd5bf37bad3221f18f2e19ea57867c8f58437e719faf03562ce3",
+     "mode": "lean:proof",
+     "lines": 322,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 322,
+       "net": 280,
+       "wrapped": 280
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Wire.lean",
+     "sha256": "6fbb9c49b34daf6a6963b494455fdd6901fc352dcbe054a377b0ab27d496b810",
+     "mode": "lean:proof",
+     "lines": 91,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 91,
+       "net": 74,
+       "wrapped": 74
+      }
+     }
+    },
+    {
+     "file": "Gate/Proof/Witness.lean",
+     "sha256": "7cfe383208e58d1cfb4ab6cdf94924cc39914a4ba9763562fd43911613f07377",
+     "mode": "lean:proof",
+     "lines": 69,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 69,
+       "net": 47,
+       "wrapped": 48
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Base.lean",
+     "sha256": "4cc083ede9a3be28e930ea89ce4e7cd89ccebec5dfae5213f6f4d3186f11c3a1",
+     "mode": "lean:spec",
+     "lines": 241,
+     "buckets": {
+      "Specification": {
+       "raw": 241,
+       "net": 171,
+       "wrapped": 171
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Examples.lean",
+     "sha256": "48e1770b5986dedc2e21b8a4493804705a635b500ced0958bf1b29504e8f1cf9",
+     "mode": "proof",
+     "lines": 190,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 190,
+       "net": 163,
+       "wrapped": 178
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Invariants.lean",
+     "sha256": "4cc00ca91497f421176cb9e6546a1ea2a03ef9c874761eb2aab1faa21099121a",
+     "mode": "lean:spec",
+     "lines": 43,
+     "buckets": {
+      "Specification": {
+       "raw": 43,
+       "net": 24,
+       "wrapped": 24
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Model.lean",
+     "sha256": "9a317bc2e6be52842dc0ea199300688a95e61651daff3388b7afb20677405834",
+     "mode": "lean:spec",
+     "lines": 217,
+     "buckets": {
+      "Specification": {
+       "raw": 217,
+       "net": 152,
+       "wrapped": 152
+      }
+     }
+    },
+    {
+     "file": "tests/mutants.py",
+     "sha256": "3d282be8f69bac2710ab8b167ebbde03951e99fed0a53b2dca216b0ab2dedc11",
+     "mode": "test",
+     "lines": 36,
+     "buckets": {
+      "Tests": {
+       "raw": 36,
+       "net": 36,
+       "wrapped": 43
+      }
+     }
+    },
+    {
+     "file": "tests/stack_test.py",
+     "sha256": "a1df73a86bfc40531f5ec3cb2d36f7d16aaf9c42b57c71bb9f9dc01ed5807e3e",
+     "mode": "test",
+     "lines": 25,
+     "buckets": {
+      "Tests": {
+       "raw": 25,
+       "net": 25,
+       "wrapped": 35
+      }
+     }
+    },
+    {
+     "file": "tests/test_gate.py",
+     "sha256": "6ae707d1353bde17d121bfcc693c4bf631a34ac4cc7728f23614b7254ca9f03f",
+     "mode": "test",
+     "lines": 318,
+     "buckets": {
+      "Tests": {
+       "raw": 318,
+       "net": 309,
+       "wrapped": 363
+      }
+     }
+    },
+    {
+     "file": "tools/gen_check.py",
+     "sha256": "e9f2f0edbb03c0b31ee57de1114c617aa8d17c01f0be544a63966eec2f53f9ea",
+     "mode": "test",
+     "lines": 25,
+     "buckets": {
+      "Tests": {
+       "raw": 25,
+       "net": 25,
+       "wrapped": 30
+      }
+     }
+    },
+    {
+     "file": "tools/gen_docs.py",
+     "sha256": "5915aadccc64d1e2c94cbafb3de5042427ef4c395d2c0bc57b5050306cec337b",
+     "mode": "test",
+     "lines": 94,
+     "buckets": {
+      "Tests": {
+       "raw": 94,
+       "net": 86,
+       "wrapped": 98
+      }
+     }
+    },
+    {
+     "file": "tools/gen_examples.py",
+     "sha256": "f2469067f48200994dc469cf13d442b2ab5099ba2a6b7cfceb50493bad88d97e",
+     "mode": "test",
+     "lines": 84,
+     "buckets": {
+      "Tests": {
+       "raw": 84,
+       "net": 79,
+       "wrapped": 103
+      }
+     }
+    },
+    {
+     "file": "tools/gen_table.py",
+     "sha256": "6886d4af1eeb461045026d63f390178d8742727d7edb8db5808099115069a5e0",
+     "mode": "test",
+     "lines": 18,
+     "buckets": {
+      "Tests": {
+       "raw": 18,
+       "net": 18,
+       "wrapped": 19
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "lakefile.toml",
+     "raw": 10
+    },
+    {
+     "file": "lean-toolchain",
+     "raw": 1
+    }
+   ]
+  },
+  "lean4-astra": {
+   "arm": "Lean 4",
+   "source_root": "<stage3-arms>/lean4-astra",
+   "buckets": {
+    "Executable": {
+     "raw": 145,
+     "net": 115,
+     "wrapped": 115
+    },
+    "Specification": {
+     "raw": 377,
+     "net": 303,
+     "wrapped": 304
+    },
+    "Proof or harness": {
+     "raw": 1017,
+     "net": 955,
+     "wrapped": 1062
+    },
+    "TCB shim": {
+     "raw": 27,
+     "net": 24,
+     "wrapped": 24
+    },
+    "Tests": {
+     "raw": 321,
+     "net": 318,
+     "wrapped": 333
+    },
+    "Generated": {
+     "raw": 276,
+     "net": 276,
+     "wrapped": 436
+    }
+   },
+   "Total": {
+    "raw": 1566,
+    "net": 1397,
+    "wrapped": 1505
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 404,
+    "net": 327,
+    "wrapped": 328
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 377,
+     "net": 303,
+     "wrapped": 304
+    },
+    "Proof or harness": {
+     "raw": 1017,
+     "net": 955,
+     "wrapped": 1062
+    },
+    "Executable": {
+     "raw": 145,
+     "net": 115,
+     "wrapped": 115
+    },
+    "must_read": {
+     "raw": 404,
+     "net": 327,
+     "wrapped": 328
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "Gate/PathSecurity.lean:Security.PathRequest",
+    "Gate/PathSecurity.lean:Security.strengthen",
+    "Gate/PipeSecurity.lean:Security.Closed",
+    "Gate/Total.lean:Safety.Framed"
+   ],
+   "exported_claims": [
+    "Proof.L3",
+    "Safety.L2",
+    "Security.I1",
+    "Security.I2",
+    "Security.I3",
+    "Security.I4",
+    "Security.allowExactly",
+    "Security.malformedPipe",
+    "core"
+   ],
+   "files": [
+    {
+     "file": "CheckAxioms.lean",
+     "sha256": "f7f6c2e8b54eea2990995cd50347b1e0c0601951628f892f9939645ce00ce27c",
+     "mode": "proof",
+     "lines": 235,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 235,
+       "net": 235,
+       "wrapped": 235
+      }
+     }
+    },
+    {
+     "file": "Gate.lean",
+     "sha256": "a6df8d80a8280eaca3599ab163a2f855ee10e891f2e7b9fcd4991582cb2a1c01",
+     "mode": "proof",
+     "lines": 16,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 16,
+       "net": 16,
+       "wrapped": 16
+      }
+     }
+    },
+    {
+     "file": "Main.lean",
+     "sha256": "7de190a801bf2ce347dd397844376800b0da04f67f389485c10ceafac715b470",
+     "mode": "shim",
+     "lines": 27,
+     "buckets": {
+      "TCB shim": {
+       "raw": 27,
+       "net": 24,
+       "wrapped": 24
+      }
+     }
+    },
+    {
+     "file": "examples.py",
+     "sha256": "8ff9b4e28d4e02e84dcae5f5fe360266516aca312940258f6a01a5f6d16893bf",
+     "mode": "test",
+     "lines": 13,
+     "buckets": {
+      "Tests": {
+       "raw": 13,
+       "net": 13,
+       "wrapped": 14
+      }
+     }
+    },
+    {
+     "file": "independent.py",
+     "sha256": "651b10a9edd4da5143204248b37c0ed383e62a88c586d8338bea9d62360e2ffc",
+     "mode": "test",
+     "lines": 21,
+     "buckets": {
+      "Tests": {
+       "raw": 21,
+       "net": 21,
+       "wrapped": 21
+      }
+     }
+    },
+    {
+     "file": "inventory.py",
+     "sha256": "4deb01ec2f4da46e600545e154daf22f543512c6f31b18fbecaeba1a011b9a1f",
+     "mode": "test",
+     "lines": 46,
+     "buckets": {
+      "Tests": {
+       "raw": 46,
+       "net": 46,
+       "wrapped": 46
+      }
+     }
+    },
+    {
+     "file": "lines.py",
+     "sha256": "845d2a5cc666cdd3a5ae436eee64d502e6b39b20981391a1c067152e4d06ba29",
+     "mode": "test",
+     "lines": 47,
+     "buckets": {
+      "Tests": {
+       "raw": 47,
+       "net": 47,
+       "wrapped": 50
+      }
+     }
+    },
+    {
+     "file": "stress.py",
+     "sha256": "7ebdf1a569cbb343d6a9b7ef3cebbdd3ecd8146bbf1e6edcb86971f67572e6a9",
+     "mode": "test",
+     "lines": 92,
+     "buckets": {
+      "Tests": {
+       "raw": 92,
+       "net": 89,
+       "wrapped": 91
+      }
+     }
+    },
+    {
+     "file": "table.py",
+     "sha256": "507640a764397f917090bc51bfedf85a3989d0fabfd8fc44b76b2d9c977e14ce",
+     "mode": "test",
+     "lines": 17,
+     "buckets": {
+      "Tests": {
+       "raw": 17,
+       "net": 17,
+       "wrapped": 18
+      }
+     }
+    },
+    {
+     "file": "test.py",
+     "sha256": "e2cbec53714f472140b6350157f04d09fb698149165f59994b860d17dea63880",
+     "mode": "test",
+     "lines": 65,
+     "buckets": {
+      "Tests": {
+       "raw": 65,
+       "net": 65,
+       "wrapped": 72
+      }
+     }
+    },
+    {
+     "file": "verify.sh",
+     "sha256": "75ddffb743eecb7723f2804e0ed5cdd2685c5ca632791ea00cc6dec965ee3c47",
+     "mode": "test",
+     "lines": 20,
+     "buckets": {
+      "Tests": {
+       "raw": 20,
+       "net": 20,
+       "wrapped": 21
+      }
+     }
+    },
+    {
+     "file": "Gate/BitProof.lean",
+     "sha256": "b5b2b6d1b42c63f502ee0439d17c94bf30db77cd2424301de6a43214c655fe5a",
+     "mode": "lean:proof",
+     "lines": 46,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 46,
+       "net": 38,
+       "wrapped": 38
+      }
+     }
+    },
+    {
+     "file": "Gate/Bits.lean",
+     "sha256": "a0cfaca5b559f98475f38bfafd7d24fe5607d45c56ff70bca4560b8d94cf12bb",
+     "mode": "lean:exec",
+     "lines": 39,
+     "buckets": {
+      "Executable": {
+       "raw": 39,
+       "net": 29,
+       "wrapped": 29
+      }
+     }
+    },
+    {
+     "file": "Gate/Bridge.lean",
+     "sha256": "908375b8ecb7636c376ea29d6eccdd04c2a6514c7f620bc6895b7742ec2dd1ad",
+     "mode": "lean:proof",
+     "lines": 96,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 96,
+       "net": 83,
+       "wrapped": 83
+      }
+     }
+    },
+    {
+     "file": "Gate/Core.lean",
+     "sha256": "318555bd6cf8bcaa908035ef2ef903544b5020e729a5fbaa33a2bfa74a6a458b",
+     "mode": "lean:exec",
+     "lines": 106,
+     "buckets": {
+      "Executable": {
+       "raw": 106,
+       "net": 86,
+       "wrapped": 86
+      }
+     }
+    },
+    {
+     "file": "Gate/Equivalence.lean",
+     "sha256": "059b42937a3a6be7396b65fd7e596b8394bf2bfafccfdd0b2a04034684473db4",
+     "mode": "lean:proof",
+     "lines": 82,
+     "buckets": {
+      "Specification": {
+       "raw": 2,
+       "net": 1,
+       "wrapped": 1
+      },
+      "Proof or harness": {
+       "raw": 80,
+       "net": 73,
+       "wrapped": 73
+      }
+     }
+    },
+    {
+     "file": "Gate/Examples.lean",
+     "sha256": "b2584ceaa4bd3aa66126e321648e00798b5cf0f3acdb0547b8e75f2731758494",
+     "mode": "proof",
+     "lines": 195,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 195,
+       "net": 192,
+       "wrapped": 298
+      }
+     }
+    },
+    {
+     "file": "Gate/Language.lean",
+     "sha256": "d697489e739cc308ba3f291c3854587656db6b0dae70c7ae589a0697f0cdaefb",
+     "mode": "lean:spec",
+     "lines": 158,
+     "buckets": {
+      "Specification": {
+       "raw": 158,
+       "net": 127,
+       "wrapped": 128
+      }
+     }
+    },
+    {
+     "file": "Gate/Lexer.lean",
+     "sha256": "2c12427dfa50934d200818513a29e0d681794fba545af8c15f12ad55250d629c",
+     "mode": "lean:spec",
+     "lines": 48,
+     "buckets": {
+      "Specification": {
+       "raw": 16,
+       "net": 11,
+       "wrapped": 11
+      },
+      "Proof or harness": {
+       "raw": 32,
+       "net": 31,
+       "wrapped": 31
+      }
+     }
+    },
+    {
+     "file": "Gate/Matcher.lean",
+     "sha256": "953cdc3561dde653521c34ce27693ef5c32b645cb28ef793826ae3755faaf1fd",
+     "mode": "lean:proof",
+     "lines": 74,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 74,
+       "net": 66,
+       "wrapped": 66
+      }
+     }
+    },
+    {
+     "file": "Gate/Model.lean",
+     "sha256": "cafa24a3cdf358f5b343fea74fed8512574b42cc4be746bcf72da52f5b5bc099",
+     "mode": "lean:spec",
+     "lines": 59,
+     "buckets": {
+      "Specification": {
+       "raw": 59,
+       "net": 52,
+       "wrapped": 52
+      }
+     }
+    },
+    {
+     "file": "Gate/PathSecurity.lean",
+     "sha256": "c38d7b2e5f6037bd4907bdc6f6f5eff1a5e99f8089915f031c0225895a9e9dd1",
+     "mode": "lean:proof",
+     "lines": 99,
+     "buckets": {
+      "Specification": {
+       "raw": 20,
+       "net": 16,
+       "wrapped": 16
+      },
+      "Proof or harness": {
+       "raw": 79,
+       "net": 73,
+       "wrapped": 73
+      }
+     }
+    },
+    {
+     "file": "Gate/PipeSecurity.lean",
+     "sha256": "a99af0c1a1b61ad112c0731444c077a3542d0944ae4b982e0d15ef8685a171fb",
+     "mode": "lean:proof",
+     "lines": 123,
+     "buckets": {
+      "Specification": {
+       "raw": 19,
+       "net": 16,
+       "wrapped": 16
+      },
+      "Proof or harness": {
+       "raw": 104,
+       "net": 97,
+       "wrapped": 98
+      }
+     }
+    },
+    {
+     "file": "Gate/Success.lean",
+     "sha256": "c3a752cef6a31c958c28b6ed2a1169109b9bfbfe0e7c088f63c101a7253bcaea",
+     "mode": "lean:proof",
+     "lines": 37,
+     "buckets": {
+      "Specification": {
+       "raw": 11,
+       "net": 9,
+       "wrapped": 9
+      },
+      "Proof or harness": {
+       "raw": 26,
+       "net": 23,
+       "wrapped": 23
+      }
+     }
+    },
+    {
+     "file": "Gate/Table.lean",
+     "sha256": "e4ee56f85f15c118ce8d7f3ef02d0f9ce4958d8b4d1ef0e3f5731c42cdd1daad",
+     "mode": "generated",
+     "lines": 276,
+     "buckets": {
+      "Generated": {
+       "raw": 276,
+       "net": 276,
+       "wrapped": 436
+      }
+     }
+    },
+    {
+     "file": "Gate/Total.lean",
+     "sha256": "588669f7dbc6f6dcde750c28203f38d5e6f838151f4a6cc55862656177e1263b",
+     "mode": "lean:proof",
+     "lines": 42,
+     "buckets": {
+      "Specification": {
+       "raw": 8,
+       "net": 4,
+       "wrapped": 4
+      },
+      "Proof or harness": {
+       "raw": 34,
+       "net": 28,
+       "wrapped": 28
+      }
+     }
+    },
+    {
+     "file": "Gate/Wire.lean",
+     "sha256": "9737536feb2226b78d253ead642c2486e4b61a89021822c2d515c7bb083d1312",
+     "mode": "lean:spec",
+     "lines": 84,
+     "buckets": {
+      "Specification": {
+       "raw": 84,
+       "net": 67,
+       "wrapped": 67
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "lakefile.toml",
+     "raw": 10
+    },
+    {
+     "file": "lean-toolchain",
+     "raw": 1
+    }
+   ]
+  },
+  "lean4-neon": {
+   "arm": "Lean 4",
+   "source_root": "<stage3-arms>/lean4-neon",
+   "buckets": {
+    "Executable": {
+     "raw": 773,
+     "net": 660,
+     "wrapped": 660
+    },
+    "Specification": {
+     "raw": 1242,
+     "net": 1021,
+     "wrapped": 1025
+    },
+    "Proof or harness": {
+     "raw": 5249,
+     "net": 4870,
+     "wrapped": 5023
+    },
+    "TCB shim": {
+     "raw": 61,
+     "net": 48,
+     "wrapped": 48
+    },
+    "Tests": {
+     "raw": 877,
+     "net": 771,
+     "wrapped": 796
+    },
+    "Generated": {
+     "raw": 347,
+     "net": 326,
+     "wrapped": 328
+    }
+   },
+   "Total": {
+    "raw": 7325,
+    "net": 6599,
+    "wrapped": 6756
+   },
+   "must_read_formula": "Specification + TCB shim",
+   "must_read": {
+    "raw": 1303,
+    "net": 1069,
+    "wrapped": 1073
+   },
+   "variant_all_contracts": {
+    "Specification": {
+     "raw": 1242,
+     "net": 1021,
+     "wrapped": 1025
+    },
+    "Proof or harness": {
+     "raw": 5249,
+     "net": 4870,
+     "wrapped": 5023
+    },
+    "Executable": {
+     "raw": 773,
+     "net": 660,
+     "wrapped": 660
+    },
+    "must_read": {
+     "raw": 1303,
+     "net": 1069,
+     "wrapped": 1073
+    }
+   },
+   "shared_declarations_counted_as_specification": [
+    "Gate/Core/PathPolicy.lean:Gate.Core.canonStepSeg",
+    "Gate/Core/PathPolicy.lean:Gate.Core.execCanonSplitLoop",
+    "Gate/Core/PathPolicy.lean:Gate.Core.execCanonicalize",
+    "Gate/Core/PathPolicy.lean:Gate.Core.execCheckPathCaps",
+    "Gate/Core/PathPolicy.lean:Gate.Core.hasWildcardByte",
+    "Gate/Core/PathPolicy.lean:Gate.Core.hasWildcardByteLoop",
+    "Gate/Core/PathPolicy.lean:Gate.Core.isPathWildcardByte",
+    "Gate/Core/PathPolicy.lean:Gate.Core.joinCanonSegments",
+    "Gate/Core/Wire.lean:Gate.Core.decodeOp03",
+    "Gate/Core/Wire.lean:Gate.Core.encodeAggOk",
+    "Gate/Core/Wire.lean:Gate.Core.encodePathOk",
+    "Gate/Core/Wire.lean:Gate.Core.pushBytes",
+    "Gate/Core/Wire.lean:Gate.Core.pushU16BE",
+    "Gate/Core/Wire.lean:Gate.Core.readBytes",
+    "Gate/Core/Wire.lean:Gate.Core.readClasses",
+    "Gate/Core/Wire.lean:Gate.Core.readClassesLoop",
+    "Gate/Core/Wire.lean:Gate.Core.readU16BE",
+    "Gate/Core/Wire.lean:Gate.Core.readU8",
+    "Gate/Types.lean:Gate.AggVerdict",
+    "Gate/Types.lean:Gate.Cause",
+    "Gate/Types.lean:Gate.Cause.toUInt8",
+    "Gate/Types.lean:Gate.Decision",
+    "Gate/Types.lean:Gate.Decision.toUInt8",
+    "Gate/Types.lean:Gate.DenyKind",
+    "Gate/Types.lean:Gate.DenyKind.toUInt8",
+    "Gate/Types.lean:Gate.GlobToken",
+    "Gate/Types.lean:Gate.LexCode",
+    "Gate/Types.lean:Gate.LexCode.toUInt8",
+    "Gate/Types.lean:Gate.Policy",
+    "Gate/Types.lean:Gate.SegClass",
+    "Gate/Types.lean:Gate.SegClass.fromUInt8?",
+    "Gate/Types.lean:Gate.SegClass.toUInt8",
+    "Gate/Types.lean:Gate.Status",
+    "Gate/Types.lean:Gate.Status.toUInt8",
+    "Gate/Types.lean:Gate.Tier",
+    "Gate/Types.lean:Gate.Tier.toUInt8",
+    "Gate/Types.lean:Gate.Verdict",
+    "Gate/Types.lean:Gate.Verdict.toUInt8",
+    "Gate/Types.lean:Gate.decisiveNone",
+    "Gate/Types.lean:Gate.maxClasses",
+    "Gate/Types.lean:Gate.maxCmdLen",
+    "Gate/Types.lean:Gate.maxFrameBody",
+    "Gate/Types.lean:Gate.maxGlobLen",
+    "Gate/Types.lean:Gate.maxPathLen",
+    "Gate/Types.lean:Gate.maxSafeEntries",
+    "Gate/Types.lean:Gate.maxSafeEntryLen",
+    "Gate/Types.lean:Gate.maxSegments",
+    "Gate/Types.lean:Gate.maxTotalGlobs",
+    "Gate/Types.lean:Gate.maxTotalTokens"
+   ],
+   "exported_claims": [
+    "Gate.Core.handleFrame",
+    "Gate.Proofs.l2_handleFrame_bounded",
+    "Gate.Proofs.l2_handleFrame_unrestricted",
+    "Gate.Proofs.l3_aggregatePipelineVerdict_eq",
+    "Gate.Proofs.l3_evalPathPolicy_eq",
+    "Gate.Proofs.l3_handleFrame_eq_specHandleFrame",
+    "Gate.Proofs.l3_handleFrame_within_caps",
+    "Gate.Proofs.l4_I1_evalPathPolicy",
+    "Gate.Proofs.l4_I1_protected_dominance",
+    "Gate.Proofs.l4_I2_deny_monotonicity",
+    "Gate.Proofs.l4_I2_evalPathPolicy",
+    "Gate.Proofs.l4_I3_allow_complete",
+    "Gate.Proofs.l4_I3_fail_closed",
+    "Gate.Proofs.l4_I4_secret_dominance",
+    "Gate.Proofs.l4_op01_allow_nonvacuous",
+    "Gate.handleFrame"
+   ],
+   "files": [
+    {
+     "file": "CheckAxioms.lean",
+     "sha256": "cf04f07f149575b4883f5de1f0cb5d46f4294e6d7e5c867a68581072fa1fbdb5",
+     "mode": "proof",
+     "lines": 188,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 188,
+       "net": 160,
+       "wrapped": 160
+      }
+     }
+    },
+    {
+     "file": "Gate.lean",
+     "sha256": "e1b47d3dc68fec601dfe9cd520ec7ce2f9e3a9ede3f5258410dd7d5cb7be47ea",
+     "mode": "lean:exec",
+     "lines": 28,
+     "buckets": {
+      "Executable": {
+       "raw": 28,
+       "net": 24,
+       "wrapped": 24
+      }
+     }
+    },
+    {
+     "file": "Main.lean",
+     "sha256": "4f62b6f2dd1e2486bd2d5e15db9eb832dce7027db619fb7006d074d4fb800138",
+     "mode": "shim",
+     "lines": 61,
+     "buckets": {
+      "TCB shim": {
+       "raw": 61,
+       "net": 48,
+       "wrapped": 48
+      }
+     }
+    },
+    {
+     "file": "Gate/Types.lean",
+     "sha256": "a5cab903e09e95ad1a3027fde218f054783f5a5935533201cf982ea89d4e3346",
+     "mode": "lean:exec",
+     "lines": 196,
+     "buckets": {
+      "Executable": {
+       "raw": 7,
+       "net": 5,
+       "wrapped": 5
+      },
+      "Specification": {
+       "raw": 189,
+       "net": 160,
+       "wrapped": 160
+      }
+     }
+    },
+    {
+     "file": "Gate/UnicodeTable.lean",
+     "sha256": "e255c857f6b94c79a94fa3f3167d77feb9eedb3615219855d1324008eaa849ff",
+     "mode": "generated",
+     "lines": 347,
+     "buckets": {
+      "Generated": {
+       "raw": 347,
+       "net": 326,
+       "wrapped": 328
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Aggregate.lean",
+     "sha256": "1a13a06fc88fdf6f1b78d97b7dadadc99b25b63332c34e87a2d54482c01d7e15",
+     "mode": "lean:exec",
+     "lines": 71,
+     "buckets": {
+      "Executable": {
+       "raw": 71,
+       "net": 64,
+       "wrapped": 64
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Glob.lean",
+     "sha256": "a1c0820559e02bd7b640e685237f8fd864975900776b041bd7fe3132bde34a21",
+     "mode": "lean:exec",
+     "lines": 105,
+     "buckets": {
+      "Executable": {
+       "raw": 101,
+       "net": 82,
+       "wrapped": 82
+      },
+      "Proof or harness": {
+       "raw": 4,
+       "net": 4,
+       "wrapped": 4
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Lexer.lean",
+     "sha256": "5c5718265d0dea71fd51915a88791febf5aea459e024872f0cc4182232526a07",
+     "mode": "lean:exec",
+     "lines": 277,
+     "buckets": {
+      "Executable": {
+       "raw": 195,
+       "net": 171,
+       "wrapped": 171
+      },
+      "Proof or harness": {
+       "raw": 82,
+       "net": 77,
+       "wrapped": 78
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Lower.lean",
+     "sha256": "173237218aa98e4695d26719881d2555a44aeb224905830f7df113e8e1cf831f",
+     "mode": "lean:exec",
+     "lines": 37,
+     "buckets": {
+      "Executable": {
+       "raw": 34,
+       "net": 27,
+       "wrapped": 27
+      },
+      "Proof or harness": {
+       "raw": 3,
+       "net": 3,
+       "wrapped": 3
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/PathPolicy.lean",
+     "sha256": "f8ad0ce4c73bf45b2f4f9131cbe3daefab81066afb5cc8746b3b27d70a77c3be",
+     "mode": "lean:exec",
+     "lines": 166,
+     "buckets": {
+      "Executable": {
+       "raw": 84,
+       "net": 68,
+       "wrapped": 68
+      },
+      "Specification": {
+       "raw": 78,
+       "net": 64,
+       "wrapped": 64
+      },
+      "Proof or harness": {
+       "raw": 4,
+       "net": 4,
+       "wrapped": 4
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Utf8.lean",
+     "sha256": "ea4771319c0612851ae3fecda4d4954d36a83632dbf7f52d95429c5c5d58d08f",
+     "mode": "lean:exec",
+     "lines": 156,
+     "buckets": {
+      "Executable": {
+       "raw": 123,
+       "net": 104,
+       "wrapped": 104
+      },
+      "Proof or harness": {
+       "raw": 33,
+       "net": 32,
+       "wrapped": 32
+      }
+     }
+    },
+    {
+     "file": "Gate/Core/Wire.lean",
+     "sha256": "f3b38a28b4df863c414952fec9d45d0871da6fd52344d0171b367d5711c8a1c8",
+     "mode": "lean:exec",
+     "lines": 223,
+     "buckets": {
+      "Executable": {
+       "raw": 130,
+       "net": 115,
+       "wrapped": 115
+      },
+      "Specification": {
+       "raw": 93,
+       "net": 79,
+       "wrapped": 79
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/Glob.lean",
+     "sha256": "c704f52d4f2f053287355ae8b6b4f9a2ffbcb9e4ed783d6bb43c28e8de138165",
+     "mode": "lean:proof",
+     "lines": 500,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 500,
+       "net": 475,
+       "wrapped": 483
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/L2.lean",
+     "sha256": "2804de492ab65b8dc26c9ad14722e89b0212b766c287a38c13c99b12cec34eec",
+     "mode": "lean:proof",
+     "lines": 183,
+     "buckets": {
+      "Specification": {
+       "raw": 9,
+       "net": 4,
+       "wrapped": 5
+      },
+      "Proof or harness": {
+       "raw": 174,
+       "net": 156,
+       "wrapped": 158
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/L3.lean",
+     "sha256": "e6ce51af058ac9c7cfbcd7e0652c2f409c4e86e19ab666d4106aadc7034f0b06",
+     "mode": "lean:proof",
+     "lines": 250,
+     "buckets": {
+      "Specification": {
+       "raw": 19,
+       "net": 12,
+       "wrapped": 13
+      },
+      "Proof or harness": {
+       "raw": 231,
+       "net": 219,
+       "wrapped": 221
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/L4.lean",
+     "sha256": "8e0817822310cd95f68df45a397ec5fde1374817de5ac486e372916250d151f2",
+     "mode": "lean:proof",
+     "lines": 807,
+     "buckets": {
+      "Specification": {
+       "raw": 152,
+       "net": 118,
+       "wrapped": 119
+      },
+      "Proof or harness": {
+       "raw": 655,
+       "net": 615,
+       "wrapped": 634
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/Lexer.lean",
+     "sha256": "68711d3e5911c10447df244e001b63d3e9de773b20e28d9bce2a59b5ed784164",
+     "mode": "lean:proof",
+     "lines": 761,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 761,
+       "net": 720,
+       "wrapped": 762
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/Lower.lean",
+     "sha256": "5e5d6234a553c4a4286d662ae0a8918306b648643a5a5ce89de22688a416bfb2",
+     "mode": "lean:proof",
+     "lines": 369,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 369,
+       "net": 336,
+       "wrapped": 338
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/PathHelpers.lean",
+     "sha256": "edb118fbbc7a92b691214bd7f336b990d707ec038d9cd3003b90b907190e3a3e",
+     "mode": "lean:proof",
+     "lines": 841,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 841,
+       "net": 786,
+       "wrapped": 802
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/Utf8.lean",
+     "sha256": "57ed41b9c8284ad27cc6f0239bbcda6a51cf98f82c8e82273a3d18b11d752a5f",
+     "mode": "lean:proof",
+     "lines": 454,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 454,
+       "net": 424,
+       "wrapped": 436
+      }
+     }
+    },
+    {
+     "file": "Gate/Proofs/WireHelpers.lean",
+     "sha256": "1d7082715666834d04c099b7d073ccc512e5e481af86fe445cabbd62e3374745",
+     "mode": "lean:proof",
+     "lines": 621,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 621,
+       "net": 567,
+       "wrapped": 590
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Examples.lean",
+     "sha256": "55c51a78e226062693317f5d906ef2e03646d79b70faf81f95e0246006639541",
+     "mode": "proof",
+     "lines": 119,
+     "buckets": {
+      "Proof or harness": {
+       "raw": 119,
+       "net": 92,
+       "wrapped": 118
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Model.lean",
+     "sha256": "d3d3531e12f69f115c28651e0f0de428723cd23abeb237fd645fd120258a621e",
+     "mode": "lean:spec",
+     "lines": 152,
+     "buckets": {
+      "Specification": {
+       "raw": 152,
+       "net": 134,
+       "wrapped": 134
+      }
+     }
+    },
+    {
+     "file": "Gate/Spec/Predicates.lean",
+     "sha256": "49b1e9df9dd3e4e8485137dbe2011b1680b1f5a6288b0e5861b958f60b973443",
+     "mode": "lean:spec",
+     "lines": 760,
+     "buckets": {
+      "Specification": {
+       "raw": 550,
+       "net": 450,
+       "wrapped": 451
+      },
+      "Proof or harness": {
+       "raw": 210,
+       "net": 200,
+       "wrapped": 200
+      }
+     }
+    },
+    {
+     "file": "scripts/fuzz_gate.py",
+     "sha256": "f6a210b5a726ce926280255eeab6471ffcdb33c1a4a1abc5e74cc37339f3b2ac",
+     "mode": "test",
+     "lines": 408,
+     "buckets": {
+      "Tests": {
+       "raw": 408,
+       "net": 380,
+       "wrapped": 395
+      }
+     }
+    },
+    {
+     "file": "scripts/test_gate.py",
+     "sha256": "05195157b0b101a583d7158ce12af86c1a2ee1f729f12194e260a4c766f59f01",
+     "mode": "test",
+     "lines": 469,
+     "buckets": {
+      "Tests": {
+       "raw": 469,
+       "net": 391,
+       "wrapped": 401
+      }
+     }
+    }
+   ],
+   "manifests_not_counted": [
+    {
+     "file": "lakefile.toml",
+     "raw": 10
+    },
+    {
+     "file": "lean-toolchain",
+     "raw": 1
+    }
+   ]
+  }
+ },
+ "auditor_comparison": {
+  "verus-opus": {
+   "auditor_net": 1068,
+   "common_script_net": 954,
+   "delta": -114,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 1128,
+   "why": "The auditor counted public proof statements and exported contracts, read here as every pub item: 57 net contract lines of public core functions, 63 of public lemmas and some constants of examples.rs. The common script counts only the contract of handle and the six registered theorems, and adds the core types that the model names. The audit has no line record, so this split is approximate."
+  },
+  "verus-astra": {
+   "auditor_net": 1177,
+   "common_script_net": 1074,
+   "delta": -103,
+   "auditor_net_exported_contracts_only": 1070,
+   "common_script_net_all_contracts": 1181,
+   "why": "The auditor's headline counts the contracts of all internal functions. The auditor's own exported-only figure is 4 lines from the common script."
+  },
+  "verus-neon": {
+   "auditor_net": 1714,
+   "common_script_net": 1421,
+   "delta": -293,
+   "auditor_net_exported_contracts_only": 1425,
+   "common_script_net_all_contracts": 1710,
+   "why": "The auditor's headline includes 289 net lines of internal contracts. The auditor's own exported-only figure is 4 lines from the common script."
+  },
+  "kani-opus": {
+   "auditor_net": 1865,
+   "common_script_net": 1770,
+   "delta": -95,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 1770,
+   "why": "Two effects. Example tables (103 net lines) are Proof or harness, not Specification, and 16 lines of module declarations that only the verifier or the tests compile leave Executable. Guards, named predicates, expected values, constants and one helper of the asserted properties (24 lines) become Specification."
+  },
+  "kani-astra": {
+   "auditor_net": 1664,
+   "common_script_net": 1523,
+   "delta": -141,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 1523,
+   "why": "Example tables (95 net lines) and the compile-time evaluation of the examples (50) are Proof or harness, not Specification. The auditor's count already held most named predicates. The guards of the asserted properties add 4 lines."
+  },
+  "kani-neon": {
+   "auditor_net": 2850,
+   "common_script_net": 2936,
+   "delta": 86,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 2936,
+   "why": "Guards, named predicates, expected values, frame decoding and three helpers of the asserted properties (86 net lines) become Specification. The auditor had counted them as harness. The lookup function with range rules (231 net lines) is dual-role code, as the auditor ruled."
+  },
+  "lean4-opus": {
+   "auditor_net": 450,
+   "common_script_net": 409,
+   "delta": -41,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 409,
+   "why": "The auditor counted 30 net lines of witness and validation statements, 9 lines of build manifests and 2 namespace lines. None of the statements is registered for L2, L3 or L4."
+  },
+  "lean4-astra": {
+   "auditor_net": 325,
+   "common_script_net": 327,
+   "delta": 2,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 327,
+   "why": "Two import lines of model files. Otherwise identical."
+  },
+  "lean4-neon": {
+   "auditor_net": 1023,
+   "common_script_net": 1069,
+   "delta": 46,
+   "auditor_net_exported_contracts_only": null,
+   "common_script_net_all_contracts": 1069,
+   "why": "The auditor counted 92 net lines of evaluated examples. The common script leaves them out, but adds 148 net lines of core functions that the exported I1, I2 and I3 statements name (caps check, canonicaliser, decoder, encoders), and moves 10 import and namespace lines."
+  }
+ },
+ "sample_check": {
+  "size": 50,
+  "seed": "rattle-stage3-section-6.3-sample-3",
+  "agreements": 50,
+  "disagreements": [],
+  "method": "Net lines grouped by arm and bucket, ordered by SHA-256 of seed, build, file and line. One line for every stratum, then further rounds over the four core buckets. Labels were given by reading each line in context before the script label was shown. The reviewer wrote this script: self-check, not an independent audit. This is the third sample. The first gave 49 of 50 and led to a correction of rule R10. The second gave 50 of 50. The third was drawn and labelled afresh after the correction of rule R6. In addition, every net line of the Kani harness files was read against the script label.",
+  "strata_net_lines": {
+   "Rust / Executable": 2335,
+   "Rust / TCB shim": 162,
+   "Rust / Tests": 3763,
+   "Rattle / Tests": 571,
+   "Rattle / Proof or harness": 5968,
+   "Rattle / Specification": 1934,
+   "Rattle / Executable": 3128,
+   "Rattle / Generated": 748,
+   "Rust + Verus / Tests": 1356,
+   "Rust + Verus / Executable": 3180,
+   "Rust + Verus / Proof or harness": 4566,
+   "Rust + Verus / Specification": 3291,
+   "Rust + Verus / Generated": 4488,
+   "Rust + Verus / TCB shim": 158,
+   "Rust + Kani / Executable": 2701,
+   "Rust + Kani / Specification": 3361,
+   "Rust + Kani / Proof or harness": 771,
+   "Rust + Kani / Tests": 1596,
+   "Rust + Kani / Generated": 2985,
+   "Rust + Kani / TCB shim": 167,
+   "Lean 4 / Proof or harness": 8511,
+   "Lean 4 / TCB shim": 95,
+   "Lean 4 / Tests": 1683,
+   "Lean 4 / Executable": 1120,
+   "Lean 4 / Generated": 841,
+   "Lean 4 / Specification": 1710
+  },
+  "lines": [
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Core/Lexer.lean",
+    "line": 24,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "if hi : i < bs.size then"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Proofs/Utf8.lean",
+    "line": 261,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "have hl := congrArg List.length hd"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Proofs/L4.lean",
+    "line": 336,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "let req := ByteArray.mk (Spec.specEncodeOp01Req p.data.toList pol).toArray"
+   },
+   {
+    "build": "lean4-astra",
+    "file": "Main.lean",
+    "line": 8,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "data := data ++ part"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/policy/src/lib.rt",
+    "line": 212,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "return (VERDICT_REFUSED_RELATIVE, Vec::new());"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/unicode/proofs/Lib.antt",
+    "line": 6,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "from Rattle.core.specs.Lemmas.Auto use auto"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/aggregate/specs/Lib.antt",
+    "line": 28,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "(agg_loop_spec rest (k + 1) dec tier dk dsv)))"
+   },
+   {
+    "build": "rust-astra",
+    "file": "src/command.rs",
+    "line": 134,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "return Err((10, 0));"
+   },
+   {
+    "build": "rust-neon",
+    "file": "src/main.rs",
+    "line": 81,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "}"
+   },
+   {
+    "build": "kani-astra",
+    "file": "src/path.rs",
+    "line": 71,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "w -= 1;"
+   },
+   {
+    "build": "kani-astra",
+    "file": "src/proofs.rs",
+    "line": 345,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "let after = ["
+   },
+   {
+    "build": "kani-neon",
+    "file": "src/spec_predicates.rs",
+    "line": 72,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "} else {"
+   },
+   {
+    "build": "kani-neon",
+    "file": "src/main.rs",
+    "line": 21,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "return ReadLen::EofAtBoundary;"
+   },
+   {
+    "build": "verus-neon",
+    "file": "core/wire.rs",
+    "line": 551,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "{"
+   },
+   {
+    "build": "verus-opus",
+    "file": "core/examples.rs",
+    "line": 274,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "ensures eval(seq![0x2Fu8, 0x64u8, 0x65u8, 0x6Du8, 0x6Fu8, 0x2Fu8, 0x73u8, 0x65u8, 0x63u8, 0x72u8, 0x65u8, 0x74u8, 0x73u8, 0x2Fu8, 0x74u8, 0x6Fu8, 0x6Bu8, 0x65u8"
+   },
+   {
+    "build": "verus-neon",
+    "file": "core/spec_primitives.rs",
+    "line": 189,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "pub open spec fn is_valid_utf8(s: Seq<u8>) -> bool {"
+   },
+   {
+    "build": "verus-opus",
+    "file": "shim/main.rs",
+    "line": 10,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "match input.read(&mut buf[n..]) {"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/UnicodeTable.lean",
+    "line": 102,
+    "script_bucket": "Generated",
+    "reviewed_bucket": "Generated",
+    "agree": true,
+    "text": "(0x047C, 0x047D), (0x047E, 0x047F), (0x0480, 0x0481), (0x048A, 0x048B),"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "scripts/test_gate.py",
+    "line": 177,
+    "script_bucket": "Tests",
+    "reviewed_bucket": "Tests",
+    "agree": true,
+    "text": "(b\"/x\\xFF\", 2, b\"\"),"
+   },
+   {
+    "build": "rattle-opus",
+    "file": "src_stage1_gate/text/src/table.rt",
+    "line": 34,
+    "script_bucket": "Generated",
+    "reviewed_bucket": "Generated",
+    "agree": true,
+    "text": "0x024E024F, 0x03700371, 0x03720373, 0x03760377, 0x037F03F3, 0x038603AC, 0x038803AD, 0x038903AE,"
+   },
+   {
+    "build": "rattle-opus",
+    "file": "src/tests/oracle.py",
+    "line": 166,
+    "script_bucket": "Tests",
+    "reviewed_bucket": "Tests",
+    "agree": true,
+    "text": "P=lambda p,pol: b'\\1'+B(p)+b''.join(map(L,pol))"
+   },
+   {
+    "build": "rust-neon",
+    "file": "tests/spec_tests.rs",
+    "line": 890,
+    "script_bucket": "Tests",
+    "reviewed_bucket": "Tests",
+    "agree": true,
+    "text": "assert_eq!("
+   },
+   {
+    "build": "kani-neon",
+    "file": "src/unicode_lower.rs",
+    "line": 82,
+    "script_bucket": "Generated",
+    "reviewed_bucket": "Generated",
+    "agree": true,
+    "text": "(0x041A, 0x043A), (0x041B, 0x043B), (0x041C, 0x043C), (0x041D, 0x043D),"
+   },
+   {
+    "build": "kani-neon",
+    "file": "tests/wrapper_tests.rs",
+    "line": 98,
+    "script_bucket": "Tests",
+    "reviewed_bucket": "Tests",
+    "agree": true,
+    "text": "mixed.extend_from_slice(&[0x01, 0x00]);"
+   },
+   {
+    "build": "verus-neon",
+    "file": "core/unicode_table.rs",
+    "line": 835,
+    "script_bucket": "Generated",
+    "reviewed_bucket": "Generated",
+    "agree": true,
+    "text": "} // verus!"
+   },
+   {
+    "build": "verus-astra",
+    "file": "tests.rs",
+    "line": 58,
+    "script_bucket": "Tests",
+    "reviewed_bucket": "Tests",
+    "agree": true,
+    "text": "check(&mut child,pipe(b\"2>/dev/null\",1,&[]),vec![0,0,3,2,4,0,255,255]);"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Core/Aggregate.lean",
+    "line": 59,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "cause := .lexError, lexCode := e.toUInt8, decisive := decisiveNone }"
+   },
+   {
+    "build": "lean4-opus",
+    "file": "Gate/Proof/Lex.lean",
+    "line": 114,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "| .error e => .error e.wire"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Spec/Predicates.lean",
+    "line": 714,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "| some (prot, r2) =>"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Main.lean",
+    "line": 34,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "(n &&& 0xFF).toUInt8"
+   },
+   {
+    "build": "rattle-opus",
+    "file": "src_stage1_gate/path/src/lib.rt",
+    "line": 163,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "return 6;"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/gate_filter/proofs/Lib.antt",
+    "line": 239,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "rw (only_own ends) (elim known.read_exact_vec-r2.ensures.io ["
+   },
+   {
+    "build": "rattle-astra",
+    "file": "src_stage1_gate/specs/Lib.antt",
+    "line": 192,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "cond (eqb (byte c s) 62)"
+   },
+   {
+    "build": "rust-neon",
+    "file": "src/lexer.rs",
+    "line": 51,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "i += 1;"
+   },
+   {
+    "build": "rust-astra",
+    "file": "src/main.rs",
+    "line": 34,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "Err(_) => ExitCode::from(2),"
+   },
+   {
+    "build": "kani-neon",
+    "file": "src/path_policy.rs",
+    "line": 155,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "let mut eq_i = 0usize;"
+   },
+   {
+    "build": "kani-opus",
+    "file": "src/proofs_l3.rs",
+    "line": 20,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "}"
+   },
+   {
+    "build": "kani-astra",
+    "file": "src/predicates.rs",
+    "line": 197,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "err!(8, b)"
+   },
+   {
+    "build": "kani-neon",
+    "file": "src/main.rs",
+    "line": 62,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "}"
+   },
+   {
+    "build": "verus-astra",
+    "file": "core/lib.rs",
+    "line": 262,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "i = next.0;"
+   },
+   {
+    "build": "verus-neon",
+    "file": "core/path_policy.rs",
+    "line": 533,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "op01_within_caps_spec(span_view(frame@, path_sp), policy_spans_view(frame@, *pol)),"
+   },
+   {
+    "build": "verus-opus",
+    "file": "core/lexer.rs",
+    "line": 22,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "}"
+   },
+   {
+    "build": "verus-neon",
+    "file": "shim/main.rs",
+    "line": 62,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "let mut reader = stdin.lock();"
+   },
+   {
+    "build": "lean4-opus",
+    "file": "Gate/Core.lean",
+    "line": 69,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "structure Subject where"
+   },
+   {
+    "build": "lean4-neon",
+    "file": "Gate/Proofs/Utf8.lean",
+    "line": 318,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "have hshr : ((c - 0x10000) >>> 10).toNat = (c - 0x10000).toNat / 1024 := by"
+   },
+   {
+    "build": "lean4-astra",
+    "file": "Gate/Wire.lean",
+    "line": 30,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "deriving Repr"
+   },
+   {
+    "build": "lean4-astra",
+    "file": "Main.lean",
+    "line": 21,
+    "script_bucket": "TCB shim",
+    "reviewed_bucket": "TCB shim",
+    "agree": true,
+    "text": "let n := header.foldl (fun n b => 256*n + b.toNat) 0"
+   },
+   {
+    "build": "rattle-opus",
+    "file": "src_stage1_gate/path/src/lib.rt",
+    "line": 177,
+    "script_bucket": "Executable",
+    "reviewed_bucket": "Executable",
+    "agree": true,
+    "text": "return 8;"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/core_proto/proofs/Invariants.antt",
+    "line": 54,
+    "script_bucket": "Proof or harness",
+    "reviewed_bucket": "Proof or harness",
+    "agree": true,
+    "text": "items-measure = λ now. now.count - now.i;"
+   },
+   {
+    "build": "rattle-neon",
+    "file": "src_stage1_gate/core_proto/specs/Lib.antt",
+    "line": 221,
+    "script_bucket": "Specification",
+    "reviewed_bucket": "Specification",
+    "agree": true,
+    "text": "cond (eqb op 1) (HandleOpcode1Spec body resp)"
+   }
+  ]
+ }
+}
