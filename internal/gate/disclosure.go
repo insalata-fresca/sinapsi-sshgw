@@ -26,14 +26,43 @@ func CheckDirectory(command, dir string, verdict Result) Result {
 	if dir == "" {
 		return verdict
 	}
-	if SensitivePath(dir) {
+	if SensitivePath(dir) || protectedLocation(dir) {
 		return denySecret("sensitive working directory")
+	}
+	segments, _ := lexMode(command, true)
+	for _, segment := range segments {
+		if readsRecordStore(path.Base(segment.argv[0]), segment.argv[1:], dir) {
+			return denySecret("sensitive command or operand")
+		}
+		for _, token := range segment.argv[1:] {
+			for _, candidate := range commandPathCandidates(token) {
+				if !path.IsAbs(candidate) &&
+					(SensitivePath(path.Join(dir, candidate)) || protectedLocation(path.Join(dir, candidate))) {
+					return denySecret("sensitive command or operand")
+				}
+			}
+		}
+	}
+	return verdict
+}
+
+// protectedLocation checks the built-in file rules on a joined path.
+func protectedLocation(s string) bool {
+	key := globKey(path.Clean("/" + s))
+	return isProtectedPath(key) || (matchesAny(globalDeny, key) && !matchesAny(globalAllowOverride, key))
+}
+
+// CheckDirectory also applies the denylist configured for this server.
+func (a *Authorizer) CheckDirectory(command, dir string, verdict Result) Result {
+	verdict = CheckDirectory(command, dir, verdict)
+	if dir == "" || a == nil || a.policy == nil || verdict.Deny == DenySecretPath {
+		return verdict
 	}
 	segments, _ := lexMode(command, true)
 	for _, segment := range segments {
 		for _, token := range segment.argv[1:] {
 			for _, candidate := range commandPathCandidates(token) {
-				if !path.IsAbs(candidate) && SensitivePath(path.Join(dir, candidate)) {
+				if !path.IsAbs(candidate) && a.policy.blocksRelativeKey(globKey(path.Join(dir, candidate))) {
 					return denySecret("sensitive command or operand")
 				}
 			}

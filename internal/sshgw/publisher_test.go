@@ -235,7 +235,7 @@ func TestPublisherCancellationMarksQueuedUploads(t *testing.T) {
 	cancel()
 	p.run(ctx, func() (eventConnection, error) { t.Fatal("connected after cancellation"); return nil, nil })
 	p.DiscardPending() // A concurrent process shutdown must not double-report.
-	const marker = "CANON_0006_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED"
+	const marker = "UPLOAD_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED"
 	got := logs.String()
 	if len(p.queue) != 0 || strings.Count(got, marker) != 2 || !strings.Contains(got, marker+" target=999 id=first") || !strings.Contains(got, marker+" target=999 id=last") {
 		t.Fatalf("unexpected shutdown audit: %q", got)

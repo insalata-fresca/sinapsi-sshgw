@@ -32,7 +32,7 @@ Limits of the reference adapters:
 * Aggregation over supplied classes repeats the loop of `Authorizer.Authorize`,
   which cannot take classes without a production change.
   `TestStage1AggregateMatchesAuthorize` compares the two over the corpus.
-* Corpus aggregate frames take `rawSecretHit` and classes from the real Go
+* Corpus aggregate frames take `rawSecretHit` and classes from the frozen `internal/stage1gate` Go
   classifier, so they test aggregation, not classification.
 * Vectors whose path exceeds the 4096-byte cap expect `LIMIT_EXCEEDED` and are
   not compared with C#.

@@ -1,7 +1,7 @@
 //go:build stage1oracle
 
 // Package stage1 implements the wire protocol of docs/rattle-stage1-spec.md
-// section 7 over the Go reference adapters in internal/gate.
+// section 7 over the Go reference adapters in internal/stage1gate.
 package stage1
 
 import (
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1gate"
 )
 
 const (

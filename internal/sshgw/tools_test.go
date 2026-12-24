@@ -69,7 +69,7 @@ func testTools(t *testing.T) *Tools {
 
 func fixtureTools(t *testing.T, f Transport, shadow bool, emit func(DecisionEvent)) *Tools {
 	t.Helper()
-	reg, err := registry.ParseJSON([]byte(`[{"name":"default"},{"name":"other"},{"name":"limited","readFilePolicy":{"allow":["/safe/**"]}}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default"},{"name":"other"},{"name":"limited","readFilePolicy":{"allow":["/safe/**"]}}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestAdmissionAfterValidationAndAuthorization(t *testing.T) {
 }
 
 func TestListServersOmitsIdentityPaths(t *testing.T) {
-	reg, err := registry.ParseJSON([]byte(`[{"name":"fixture","host":"localhost","privateKey":"/private/key","certificate":"/private/cert.pub"}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"fixture","host":"localhost","privateKey":"/private/key","certificate":"/private/cert.pub"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,5 +387,53 @@ func TestListServersOmitsIdentityPaths(t *testing.T) {
 	}}}
 	if failed || !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected list-servers response: %v", got)
+	}
+}
+
+func testSite(t *testing.T) registry.SitePolicy {
+	t.Helper()
+	site, err := registry.ParseSite([]byte(`{"excludedServerNames":[],"excludedAddresses":[],"deniedWords":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return site
+}
+
+func TestExecuteDirectoryPolicy(t *testing.T) {
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","readFilePolicy":{"deny":["/srv/example/**"]}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/srv/example", "/srv/other"} {
+		f := &fakeTransport{}
+		tools, err := NewTools(reg, f, config.Defaults(), true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, failed := callTool(t, tools, "execute-command", `{"cmdString":"cat report","directory":`+quote(dir)+`}`)
+		want := dir == "/srv/other"
+		if failed || out["ok"] != want || (len(f.calls) > 0) != want {
+			t.Errorf("directory %q: %v calls %v", dir, out, f.calls)
+		}
+	}
+}
+
+func TestReadFileRecordPolicy(t *testing.T) {
+	for _, suffix := range []string{".journal", ".journal~"} {
+		for _, resolved := range []bool{false, true} {
+			f := &fakeTransport{}
+			name := "/srv/example/report"
+			expectedCalls := 0
+			if resolved {
+				f.realPath = name + suffix
+				expectedCalls = 1
+			} else {
+				name += suffix
+			}
+			out, failed := callTool(t, fixtureTools(t, f, false, nil), "read_file", `{"connectionName":"default","remotePath":`+quote(name)+`}`)
+			if failed || out["ok"] != false || len(f.calls) != expectedCalls || (resolved && f.calls[0] != "resolve") {
+				t.Errorf("suffix %q resolved %v: %v calls %v", suffix, resolved, out, f.calls)
+			}
+		}
 	}
 }

@@ -136,7 +136,7 @@ func TestWriteRootRestrictions(t *testing.T) {
 
 func TestWriteReadRestrictions(t *testing.T) {
 	for _, cmd := range []string{"ps auxe", "ps eww", "ps -ef e", "ps -auxe", "docker compose config", "podman compose config", "docker history --no-trunc app", "podman history --no-trunc app", "systemctl cat app", "/usr/local/bin/ls", "/usr/local/sbin/zfs destroy pool/a@s", "ls /srv/denied-host", "echo 9001", "ls /data/subvol-9001-disk-0", "echo vm-9001", "apt-get clean; rg pattern", "true && rg pattern", "echo ok | cat || rg pattern"} {
-		checkWrite(t, cmd, WritePolicy{}, false)
+		checkWrite(t, cmd, WritePolicy{SiteDeniedWords: []string{"9001", "denied-host"}}, false)
 	}
 	for _, verb := range []string{"sort", "grep x", "nl", "awk", "sed -n", "cut -c1", "strings", "od", "xxd", "base64", "diff x", "cmp x", "wc"} {
 		for _, name := range []string{"mysecret", "API_TOKEN", "authkey", "app.env", "x.pem"} {
@@ -255,12 +255,10 @@ func TestFinalReviewReadRestrictions(t *testing.T) {
 		}
 		checkWrite(t, cmd, WritePolicy{}, false)
 	}
-	for _, cmd := range []string{"git remote", "git var GIT_EDITOR", "git cat-file -t HEAD", "git cat-file -s HEAD", "git cat-file -e HEAD", "git log --oneline", "git reflog show", "git show -s", "uci show network.lan", "uci -q get network.lan.ipaddr", "curl -w '%{http_code}' http://127.0.0.1/", "systemd-analyze blame"} {
+	for _, cmd := range []string{"git remote", "git var GIT_EDITOR", "git branch --show-current", "git rev-parse --show-toplevel", "uci show dhcp.guest", "uci show network.lan.proto", "uci -q get network.lan.ipaddr", "curl -w '%{http_code}' http://127.0.0.1/", "systemd-analyze blame"} {
 		checkWrite(t, cmd, WritePolicy{}, true)
 	}
-	for _, flag := range []string{"--stat", "--name-only", "--name-status", "--numstat", "--shortstat", "--quiet", "--quiet --exit-code", "--summary"} {
-		checkWrite(t, "git diff "+flag, WritePolicy{}, true)
-	}
+
 }
 
 func TestNonCanonicalIPv4(t *testing.T) {
@@ -278,7 +276,7 @@ func TestWriteAddressAndIDBoundaries(t *testing.T) {
 	a := NewAuthorizer(mustPolicy(t, nil))
 	for name, p := range map[string]WritePolicy{
 		"hypervisor": {Allow: []string{"zfs destroy", "zfs list"}, DenyTokens: []string{"9001", "denied-host", "CT9001-denied-host", "subvol-9001-disk-0", "vm-9001-disk-0"}},
-		"app":        {Roots: []string{"/srv/app"}},
+		"app":        {Roots: []string{"/srv/app"}, SiteDeniedWords: []string{"9001", "denied-host"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, snapshot := range []string{
@@ -357,7 +355,7 @@ func TestWriteAddressAndIDBoundaries(t *testing.T) {
 }
 
 func TestNumericDenyTokens(t *testing.T) {
-	p := WritePolicy{DenyTokens: []string{"321", "app-987"}}
+	p := WritePolicy{DenyTokens: []string{"321", "app-987"}, SiteDeniedWords: []string{"9001"}}
 	for _, value := range []string{"321", "00321", "--id=321", "/tmp/321.dat", "x321y", "a:00321", "id=0321", "/path/0321/", "id 0321", "xAPP-9876", "/tmp/9001.dat"} {
 		if !p.Blocks(value) {
 			t.Errorf("missed %q", value)

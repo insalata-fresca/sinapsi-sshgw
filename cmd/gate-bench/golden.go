@@ -5,14 +5,15 @@ package main
 import (
 	"bufio"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1gate"
 )
 
 const expectedVectors = 21_047
@@ -34,12 +35,6 @@ var goldenConfigs = []*gate.PolicyConfig{
 // C# decision ordinals mapped to wire values; tier and deny kind already agree.
 var csharpDecision = map[int]byte{0: 2, 1: 1, 2: 0}
 
-var (
-	decisionNames = map[string]byte{"deny": 0, "requiresApproval": 1, "allow": 2}
-	tierNames     = map[string]byte{"read": 0, "write-reversible": 1, "write-irreversible": 2, "unknown": 3}
-	denyNames     = map[string]byte{"none": 0, "secretPath": 1, "classification": 2}
-)
-
 type auth struct{ decision, tier, kind byte }
 
 type evalResult struct{ CanonicalPath, Refusal string }
@@ -56,18 +51,6 @@ var refusals = []string{
 	"path blocked by read_file secret denylist",
 }
 
-type divergenceKey struct {
-	vector, policy int
-	kind           string
-}
-
-type divergence struct {
-	Vector, Policy int
-	Kind           string
-	GoAuth         *struct{ Decision, Tier, Deny string }
-	GoEval         *evalResult
-}
-
 // looserAuth mirrors isStricterOrEqualAuth in internal/gate/golden_test.go.
 func looserAuth(got, floor auth) bool {
 	rank := func(d byte) int { return 2 - int(d) } // allow 0, approval 1, deny 2
@@ -76,34 +59,21 @@ func looserAuth(got, floor auth) bool {
 		(got.decision == 1 && floor.decision == 1 && floor.tier == 2 && got.tier != 2)
 }
 
-func loadDivergences(path string) (map[divergenceKey]divergence, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	out := map[divergenceKey]divergence{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 2<<20)
-	for scanner.Scan() {
-		var d divergence
-		if err := json.Unmarshal(scanner.Bytes(), &d); err != nil {
-			return nil, err
-		}
-		out[divergenceKey{d.Vector, d.Policy, d.Kind}] = d
-	}
-	return out, scanner.Err()
-}
+// Recorded with the original 5e1c782 harness and its checked manifest.
+// Pin every framed request and oracle reply in order.
+// This includes the hidden inputs to aggregation (classes and raw path hit).
+const goldenWireSHA256 = "7ec04c7a9c4f2601a79f7cac58781aad17b6e4c28eebc3d7614b0d2fe1261b6c"
 
 // goldenSuite replays the historical corpus. Every candidate response must equal
 // the reference. Evaluate and authorize results must also equal C#, or be the
 // pinned stricter result, and never be looser than C#.
 func goldenSuite(c *candidate, s *Suite, dir string) error {
-	divergences, err := loadDivergences(filepath.Join(dir, "divergences.jsonl"))
-	if err != nil {
-		return err
+	pin := sha256.New()
+	path := filepath.Join(dir, "vectors.jsonl.gz")
+	if fileSum(path) != "3f551cc52bc428088c6d6d29e1f023ed61c5963ec114dae84018f5a8c5ed4563" {
+		return fmt.Errorf("Stage 1 golden fixture checksum changed: %s", path)
 	}
-	file, err := os.Open(filepath.Join(dir, "vectors.jsonl.gz"))
+	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
@@ -118,7 +88,7 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 	total := 0
 	covered := map[string]int{}
 	skipped := map[string]int{}
-	used := 0
+
 	for scanner.Scan() {
 		var vector struct {
 			Input     *string
@@ -139,20 +109,22 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 			continue
 		}
 
-		c.differential(s, fmt.Sprintf("vector %d lex", total), stage1.LexRequest(input))
+		lex := stage1.LexRequest(input)
+		if response, ok := oracle(s, lex); ok {
+			pin.Write(stage1.Frame(lex))
+			pin.Write(stage1.Frame(response))
+			c.run(s, Case{fmt.Sprintf("vector %d lex", total), lex, exact(response)})
+		}
 
 		for i, config := range goldenConfigs {
 			policy := gate.Stage1DefaultPolicy()
 			if config != nil {
 				policy.Allow, policy.Deny = config.Allow, config.Deny
 			}
-			key := divergenceKey{total, i, "evaluate"}
-			pinned, isPinned := divergences[key]
-			if isPinned {
-				used++
-			}
 			request := stage1.EvaluateRequest(input, policy)
 			want, ok := oracle(s, request)
+			pin.Write(stage1.Frame(request))
+			pin.Write(stage1.Frame(want))
 			if !ok {
 				continue
 			}
@@ -162,10 +134,6 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 			} else {
 				covered["evaluate"]++
 				floor := vector.Evaluate[i]
-				expected := floor
-				if isPinned && pinned.GoEval != nil {
-					expected = *pinned.GoEval
-				}
 				c.run(s, Case{fmt.Sprintf("vector %d evaluate policy %d", total, i), request, func(got []byte) string {
 					if len(got) >= 4 && got[0] == 0 && int(got[1]) < len(refusals) &&
 						int(binary.BigEndian.Uint16(got[2:])) == len(got)-4 {
@@ -173,19 +141,11 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 						if result.Refusal == "" && floor.Refusal != "" {
 							s.Looser++
 						}
-						if result != expected {
-							return fmt.Sprintf("corpus expects %+v, got %+v", expected, result)
-						}
 					}
 					return exact(want)(got)
 				}})
 			}
 
-			key.kind = "authorize"
-			pinned, isPinned = divergences[key]
-			if isPinned {
-				used++
-			}
 			rawHit, classes, err := gate.Stage1Classify(config, input)
 			if err != nil {
 				return err
@@ -200,6 +160,8 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 			}
 			request = stage1.AggregateRequest(input, raw, classBytes)
 			want, ok = oracle(s, request)
+			pin.Write(stage1.Frame(request))
+			pin.Write(stage1.Frame(want))
 			if !ok {
 				continue
 			}
@@ -212,19 +174,11 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 			covered["authorize"]++
 			cs := vector.Authorize[i]
 			floor := auth{csharpDecision[int(cs.Decision)], byte(cs.Tier), byte(cs.Deny)}
-			expected := floor
-			if isPinned && pinned.GoAuth != nil {
-				g := pinned.GoAuth
-				expected = auth{decisionNames[g.Decision], tierNames[g.Tier], denyNames[g.Deny]}
-			}
 			c.run(s, Case{name, request, func(got []byte) string {
 				if len(got) == 8 && got[0] == 0 {
 					result := auth{got[1], got[2], got[3]}
 					if looserAuth(result, floor) {
 						s.Looser++
-					}
-					if result != expected {
-						return fmt.Sprintf("corpus expects %+v, got %+v", expected, result)
 					}
 				}
 				return exact(want)(got)
@@ -237,12 +191,9 @@ func goldenSuite(c *candidate, s *Suite, dir string) error {
 	if total != expectedVectors {
 		return fmt.Errorf("vector count %d, want %d", total, expectedVectors)
 	}
-	s.Notes = append(s.Notes,
-		fmt.Sprintf("%d vectors; covered %v; not comparable with C# %v; %d of %d pinned divergences applied",
-			total, covered, skipped, used, len(divergences)))
-	if used != len(divergences) {
-		s.OracleErrors++
-		s.sample("divergence manifest entries not reached: %d", len(divergences)-used)
+	if got := fmt.Sprintf("%x", pin.Sum(nil)); got != goldenWireSHA256 {
+		return fmt.Errorf("Stage 1 golden wire checksum changed: %s", got)
 	}
+	s.Notes = append(s.Notes, fmt.Sprintf("%d vectors; covered %v; not comparable with C# %v", total, covered, skipped))
 	return nil
 }

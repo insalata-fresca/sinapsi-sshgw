@@ -42,7 +42,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	reg, err := registry.Load(opts.ServerRegistryPath)
+	reg, err := registry.Load(opts.ServerRegistryPath, os.Getenv("SSHGW_SITE_FILE"))
 	if err != nil {
 		return err
 	}

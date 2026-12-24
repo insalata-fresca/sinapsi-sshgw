@@ -2,8 +2,10 @@ package gate
 
 import (
 	"errors"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -31,19 +33,42 @@ var globalDeny = defaultGlobs(
 
 var globalAllowOverride = defaultGlobs("**/nginx/**/*.conf")
 
+// Packages covered by the file and uci rules.
+var credentialPackages = words("network wireless rpcd uhttpd ddns openvpn ipsec swanctl travelmate acme snmpd " +
+	"mosquitto xl2tpd pptpd nut_monitor nut_server samba4 keepalived transmission aria2 frpc frps cloudflared " +
+	"etherwake dawn zerotier shadowsocks-libev chilli opennds")
+
+// credentialPackagePaths builds the patterns for these packages.
+func credentialPackagePaths() []*regexp.Regexp {
+	names := slices.Sorted(maps.Keys(credentialPackages))
+	for i, name := range names {
+		names[i] = regexp.QuoteMeta(name)
+	}
+	packages := strings.Join(names, "|")
+	generated := packages + "|httpd|nut"
+	return []*regexp.Regexp{
+		regexp.MustCompile(`^(.*/)?(etc/config|\.uci|var/state)/(` + packages + `)[^/]*\n?\z`),
+		regexp.MustCompile(`^(.*/)?(var|tmp)/etc/(` + generated + `)([^a-z].*)?\n?\z`),
+		regexp.MustCompile(`^(.*/)?(run|var|tmp)/(` + generated + `)([^a-z].*)?\.conf[^/]*\n?\z`),
+	}
+}
+
 // Server allowlists cannot override these credential paths.
-var protectedPaths = defaultGlobs(
+var protectedPaths = append(credentialPackagePaths(), defaultGlobs(
 	"**/id_*", "**/.ssh", "**/.ssh/**",
 	"**/mcp-gateway", "**/mcp-gateway/**",
-	"/etc/shadow*", "/etc/gshadow*", "/etc/master.passwd*",
-	"/etc/security/opasswd*", "/etc/samba/smbpasswd*",
-	"/etc/wireguard", "/etc/wireguard/**",
-	"/etc/pve/priv", "/etc/pve/priv/**",
-	"/etc/ssl/private", "/etc/ssl/private/**",
+	"**/etc/shadow*", "**/etc/gshadow*", "**/etc/master.passwd*",
+	"**/etc/security/opasswd*", "**/etc/samba/smbpasswd*",
+	"/var/backups/shadow*", "/var/backups/gshadow*",
+	"**/etc/wireguard", "**/etc/wireguard/**",
+	"**/etc/pve/priv", "**/etc/pve/priv/**",
+	"**/etc/ssl/private", "**/etc/ssl/private/**",
+	"**/hostapd*.conf", "**/wpa_supplicant*.conf", "**/tmp/wireguard", "**/tmp/wireguard/**",
 	"**/ssh_host_key*", "**/ssh_host_*_key*",
 	"**/dropbear_*_host_key*",
 	"/dev", "/dev/**",
 	"/proc/kcore", "/proc/kmem",
+	"/proc/kmsg", "**/trace_pipe",
 	"/proc/**/pagemap",
 	"/proc/**/root", "/proc/**/root/**",
 	"/proc/**/cwd", "/proc/**/cwd/**",
@@ -54,7 +79,7 @@ var protectedPaths = defaultGlobs(
 	"/proc/**/map_files", "/proc/**/map_files/**",
 	"/proc/self", "/proc/self/**",
 	"/proc/thread-self", "/proc/thread-self/**",
-)
+)...)
 
 // Narrow virtual-stream devices exempted from /dev/** protection.
 var safeDevPaths = set("/dev/null", "/dev/zero", "/dev/stdin", "/dev/stdout", "/dev/stderr")

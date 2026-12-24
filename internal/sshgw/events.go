@@ -136,7 +136,7 @@ func dropped(event brokerEvent) {
 		log.Printf("WRITE_AUDIT_BACKFILL_REQUIRED target=%s ts=%s", e.target, e.data["ts"])
 	}
 	if e, ok := event.(uploadEvent); ok && e.success {
-		log.Printf("CANON_0006_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED target=%s id=%s", e.target, e.id)
+		log.Printf("UPLOAD_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED target=%s id=%s", e.target, e.id)
 	}
 }
 

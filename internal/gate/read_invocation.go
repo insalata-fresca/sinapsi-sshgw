@@ -61,7 +61,7 @@ func globalOptionCount(args []string, spec optionSpec) (int, bool) {
 // These command families require an exact action within a namespace.
 var nestedReads = map[string]map[string]stringSet{
 	"docker": {
-		"compose":   words("ls ps images logs top version config"),
+		"compose":   words("ls version config"),
 		"container": words("ls list ps inspect logs port stats top diff"),
 		"image":     words("ls list inspect history"),
 		"network":   words("ls list inspect"),
@@ -300,7 +300,7 @@ func allowsLeafInvocation(verb string, args []string) bool {
 	case "command":
 		return len(args) >= 2 && (args[0] == "-v" || args[0] == "-V")
 	case "dotnet":
-		return len(args) == 1 && (args[0] == "--info" || args[0] == "--version" || args[0] == "--list-runtimes" || args[0] == "--list-sdks")
+		return len(args) == 1 && (args[0] == "--list-runtimes" || args[0] == "--list-sdks")
 	case "nc", "ncat":
 		for _, arg := range args {
 			if matchingWriteFlag(arg, netcatUnsafeOptions) != "" {

@@ -45,10 +45,10 @@ func TestOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := ssh.FingerprintSHA256(key)
-	entry := registry.ServerEntry{
-		Name: "fixture", Host: host, Port: port, Username: "sshfixture",
-		PrivateKey: "/fixture/client", HostKeyFingerprints: []string{pin},
-	}
+	entry := fixtureEntry(t, nil)
+	entry.Host, entry.Port, entry.Username = host, port, "sshfixture"
+	entry.PrivateKey = "/fixture/client"
+	entry.HostKeyFingerprints = []string{pin}
 	opts := config.Defaults()
 	opts.RequireHostKeyPin = true
 	opts.ReadFileDefaultMaxBytes = 4

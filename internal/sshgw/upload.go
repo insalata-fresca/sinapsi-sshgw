@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
@@ -139,7 +138,7 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 		return failure("size required")
 	}
 	file.Size = *size
-	policy := gate.WritePolicy{DenyTokens: target.entry.WriteDenyTokens}
+	policy := target.writePolicy()
 	if policy.Blocks(file.Path) || !file.Valid(target.policy, u.opts.Limit) || !slices.Contains(target.entry.UploadPaths, file.Path) {
 		return failure("upload refused by policy")
 	}
