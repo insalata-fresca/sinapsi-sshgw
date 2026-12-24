@@ -1,0 +1,123 @@
+namespace core
+
+priv fn response_shape(input: [u8], r: [u8]) -> bool {
+    if r.len() == 0 || r.len() > 65536 || r[0] > 5 { return false }
+    if input[0] < 1 || input[0] > 3 { return r.len() == 1 && r[0] == 2 }
+    if r[0] != 0 {
+        return r.len() == 1 && r[0] != 2 && (r[0] != 4 || input[0] == 1) && (r[0] != 5 || input[0] == 3)
+    }
+    if input[0] == 1 { return r.len() >= 4 && read16(r, 2) + 4 == r.len() && r[1] <= 8 }
+    if input[0] == 3 {
+        return r.len() == 8 && r[1] <= 2 && r[2] <= 3 && r[3] <= 2 && r[4] <= 4 &&
+            r[5] <= 11 && (read16(r, 6) == 65535 || read16(r, 6) < 64)
+    }
+    if r.len() < 3 || r[1] > 11 { return false }
+    if r[1] > 0 { return r.len() == 3 }
+    if r.len() < 5 || r[2] != 0 || read16(r, 3) > 64 { return false }
+    let pos: u64 = 5
+    let total: u64 = 0
+    for _ in 0u64..read16(r, 3) {
+        if pos + 2 > r.len() { return false }
+        let count = read16(r, pos)
+        pos += 2
+        total += count
+        if count == 0 || total > 512 { return false }
+        for _ in 0u64..count {
+            if pos + 2 > r.len() { return false }
+            pos += 2 + read16(r, pos)
+            if pos > r.len() { return false }
+        }
+    }
+    pos == r.len()
+}
+
+test "property arbitrary frame bodies including exact 65536 and all opcodes" {
+    verify.property(name: "frames", seed: 7101, trials: 256) { mut t =>
+        let choice = t.pick(5)
+        let n = if choice == 0 { 65536u64 } else if choice == 1 { t.uint_span(1, 20) } else { t.uint_span(1, 65536) }
+        let body: Vec<u8> = Vec.with_capacity(n)
+        while body.len() < n {
+            let x = t.draw<u64>()
+            for _ in 0u64..8 {
+                if body.len() == n { break }
+                body.push((x & 255).to_u8())
+                x = x >> 8
+            }
+        }
+        if t.bool() { body[0] = t.uint_span(1, 3).to_u8() }
+        let answer = handle_frame(body.view_of())
+        response_shape(body.view_of(), answer.view_of()) && handle_frame(body.view_of()) == answer
+    }
+}
+
+test "property valid lengths malformed suffixes and nested response structure" {
+    verify.property(name: "wire", seed: 7102, trials: 1200) { mut t =>
+        let content = t.bytes(256)
+        let op = t.uint_span(1, 3).to_u8()
+        let body = request(op, content.view_of())
+        if op == 1 {
+            let target = t.pick(6)
+            for j in 0u64..6 {
+                if j == target {
+                    body.push_u16_be(1)
+                    let entry = t.bytes(32)
+                    field(mut body, entry.view_of())
+                } else {
+                    body.push_u16_be(0)
+                }
+            }
+        } else if op == 3 {
+            body.push(t.pick(2).to_u8())
+            let n = t.pick(66)
+            body.push_u16_be(n.to_u16())
+            for _ in 0u64..n { body.push(t.pick(6).to_u8()) }
+        }
+        let answer = handle_frame(body.view_of())
+        let valid = response_shape(body.view_of(), answer.view_of()) && answer[0] != 1
+        let cut = t.uint_span(1, body.len() - 1)
+        let partial = handle_frame(body.view_of()[..cut])
+        body.push(t.draw<u8>())
+        valid && partial == [1] && handle_frame(body.view_of()) == [1]
+    }
+}
+
+test "property arbitrary single quoted bytes round trip across pipes" {
+    verify.property(name: "quotes", seed: 6101, trials: 800) { mut t =>
+        let n = t.uint_span(1, 12)
+        let cmd: Vec<u8> = []
+        let expected: Vec<u8> = [0, 0, 0]
+        expected.push_u16_be(n.to_u16())
+        for i in 0u64..n {
+            if i > 0 { cmd.push('|') }
+            let m = t.uint_span(1, 5)
+            expected.push_u16_be(m.to_u16())
+            for _ in 0u64..m {
+                let word = t.bytes(32)
+                for j in 0u64..word.len() {
+                    if word[j] == 39 { word[j] = 0 }
+                }
+                cmd.push(39)
+                cmd.append_copy(word)
+                cmd.push(39)
+                cmd.push(' ')
+                field(mut expected, word.view_of())
+            }
+            cmd.push_bytes(b"2>/dev/null")
+        }
+        let body = request(2, cmd.view_of())
+        handle_frame(body.view_of()) == expected && response_shape(body.view_of(), expected.view_of())
+    }
+}
+
+test "property immediate lexer errors outrank deferred expansion" {
+    verify.property(name: "priority", seed: 6102, trials: 600) { mut t =>
+        let prefix: Vec<u8> = ['*', ' ']
+        let faults: Vec<str> = ["&", ";", "| |", "x>", "#", "<", "'"]
+        let j = t.pick(faults.len())
+        let n = t.pick(600)
+        for _ in 0u64..n { prefix.push_bytes(b"a ") }
+        prefix.push_bytes(faults[j])
+        let detail: u8 = if j == 5 { '<' } else { 0 }
+        lex(prefix.view_of()) == [0, (j + 3).to_u8(), detail]
+    }
+}

@@ -1,0 +1,38 @@
+namespace core
+
+priv fn read16(data: [u8], at: u64) -> u64
+requires at <= data.len() && data.len() - at >= 2
+ensures { n => n / 256 == data[at].to_u64() && n % 256 == data[at + 1].to_u64() }
+{
+    data[at].to_u64() * 256 + data[at + 1].to_u64()
+}
+
+pub fn handle_frame(body: [u8]) -> Vec<u8>
+ensures { r => r.len() > 0 && r.len() <= 65536 && r[0] <= 5 && ((r[0] == 0) == (r.len() > 1)) &&
+    (body.len() == 0 || ((r[0] == 2) == (body[0] < 1 || body[0] > 3))) &&
+    (r[0] != 4 || body[0] == 1) && (r[0] != 5 || body[0] == 3) &&
+    (r[0] != 0 || ((body[0] == 1 && r.len() >= 4) || (body[0] == 2 && r.len() >= 3) ||
+    (body[0] == 3 && r.len() == 8))) }
+{
+    if body.is_empty() { return [1] }
+    let op = body[0]
+    if op < 1 || op > 3 { return [2] }
+    if body.len() < 3 { return [1] }
+    let end = 3 + read16(body, 1)
+    if end > body.len() { return [1] }
+    let input = body[3..end]
+    let tail = body[end..]
+    if op == 1 { return path_request(input, tail) }
+    if op == 2 {
+        if tail.len() != 0 { return [1] }
+        if input.len() > 24576 { return [3] }
+        return lex(input)
+    }
+    if tail.len() < 3 || tail[0] > 1 || read16(tail, 1) != tail.len() - 3 { return [1] }
+    let classes = tail[3..]
+    for k in classes {
+        if k > 5 { return [1] }
+    }
+    if input.len() > 24576 || classes.len() > 64 { return [3] }
+    pipeline(input, tail[0] == 1, classes)
+}

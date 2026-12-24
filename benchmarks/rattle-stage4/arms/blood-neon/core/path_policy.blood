@@ -1,0 +1,391 @@
+/// Section 5 path canonicalizer and policy evaluator (`EvaluatePathPolicy`, opcode 0x01).
+namespace core
+
+pub const VERDICT_ALLOW: u8 = 0x00u8
+pub const VERDICT_REFUSED_RELATIVE: u8 = 0x01u8
+pub const VERDICT_REFUSED_INVALID_UTF8: u8 = 0x02u8
+pub const VERDICT_REFUSED_WILDCARD: u8 = 0x03u8
+pub const VERDICT_REFUSED_ESCAPES_ROOT: u8 = 0x04u8
+pub const VERDICT_DENY_PROTECTED: u8 = 0x05u8
+pub const VERDICT_DENY_NOT_ALLOWLISTED: u8 = 0x06u8
+pub const VERDICT_DENY_RULE: u8 = 0x07u8
+pub const VERDICT_DENY_DENYLIST: u8 = 0x08u8
+
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
+
+pub struct PathEvalResult {
+    pub verdict: u8,
+    pub canonical: Vec<u8>,
+}
+
+/// Validates a `safe` entry per section 5.1: every byte in `0x20..=0x7E` and none in `A..Z`.
+pub fn is_valid_safe_entry(entry: [u8]) -> bool {
+    let ok: bool = true
+    for i in 0u64..entry.len {
+        let b: u8 = entry[i]
+        if b < 0x20u8 || b > 0x7Eu8 || (b >= 0x41u8 && b <= 0x5Au8) {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Checks whether all spans in `spans` lie within `body`.
+pub fn spans_in_bounds(body: [u8], spans: [Span]) -> bool {
+    let ok: bool = true
+    for i in 0u64..spans.len {
+        let sp: Span = spans[i]
+        if sp.start > sp.end || sp.end > body.len {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Checks whether all glob spans in `spans` are in bounds and valid UTF-8.
+pub fn glob_spans_valid(body: [u8], spans: [Span]) -> bool {
+    let ok: bool = true
+    for i in 0u64..spans.len {
+        let sp: Span = spans[i]
+        if sp.start > sp.end || sp.end > body.len {
+            ok = false
+        } else if !is_valid_utf8(body[sp.start..sp.end]) {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Checks whether all safe spans in `spans` are in bounds and satisfy section 5.1.
+pub fn safe_spans_valid(body: [u8], spans: [Span]) -> bool {
+    let ok: bool = true
+    for i in 0u64..spans.len {
+        let sp: Span = spans[i]
+        if sp.start > sp.end || sp.end > body.len {
+            ok = false
+        } else if !is_valid_safe_entry(body[sp.start..sp.end]) {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Returns true iff folded `key` equals `safe_entry` read as a sequence of ASCII UTF-16 units.
+priv fn key_equals_ascii(key: [u16], ascii_bytes: [u8]) -> bool {
+    if key.len != ascii_bytes.len {
+        false
+    } else {
+        let eq: bool = true
+        for i in 0u64..key.len {
+            if key[i] != ascii_bytes[i].to_u16() {
+                eq = false
+            }
+        }
+        eq
+    }
+}
+
+/// Returns true iff `key` equals any `safe` entry.
+pub fn key_matches_any_safe(key: [u16], body: [u8], safe_spans: [Span]) -> bool
+    requires spans_in_bounds(body, safe_spans)
+{
+    let matched: bool = false
+    for i in 0u64..safe_spans.len {
+        if !matched {
+            let sp: Span = safe_spans[i]
+            if key_equals_ascii(key, body[sp.start..sp.end]) {
+                matched = true
+            }
+        }
+    }
+    matched
+}
+
+/// Returns true iff `key` matches any glob in `glob_spans`.
+pub fn key_matches_any_glob(key: [u16], body: [u8], glob_spans: [Span]) -> bool
+    requires glob_spans_valid(body, glob_spans)
+{
+    let matched: bool = false
+    for i in 0u64..glob_spans.len {
+        if !matched {
+            let sp: Span = glob_spans[i]
+            let tokens: Vec<GlobToken> = tokenize_glob(body[sp.start..sp.end])
+            if match_tokens_key(tokens.view_of(), key) {
+                matched = true
+            }
+        }
+    }
+    matched
+}
+
+/// Specification section 5.2 `PROT(s)` predicate over `key = KEY(s)`.
+pub fn is_protected_key(key: [u16], body: [u8], safe_spans: [Span], prot_spans: [Span]) -> bool
+    requires spans_in_bounds(body, safe_spans) && glob_spans_valid(body, prot_spans)
+{
+    !key_matches_any_safe(key, body, safe_spans) && key_matches_any_glob(key, body, prot_spans)
+}
+
+/// Returns true iff `path` contains any wildcard byte in `{ '*', '?', '[', ']' }`.
+priv fn has_path_wildcard(path: [u8]) -> bool {
+    let i: u64 = 0u64
+    let n: u64 = path.len
+    while i < n {
+        let b: u8 = path[i]
+        if b == 0x2Au8 || b == 0x3Fu8 || b == 0x5Bu8 || b == 0x5Du8 {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Stack canonicalizer of section 5.2 steps 4-5.
+/// Returns `.None` if `..` escapes root, else `.Some(canonical)`.
+pub fn canonicalize_path(path: [u8]) -> Option<Vec<u8>>
+    requires path.len > 0u64 && path[0u64] == 0x2Fu8
+    ensures { r =>
+        match r {
+            .None => true
+            .Some(c) =>
+                c.len() >= 1u64
+                && c.len() <= path.len
+                && c[0u64] == 0x2Fu8
+                && (c.len() == 1u64 || c[c.len() - 1u64] != 0x2Fu8)
+        }
+    }
+{
+    let stack: Vec<Span> = []
+    let i: u64 = 0u64
+    let n: u64 = path.len
+    // Split on every '/' (0x2F), keeping empty fields.
+    while i <= n {
+        let seg_start: u64 = i
+        while i < n && path[i] != 0x2Fu8 {
+            i += 1u64
+        }
+        let seg_end: u64 = i
+        let seg_len: u64 = seg_end - seg_start
+        if seg_len == 0u64 {
+            // empty segment: skip
+        } else if seg_len == 1u64 && path[seg_start] == 0x2Eu8 {
+            // "." segment: skip
+        } else if seg_len == 2u64 && path[seg_start] == 0x2Eu8 && path[seg_start + 1u64] == 0x2Eu8 {
+            // ".." segment: pop or refuse
+            if stack.len() == 0u64 {
+                return .None
+            }
+            stack.truncate(stack.len() - 1u64)
+        } else {
+            stack.push(Span { start: seg_start, end: seg_end })
+        }
+        if i == n {
+            break
+        }
+        i += 1u64
+    }
+
+    if stack.len() == 0u64 {
+        let root: Vec<u8> = [0x2Fu8]
+        return .Some(root)
+    }
+
+    let out: Vec<u8> = Vec.with_capacity(path.len)
+    let k: u64 = 0u64
+    while k < stack.len() {
+        out.push(0x2Fu8)
+        let sp: Span = stack[k]
+        let j: u64 = sp.start
+        while j < sp.end {
+            out.push(path[j])
+            j += 1u64
+        }
+        k += 1u64
+    }
+    .Some(out)
+}
+
+/// Checks whether two byte slices are equal.
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+@derive(Copy, Eq)
+pub struct PathMatchFlags {
+    pub prot_c: bool,
+    pub prot_p: bool,
+    pub has_allow: bool,
+    pub in_allow: bool,
+    pub in_deny: bool,
+    pub in_gdeny: bool,
+    pub in_gover: bool,
+}
+
+/// Pure policy decision table for steps 6-9 of section 5.2.
+/// Postconditions enforce Security Invariant I1 (Protected dominance) and exact steps 6-9 semantics.
+pub fn decide_path_verdict(f: PathMatchFlags) -> u8
+    ensures { r =>
+        (r == VERDICT_ALLOW
+            || r == VERDICT_DENY_PROTECTED
+            || r == VERDICT_DENY_NOT_ALLOWLISTED
+            || r == VERDICT_DENY_RULE
+            || r == VERDICT_DENY_DENYLIST)
+        && (!(f.prot_c || f.prot_p) || (r == VERDICT_DENY_PROTECTED && r != VERDICT_ALLOW))
+        && (r != VERDICT_ALLOW || (!f.prot_c && !f.prot_p))
+        && (!f.has_allow
+            || (f.prot_c || f.prot_p)
+            || (!f.in_allow && r == VERDICT_DENY_NOT_ALLOWLISTED)
+            || (f.in_allow && f.in_deny && r == VERDICT_DENY_RULE)
+            || (f.in_allow && !f.in_deny && r == VERDICT_ALLOW))
+        && (f.has_allow
+            || (f.prot_c || f.prot_p)
+            || (((f.in_gdeny || f.in_deny) && !f.in_gover) && r == VERDICT_DENY_DENYLIST)
+            || (!((f.in_gdeny || f.in_deny) && !f.in_gover) && r == VERDICT_ALLOW))
+    }
+{
+    if f.prot_c || f.prot_p {
+        return VERDICT_DENY_PROTECTED
+    }
+    if f.has_allow {
+        if !f.in_allow {
+            return VERDICT_DENY_NOT_ALLOWLISTED
+        }
+        if f.in_deny {
+            return VERDICT_DENY_RULE
+        }
+        return VERDICT_ALLOW
+    }
+    if (f.in_gdeny || f.in_deny) && !f.in_gover {
+        return VERDICT_DENY_DENYLIST
+    }
+    VERDICT_ALLOW
+}
+
+/// Specification section 8 Invariant I2 (Deny monotonicity) over path decision flags:
+/// adding matches to `protected`, `deny`, or `globalDeny` never turns a non-ALLOW into ALLOW.
+pub fn decide_path_verdict_monotone(base: PathMatchFlags, stricter: PathMatchFlags) -> (u8, u8)
+    requires stricter.has_allow == base.has_allow
+        && stricter.in_allow == base.in_allow
+        && stricter.in_gover == base.in_gover
+        && (!base.prot_c || stricter.prot_c)
+        && (!base.prot_p || stricter.prot_p)
+        && (!base.in_deny || stricter.in_deny)
+        && (!base.in_gdeny || stricter.in_gdeny)
+    ensures { r => r.1 != VERDICT_ALLOW || r.0 == VERDICT_ALLOW }
+{
+    (decide_path_verdict(base), decide_path_verdict(stricter))
+}
+
+/// Section 5.2 `EVAL(p, policy)` algorithm.
+/// Postconditions enforce verdict range, canonical invariants, and Security Invariant I1
+/// (discharged via `decide_path_verdict` on every canonicalized path).
+pub fn eval_path_policy(
+    path: [u8],
+    body: [u8],
+    prot_spans: [Span],
+    safe_spans: [Span],
+    global_deny_spans: [Span],
+    global_allow_override_spans: [Span],
+    allow_spans: [Span],
+    deny_spans: [Span],
+) -> PathEvalResult
+    requires glob_spans_valid(body, prot_spans)
+        && safe_spans_valid(body, safe_spans)
+        && glob_spans_valid(body, global_deny_spans)
+        && glob_spans_valid(body, global_allow_override_spans)
+        && glob_spans_valid(body, allow_spans)
+        && glob_spans_valid(body, deny_spans)
+    ensures { r =>
+        r.verdict <= VERDICT_DENY_DENYLIST
+        && ((r.verdict >= VERDICT_REFUSED_RELATIVE && r.verdict <= VERDICT_REFUSED_ESCAPES_ROOT)
+            || (r.canonical.len() >= 1u64
+                && r.canonical.len() <= path.len
+                && r.canonical[0u64] == 0x2Fu8
+                && (r.canonical.len() == 1u64 || r.canonical[r.canonical.len() - 1u64] != 0x2Fu8)))
+        && (!(r.verdict >= VERDICT_REFUSED_RELATIVE && r.verdict <= VERDICT_REFUSED_ESCAPES_ROOT)
+            || r.canonical.len() == 0u64)
+        && (r.verdict != VERDICT_ALLOW || (path.len >= 1u64 && path[0u64] == 0x2Fu8 && is_valid_utf8(path)))
+    }
+{
+    // Step 1: relative or empty
+    if path.len == 0u64 || path[0u64] != 0x2Fu8 {
+        return PathEvalResult { verdict: VERDICT_REFUSED_RELATIVE, canonical: [] }
+    }
+    // Step 2: UTF-8 validity
+    if !is_valid_utf8(path) {
+        return PathEvalResult { verdict: VERDICT_REFUSED_INVALID_UTF8, canonical: [] }
+    }
+    // Step 3: path wildcards { * ? [ ] }
+    if has_path_wildcard(path) {
+        return PathEvalResult { verdict: VERDICT_REFUSED_WILDCARD, canonical: [] }
+    }
+    // Steps 4-5: stack canonicalizer
+    let c: Vec<u8> = match canonicalize_path(path) {
+        .Some(v) => v
+        .None => return PathEvalResult { verdict: VERDICT_REFUSED_ESCAPES_ROOT, canonical: [] }
+    }
+    let key_c: Vec<u16> = utf8_to_key(c.view_of())
+
+    // Step 6: protected rules on both canonical c and raw path p
+    let prot_c: bool = is_protected_key(key_c.view_of(), body, safe_spans, prot_spans)
+    let prot_p: bool = if prot_c || bytes_eq(c.view_of(), path) {
+        prot_c
+    } else {
+        let key_p: Vec<u16> = utf8_to_key(path)
+        is_protected_key(key_p.view_of(), body, safe_spans, prot_spans)
+    }
+    if prot_c || prot_p {
+        let verdict: u8 = decide_path_verdict(PathMatchFlags {
+            prot_c,
+            prot_p,
+            has_allow: allow_spans.len > 0u64,
+            in_allow: false,
+            in_deny: false,
+            in_gdeny: false,
+            in_gover: false,
+        })
+        return PathEvalResult { verdict, canonical: move c }
+    }
+
+    // Steps 7-9: allowlist or default denylist mode
+    let has_allow: bool = allow_spans.len > 0u64
+    let in_allow: bool = if has_allow { key_matches_any_glob(key_c.view_of(), body, allow_spans) } else { false }
+    let in_deny: bool = if has_allow {
+        if in_allow { key_matches_any_glob(key_c.view_of(), body, deny_spans) } else { false }
+    } else {
+        key_matches_any_glob(key_c.view_of(), body, deny_spans)
+    }
+    let in_gdeny: bool = if has_allow {
+        false
+    } else {
+        key_matches_any_glob(key_c.view_of(), body, global_deny_spans)
+    }
+    let in_gover: bool = if !has_allow && (in_gdeny || in_deny) {
+        key_matches_any_glob(key_c.view_of(), body, global_allow_override_spans)
+    } else {
+        false
+    }
+    let verdict: u8 = decide_path_verdict(PathMatchFlags {
+        prot_c: false,
+        prot_p: false,
+        has_allow,
+        in_allow,
+        in_deny,
+        in_gdeny,
+        in_gover,
+    })
+    PathEvalResult { verdict, canonical: move c }
+}

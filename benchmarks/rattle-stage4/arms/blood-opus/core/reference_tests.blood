@@ -1,0 +1,512 @@
+/// Test-only reference model: a second, slow reading of sections 3 to 7 of the specification that
+/// shares no code with the core except the fold table (itself pinned by digest in `text_tests`).
+/// It works on raw bytes and lists, never on compiled globs, spans or flat pipelines.
+namespace core.tests
+
+/// The six lists of a request as raw bytes.
+@derive(Eq, Show)
+pub struct Rules {
+    pub protected: Vec<Vec<u8>> = []
+    pub safe: Vec<Vec<u8>> = []
+    pub global_deny: Vec<Vec<u8>> = []
+    pub global_allow_override: Vec<Vec<u8>> = []
+    pub allow: Vec<Vec<u8>> = []
+    pub deny: Vec<Vec<u8>> = []
+}
+
+/// `LOWER` by linear search.
+priv fn ref_lower(u: u32) -> u16 {
+    if u == 0x0130 { return 0x0130 }
+    for i in 0..core.text.FOLD_FROM.len() {
+        if core.text.FOLD_FROM[i].to_u32() == u { return core.text.FOLD_TO[i] }
+    }
+    u.to_u16()
+}
+
+/// `KEY(s)` through the standard library's own UTF-8 decoder.
+pub fn ref_key(s: [u8]) -> Option<Vec<u16>> {
+    if !s.is_valid_utf8() { return .None }
+    let text: str = std.bytes.to_str(s) ?? ""
+    let key: Vec<u16> = []
+    for c in text.chars() {
+        if c < 0x10000 {
+            key.push(ref_lower(c))
+        } else {
+            key.push((0xD800 + (c - 0x10000) / 1024).to_u16())
+            key.push((0xDC00 + (c - 0x10000) % 1024).to_u16())
+        }
+    }
+    .Some(key)
+}
+
+/// Rule 1 of section 4 on `key[..n]`: the set of reachable positions, one glob token at a time.
+priv fn ref_full(glob: Vec<u16>, key: Vec<u16>, n: u64) -> bool {
+    let at: Vec<bool> = Vec.filled<bool>(n + 1, false)
+    at[0] = true
+    let g: u64 = 0
+    while g < glob.len() {
+        let next: Vec<bool> = Vec.filled<bool>(n + 1, false)
+        let double: bool = glob[g] == '*' && g + 1 < glob.len() && glob[g + 1] == '*'
+        for p in 0..=n {
+            if glob[g] == '*' {
+                let wall: u16 = if double { '\n' } else { '/' }
+                next[p] = at[p] || p > 0 && next[p - 1] && key[p - 1] != wall
+            } else if p > 0 && at[p - 1] {
+                next[p] = if glob[g] == '?' { key[p - 1] != '/' } else { key[p - 1] == glob[g] }
+            }
+        }
+        at = next
+        g += if double { 2 } else { 1 }
+    }
+    at[n]
+}
+
+/// `MATCH(glob, s)`; both sides must be valid UTF-8.
+pub fn ref_match(glob: [u8], s: [u8]) -> bool {
+    let .Some(g) = ref_key(glob) else { return false }
+    let .Some(k) = ref_key(s) else { return false }
+    ref_full(g, k, k.len()) || k.len() > 0 && k[k.len() - 1] == '\n' && ref_full(g, k, k.len() - 1)
+}
+
+/// `ANY(list, s)`.
+pub fn ref_any(globs: Vec<Vec<u8>>, s: [u8]) -> bool {
+    for g in globs {
+        if ref_match(g, s) { return true }
+    }
+    false
+}
+
+/// `PROT(s)`.
+pub fn ref_protects(rules: Rules, s: [u8]) -> bool {
+    let .Some(key) = ref_key(s) else { return true }
+    for entry in rules.safe {
+        let units: Vec<u16> = [b.to_u16() for b in entry]
+        if units == key { return false }
+    }
+    ref_any(rules.protected, s)
+}
+
+/// Section 5.2 steps 1 to 5: the stack of kept segments, joined.
+pub fn ref_canonical(path: [u8]) -> Result<Vec<u8>, core.path.Verdict> {
+    if path.len() == 0 || path[0] != '/' { return .Err(.RefusedRelative) }
+    if !path.is_valid_utf8() { return .Err(.RefusedInvalidUtf8) }
+    for b in path {
+        if b == '*' || b == '?' || b == '[' || b == ']' { return .Err(.RefusedWildcard) }
+    }
+    let stack: Vec<Vec<u8>> = []
+    for field in ref_split(path) {
+        if is_text(field, b"..") {
+            if stack.is_empty() { return .Err(.RefusedEscapesRoot) }
+            let _ = stack.try_pop()
+        } else if field.len() > 0 && !is_text(field, b".") {
+            stack.push(field.clone())
+        }
+    }
+    .Ok(ref_join(stack))
+}
+
+/// `SPLIT(p, '/')`, empty fields kept.
+priv fn ref_split(p: [u8]) -> Vec<Vec<u8>> {
+    let fields: Vec<Vec<u8>> = []
+    let from: u64 = 0
+    for i in 0..=p.len() {
+        if i == p.len() || p[i] == '/' {
+            fields.push(p[from..i].to_vec())
+            from = i + 1
+        }
+    }
+    fields
+}
+
+priv fn is_text(field: Vec<u8>, text: [u8]) -> bool { field.view_of().eq(text) }
+
+/// `"/" ++ JOIN(stack, "/")`.
+priv fn ref_join(stack: Vec<Vec<u8>>) -> Vec<u8> {
+    let c: Vec<u8> = [0x2F]
+    for i in 0..stack.len() {
+        if i > 0 { c.push('/') }
+        c.push_bytes(stack[i])
+    }
+    c
+}
+
+/// `EVAL(p, policy)`.
+pub fn ref_evaluate(path: [u8], rules: Rules) -> core.path.Evaluation {
+    match ref_canonical(path) {
+        .Err(verdict) => core.path.Evaluation { verdict, canonical: [] },
+        .Ok(c) => core.path.Evaluation { verdict: ref_verdict(path, c, rules), canonical: c.clone() },
+    }
+}
+
+priv fn ref_verdict(path: [u8], c: [u8], rules: Rules) -> core.path.Verdict {
+    if ref_protects(rules, c) || ref_protects(rules, path) { return .DenyProtected }
+    if rules.allow.len() > 0 {
+        if !ref_any(rules.allow, c) { return .DenyNotAllowlisted }
+        if ref_any(rules.deny, c) { return .DenyRule }
+        return .Allow
+    }
+    if (ref_any(rules.global_deny, c) || ref_any(rules.deny, c)) && !ref_any(rules.global_allow_override, c) { return .DenyDenylist }
+    .Allow
+}
+
+/// A lexer answer as section 7.5 puts it: code, detail, and segments of tokens when lexed.
+@derive(Eq, Show)
+pub struct Lexed {
+    pub code: u8
+    pub detail: u8
+    pub segments: Vec<Vec<Vec<u8>>>
+}
+
+priv fn ref_err(code: u8, detail: u8) -> Lexed { Lexed { code, detail, segments: [] } }
+
+priv fn ref_bound(c: [u8], j: u64) -> bool { j == c.len() || c[j] == ' ' || c[j] == '\t' || c[j] == '|' }
+
+/// `REDIR`, with 0 for "fail" (a real end is never 0).
+priv fn ref_redir(c: [u8], s: u64, allow_fd: bool) -> u64 {
+    let n: u64 = c.len()
+    let i: u64 = s + 1
+    if i < n && c[i] == '&' {
+        if !allow_fd { return 0 }
+        let j: u64 = i + 1
+        while j < n && c[j] >= '0' && c[j] <= '9' { j += 1 }
+        return if j > i + 1 && ref_bound(c, j) { j } else { 0 }
+    }
+    if i < n && c[i] == '>' { i += 1 }
+    while i < n && (c[i] == ' ' || c[i] == '\t') { i += 1 }
+    if !c[i..].starts_with(b"/dev/null") { return 0 }
+    if ref_bound(c, i + 9) { i + 9 } else { 0 }
+}
+
+/// `LEX`, transcribed step by step from the pseudocode of section 6.1.
+pub fn ref_lex(c: [u8]) -> Lexed {
+    let n: u64 = c.len()
+    let segs: Vec<Vec<Vec<u8>>> = []
+    let seg: Vec<Vec<u8>> = []
+    let tok: Vec<u8> = []
+    let in_tok: bool = false
+    let quoted: bool = false
+    let q: u8 = 0
+    let expand: bool = false
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = c[i]
+        if q != 0 {
+            if q == '"' && b == '\\' && i + 1 < n {
+                if c[i + 1] == '"' { return ref_err(0x01, 0) }
+                if c[i + 1] == '\\' { i += 1 }
+            }
+            if b == q {
+                q = 0
+                i += 1
+                continue
+            }
+            if q == '"' && (b == '$' || b == '`') { return ref_err(0x02, b) }
+            tok.push(b)
+            in_tok = true
+            i += 1
+            continue
+        }
+        let resume: u64 = i + 1
+        let ends: bool = b == ' ' || b == '\t' || b == '|'
+        if b == '&' {
+            resume = if i + 1 < n && c[i + 1] == '>' { ref_redir(c, i + 1, false) } else { 0 }
+            if resume == 0 { return ref_err(0x03, 0) }
+            ends = true
+        }
+        if ends {
+            if in_tok { seg.push(tok.clone()) }
+            tok = []
+            in_tok = false
+            quoted = false
+        }
+        if b == '|' {
+            if seg.is_empty() { return ref_err(0x05, 0) }
+            segs.push(seg.clone())
+            seg = []
+        } else if b == '\'' || b == '"' {
+            q = b
+            in_tok = true
+            quoted = true
+        } else if b == ';' {
+            return ref_err(0x04, 0)
+        } else if b == '>' {
+            for d in tok {
+                if d < '0' || d > '9' { return ref_err(0x06, 0) }
+            }
+            resume = ref_redir(c, i, true)
+            if quoted || resume == 0 { return ref_err(0x06, 0) }
+            tok = []
+            in_tok = false
+        } else if b == '#' && !in_tok {
+            return ref_err(0x07, 0)
+        } else if b == '<' || b == '(' || b == ')' || b == '{' || b == '}' || b == '`' || b == '$' || b == '\\' || b == '\n' || b == '\r' {
+            return ref_err(0x08, b)
+        } else if !ends {
+            if b == '*' || b == '?' || b == '[' { expand = true }
+            if b == '~' && (!in_tok || c[i - 1] == '=') { expand = true }
+            tok.push(b)
+            in_tok = true
+        }
+        i = resume
+    }
+    if q != 0 { return ref_err(0x09, 0) }
+    if in_tok { seg.push(tok.clone()) }
+    if seg.len() > 0 {
+        segs.push(seg.clone())
+    } else if segs.len() > 0 {
+        return ref_err(0x0A, 0)
+    }
+    if expand { return ref_err(0x0B, 0) }
+    Lexed { code: 0, detail: 0, segments: segs }
+}
+
+/// The section 7.3 output caps on a nested result.
+pub fn ref_within_limits(segments: Vec<Vec<Vec<u8>>>) -> bool {
+    let tokens: u64 = 0
+    for seg in segments { tokens += seg.len() }
+    segments.len() <= 64 && tokens <= 512
+}
+
+/// Blankness through the standard library's decoder.
+pub fn ref_blank(s: [u8]) -> bool {
+    if !s.is_valid_utf8() { return false }
+    let text: str = std.bytes.to_str(s) ?? ""
+    for c in text.chars() {
+        let white: bool = c >= 9 && c <= 13 || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+        if !white { return false }
+    }
+    true
+}
+
+/// Opcode `0x03` by cases on the whole class list instead of a running verdict: the first `SECRET`,
+/// else the first `FORBIDDEN` or `UNKNOWN`, else the last write, else allow.
+pub fn ref_aggregate(cmd: [u8], raw_secret_hit: bool, cls: Vec<u8>) -> Vec<u8> {
+    if !cmd.is_valid_utf8() { return [0, 0, 3, 2, 1, 0, 0xFF, 0xFF] }
+    if ref_blank(cmd) { return [0, 0, 3, 2, 2, 0, 0xFF, 0xFF] }
+    let r: Lexed = ref_lex(cmd)
+    if r.code != 0 { return [0, 0, 3, if raw_secret_hit || r.code == 0x0B { 1 } else { 2 }, 3, r.code, 0xFF, 0xFF] }
+    if r.segments.is_empty() { return [0, 0, 3, 2, 4, 0, 0xFF, 0xFF] }
+    if !ref_within_limits(r.segments) { return [3] }
+    if cls.len() != r.segments.len() { return [5] }
+    ref_fold(cls)
+}
+
+/// Steps 5 and 6 as an `OK` response.
+pub fn ref_fold(cls: Vec<u8>) -> Vec<u8> {
+    for k in 0..cls.len() {
+        if cls[k] == 5 { return [0, 0, 3, 1, 0, 0, 0, k.to_u8()] }
+    }
+    for k in 0..cls.len() {
+        if cls[k] == 3 || cls[k] == 4 { return [0, 0, 3, 2, 0, 0, 0, k.to_u8()] }
+    }
+    let k: u64 = cls.len()
+    while k > 0 {
+        k -= 1
+        if cls[k] != 0 { return [0, 1, if cls.contains(2) { 2 } else { 1 }, 0, 0, 0, 0, k.to_u8()] }
+    }
+    [0, 2, 0, 0, 0, 0, 0xFF, 0xFF]
+}
+
+/// A forgiving wire reader: `bad` latches on the first field that does not fit.
+priv struct Wire {
+    priv body: Vec<u8>
+    priv at: u64
+    priv bad: bool
+}
+
+priv fn wire_num(mut w: Wire, width: u64) -> u64 {
+    let value: u64 = 0
+    for b in wire_take(mut w, width) { value = value * 256 + b.to_u64() }
+    value
+}
+
+priv fn wire_take(mut w: Wire, n: u64) -> Vec<u8> {
+    if w.bad || w.at + n > w.body.len() {
+        w.bad = true
+        return []
+    }
+    w.at += n
+    w.body.slice(w.at - n, w.at)
+}
+
+priv fn wire_bytes(mut w: Wire) -> Vec<u8> {
+    let n: u64 = wire_num(mut w, 2)
+    wire_take(mut w, n)
+}
+
+priv fn wire_list(mut w: Wire) -> Vec<Vec<u8>> {
+    let n: u64 = wire_num(mut w, 2)
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..n {
+        if w.bad { break }
+        out.push(wire_bytes(mut w))
+    }
+    out
+}
+
+/// The whole of section 7 on one frame body.
+pub fn ref_handle(body: [u8]) -> Vec<u8> {
+    let w = Wire { body: body.to_vec(), at: 1, bad: false }
+    match body[0] {
+        1 => {
+            let path: Vec<u8> = wire_bytes(mut w)
+            let protected: Vec<Vec<u8>> = wire_list(mut w)
+            let safe: Vec<Vec<u8>> = wire_list(mut w)
+            let global_deny: Vec<Vec<u8>> = wire_list(mut w)
+            let global_allow_override: Vec<Vec<u8>> = wire_list(mut w)
+            let allow: Vec<Vec<u8>> = wire_list(mut w)
+            let deny: Vec<Vec<u8>> = wire_list(mut w)
+            if w.bad || w.at != w.body.len() { return [1] }
+            ref_answer_path(path, Rules { protected, safe, global_deny, global_allow_override, allow, deny })
+        },
+        2 => {
+            let cmd: Vec<u8> = wire_bytes(mut w)
+            if w.bad || w.at != w.body.len() { return [1] }
+            if cmd.len() > 24_576 { return [3] }
+            let r: Lexed = ref_lex(cmd)
+            if r.code != 0 { return [0, r.code, r.detail] }
+            if !ref_within_limits(r.segments) { return [3] }
+            let out: Vec<u8> = [0, 0, 0]
+            push_num(mut out, r.segments.len())
+            for seg in r.segments { push_list(mut out, seg) }
+            out
+        },
+        3 => {
+            let cmd: Vec<u8> = wire_bytes(mut w)
+            let hit: u64 = wire_num(mut w, 1)
+            let count: u64 = wire_num(mut w, 2)
+            let cls: Vec<u8> = wire_take(mut w, count)
+            if w.bad || w.at != w.body.len() || hit > 1 { return [1] }
+            for c in cls {
+                if c > 5 { return [1] }
+            }
+            if cmd.len() > 24_576 || cls.len() > 64 { return [3] }
+            ref_aggregate(cmd, hit == 1, cls)
+        },
+        _ => [2],
+    }
+}
+
+/// Whether every entry is at most 256 bytes.
+priv fn ref_short(list: Vec<Vec<u8>>) -> bool {
+    for g in list {
+        if g.len() > 256 { return false }
+    }
+    true
+}
+
+/// Whether every glob is valid UTF-8.
+priv fn ref_valid(list: Vec<Vec<u8>>) -> bool {
+    for g in list {
+        if !g.view_of().is_valid_utf8() { return false }
+    }
+    true
+}
+
+priv fn ref_answer_path(path: Vec<u8>, r: Rules) -> Vec<u8> {
+    let count: u64 = r.protected.len() + r.global_deny.len() + r.global_allow_override.len() + r.allow.len() + r.deny.len()
+    if path.len() > 4096 || count > 256 || r.safe.len() > 32 { return [3] }
+    if !ref_short(r.protected) || !ref_short(r.safe) || !ref_short(r.global_deny) { return [3] }
+    if !ref_short(r.global_allow_override) || !ref_short(r.allow) || !ref_short(r.deny) { return [3] }
+    if !ref_valid(r.protected) || !ref_valid(r.global_deny) || !ref_valid(r.global_allow_override) { return [4] }
+    if !ref_valid(r.allow) || !ref_valid(r.deny) { return [4] }
+    for s in r.safe {
+        for b in s {
+            if b < 0x20 || b > 0x7E || b >= 0x41 && b <= 0x5A { return [4] }
+        }
+    }
+    let e: core.path.Evaluation = ref_evaluate(path, r)
+    let out: Vec<u8> = [0, e.verdict.byte()]
+    push_bytes_field(mut out, e.canonical)
+    out
+}
+
+/// Appends a big-endian `u16`.
+pub fn push_num(mut out: Vec<u8>, n: u64) {
+    out.push((n / 256).to_u8())
+    out.push((n % 256).to_u8())
+}
+
+/// Appends a `bytes` field.
+pub fn push_bytes_field(mut out: Vec<u8>, bytes: [u8]) {
+    push_num(mut out, bytes.len())
+    out.push_bytes(bytes)
+}
+
+/// Appends a `list(bytes)` field.
+pub fn push_list(mut out: Vec<u8>, items: Vec<Vec<u8>>) {
+    push_num(mut out, items.len())
+    for item in items { push_bytes_field(mut out, item) }
+}
+
+/// Encodes an opcode `0x01` frame body.
+pub fn path_body(path: [u8], rules: Rules) -> Vec<u8> {
+    let out: Vec<u8> = [1]
+    push_bytes_field(mut out, path)
+    push_list(mut out, rules.protected)
+    push_list(mut out, rules.safe)
+    push_list(mut out, rules.global_deny)
+    push_list(mut out, rules.global_allow_override)
+    push_list(mut out, rules.allow)
+    push_list(mut out, rules.deny)
+    out
+}
+
+/// Encodes an opcode `0x02` frame body.
+pub fn lex_body(cmd: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [2]
+    push_bytes_field(mut out, cmd)
+    out
+}
+
+/// Encodes an opcode `0x03` frame body.
+pub fn verdict_body(cmd: [u8], raw_secret_hit: u8, classes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [3]
+    push_bytes_field(mut out, cmd)
+    out.push(raw_secret_hit)
+    push_bytes_field(mut out, classes)
+    out
+}
+
+/// Compiles raw rules the way the gate does; globs that are not valid UTF-8 are left out.
+pub fn policy_of(rules: Rules) -> core.path.Policy {
+    core.path.Policy {
+        protected: globs_of(rules.protected),
+        safe: rules.safe.clone(),
+        global_deny: globs_of(rules.global_deny),
+        global_allow_override: globs_of(rules.global_allow_override),
+        allow: globs_of(rules.allow),
+        deny: globs_of(rules.deny),
+    }
+}
+
+priv fn globs_of(list: Vec<Vec<u8>>) -> Vec<core.glob.Glob> {
+    let out: Vec<core.glob.Glob> = []
+    for g in list {
+        let .Some(glob) = core.glob.compile(g) else { continue }
+        out.push(glob)
+    }
+    out
+}
+
+/// Re-nests a flat pipeline so it can be compared with the reference.
+pub fn nested(r: Result<core.lex.Pipeline, core.lex.Fault>) -> Lexed {
+    match r {
+        .Err(fault) => ref_err(fault.code(), fault.detail()),
+        .Ok(p) => {
+            let segments: Vec<Vec<Vec<u8>>> = []
+            let token: u64 = 0
+            let at: u64 = 0
+            for stage_end in p.stage_ends {
+                let seg: Vec<Vec<u8>> = []
+                while token < stage_end {
+                    seg.push(p.text.slice(at, p.token_ends[token]))
+                    at = p.token_ends[token]
+                    token += 1
+                }
+                segments.push(seg)
+            }
+            Lexed { code: 0, detail: 0, segments }
+        },
+    }
+}

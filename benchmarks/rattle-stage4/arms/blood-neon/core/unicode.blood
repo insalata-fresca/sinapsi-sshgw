@@ -1,0 +1,189 @@
+/// UTF-8 validation, UTF-16 case-folded key generation (KEY), and whitespace check (Blank).
+namespace core
+
+/// Returns true iff `bytes` is well-formed UTF-8 per RFC 3629 (total DFA over `for`).
+pub fn is_valid_utf8(bytes: [u8]) -> bool {
+    let state: u8 = 0u8
+    let ok: bool = true
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if ok {
+            if state == 0u8 {
+                if b <= 0x7Fu8 {
+                    state = 0u8
+                } else if b >= 0xC2u8 && b <= 0xDFu8 {
+                    state = 1u8
+                } else if b == 0xE0u8 {
+                    state = 2u8
+                } else if (b >= 0xE1u8 && b <= 0xECu8) || (b >= 0xEEu8 && b <= 0xEFu8) {
+                    state = 3u8
+                } else if b == 0xEDu8 {
+                    state = 4u8
+                } else if b == 0xF0u8 {
+                    state = 5u8
+                } else if b >= 0xF1u8 && b <= 0xF3u8 {
+                    state = 6u8
+                } else if b == 0xF4u8 {
+                    state = 7u8
+                } else {
+                    ok = false
+                }
+            } else if state == 1u8 {
+                if b >= 0x80u8 && b <= 0xBFu8 { state = 0u8 } else { ok = false }
+            } else if state == 2u8 {
+                if b >= 0xA0u8 && b <= 0xBFu8 { state = 1u8 } else { ok = false }
+            } else if state == 3u8 {
+                if b >= 0x80u8 && b <= 0xBFu8 { state = 1u8 } else { ok = false }
+            } else if state == 4u8 {
+                if b >= 0x80u8 && b <= 0x9Fu8 { state = 1u8 } else { ok = false }
+            } else if state == 5u8 {
+                if b >= 0x90u8 && b <= 0xBFu8 { state = 3u8 } else { ok = false }
+            } else if state == 6u8 {
+                if b >= 0x80u8 && b <= 0xBFu8 { state = 3u8 } else { ok = false }
+            } else {
+                if b >= 0x80u8 && b <= 0x8Fu8 { state = 3u8 } else { ok = false }
+            }
+        }
+    }
+    ok && state == 0u8
+}
+
+/// Decodes one Unicode scalar at `bytes[i]` from UTF-8 bytes (total, bounds-guarded).
+priv fn decode_valid_scalar(bytes: [u8], i: u64) -> (u32, u64) {
+    let n: u64 = bytes.len
+    if i >= n {
+        (0u32, 0u64)
+    } else {
+        let b0: u8 = bytes[i]
+        if b0 < 0x80u8 {
+            (b0.to_u32(), 1u64)
+        } else if b0 < 0xE0u8 && i + 1u64 < n {
+            let b1: u8 = bytes[i + 1u64]
+            let cp: u32 = ((b0.to_u32() & 0x1Fu32) << 6u32) | (b1.to_u32() & 0x3Fu32)
+            (cp, 2u64)
+        } else if b0 < 0xF0u8 && i + 2u64 < n {
+            let b1: u8 = bytes[i + 1u64]
+            let b2: u8 = bytes[i + 2u64]
+            let cp: u32 = ((b0.to_u32() & 0x0Fu32) << 12u32)
+                | ((b1.to_u32() & 0x3Fu32) << 6u32)
+                | (b2.to_u32() & 0x3Fu32)
+            (cp, 3u64)
+        } else if i + 3u64 < n {
+            let b1: u8 = bytes[i + 1u64]
+            let b2: u8 = bytes[i + 2u64]
+            let b3: u8 = bytes[i + 3u64]
+            let cp: u32 = ((b0.to_u32() & 0x07u32) << 18u32)
+                | ((b1.to_u32() & 0x3Fu32) << 12u32)
+                | ((b2.to_u32() & 0x3Fu32) << 6u32)
+                | (b3.to_u32() & 0x3Fu32)
+            (cp, 4u64)
+        } else {
+            (0u32, 1u64)
+        }
+    }
+}
+
+/// Computes `KEY(s) = map(LOWER, UNITS(s))` for a valid UTF-8 byte slice `bytes`.
+pub fn utf8_to_key(bytes: [u8]) -> Vec<u16>
+    requires is_valid_utf8(bytes)
+    ensures { r => r.len() <= bytes.len }
+{
+    let out: Vec<u16> = Vec.with_capacity(bytes.len)
+    for i in 0u64..bytes.len {
+        let b0: u8 = bytes[i]
+        if b0 < 0x80u8 {
+            let u: u16 = if b0 >= 0x41u8 && b0 <= 0x5Au8 {
+                (b0 + 32u8).to_u16()
+            } else {
+                b0.to_u16()
+            }
+            out.push(u)
+        } else if (b0 & 0xC0u8) != 0x80u8 {
+            let (cp, _step): (u32, u64) = decode_valid_scalar(bytes, i)
+            if cp <= 0xFFFFu32 {
+                out.push(lower_unit(cp.to_u16()))
+            } else {
+                let adj: u32 = cp - 0x10000u32
+                let hi: u16 = (0xD800u32 + (adj >> 10u32)).to_u16()
+                let lo: u16 = (0xDC00u32 + (adj & 0x3FFu32)).to_u16()
+                out.push(hi)
+                out.push(lo)
+            }
+        }
+    }
+    out
+}
+
+/// Specification section 3 whitespace scalar predicate (Blank).
+pub fn is_blank_scalar(c: u32) -> bool {
+    c == 0x20u32
+        || (c >= 0x09u32 && c <= 0x0Du32)
+        || c == 0x0085u32
+        || c == 0x00A0u32
+        || c == 0x1680u32
+        || (c >= 0x2000u32 && c <= 0x200Au32)
+        || c == 0x2028u32
+        || c == 0x2029u32
+        || c == 0x202Fu32
+        || c == 0x205Fu32
+        || c == 0x3000u32
+}
+
+/// Specification section 3 Blank predicate on valid UTF-8 bytes (pure byte DFA, total).
+/// Matches exactly: U+0009..000D, U+0020, U+0085, U+00A0, U+1680, U+2000..200A,
+/// U+2028, U+2029, U+202F, U+205F, U+3000.
+pub fn is_blank_utf8(bytes: [u8]) -> bool {
+    let state: u8 = 0u8
+    let ok: bool = true
+    for i in 0u64..bytes.len {
+        let b: u8 = bytes[i]
+        if ok {
+            if state == 0u8 {
+                if b == 0x20u8 || (b >= 0x09u8 && b <= 0x0Du8) {
+                    state = 0u8
+                } else if b == 0xC2u8 {
+                    state = 1u8
+                } else if b == 0xE1u8 {
+                    state = 2u8
+                } else if b == 0xE2u8 {
+                    state = 4u8
+                } else if b == 0xE3u8 {
+                    state = 7u8
+                } else {
+                    ok = false
+                }
+            } else if state == 1u8 {
+                // C2 85 (U+0085) or C2 A0 (U+00A0)
+                if b == 0x85u8 || b == 0xA0u8 { state = 0u8 } else { ok = false }
+            } else if state == 2u8 {
+                // E1 9A 80 (U+1680)
+                if b == 0x9Au8 { state = 3u8 } else { ok = false }
+            } else if state == 3u8 {
+                if b == 0x80u8 { state = 0u8 } else { ok = false }
+            } else if state == 4u8 {
+                // E2 80 {80..8A, A8, A9, AF} or E2 81 9F
+                if b == 0x80u8 {
+                    state = 5u8
+                } else if b == 0x81u8 {
+                    state = 6u8
+                } else {
+                    ok = false
+                }
+            } else if state == 5u8 {
+                if (b >= 0x80u8 && b <= 0x8Au8) || b == 0xA8u8 || b == 0xA9u8 || b == 0xAFu8 {
+                    state = 0u8
+                } else {
+                    ok = false
+                }
+            } else if state == 6u8 {
+                if b == 0x9Fu8 { state = 0u8 } else { ok = false }
+            } else if state == 7u8 {
+                // E3 80 80 (U+3000)
+                if b == 0x80u8 { state = 8u8 } else { ok = false }
+            } else {
+                if b == 0x80u8 { state = 0u8 } else { ok = false }
+            }
+        }
+    }
+    ok && state == 0u8
+}

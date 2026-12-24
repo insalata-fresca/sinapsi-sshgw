@@ -1,0 +1,205 @@
+/// Path policy of section 5: the stack canonicalizer and the ordered decision.
+namespace core.path
+
+/// The verdicts of section 7.4, in wire order.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Allow
+    RefusedRelative
+    RefusedInvalidUtf8
+    RefusedWildcard
+    RefusedEscapesRoot
+    DenyProtected
+    DenyNotAllowlisted
+    DenyRule
+    DenyDenylist
+}
+
+/// The wire byte of a verdict.
+pub fn Verdict.byte(v: Verdict) -> u8 {
+    match v {
+        .Allow => 0x00,
+        .RefusedRelative => 0x01,
+        .RefusedInvalidUtf8 => 0x02,
+        .RefusedWildcard => 0x03,
+        .RefusedEscapesRoot => 0x04,
+        .DenyProtected => 0x05,
+        .DenyNotAllowlisted => 0x06,
+        .DenyRule => 0x07,
+        .DenyDenylist => 0x08,
+    }
+}
+
+/// Whether the verdict is one of the four refusals, which carry no canonical path.
+pub fn Verdict.is_refusal(v: Verdict) -> bool {
+    v is .RefusedRelative | .RefusedInvalidUtf8 | .RefusedWildcard | .RefusedEscapesRoot
+}
+
+/// The six rule lists of section 5.1, validated and compiled.
+pub struct Policy {
+    pub protected: Vec<core.glob.Glob> = []
+    pub safe: Vec<Vec<u8>> = []
+    pub global_deny: Vec<core.glob.Glob> = []
+    pub global_allow_override: Vec<core.glob.Glob> = []
+    pub allow: Vec<core.glob.Glob> = []
+    pub deny: Vec<core.glob.Glob> = []
+}
+
+/// What `EVAL` answers: the verdict and the canonical path (empty for a refusal).
+@derive(Eq, Show)
+pub struct Evaluation {
+    pub verdict: Verdict
+    pub canonical: Vec<u8>
+}
+
+/// Whether `entry` may stand in the `safe` list: bytes `0x20..0x7E` without `A..Z`.
+pub fn is_safe_entry(entry: [u8]) -> bool {
+    for b in entry {
+        if b < 0x20 || b > 0x7E || b >= 'A' && b <= 'Z' { return false }
+    }
+    true
+}
+
+/// Whether a safe entry, read as ASCII units, equals the key.
+priv fn equals_key(entry: Vec<u8>, key: [u16]) -> bool {
+    if entry.len() != key.len() { return false }
+    for i in 0..key.len() {
+        if entry[i].to_u16() != key[i] { return false }
+    }
+    true
+}
+
+/// `PROT(s)` of section 5.2 for `key = KEY(s)`.
+pub fn protects(policy: Policy, key: [u16]) -> bool {
+    for entry in policy.safe {
+        if equals_key(entry, key) { return false }
+    }
+    core.glob.any_matches(policy.protected, key)
+}
+
+/// Step 4 and 5: resolves `.`, `..` and empty segments against a stack. `.None` when `..` would
+/// climb above the root.
+pub fn canonicalize(path: [u8]) -> Option<Vec<u8>>
+    requires path.len() > 0 && path[0] == '/'
+    ensures { r => r is .None || r is .Some(c) && c.len() <= path.len() && is_canonical(c) }
+{
+    let out: Vec<u8> = Vec.with_capacity<u8>(path.len())
+    let start: u64 = 1
+    for end in 1..path.len() + 1 {
+        if end < path.len() && path[end] != '/' { continue }
+        let segment: [u8] = path[start..end]
+        start = end + 1
+        if segment.len() == 0 || is_dot(segment) { continue }
+        if is_dot_dot(segment) {
+            if out.is_empty() { return .None }
+            out.truncate(last_slash(out))
+        } else {
+            out.push('/')
+            out.push_bytes(segment)
+        }
+    }
+    if out.is_empty() { out.push('/') }
+    .Some(out)
+}
+
+/// The offset of the last `/` in `stack`, or 0.
+priv fn last_slash(stack: [u8]) -> u64 {
+    for back in 1..stack.len() + 1 {
+        if stack[stack.len() - back] == '/' { return stack.len() - back }
+    }
+    0
+}
+
+priv fn is_dot(segment: [u8]) -> bool { segment.len() == 1 && segment[0] == '.' }
+
+priv fn is_dot_dot(segment: [u8]) -> bool { segment.len() == 2 && segment[0] == '.' && segment[1] == '.' }
+
+/// Whether `c` is `/`, or `/`-led segments none of which is empty, `.` or `..`.
+pub fn is_canonical(c: [u8]) -> bool {
+    if c.len() == 0 || c[0] != '/' { return false }
+    if c.len() == 1 { return true }
+    let start: u64 = 1
+    for end in 1..c.len() + 1 {
+        if end < c.len() && c[end] != '/' { continue }
+        let segment: [u8] = c[start..end]
+        if segment.len() == 0 || is_dot(segment) || is_dot_dot(segment) { return false }
+        start = end + 1
+    }
+    true
+}
+
+/// What the rule lists say about one path, one flag per question of steps 6 to 8.
+@derive(Copy, Eq, Show)
+pub struct Findings {
+    /// `PROT(c) or PROT(p)`.
+    pub protected: bool
+    /// The allowlist is not empty.
+    pub allowlist_mode: bool
+    /// `ANY(allow, c)`.
+    pub allowed: bool
+    /// `ANY(deny, c)`.
+    pub denied: bool
+    /// `ANY(globalDeny, c)`.
+    pub globally_denied: bool
+    /// `ANY(globalAllowOverride, c)`.
+    pub overridden: bool
+}
+
+/// Steps 6 to 9. The postcondition is I1 (a protected path is never allowed) and the shape that
+/// makes I2 hold: `Allow` comes only with every deny flag clear, except where the override lifts it.
+pub fn decide(f: Findings) -> Verdict
+    ensures { v => !(v is .Allow) || !f.protected }
+    ensures { v => !(v is .Allow) || if f.allowlist_mode { f.allowed && !f.denied } else { f.overridden || !f.denied && !f.globally_denied } }
+    ensures { v => !v.is_refusal() }
+{
+    if f.protected { return .DenyProtected }
+    if f.allowlist_mode {
+        if !f.allowed { return .DenyNotAllowlisted }
+        return if f.denied { .DenyRule } else { .Allow }
+    }
+    if (f.globally_denied || f.denied) && !f.overridden { .DenyDenylist } else { .Allow }
+}
+
+/// Steps 6 to 9 for `key = KEY(c)` and `raw_key = KEY(p)`. The postcondition is I1 on the real rule
+/// lists: whatever the other four lists hold, a protected spelling is never allowed.
+pub fn judge(policy: Policy, key: [u16], raw_key: [u16]) -> Verdict
+    ensures { v => !(v is .Allow) || !protects(policy, key) && !protects(policy, raw_key) }
+{
+    decide(Findings {
+        protected: protects(policy, key) || protects(policy, raw_key),
+        allowlist_mode: !policy.allow.is_empty(),
+        allowed: core.glob.any_matches(policy.allow, key),
+        denied: core.glob.any_matches(policy.deny, key),
+        globally_denied: core.glob.any_matches(policy.global_deny, key),
+        overridden: core.glob.any_matches(policy.global_allow_override, key),
+    })
+}
+
+/// `EVAL(p, policy)` of section 5.2. A refusal has no canonical path; every other verdict has one
+/// that is canonical and no longer than the input.
+pub fn evaluate(path: [u8], policy: Policy) -> Evaluation
+    ensures { r => if r.verdict.is_refusal() { r.canonical.len() == 0 } else { is_canonical(r.canonical) && r.canonical.len() <= path.len() } }
+{
+    if path.len() == 0 || path[0] != '/' { return refusal(.RefusedRelative) }
+    let .Some(raw_key) = core.text.key_of(path) else { return refusal(.RefusedInvalidUtf8) }
+    if has_wildcard(path) { return refusal(.RefusedWildcard) }
+    let .Some(canonical) = canonicalize(path) else { return refusal(.RefusedEscapesRoot) }
+    // Dropping whole `/`-separated segments of valid UTF-8 leaves valid UTF-8, so this never refuses.
+    let .Some(key) = core.text.key_of(canonical) else { return refusal(.RefusedInvalidUtf8) }
+    Evaluation { verdict: judge(policy, key, raw_key), canonical }
+}
+
+/// A refusal: no canonical path.
+priv fn refusal(verdict: Verdict) -> Evaluation
+    requires verdict.is_refusal()
+{
+    Evaluation { verdict, canonical: [] }
+}
+
+/// Step 3: whether the raw path holds `*`, `?`, `[` or `]`.
+pub fn has_wildcard(path: [u8]) -> bool {
+    for b in path {
+        if b is '*' | '?' | '[' | ']' { return true }
+    }
+    false
+}

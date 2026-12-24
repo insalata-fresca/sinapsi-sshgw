@@ -1,0 +1,547 @@
+/// Deterministic unit tests covering sections 3 to 7 of rattle-stage1-spec.md v1.2.
+namespace core
+
+priv fn u16_be(b: [u8], pos: u64) -> u16 {
+    (b[pos].to_u16() << 8u16) | b[pos + 1u64].to_u16()
+}
+
+priv fn push_wire_bytes(mut out: std.bytes.Bytes, xs: [u8]) {
+    out.push_u16_be(xs.len.to_u16())
+    out.push_bytes(xs)
+}
+
+priv fn push_wire_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: Vec<u8> = std.bytes.of_str(s)
+    push_wire_bytes(mut out, raw.view_of())
+}
+
+priv fn push_wire_str_list(mut out: std.bytes.Bytes, xs: [str]) {
+    out.push_u16_be(xs.len.to_u16())
+    for i in 0u64..xs.len {
+        push_wire_str(mut out, xs[i])
+    }
+}
+
+priv fn build_path_req(
+    path: [u8],
+    prot: [str],
+    safe: [str],
+    gdeny: [str],
+    gover: [str],
+    allow: [str],
+    deny: [str],
+) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(OP_EVAL_PATH_POLICY)
+    push_wire_bytes(mut b, path)
+    push_wire_str_list(mut b, prot)
+    push_wire_str_list(mut b, safe)
+    push_wire_str_list(mut b, gdeny)
+    push_wire_str_list(mut b, gover)
+    push_wire_str_list(mut b, allow)
+    push_wire_str_list(mut b, deny)
+    b.into_vec()
+}
+
+priv fn build_lex_req(cmd: [u8]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(OP_LEX_COMMAND)
+    push_wire_bytes(mut b, cmd)
+    b.into_vec()
+}
+
+priv fn build_agg_req(cmd: [u8], raw_secret: u8, classes: [u8]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(OP_AGGREGATE_PIPELINE)
+    push_wire_bytes(mut b, cmd)
+    b.push_byte(raw_secret)
+    b.push_u16_be(classes.len.to_u16())
+    b.push_bytes(classes)
+    b.into_vec()
+}
+
+priv fn assert_path_ok(resp: [u8], want_verdict: u8, want_canon: [u8]) {
+    assert resp.len >= 4u64
+    assert resp[0u64] == STATUS_OK
+    assert resp[1u64] == want_verdict
+    let clen: u64 = u16_be(resp, 2u64).to_u64()
+    assert resp.len == 4u64 + clen
+    assert clen == want_canon.len
+    for i in 0u64..clen {
+        assert resp[4u64 + i] == want_canon[i]
+    }
+}
+
+priv fn assert_agg_ok(
+    resp: [u8],
+    decision: u8,
+    tier: u8,
+    deny_kind: u8,
+    cause: u8,
+    lex_code: u8,
+    decisive: u16,
+) {
+    assert resp.len == 8u64
+    assert resp[0u64] == STATUS_OK
+    assert resp[1u64] == decision
+    assert resp[2u64] == tier
+    assert resp[3u64] == deny_kind
+    assert resp[4u64] == cause
+    assert resp[5u64] == lex_code
+    assert u16_be(resp, 6u64) == decisive
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: UTF-8, UNITS, LOWER, KEY, Blank
+// ---------------------------------------------------------------------------
+
+test "section3 lower_unit special cases and boundaries" {
+    assert lower_unit(0x0041u16) == 0x0061u16 // 'A' -> 'a'
+    assert lower_unit(0x005Au16) == 0x007Au16 // 'Z' -> 'z'
+    assert lower_unit(0x0061u16) == 0x0061u16
+    assert lower_unit(0x212Au16) == 0x006Bu16 // Kelvin sign -> 'k'
+    assert lower_unit(0x0130u16) == 0x0130u16 // U+0130 unchanged
+    assert lower_unit(0x00C0u16) == 0x00E0u16 // Latin capital A with grave
+    assert lower_unit(0xFF21u16) == 0xFF41u16 // Fullwidth A -> a
+    assert lower_unit(0xFF3Au16) == 0xFF5Au16 // Fullwidth Z -> z
+    // Surrogates never fold
+    for u in 0xD800u64..=0xDFFFu64 {
+        assert lower_unit(u.to_u16()) == u.to_u16()
+    }
+    // Supplementary U+10400 (Deseret Capital Long I: F0 90 90 80) is not folded
+    let deseret: [u8; 4] = [0xF0u8, 0x90u8, 0x90u8, 0x80u8]
+    let k: Vec<u16> = utf8_to_key(deseret)
+    assert k.len() == 2u64
+    assert k[0u64] == 0xD801u16
+    assert k[1u64] == 0xDC00u16
+}
+
+test "section3 utf8 validation RFC 3629 edge cases" {
+    assert is_valid_utf8(b"")
+    assert is_valid_utf8(b"hello /world\n\x00")
+    // Valid 2, 3, 4-byte boundary scalars
+    let v2: [u8; 2] = [0xC2u8, 0x80u8] // U+0080
+    let v3a: [u8; 3] = [0xE0u8, 0xA0u8, 0x80u8] // U+0800
+    let v3b: [u8; 3] = [0xEDu8, 0x9Fu8, 0xBFu8] // U+D7FF
+    let v3c: [u8; 3] = [0xEEu8, 0x80u8, 0x80u8] // U+E000
+    let v4a: [u8; 4] = [0xF0u8, 0x90u8, 0x80u8, 0x80u8] // U+10000
+    let v4b: [u8; 4] = [0xF4u8, 0x8Fu8, 0xBFu8, 0xBFu8] // U+10FFFF
+    assert is_valid_utf8(v2)
+    assert is_valid_utf8(v3a)
+    assert is_valid_utf8(v3b)
+    assert is_valid_utf8(v3c)
+    assert is_valid_utf8(v4a)
+    assert is_valid_utf8(v4b)
+    // Invalid: overlong, surrogate, > 10FFFF, truncated, stray continuation
+    let bad1: [u8; 2] = [0xC0u8, 0x80u8]
+    let bad2: [u8; 2] = [0xC1u8, 0xBFu8]
+    let bad3: [u8; 3] = [0xE0u8, 0x9Fu8, 0xBFu8]
+    let bad4: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8] // U+D800
+    let bad5: [u8; 3] = [0xEDu8, 0xBFu8, 0xBFu8] // U+DFFF
+    let bad6: [u8; 4] = [0xF0u8, 0x8Fu8, 0xBFu8, 0xBFu8]
+    let bad7: [u8; 4] = [0xF4u8, 0x90u8, 0x80u8, 0x80u8] // U+110000
+    let bad8: [u8; 1] = [0x80u8]
+    let bad9: [u8; 2] = [0xE2u8, 0x80u8]
+    assert !is_valid_utf8(bad1)
+    assert !is_valid_utf8(bad2)
+    assert !is_valid_utf8(bad3)
+    assert !is_valid_utf8(bad4)
+    assert !is_valid_utf8(bad5)
+    assert !is_valid_utf8(bad6)
+    assert !is_valid_utf8(bad7)
+    assert !is_valid_utf8(bad8)
+    assert !is_valid_utf8(bad9)
+}
+
+test "section3 blank predicate all 25 whitespace scalars and exclusions" {
+    assert is_blank_utf8(b"")
+    assert is_blank_utf8(b"\t\n\x0B\x0C\r ")
+    // All non-ASCII blank scalars from section 3
+    let all_non_ascii_ws: [u8; 55] = [
+        0xC2u8, 0x85u8, // U+0085
+        0xC2u8, 0xA0u8, // U+00A0
+        0xE1u8, 0x9Au8, 0x80u8, // U+1680
+        0xE2u8, 0x80u8, 0x80u8, // U+2000
+        0xE2u8, 0x80u8, 0x81u8, // U+2001
+        0xE2u8, 0x80u8, 0x82u8, // U+2002
+        0xE2u8, 0x80u8, 0x83u8, // U+2003
+        0xE2u8, 0x80u8, 0x84u8, // U+2004
+        0xE2u8, 0x80u8, 0x85u8, // U+2005
+        0xE2u8, 0x80u8, 0x86u8, // U+2006
+        0xE2u8, 0x80u8, 0x87u8, // U+2007
+        0xE2u8, 0x80u8, 0x88u8, // U+2008
+        0xE2u8, 0x80u8, 0x89u8, // U+2009
+        0xE2u8, 0x80u8, 0x8Au8, // U+200A
+        0xE2u8, 0x80u8, 0xA8u8, // U+2028
+        0xE2u8, 0x80u8, 0xA9u8, // U+2029
+        0xE2u8, 0x80u8, 0xAFu8, // U+202F
+        0xE2u8, 0x81u8, 0x9Fu8, // U+205F
+        0xE3u8, 0x80u8, 0x80u8, // U+3000
+    ]
+    assert is_blank_utf8(all_non_ascii_ws)
+    // U+180E (E1 A0 8E) and U+200B (E2 80 8B) are NOT blank
+    let u180e: [u8; 3] = [0xE1u8, 0xA0u8, 0x8Eu8]
+    let u200b: [u8; 3] = [0xE2u8, 0x80u8, 0x8Bu8]
+    assert !is_blank_utf8(u180e)
+    assert !is_blank_utf8(u200b)
+    assert !is_blank_utf8(b" a ")
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: Glob matching
+// ---------------------------------------------------------------------------
+
+test "section4 glob printed examples and tokenizer rules" {
+    assert !glob_match(b"/demo/**", b"/demo/a\nb")
+    assert glob_match(b"/demo/*", b"/demo/a\nb")
+    assert glob_match(b"/demo/**", b"/demo/a\n")
+    assert !glob_match(b"/demo/**", b"/demo/a\n\n")
+    assert glob_match(b"/demo/*", b"/demo/")
+    assert glob_match(b"**/x", b"/x")
+    let emoji: [u8; 10] = [0x2Fu8, 0x64u8, 0x65u8, 0x6Du8, 0x6Fu8, 0x2Fu8, 0xF0u8, 0x9Fu8, 0x98u8, 0x80u8]
+    assert !glob_match(b"/demo/?", emoji)
+    assert glob_match(b"/demo/??", emoji)
+    let kelvin_path: [u8; 13] = [
+        0x2Fu8, 0x64u8, 0x65u8, 0x6Du8, 0x6Fu8, 0x2Fu8, 0x61u8, 0x2Eu8,
+        0xE2u8, 0x84u8, 0xAAu8, 0x65u8, 0x79u8,
+    ]
+    assert glob_match(b"**/*.key", kelvin_path)
+    let dotted_i: [u8; 3] = [0x2Fu8, 0xC4u8, 0xB0u8]
+    assert !glob_match(b"/i", dotted_i)
+    assert glob_match(b"/DEMO/A", b"/demo/a")
+    assert glob_match(b"", b"")
+    assert glob_match(b"", b"\n")
+    assert !glob_match(b"", b"\n\n")
+
+    // Tokenizer rules: *** -> DSTAR STAR, **** -> DSTAR DSTAR, [ ] \ are literals
+    let t3: Vec<GlobToken> = tokenize_glob(b"***")
+    assert t3.len() == 2u64 && t3[0u64] == .DStar && t3[1u64] == .Star
+    let t4: Vec<GlobToken> = tokenize_glob(b"****")
+    assert t4.len() == 2u64 && t4[0u64] == .DStar && t4[1u64] == .DStar
+    assert glob_match(b"/a[b]\\c", b"/a[b]\\c")
+    assert !glob_match(b"/a[b]\\c", b"/ab\\c")
+}
+
+// ---------------------------------------------------------------------------
+// Section 5.3: Path policy
+// ---------------------------------------------------------------------------
+
+test "section5_3 path policy default mode and allowlist mode examples" {
+    let prot: [str; 2] = ["/demo/dev/**", "**/.demo-keys/**"]
+    let safe: [str; 1] = ["/demo/dev/null"]
+    let gdeny: [str; 1] = ["**/secrets/**"]
+    let gover: [str; 1] = ["**/app/**/*.conf"]
+    let empty_list: [str; 0] = []
+    let deny: [str; 1] = ["/demo/private/**"]
+
+    assert_path_ok(handle_frame(build_path_req(b"/demo/dev/null", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/demo/dev/null")
+    assert_path_ok(handle_frame(build_path_req(b"/DEMO/DEV/NULL", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/DEMO/DEV/NULL")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/dev/null/", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_DENY_PROTECTED, b"/demo/dev/null")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/dev/./null", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_DENY_PROTECTED, b"/demo/dev/null")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/dev/null\n", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_DENY_PROTECTED, b"/demo/dev/null\n")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/x/../.demo-keys/../ok", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_DENY_PROTECTED, b"/demo/ok")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/secrets/token.txt", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_DENY_DENYLIST, b"/demo/secrets/token.txt")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/secrets/app/a/b.conf", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/demo/secrets/app/a/b.conf")
+    assert_path_ok(handle_frame(build_path_req(b"/a//b/./c/", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/a/b/c")
+    assert_path_ok(handle_frame(build_path_req(b"/a/..", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/")
+    assert_path_ok(handle_frame(build_path_req(b"/..", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_REFUSED_ESCAPES_ROOT, b"")
+    assert_path_ok(handle_frame(build_path_req(b"demo", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_REFUSED_RELATIVE, b"")
+    let raw_ff: [u8; 1] = [0xFFu8]
+    assert_path_ok(handle_frame(build_path_req(raw_ff, prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_REFUSED_RELATIVE, b"")
+    let bad_utf8: [u8; 3] = [0x2Fu8, 0x78u8, 0xFFu8]
+    assert_path_ok(handle_frame(build_path_req(bad_utf8, prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_REFUSED_INVALID_UTF8, b"")
+    assert_path_ok(handle_frame(build_path_req(b"/a]", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_REFUSED_WILDCARD, b"")
+
+    // Default mode: globalAllowOverride also exempts explicit deny
+    assert_path_ok(handle_frame(build_path_req(b"/demo/private/app/x/y.conf", prot, safe, gdeny, gover, empty_list, deny).view_of()).view_of(), VERDICT_ALLOW, b"/demo/private/app/x/y.conf")
+
+    // Allowlist mode
+    let allow: [str; 1] = ["/demo/**"]
+    assert_path_ok(handle_frame(build_path_req(b"/demo/secrets/token.txt", prot, safe, gdeny, gover, allow, deny).view_of()).view_of(), VERDICT_ALLOW, b"/demo/secrets/token.txt")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/private/x", prot, safe, gdeny, gover, allow, deny).view_of()).view_of(), VERDICT_DENY_RULE, b"/demo/private/x")
+    assert_path_ok(handle_frame(build_path_req(b"/other", prot, safe, gdeny, gover, allow, deny).view_of()).view_of(), VERDICT_DENY_NOT_ALLOWLISTED, b"/other")
+    assert_path_ok(handle_frame(build_path_req(b"/demo/dev/tty", prot, safe, gdeny, gover, allow, deny).view_of()).view_of(), VERDICT_DENY_PROTECTED, b"/demo/dev/tty")
+}
+
+// ---------------------------------------------------------------------------
+// Section 6.2: Command lexer
+// ---------------------------------------------------------------------------
+
+test "section6_2 lexer printed examples and all error codes" {
+    // Error codes 0x01..=0x0B
+    assert lex_command(b"\"\\\"\"") is .Err { code: 0x01u8, detail: 0x00u8 }
+    assert lex_command(b"a\"\\$\"") is .Err { code: 0x02u8, detail: 0x24u8 }
+    assert lex_command(b"a\"`\"") is .Err { code: 0x02u8, detail: 0x60u8 }
+    assert lex_command(b"a &>&1") is .Err { code: 0x03u8, detail: 0x00u8 }
+    assert lex_command(b"ls * ;") is .Err { code: 0x04u8, detail: 0x00u8 }
+    assert lex_command(b"a||b") is .Err { code: 0x05u8, detail: 0x00u8 }
+    assert lex_command(b"| a") is .Err { code: 0x05u8, detail: 0x00u8 }
+    assert lex_command(b"a x>/dev/null") is .Err { code: 0x06u8, detail: 0x00u8 }
+    assert lex_command(b"\"a\">/dev/null") is .Err { code: 0x06u8, detail: 0x00u8 }
+    assert lex_command(b"a 1>2") is .Err { code: 0x06u8, detail: 0x00u8 }
+    assert lex_command(b"a >/dev/null;") is .Err { code: 0x06u8, detail: 0x00u8 }
+    assert lex_command(b"#a") is .Err { code: 0x07u8, detail: 0x00u8 }
+    assert lex_command(b"a < b") is .Err { code: 0x08u8, detail: 0x3Cu8 }
+    assert lex_command(b"a\nb") is .Err { code: 0x08u8, detail: 0x0Au8 }
+    assert lex_command(b"a\rb") is .Err { code: 0x08u8, detail: 0x0Du8 }
+    assert lex_command(b"a 'unterminated") is .Err { code: 0x09u8, detail: 0x00u8 }
+    assert lex_command(b"a |") is .Err { code: 0x0Au8, detail: 0x00u8 }
+    assert lex_command(b"ls *|") is .Err { code: 0x0Au8, detail: 0x00u8 }
+    assert lex_command(b"ls ~") is .Err { code: 0x0Bu8, detail: 0x00u8 }
+    assert lex_command(b"a=~") is .Err { code: 0x0Bu8, detail: 0x00u8 }
+
+    // Lexed examples
+    match lex_command(b"a \"\\\\\" b") {
+        .Lexed { segs } => {
+            assert segs.len() == 1u64 && segs[0u64].len() == 3u64
+            assert segs[0u64][1u64].len() == 1u64 && segs[0u64][1u64][0u64] == 0x5Cu8
+        }
+        .Err { .. } => assert false
+    }
+    match lex_command(b"a\"b\"c '' d") {
+        .Lexed { segs } => {
+            assert segs.len() == 1u64 && segs[0u64].len() == 3u64
+            assert segs[0u64][0u64].len() == 3u64
+            assert segs[0u64][1u64].len() == 0u64
+            assert segs[0u64][2u64].len() == 1u64
+        }
+        .Err { .. } => assert false
+    }
+    match lex_command(b"\"\"#") {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64 && segs[0u64][0u64].len() == 1u64 && segs[0u64][0u64][0u64] == 0x23u8
+        .Err { .. } => assert false
+    }
+    match lex_command(b"cat f 2>/dev/null | wc") {
+        .Lexed { segs } => assert segs.len() == 2u64 && segs[0u64].len() == 2u64 && segs[1u64].len() == 1u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"a >>/dev/null|b") {
+        .Lexed { segs } => assert segs.len() == 2u64 && segs[0u64].len() == 1u64 && segs[1u64].len() == 1u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"a >&2") {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"a &>/dev/null") {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"'x'~") {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64 && segs[0u64][0u64].len() == 2u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"") {
+        .Lexed { segs } => assert segs.len() == 0u64
+        .Err { .. } => assert false
+    }
+    match lex_command(b"2>/dev/null") {
+        .Lexed { segs } => assert segs.len() == 0u64
+        .Err { .. } => assert false
+    }
+    let raw_bytes: [u8; 5] = [0x6Cu8, 0x73u8, 0x20u8, 0xFFu8, 0xFEu8]
+    match lex_command(raw_bytes) {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 2u64 && segs[0u64][1u64][0u64] == 0xFFu8 && segs[0u64][1u64][1u64] == 0xFEu8
+        .Err { .. } => assert false
+    }
+    let nul_tok: [u8; 3] = [0x61u8, 0x00u8, 0x62u8]
+    match lex_command(nul_tok) {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64 && segs[0u64][0u64].len() == 3u64 && segs[0u64][0u64][1u64] == 0x00u8
+        .Err { .. } => assert false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 6.4 & Section 7: Aggregation, precedence, and caps
+// ---------------------------------------------------------------------------
+
+test "section6_4 aggregation examples and edge cases" {
+    let c1: [u8; 3] = [CLASS_READ, CLASS_WRITE_IRREVERSIBLE, CLASS_WRITE_REVERSIBLE]
+    assert_agg_ok(handle_frame(build_agg_req(b"a | b | c", 0u8, c1).view_of()).view_of(), DECISION_REQUIRES_APPROVAL, TIER_WRITE_IRREVERSIBLE, DENY_KIND_NONE, CAUSE_AGGREGATED, 0u8, 2u16)
+
+    let c2: [u8; 3] = [CLASS_UNKNOWN, CLASS_WRITE_REVERSIBLE, CLASS_SECRET]
+    assert_agg_ok(handle_frame(build_agg_req(b"a | b | c", 0u8, c2).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_SECRET_PATH, CAUSE_AGGREGATED, 0u8, 2u16)
+
+    let c3: [u8; 2] = [CLASS_READ, CLASS_READ]
+    assert_agg_ok(handle_frame(build_agg_req(b"a | b", 0u8, c3).view_of()).view_of(), DECISION_ALLOW, TIER_READ, DENY_KIND_NONE, CAUSE_AGGREGATED, 0u8, DECISIVE_NONE)
+
+    let c_empty: [u8; 0] = []
+    assert_agg_ok(handle_frame(build_agg_req(b"ls *", 0u8, c_empty).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_SECRET_PATH, CAUSE_LEX_ERROR, LEX_PATH_EXPANSION, DECISIVE_NONE)
+    assert_agg_ok(handle_frame(build_agg_req(b"ls ;", 1u8, c_empty).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_SECRET_PATH, CAUSE_LEX_ERROR, LEX_SEMICOLON, DECISIVE_NONE)
+    assert_agg_ok(handle_frame(build_agg_req(b"ls ;", 0u8, c_empty).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_CLASSIFICATION, CAUSE_LEX_ERROR, LEX_SEMICOLON, DECISIVE_NONE)
+    assert_agg_ok(handle_frame(build_agg_req(b"2>/dev/null", 1u8, c1).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_CLASSIFICATION, CAUSE_NO_SEGMENTS, 0u8, DECISIVE_NONE)
+
+    let bad_utf8: [u8; 1] = [0xFFu8]
+    assert_agg_ok(handle_frame(build_agg_req(bad_utf8, 1u8, c1).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_CLASSIFICATION, CAUSE_INVALID_UTF8, 0u8, DECISIVE_NONE)
+    assert_agg_ok(handle_frame(build_agg_req(b"   \t", 1u8, c1).view_of()).view_of(), DECISION_DENY, TIER_UNKNOWN, DENY_KIND_CLASSIFICATION, CAUSE_BLANK, 0u8, DECISIVE_NONE)
+}
+
+test "section7 wire precedence and exact cap boundaries" {
+    // 1. UNKNOWN_OPCODE ignores rest of body
+    let unk: [u8; 3] = [0x04u8, 0xFFu8, 0xFFu8]
+    let r_unk: Vec<u8> = handle_frame(unk)
+    assert r_unk.len() == 1u64 && r_unk[0u64] == STATUS_UNKNOWN_OPCODE
+
+    // 2. MALFORMED precedes LIMIT_EXCEEDED (command > 24576 with trailing byte)
+    let big_cmd: Vec<u8> = Vec.filled(24577u64, 0x61u8)
+    let m_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    m_buf.push_byte(OP_LEX_COMMAND)
+    push_wire_bytes(mut m_buf, big_cmd.view_of())
+    m_buf.push_byte(0x00u8) // trailing byte -> MALFORMED
+    let r_mal: Vec<u8> = handle_frame(m_buf.view_of())
+    assert r_mal.len() == 1u64 && r_mal[0u64] == STATUS_MALFORMED
+
+    // 3. Exact command cap 24576 OK vs 24577 LIMIT_EXCEEDED
+    let max_cmd: Vec<u8> = Vec.filled(24576u64, 0x61u8)
+    assert handle_frame(build_lex_req(max_cmd.view_of()).view_of())[0u64] == STATUS_OK
+    assert handle_frame(build_lex_req(big_cmd.view_of()).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+
+    // 4. MALFORMED class byte 0x06 precedes LIMIT_EXCEEDED (> 64 classes)
+    let bad_cls: Vec<u8> = Vec.filled(65u64, CLASS_READ)
+    bad_cls[64u64] = 0x06u8
+    assert handle_frame(build_agg_req(b"a", 0u8, bad_cls.view_of()).view_of())[0u64] == STATUS_MALFORMED
+    bad_cls[64u64] = CLASS_READ
+    assert handle_frame(build_agg_req(b"a", 0u8, bad_cls.view_of()).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+
+    // 5. Output caps (64 segments OK, 65 LIMIT_EXCEEDED; 512 tokens OK, 513 LIMIT_EXCEEDED)
+    let seg64: std.bytes.Bytes = std.bytes.Bytes.new()
+    let seg65: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0u64..64u64 {
+        if i > 0u64 { seg64.push_byte(0x7Cu8) }
+        seg64.push_byte(0x61u8)
+    }
+    for i in 0u64..65u64 {
+        if i > 0u64 { seg65.push_byte(0x7Cu8) }
+        seg65.push_byte(0x61u8)
+    }
+    assert handle_frame(build_lex_req(seg64.view_of()).view_of())[0u64] == STATUS_OK
+    assert handle_frame(build_lex_req(seg65.view_of()).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+    // In 0x03, output LIMIT_EXCEEDED precedes CLASS_COUNT_MISMATCH
+    let one_cls: [u8; 1] = [CLASS_READ]
+    assert handle_frame(build_agg_req(seg65.view_of(), 0u8, one_cls).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+    assert handle_frame(build_agg_req(seg64.view_of(), 0u8, one_cls).view_of())[0u64] == STATUS_CLASS_COUNT_MISMATCH
+
+    // 6. BAD_POLICY checked before path evaluation (even when path is relative)
+    let empty: [str; 0] = []
+    let bad_safe: [str; 1] = ["/Demo/Upper"]
+    assert handle_frame(build_path_req(b"relative", empty, bad_safe, empty, empty, empty, empty).view_of())[0u64] == STATUS_BAD_POLICY
+
+    // 7. Path cap 4096 OK vs 4097 LIMIT_EXCEEDED
+    let p4096: Vec<u8> = Vec.filled(4096u64, 0x61u8)
+    p4096[0u64] = 0x2Fu8
+    let p4097: Vec<u8> = Vec.filled(4097u64, 0x61u8)
+    p4097[0u64] = 0x2Fu8
+    assert handle_frame(build_path_req(p4096.view_of(), empty, empty, empty, empty, empty, empty).view_of())[0u64] == STATUS_OK
+    assert handle_frame(build_path_req(p4097.view_of(), empty, empty, empty, empty, empty, empty).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+
+    // 8. Token cap 512 OK vs 513 LIMIT_EXCEEDED (and precedes CLASS_COUNT_MISMATCH in 0x03)
+    let tok512: std.bytes.Bytes = std.bytes.Bytes.new()
+    let tok513: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0u64..512u64 {
+        if i > 0u64 { tok512.push_byte(0x20u8) }
+        tok512.push_byte(0x61u8)
+    }
+    for i in 0u64..513u64 {
+        if i > 0u64 { tok513.push_byte(0x20u8) }
+        tok513.push_byte(0x61u8)
+    }
+    assert handle_frame(build_lex_req(tok512.view_of()).view_of())[0u64] == STATUS_OK
+    assert handle_frame(build_lex_req(tok513.view_of()).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+    let two_cls: [u8; 2] = [CLASS_READ, CLASS_READ]
+    assert handle_frame(build_agg_req(tok513.view_of(), 0u8, two_cls).view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+    assert handle_frame(build_agg_req(tok512.view_of(), 0u8, two_cls).view_of())[0u64] == STATUS_CLASS_COUNT_MISMATCH
+}
+
+test "section7 glob count/length, safe count/length, and BAD_POLICY boundaries" {
+    // 256 globs total OK vs 257 LIMIT_EXCEEDED; 32 safe OK vs 33 LIMIT_EXCEEDED
+    let b_ok: std.bytes.Bytes = std.bytes.Bytes.new()
+    b_ok.push_byte(OP_EVAL_PATH_POLICY)
+    push_wire_bytes(mut b_ok, b"/ok")
+    b_ok.push_u16_be(256u16)
+    for _ in 0u64..256u64 { push_wire_bytes(mut b_ok, b"/x") }
+    b_ok.push_u16_be(32u16)
+    for _ in 0u64..32u64 { push_wire_bytes(mut b_ok, b"/s") }
+    for _ in 0u64..4u64 { b_ok.push_u16_be(0u16) }
+    assert handle_frame(b_ok.view_of())[0u64] == STATUS_OK
+
+    let b_g257: std.bytes.Bytes = std.bytes.Bytes.new()
+    b_g257.push_byte(OP_EVAL_PATH_POLICY)
+    push_wire_bytes(mut b_g257, b"/ok")
+    b_g257.push_u16_be(256u16)
+    for _ in 0u64..256u64 { push_wire_bytes(mut b_g257, b"/x") }
+    b_g257.push_u16_be(0u16) // safe
+    b_g257.push_u16_be(1u16) // gdeny makes total globs = 257
+    push_wire_bytes(mut b_g257, b"/y")
+    for _ in 0u64..3u64 { b_g257.push_u16_be(0u16) }
+    assert handle_frame(b_g257.view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+
+    let b_s33: std.bytes.Bytes = std.bytes.Bytes.new()
+    b_s33.push_byte(OP_EVAL_PATH_POLICY)
+    push_wire_bytes(mut b_s33, b"/ok")
+    b_s33.push_u16_be(0u16) // prot
+    b_s33.push_u16_be(33u16) // safe = 33 > 32
+    for _ in 0u64..33u64 { push_wire_bytes(mut b_s33, b"/s") }
+    for _ in 0u64..4u64 { b_s33.push_u16_be(0u16) }
+    assert handle_frame(b_s33.view_of())[0u64] == STATUS_LIMIT_EXCEEDED
+
+    // BAD_POLICY on invalid UTF-8 glob and non-printable safe bytes (0x1F, 0x7F)
+    let b_utf8: std.bytes.Bytes = std.bytes.Bytes.new()
+    b_utf8.push_byte(OP_EVAL_PATH_POLICY)
+    push_wire_bytes(mut b_utf8, b"/ok")
+    b_utf8.push_u16_be(1u16)
+    let bad_g: [u8; 2] = [0x2Fu8, 0xFFu8]
+    push_wire_bytes(mut b_utf8, bad_g)
+    for _ in 0u64..5u64 { b_utf8.push_u16_be(0u16) }
+    assert handle_frame(b_utf8.view_of())[0u64] == STATUS_BAD_POLICY
+
+    let ctrl_safe: [u8; 2] = [0x2Fu8, 0x1Fu8]
+    let del_safe: [u8; 2] = [0x2Fu8, 0x7Fu8]
+    assert !is_valid_safe_entry(ctrl_safe)
+    assert !is_valid_safe_entry(del_safe)
+    assert is_valid_safe_entry(b"")
+    assert is_valid_safe_entry(b"/demo/dev/null")
+}
+
+test "section6_2 all 10 control bytes and ] literal in lexer" {
+    let ctrls: [u8; 10] = [0x3Cu8, 0x28u8, 0x29u8, 0x7Bu8, 0x7Du8, 0x60u8, 0x24u8, 0x5Cu8, 0x0Au8, 0x0Du8]
+    for i in 0u64..10u64 {
+        let cmd: [u8; 1] = [ctrls[i]]
+        match lex_command(cmd) {
+            .Err { code, detail } => assert code == LEX_CONTROL && detail == ctrls[i]
+            .Lexed { .. } => assert false
+        }
+    }
+    match lex_command(b"a]b") {
+        .Lexed { segs } => assert segs.len() == 1u64 && segs[0u64].len() == 1u64 && segs[0u64][0u64].len() == 3u64
+        .Err { .. } => assert false
+    }
+}
+
+test "section8 I2 decide_path_verdict_monotone contract exercised exhaustively" {
+    for b in 0u64..128u64 {
+        let base: PathMatchFlags = PathMatchFlags {
+            prot_c: (b & 1u64) != 0u64,
+            prot_p: (b & 2u64) != 0u64,
+            has_allow: (b & 4u64) != 0u64,
+            in_allow: (b & 8u64) != 0u64,
+            in_deny: (b & 16u64) != 0u64,
+            in_gdeny: (b & 32u64) != 0u64,
+            in_gover: (b & 64u64) != 0u64,
+        }
+        let masks: [u64; 4] = [1u64, 2u64, 16u64, 32u64]
+        for mi in 0u64..4u64 {
+            let s: u64 = b | masks[mi]
+            let stricter: PathMatchFlags = PathMatchFlags {
+                prot_c: (s & 1u64) != 0u64,
+                prot_p: (s & 2u64) != 0u64,
+                has_allow: (s & 4u64) != 0u64,
+                in_allow: (s & 8u64) != 0u64,
+                in_deny: (s & 16u64) != 0u64,
+                in_gdeny: (s & 32u64) != 0u64,
+                in_gover: (s & 64u64) != 0u64,
+            }
+            let (v0, v1): (u8, u8) = decide_path_verdict_monotone(base, stricter)
+            assert v1 != VERDICT_ALLOW || v0 == VERDICT_ALLOW
+        }
+    }
+}

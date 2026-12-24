@@ -1,0 +1,15 @@
+# Trust inventory
+
+The scope is an L1 native build. Correctness depends on the following components. For binary dependencies without source in the workspace, the line references identify their use sites or evidence, not an audit of their internals.
+
+| Trusted component | Location | Reason and limits |
+| --- | --- | --- |
+| Pinned Blood 0.0.20 #46d1449e, standard store #c0ae8ad1, compiler, ownership checker and runtime | workspace.blood:1–3, core/package.blood:3–5, shim/package.blood:3–4, verify.log:3–17 | Enforces typing, borrowing, capability ceilings, checked indexing and arithmetic, and runtime contracts. This pre-alpha ownership checker and native lowering may have defects. A successful check does not establish memory safety of every linked instruction. |
+| Native toolchain and host | verify.log:15–17, shim/main.blood:41–45 | The sandbox supplies clang 19.1.7, LLD 19.1.7, GNU ld 2.44 and glibc 2.41. Trust native code generation, linking, runtime allocation, ABI, loader, CPU and Linux pipe behavior. Versions were inspected in the image. No claim is made about which linker path Blood selected internally. |
+| Standard input and output implementation | shim/main.blood:15–45, /opt/blood-src/std/sys/host.blood:166–176,281–306,1108 | Host provides Stdio. Trust append-on-read, EOF signaling and direct write-all semantics. Other host services are unused. The OS may terminate a closed pipe with SIGPIPE. An OS write failure after a partial write cannot recall bytes already delivered. |
+| Framing shim | shim/main.blood:3–11,15–35,37–45 | Checks big-endian lengths, retains partial frames, forwards unchanged bytes, flushes one complete response per request and maps errors to exit 2. Tested via captured and scripted streams plus live pipes. |
+| Standard text and memory operations | core/text.blood:3–28, core/pipeline.blood:63–66, /opt/blood-src/std/bytes.blood:1915,2105, /opt/blood-src/std/text.blood:1155, /opt/blood-src/std/vec.blood:308,657,672 | Trust RFC 3629 validation, character iteration, byte-preserving conversion, slice and buffer ownership, copying and truncation. The OS must provide sufficient memory and stack. |
+| Pinned Unicode data | core/lower.blood:4,125,246–261 | The two arrays preserve the 1,172 rows of the verified input in order. Trust the supplied mappings. No locale-dependent conversion is used. |
+| Test infrastructure only | core/package.blood:5, pkg/verify/pbt.blood:24,70, shim/main_tests.blood:3,62, /opt/blood-src/std/test/layers.blood:271 | Sampling, assertions, tape generation, shrinking and capture underpin the evidence. The verification package is absent from production dependencies. |
+
+The untrusted boundary is the frame body at `core/wire.blood:10`. All policy decisions and wire decoding live behind that boundary. The core has no ambient services. No project source introduces foreign calls, unsafe primitives, overflow wrapping or unchecked access. The standard library, compiler, runtime and operating system remain trusted. Tests do not establish absence of compiler bugs or prove termination or equivalence over every possible input.

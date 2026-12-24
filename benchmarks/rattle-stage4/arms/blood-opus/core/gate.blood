@@ -1,0 +1,275 @@
+/// The wire side of the core (section 7): one frame body in, one response body out.
+namespace core.gate
+
+/// Section 7.3 input caps.
+pub const MAX_BODY: u64 = 65_536
+pub const MAX_PATH: u64 = 4_096
+pub const MAX_GLOB: u64 = 256
+pub const MAX_GLOBS: u64 = 256
+pub const MAX_SAFE: u64 = 32
+pub const MAX_COMMAND: u64 = 24_576
+pub const MAX_CLASSES: u64 = 64
+
+/// The non-`OK` statuses of section 7.2.
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    Malformed
+    UnknownOpcode
+    LimitExceeded
+    BadPolicy
+    ClassCountMismatch
+}
+
+/// The status byte of a refusal. `0x00` is `OK`.
+pub fn Refusal.status(r: Refusal) -> u8 {
+    match r {
+        .Malformed => 0x01,
+        .UnknownOpcode => 0x02,
+        .LimitExceeded => 0x03,
+        .BadPolicy => 0x04,
+        .ClassCountMismatch => 0x05,
+    }
+}
+
+/// A byte range of the frame body.
+@derive(Copy, Eq, Show)
+priv struct Span {
+    priv from: u64
+    priv to: u64
+}
+
+priv fn Span.len(s: Span) -> u64 { s.to - s.from }
+
+/// The `0x01` payload, split into fields but not yet interpreted.
+priv struct PathRequest {
+    priv path: Span
+    priv protected: Vec<Span>
+    priv safe: Vec<Span>
+    priv global_deny: Vec<Span>
+    priv global_allow_override: Vec<Span>
+    priv allow: Vec<Span>
+    priv deny: Vec<Span>
+}
+
+/// The `0x03` payload.
+priv struct VerdictRequest {
+    priv command: Span
+    priv raw_secret_hit: bool
+    priv classes: Vec<core.verdict.Class>
+}
+
+/// Reads one `bytes` field.
+priv fn read_bytes(mut r: std.bytes.Reader) -> Option<Span> {
+    let len: u64 = r.u16_be()?.to_u64()
+    let from: u64 = r.pos()
+    r.skip(len)?
+    .Some(Span { from, to: from + len })
+}
+
+/// Reads one `list(bytes)` field.
+priv fn read_list(mut r: std.bytes.Reader) -> Option<Vec<Span>> {
+    let count: u16 = r.u16_be()?
+    let items: Vec<Span> = []
+    for _ in 0..count { items.push(read_bytes(mut r)?) }
+    .Some(items)
+}
+
+/// Decodes a whole `0x01` payload; `.None` means malformed.
+priv fn read_path_request(body: [u8]) -> Option<PathRequest> {
+    let r: std.bytes.Reader = std.bytes.Reader.new(body)
+    r.skip(1)?
+    let request = PathRequest {
+        path: read_bytes(mut r)?,
+        protected: read_list(mut r)?,
+        safe: read_list(mut r)?,
+        global_deny: read_list(mut r)?,
+        global_allow_override: read_list(mut r)?,
+        allow: read_list(mut r)?,
+        deny: read_list(mut r)?,
+    }
+    if r.is_empty() { .Some(request) } else { .None }
+}
+
+/// Decodes a whole `0x02` payload; `.None` means malformed.
+priv fn read_lex_request(body: [u8]) -> Option<Span> {
+    let r: std.bytes.Reader = std.bytes.Reader.new(body)
+    r.skip(1)?
+    let command: Span = read_bytes(mut r)?
+    if r.is_empty() { .Some(command) } else { .None }
+}
+
+/// Decodes a whole `0x03` payload; `.None` means malformed.
+priv fn read_verdict_request(body: [u8]) -> Option<VerdictRequest> {
+    let r: std.bytes.Reader = std.bytes.Reader.new(body)
+    r.skip(1)?
+    let command: Span = read_bytes(mut r)?
+    let flag: u8 = r.u8()?
+    if flag > 1 { return .None }
+    let count: u16 = r.u16_be()?
+    let classes: Vec<core.verdict.Class> = []
+    for _ in 0..count { classes.push(core.verdict.Class.from_byte(r.u8()?)?) }
+    if r.is_empty() { .Some(VerdictRequest { command, raw_secret_hit: flag == 1, classes }) } else { .None }
+}
+
+/// Whether every entry of `list` is at most `MAX_GLOB` bytes.
+priv fn entries_fit(list: Vec<Span>) -> bool {
+    for item in list {
+        if item.len() > MAX_GLOB { return false }
+    }
+    true
+}
+
+/// Whether a `0x01` request is within the input caps of section 7.3.
+priv fn path_request_fits(q: PathRequest) -> bool {
+    let globs: u64 = q.protected.len() + q.global_deny.len() + q.global_allow_override.len() + q.allow.len() + q.deny.len()
+    q.path.len() <= MAX_PATH && globs <= MAX_GLOBS && q.safe.len() <= MAX_SAFE && entries_fit(q.protected) && entries_fit(q.safe) && entries_fit(q.global_deny) && entries_fit(q.global_allow_override) && entries_fit(q.allow) && entries_fit(q.deny)
+}
+
+/// Compiles one glob list; `.None` when a glob is not valid UTF-8.
+priv fn compile_list(body: [u8], list: Vec<Span>) -> Option<Vec<core.glob.Glob>> {
+    let globs: Vec<core.glob.Glob> = Vec.with_capacity<core.glob.Glob>(list.len())
+    for item in list { globs.push(core.glob.compile(body[item.from..item.to])?) }
+    .Some(globs)
+}
+
+/// Copies the safe entries; `.None` when one breaks section 5.1.
+priv fn read_safe(body: [u8], list: Vec<Span>) -> Option<Vec<Vec<u8>>> {
+    let entries: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(list.len())
+    for item in list {
+        let entry: [u8] = body[item.from..item.to]
+        if !core.path.is_safe_entry(entry) { return .None }
+        entries.push(entry.to_vec())
+    }
+    .Some(entries)
+}
+
+/// Validates and compiles all six lists; `.None` is `BAD_POLICY`.
+priv fn compile_policy(body: [u8], q: PathRequest) -> Option<core.path.Policy> {
+    .Some(core.path.Policy {
+        protected: compile_list(body, q.protected)?,
+        safe: read_safe(body, q.safe)?,
+        global_deny: compile_list(body, q.global_deny)?,
+        global_allow_override: compile_list(body, q.global_allow_override)?,
+        allow: compile_list(body, q.allow)?,
+        deny: compile_list(body, q.deny)?,
+    })
+}
+
+/// Appends a `bytes` field.
+priv fn push_field(mut out: Vec<u8>, bytes: [u8])
+    requires bytes.len() <= 65_535
+{
+    out.push_u16_be(bytes.len().to_u16())
+    out.push_bytes(bytes)
+}
+
+/// Opcode `0x01`.
+priv fn answer_path(body: [u8]) -> Result<Vec<u8>, Refusal> {
+    let .Some(q) = read_path_request(body) else { return .Err(.Malformed) }
+    if !path_request_fits(q) { return .Err(.LimitExceeded) }
+    let .Some(policy) = compile_policy(body, q) else { return .Err(.BadPolicy) }
+    let e: core.path.Evaluation = core.path.evaluate(body[q.path.from..q.path.to], policy)
+    let out: Vec<u8> = [0x00, e.verdict.byte()]
+    push_field(mut out, e.canonical)
+    .Ok(out)
+}
+
+/// Opcode `0x02`.
+priv fn answer_lex(body: [u8]) -> Result<Vec<u8>, Refusal> {
+    let .Some(command) = read_lex_request(body) else { return .Err(.Malformed) }
+    if command.len() > MAX_COMMAND { return .Err(.LimitExceeded) }
+    match core.lex.lex(body[command.from..command.to]) {
+        .Err(fault) => .Ok([0x00, fault.code(), fault.detail()]),
+        .Ok(p) => if core.verdict.within_limits(p) { .Ok(encode_pipeline(p)) } else { .Err(.LimitExceeded) },
+    }
+}
+
+/// Encodes a `LEXED` answer: status, code, detail and `segments:list(list(bytes))`.
+priv fn encode_pipeline(p: core.lex.Pipeline) -> Vec<u8>
+    requires core.verdict.within_limits(p) && p.text.len() <= MAX_COMMAND
+    ensures { r => r.len() == 5 + 2 * p.stages() + 2 * p.tokens() + p.text.len() }
+{
+    let out: Vec<u8> = [0x00, 0x00, 0x00]
+    out.push_u16_be(p.stages().to_u16())
+    let first: u64 = 0
+    let text_at: u64 = 0
+    for stage_end in p.stage_ends {
+        out.push_u16_be((stage_end - first).to_u16())
+        for token in first..stage_end {
+            let text_end: u64 = p.token_ends[token]
+            push_field(mut out, p.text.view_of()[text_at..text_end])
+            text_at = text_end
+        }
+        first = stage_end
+    }
+    out
+}
+
+/// Opcode `0x03`.
+priv fn answer_verdict(body: [u8]) -> Result<Vec<u8>, Refusal> {
+    let .Some(q) = read_verdict_request(body) else { return .Err(.Malformed) }
+    if q.command.len() > MAX_COMMAND || q.classes.len() > MAX_CLASSES { return .Err(.LimitExceeded) }
+    match core.verdict.aggregate(body[q.command.from..q.command.to], q.raw_secret_hit, q.classes) {
+        .Decided(v) => .Ok(encode_verdict(v)),
+        .LimitExceeded => .Err(.LimitExceeded),
+        .ClassCountMismatch => .Err(.ClassCountMismatch),
+    }
+}
+
+/// Encodes a pipeline verdict; `0xFFFF` stands for "no decisive segment".
+priv fn encode_verdict(v: core.verdict.Verdict) -> Vec<u8>
+    ensures { r => r.len() == 8 }
+{
+    let decision: u8 = match v.decision {
+        .Deny => 0x00,
+        .RequiresApproval => 0x01,
+        .Allow => 0x02,
+    }
+    let tier: u8 = match v.tier {
+        .Read => 0x00,
+        .WriteReversible => 0x01,
+        .WriteIrreversible => 0x02,
+        .Unknown => 0x03,
+    }
+    let deny_kind: u8 = match v.deny_kind {
+        .None => 0x00,
+        .SecretPath => 0x01,
+        .Classification => 0x02,
+    }
+    let (cause, lex_code): (u8, u8) = match v.cause {
+        .Aggregated => (0x00, 0x00),
+        .InvalidUtf8 => (0x01, 0x00),
+        .Blank => (0x02, 0x00),
+        .LexError(fault) => (0x03, fault.code()),
+        .NoSegments => (0x04, 0x00),
+    }
+    let out: Vec<u8> = [0x00, decision, tier, deny_kind, cause, lex_code]
+    out.push_u16_be(match v.decisive {
+        .Some(k) => k.to_u16(),
+        .None => 0xFFFF,
+    })
+    out
+}
+
+/// Whether `r` is a response section 7 permits: 1 to 65,536 bytes, a status in `0x00..0x05`, and no
+/// payload unless the status is `OK`.
+pub fn is_response(r: [u8]) -> bool {
+    r.len() >= 1 && r.len() <= MAX_BODY && r[0] <= 0x05 && (r[0] == 0x00) == (r.len() > 1)
+}
+
+/// The core: the response body for one frame body. Total over every body the framing admits.
+pub fn handle_frame(body: [u8]) -> Vec<u8>
+    requires body.len() >= 1 && body.len() <= MAX_BODY
+    ensures { r => is_response(r) }
+{
+    let answer: Result<Vec<u8>, Refusal> = match body[0] {
+        0x01 => answer_path(body),
+        0x02 => answer_lex(body),
+        0x03 => answer_verdict(body),
+        _ => .Err(.UnknownOpcode),
+    }
+    match move answer {
+        .Ok(response) => response,
+        .Err(refusal) => [refusal.status()],
+    }
+}

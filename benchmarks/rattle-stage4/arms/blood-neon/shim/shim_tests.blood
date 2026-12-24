@@ -1,0 +1,240 @@
+/// Mandatory wrapper tests covering W1..W5 using a fake deterministic `std.sys.Stdio` layer.
+namespace shim
+
+priv struct MockIoState {
+    pub chunks: Vec<Vec<u8>>,
+    pub chunk_idx: u64,
+    pub fail_read_at: i64,
+    pub fail_write_at: i64,
+    pub out_writes: Vec<Vec<u8>>,
+    pub err_bytes: Vec<u8>,
+}
+
+priv fn mock_state_new(move chunks: Vec<Vec<u8>>, fail_read_at: i64, fail_write_at: i64) -> std.sync.Shared<std.sync.Mutex<MockIoState>> {
+    std.sync.Shared.new_mutex<MockIoState>(MockIoState {
+        chunks: move chunks,
+        chunk_idx: 0u64,
+        fail_read_at,
+        fail_write_at,
+        out_writes: [],
+        err_bytes: [],
+    })
+}
+
+priv fn mock_read_step(st: std.sync.Shared<std.sync.Mutex<MockIoState>>, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+    let res: (bool, Vec<u8>) = std.sync.Shared.with_mutex<MockIoState, (bool, Vec<u8>)>(st) { mut s =>
+        if s.fail_read_at >= 0i64 && s.chunk_idx.to_i64() == s.fail_read_at {
+            return (true, [])
+        }
+        if s.chunk_idx >= s.chunks.len() {
+            return (false, [])
+        }
+        let c: Vec<u8> = s.chunks[s.chunk_idx].clone()
+        s.chunk_idx += 1u64
+        (false, c)
+    }
+    if res.0 {
+        fail std.sys.io_of(std.os.EIO, "<stdin>")
+    }
+    if res.1.len() > 0u64 {
+        into.push_bytes(res.1.view_of())
+    }
+    res.1.len()
+}
+
+priv fn mock_write_step(st: std.sync.Shared<std.sync.Mutex<MockIoState>>, b: [u8]) fails { std.sys.IoError } {
+    let copy: Vec<u8> = Vec.with_capacity(b.len)
+    for i in 0u64..b.len { copy.push(b[i]) }
+    let failed: bool = std.sync.Shared.with_mutex<MockIoState, bool>(st) { mut s =>
+        if s.fail_write_at >= 0i64 && s.out_writes.len().to_i64() == s.fail_write_at {
+            return true
+        }
+        s.out_writes.push(copy.clone())
+        false
+    }
+    if failed {
+        fail std.sys.io_of(std.os.EPIPE, "<stdout>")
+    }
+}
+
+priv fn mock_err_step(st: std.sync.Shared<std.sync.Mutex<MockIoState>>, b: [u8]) {
+    let copy: Vec<u8> = Vec.with_capacity(b.len)
+    for i in 0u64..b.len { copy.push(b[i]) }
+    std.sync.Shared.with_mutex<MockIoState, ()>(st) { mut s =>
+        for i in 0u64..copy.len() { s.err_bytes.push(copy[i]) }
+    }
+}
+
+priv layer MockStdio(st: std.sync.Shared<std.sync.Mutex<MockIoState>>): std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        mock_read_step(st, mut into)?
+    }
+    fn read_in_max(mut into: std.bytes.Bytes, _max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        mock_read_step(st, mut into)?
+    }
+    fn write_out(b: [u8]) fails { std.sys.IoError } {
+        mock_write_step(st, b)?
+    }
+    fn write_err_bytes(b: [u8]) fails { std.sys.IoError } {
+        mock_err_step(st, b)
+    }
+    fn eprintln(s: str) {
+        let bs: Vec<u8> = std.bytes.of_str(s)
+        mock_err_step(st, bs.view_of())
+    }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+priv fn frame_bytes(body: [u8]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64 + body.len)
+    b.push_u32_be(body.len.to_u32())
+    b.push_bytes(body)
+    b.into_vec()
+}
+
+priv fn split_into_chunks(stream: [u8], chunk_size: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let i: u64 = 0u64
+    while i < stream.len {
+        let end: u64 = if i + chunk_size < stream.len { i + chunk_size } else { stream.len }
+        let c: Vec<u8> = Vec.with_capacity(end - i)
+        for j in i..end { c.push(stream[j]) }
+        out.push(c)
+        i = end
+    }
+    out
+}
+
+priv fn vec_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0u64..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn run_with_chunks(move chunks: Vec<Vec<u8>>, fail_read_at: i64, fail_write_at: i64) -> (u8, Vec<Vec<u8>>, Vec<u8>) {
+    let st = mock_state_new(move chunks, fail_read_at, fail_write_at)
+    let code: u8 = provide { MockStdio(st) } {
+        run_framing()
+    }
+    let res: (Vec<Vec<u8>>, Vec<u8>) = std.sync.Shared.with_mutex<MockIoState, (Vec<Vec<u8>>, Vec<u8>)>(st) { s =>
+        (s.out_writes.clone(), s.err_bytes.clone())
+    }
+    std.sync.Shared.release_mutex<MockIoState>(move st)
+    (code, res.0, res.1)
+}
+
+test "W2 clean EOF at empty stream exits 0 with empty stdout and stderr" {
+    let empty_chunks: Vec<Vec<u8>> = []
+    let (code, writes, err) = run_with_chunks(move empty_chunks, -1i64, -1i64)
+    assert code == 0u8
+    assert writes.len() == 0u64
+    assert err.len() == 0u64
+}
+
+test "W1 W2 W4 W5 byte-at-a-time and multi-frame chunks preserve exact framed core output" {
+    let f1: [u8; 3] = [0x02u8, 0x00u8, 0x00u8] // lex empty cmd
+    let f2: [u8; 1] = [0x99u8] // unknown opcode
+    let f3: [u8; 6] = [0x02u8, 0x00u8, 0x03u8, 0x6Cu8, 0x73u8, 0x20u8] // lex "ls "
+    let want1: Vec<u8> = frame_bytes(core.handle_frame(f1).view_of())
+    let want2: Vec<u8> = frame_bytes(core.handle_frame(f2).view_of())
+    let want3: Vec<u8> = frame_bytes(core.handle_frame(f3).view_of())
+
+    let stream: std.bytes.Bytes = std.bytes.Bytes.new()
+    stream.push_bytes(frame_bytes(f1).view_of())
+    stream.push_bytes(frame_bytes(f2).view_of())
+    stream.push_bytes(frame_bytes(f3).view_of())
+
+    // 1-byte chunks (splits every header and body)
+    let (c1, w1, e1) = run_with_chunks(split_into_chunks(stream.view_of(), 1u64), -1i64, -1i64)
+    assert c1 == 0u8 && e1.len() == 0u64 && w1.len() == 3u64
+    assert vec_eq(w1[0u64].view_of(), want1.view_of())
+    assert vec_eq(w1[1u64].view_of(), want2.view_of())
+    assert vec_eq(w1[2u64].view_of(), want3.view_of())
+
+    // Single coalesced chunk (multiple frames in one read_in)
+    let (c2, w2, e2) = run_with_chunks(split_into_chunks(stream.view_of(), 1024u64), -1i64, -1i64)
+    assert c2 == 0u8 && e2.len() == 0u64 && w2.len() == 3u64
+    assert vec_eq(w2[0u64].view_of(), want1.view_of())
+    assert vec_eq(w2[1u64].view_of(), want2.view_of())
+    assert vec_eq(w2[2u64].view_of(), want3.view_of())
+}
+
+test "W3 malformed lengths (0, 65537, u32 max) and truncated header/body exit 2 with no response" {
+    // Length 0
+    let z: [u8; 4] = [0x00u8, 0x00u8, 0x00u8, 0x00u8]
+    let (c0, w0, e0) = run_with_chunks(split_into_chunks(z, 4u64), -1i64, -1i64)
+    assert c0 == 2u8 && w0.len() == 0u64 && e0.len() == 0u64
+
+    // Length 65537
+    let over: [u8; 4] = [0x00u8, 0x01u8, 0x00u8, 0x01u8]
+    let (c1, w1, e1) = run_with_chunks(split_into_chunks(over, 2u64), -1i64, -1i64)
+    assert c1 == 2u8 && w1.len() == 0u64 && e1.len() == 0u64
+
+    // Truncated 3-byte header
+    let trunc_hdr: [u8; 3] = [0x00u8, 0x00u8, 0x00u8]
+    let (c2, w2, e2) = run_with_chunks(split_into_chunks(trunc_hdr, 3u64), -1i64, -1i64)
+    assert c2 == 2u8 && w2.len() == 0u64 && e2.len() == 0u64
+
+    // Truncated body (declares 5 bytes, only 3 arrive)
+    let trunc_body: [u8; 7] = [0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x02u8, 0x00u8, 0x00u8]
+    let (c3, w3, e3) = run_with_chunks(split_into_chunks(trunc_body, 2u64), -1i64, -1i64)
+    assert c3 == 2u8 && w3.len() == 0u64 && e3.len() == 0u64
+
+    // Valid frame 1 followed by truncated frame 2: frame 1 answered, exit 2, no response for frame 2
+    let f1: [u8; 1] = [0x99u8]
+    let mix: std.bytes.Bytes = std.bytes.Bytes.new()
+    mix.push_bytes(frame_bytes(f1).view_of())
+    mix.push_bytes(trunc_body)
+    let (c4, w4, e4) = run_with_chunks(split_into_chunks(mix.view_of(), 3u64), -1i64, -1i64)
+    assert c4 == 2u8 && w4.len() == 1u64 && e4.len() == 0u64
+    assert vec_eq(w4[0u64].view_of(), frame_bytes(core.handle_frame(f1).view_of()).view_of())
+}
+
+test "W3 I/O errors on read_in or write_out exit 2 with empty stderr" {
+    let f1: [u8; 1] = [0x99u8]
+    let chunks_r = split_into_chunks(frame_bytes(f1).view_of(), 5u64)
+    let (cr, wr, er) = run_with_chunks(move chunks_r, 0i64, -1i64)
+    assert cr == 2u8 && wr.len() == 0u64 && er.len() == 0u64
+
+    let chunks_w = split_into_chunks(frame_bytes(f1).view_of(), 5u64)
+    let (cw, ww, ew) = run_with_chunks(move chunks_w, -1i64, 0i64)
+    assert cw == 2u8 && ww.len() == 0u64 && ew.len() == 0u64
+}
+
+test "W1 W3 exact max frame body 65536 succeeds cleanly across chunks" {
+    let max_body: Vec<u8> = Vec.filled(65536u64, 0x00u8)
+    max_body[0u64] = 0x99u8 // unknown opcode -> [0x02]
+    let framed: Vec<u8> = frame_bytes(max_body.view_of())
+    let want: Vec<u8> = frame_bytes(core.handle_frame(max_body.view_of()).view_of())
+    let (code, writes, err) = run_with_chunks(split_into_chunks(framed.view_of(), 4096u64), -1i64, -1i64)
+    assert code == 0u8 && err.len() == 0u64 && writes.len() == 1u64
+    assert vec_eq(writes[0u64].view_of(), want.view_of())
+}
+
+test "pbt W1..W5 shim framing under random multi-frame streams and arbitrary chunk boundaries" {
+    verify.property(verify.TrialOptions { seed: 8001u64, trials: 200u64, name: "shim_w1_w5" }) { mut t =>
+        let nframes: u64 = t.uint_span(0u64, 6u64)
+        let stream: std.bytes.Bytes = std.bytes.Bytes.new()
+        let expected: Vec<Vec<u8>> = []
+        for _ in 0u64..nframes {
+            let blen: u64 = t.uint_span(1u64, 32u64)
+            let body: Vec<u8> = Vec.with_capacity(blen)
+            let op: u8 = if t.bool() { t.uint_span(1u64, 3u64).to_u8() } else { t.uint_span(0u64, 255u64).to_u8() }
+            body.push(op)
+            for _ in 1u64..blen { body.push(t.uint_span(0u64, 255u64).to_u8()) }
+            stream.push_bytes(frame_bytes(body.view_of()).view_of())
+            expected.push(frame_bytes(core.handle_frame(body.view_of()).view_of()))
+        }
+        let chunk_sz: u64 = t.uint_span(1u64, 17u64)
+        let (code, writes, err) = run_with_chunks(split_into_chunks(stream.view_of(), chunk_sz), -1i64, -1i64)
+        if code != 0u8 || err.len() != 0u64 || writes.len() != expected.len() {
+            return false
+        }
+        for i in 0u64..writes.len() {
+            if !vec_eq(writes[i].view_of(), expected[i].view_of()) { return false }
+        }
+        true
+    }
+}

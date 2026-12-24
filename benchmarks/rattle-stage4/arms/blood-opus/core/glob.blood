@@ -1,0 +1,188 @@
+/// Glob matching of section 4 as a bit-parallel automaton.
+///
+/// A glob with `m` tokens has states `0..=m`; state `i` means "the first `i` tokens have matched
+/// the units read so far". The live states are one bit set, so reading a unit costs a handful of
+/// word operations whatever the glob looks like: at most 5 words for a 256-byte glob.
+namespace core.glob
+
+/// The unit `\n`, which `DSTAR` never crosses and of which one final copy is free.
+const LINE_FEED: u16 = 0x0A
+
+/// The unit `/`, which `STAR` and `QMARK` never cross.
+const SLASH: u16 = 0x2F
+
+/// Words of a full state set: 256 tokens and the accepting state.
+const WORDS: u64 = 5
+
+/// Longest glob, in bytes and so in tokens, that `compile` takes.
+pub const MAX_LEN: u64 = 256
+
+/// One token of section 4.
+@derive(Copy, Eq, Show)
+pub enum Token {
+    Literal(u16)
+    AnyUnit
+    Star
+    DoubleStar
+}
+
+/// A compiled glob. `letters` holds one row of `words` words per distinct literal unit, saying
+/// which tokens are that literal; row 0 belongs to every unit that is no literal of the glob.
+/// Only the first `words` words of each set are in use.
+pub struct Glob {
+    priv accept: u64
+    priv words: u64
+    priv single: [u64; 5]
+    priv star: [u64; 5]
+    priv double: [u64; 5]
+    priv letters: Vec<u64>
+    priv ascii_row: [u16; 128]
+    priv wide: Vec<u16>
+    priv wide_row: Vec<u16>
+}
+
+/// Tokenizes `KEY(glob)` left to right, longest `*` run first (`***` is `DSTAR STAR`).
+pub fn tokenize(key: [u16]) -> Vec<Token>
+    ensures { r => r.len() <= key.len() }
+{
+    let tokens: Vec<Token> = Vec.with_capacity<Token>(key.len())
+    let resume: u64 = 0
+    for at in 0..key.len() {
+        if at < resume { continue }
+        let unit: u16 = key[at]
+        if unit == '*' && at + 1 < key.len() && key[at + 1] == '*' {
+            tokens.push(.DoubleStar)
+            resume = at + 2
+            continue
+        }
+        tokens.push(if unit == '*' { .Star } else if unit == '?' { .AnyUnit } else { .Literal(unit) })
+    }
+    tokens
+}
+
+/// Compiles a glob, or answers `.None` when it is not valid UTF-8.
+pub fn compile(glob: [u8]) -> Option<Glob>
+    requires glob.len() <= MAX_LEN
+{
+    let .Some(key) = core.text.key_of(glob) else { return .None }
+    .Some(build(tokenize(key)))
+}
+
+/// Builds the automaton for `tokens`. `DSTAR DSTAR` has the language of one `DSTAR`, so repeats
+/// are dropped; afterwards no run of wildcards is longer than two (`DSTAR STAR`).
+priv fn build(tokens: Vec<Token>) -> Glob
+    requires tokens.len() <= MAX_LEN
+    ensures { g => g.words <= WORDS && g.accept / 64 < g.words }
+{
+    let words: u64 = tokens.len() / 64 + 1
+    let g = Glob {
+        accept: 0,
+        words,
+        single: [0; 5],
+        star: [0; 5],
+        double: [0; 5],
+        letters: Vec.filled<u64>(words, 0),
+        ascii_row: [0; 128],
+        wide: [],
+        wide_row: [],
+    }
+    let state: u64 = 0
+    let after_double: bool = false
+    for token in tokens {
+        let word: u64 = state / 64
+        let bit: u64 = 1u64 << (state % 64)
+        match token {
+            .DoubleStar => {
+                if after_double { continue }
+                g.double[word] |= bit
+            },
+            .Star => { g.star[word] |= bit },
+            .AnyUnit => { g.single[word] |= bit },
+            .Literal(unit) => {
+                let row: u64 = row_for(mut g, unit)
+                g.letters[row * words + word] |= bit
+            },
+        }
+        after_double = token is .DoubleStar
+        state += 1
+    }
+    g.accept = state
+    g
+}
+
+/// The row of `unit` in `g.letters`, added when the unit is new.
+priv fn row_for(mut g: Glob, unit: u16) -> u64 {
+    let known: u64 = row_of(g, unit)
+    if known != 0 { return known }
+    let row: u64 = g.letters.len() / g.words
+    for _ in 0..g.words { g.letters.push(0) }
+    if unit < 128 {
+        g.ascii_row[unit.to_u64()] = row.to_u16()
+    } else {
+        g.wide.push(unit)
+        g.wide_row.push(row.to_u16())
+    }
+    row
+}
+
+/// The row of `unit` in `g.letters`, or 0 when no token is that literal.
+priv fn row_of(g: Glob, unit: u16) -> u64 {
+    if unit < 128 { return g.ascii_row[unit.to_u64()].to_u64() }
+    for i in 0..g.wide.len() {
+        if g.wide[i] == unit { return g.wide_row[i].to_u64() }
+    }
+    0
+}
+
+/// Closes one word of live states under wildcards matching nothing. Runs of wildcards are at most
+/// two long, so two rounds reach the fixpoint.
+priv fn settled(live: u64, wild: u64) -> u64 {
+    let once: u64 = live | ((live & wild) << 1)
+    once | ((once & wild) << 1)
+}
+
+/// Whether the accepting state is live.
+priv fn accepts(g: Glob, live: [u64; 5]) -> bool {
+    (live[g.accept / 64] >> (g.accept % 64)) & 1 == 1
+}
+
+/// Whether the glob matches the already folded key: rule 1 of section 4 (every unit consumed) or
+/// rule 2 (one final `LF` left over).
+pub fn matches_key(g: Glob, key: [u16]) -> bool {
+    let live: [u64; 5] = [0; 5]
+    // A leading wildcard run ends inside the first word.
+    live[0] = settled(1, g.star[0] | g.double[0])
+    for at in 0..key.len() {
+        let unit: u16 = key[at]
+        if unit == LINE_FEED && at + 1 == key.len() && accepts(g, live) { return true }
+        let row: u64 = row_of(g, unit) * g.words
+        let carry: u64 = 0
+        let any: u64 = 0
+        for word in 0..g.words {
+            let here: u64 = live[word]
+            let stay: u64 = 0
+            let step: u64 = g.letters[row + word]
+            if unit != SLASH {
+                stay |= g.star[word]
+                step |= g.single[word]
+            }
+            if unit != LINE_FEED { stay |= g.double[word] }
+            let ahead: u64 = here & step
+            let wild: u64 = g.star[word] | g.double[word]
+            let next: u64 = settled((here & stay) | (ahead << 1) | carry, wild)
+            live[word] = next
+            carry = (ahead | (next & wild)) >> 63
+            any |= next
+        }
+        if any == 0 { return false }
+    }
+    accepts(g, live)
+}
+
+/// `ANY(list, s)` for `key = KEY(s)`.
+pub fn any_matches(globs: Vec<Glob>, key: [u16]) -> bool {
+    for g in globs {
+        if matches_key(g, key) { return true }
+    }
+    false
+}

@@ -1,0 +1,261 @@
+/// Section 6.3-6.4 pipeline verdict aggregation (`AggregatePipelineVerdict`, opcode 0x03).
+namespace core
+
+pub const CLASS_READ: u8 = 0x00u8
+pub const CLASS_WRITE_REVERSIBLE: u8 = 0x01u8
+pub const CLASS_WRITE_IRREVERSIBLE: u8 = 0x02u8
+pub const CLASS_FORBIDDEN: u8 = 0x03u8
+pub const CLASS_UNKNOWN: u8 = 0x04u8
+pub const CLASS_SECRET: u8 = 0x05u8
+
+pub const DECISION_DENY: u8 = 0x00u8
+pub const DECISION_REQUIRES_APPROVAL: u8 = 0x01u8
+pub const DECISION_ALLOW: u8 = 0x02u8
+
+pub const TIER_READ: u8 = 0x00u8
+pub const TIER_WRITE_REVERSIBLE: u8 = 0x01u8
+pub const TIER_WRITE_IRREVERSIBLE: u8 = 0x02u8
+pub const TIER_UNKNOWN: u8 = 0x03u8
+
+pub const DENY_KIND_NONE: u8 = 0x00u8
+pub const DENY_KIND_SECRET_PATH: u8 = 0x01u8
+pub const DENY_KIND_CLASSIFICATION: u8 = 0x02u8
+
+pub const CAUSE_AGGREGATED: u8 = 0x00u8
+pub const CAUSE_INVALID_UTF8: u8 = 0x01u8
+pub const CAUSE_BLANK: u8 = 0x02u8
+pub const CAUSE_LEX_ERROR: u8 = 0x03u8
+pub const CAUSE_NO_SEGMENTS: u8 = 0x04u8
+
+pub const DECISIVE_NONE: u16 = 0xFFFFu16
+
+pub const CAP_SEGMENTS: u64 = 64u64
+pub const CAP_TOKENS: u64 = 512u64
+pub const CAP_CLASSES: u64 = 64u64
+pub const CAP_COMMAND: u64 = 24576u64
+
+@derive(Copy, Eq)
+pub struct PipelineVerdict {
+    pub decision: u8,
+    pub tier: u8,
+    pub deny_kind: u8,
+    pub cause: u8,
+    pub lex_code: u8,
+    pub decisive: u16,
+}
+
+@derive(Copy, Eq)
+pub enum PipelineOutcome {
+    Verdict { v: PipelineVerdict },
+    LimitExceeded,
+    ClassCountMismatch,
+}
+
+/// Checks whether every class byte is in `0x00..=0x05`.
+pub fn all_classes_valid(classes: [u8]) -> bool {
+    let ok: bool = true
+    for i in 0u64..classes.len {
+        if classes[i] > CLASS_SECRET {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Returns true iff every class byte is `CLASS_READ`.
+pub fn all_classes_read(classes: [u8]) -> bool {
+    let ok: bool = true
+    for i in 0u64..classes.len {
+        if classes[i] != CLASS_READ {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Returns true iff any class byte is `CLASS_SECRET`.
+pub fn any_class_secret(classes: [u8]) -> bool {
+    let found: bool = false
+    for i in 0u64..classes.len {
+        if classes[i] == CLASS_SECRET {
+            found = true
+        }
+    }
+    found
+}
+
+/// Step 5-6 class aggregation over a non-empty valid class list.
+/// Postconditions enforce Security Invariants I3 (Fail closed) and I4 (Secret dominance).
+pub fn aggregate_classes(classes: [u8]) -> PipelineVerdict
+    requires classes.len >= 1u64 && classes.len <= CAP_CLASSES && all_classes_valid(classes)
+    ensures { r =>
+        r.decision <= DECISION_ALLOW
+        && r.tier <= TIER_UNKNOWN
+        && r.deny_kind <= DENY_KIND_CLASSIFICATION
+        && r.cause == CAUSE_AGGREGATED
+        && r.lex_code == 0x00u8
+        && (r.decision != DECISION_ALLOW
+            || (all_classes_read(classes)
+                && r.tier == TIER_READ
+                && r.deny_kind == DENY_KIND_NONE
+                && r.decisive == DECISIVE_NONE))
+        && (!any_class_secret(classes)
+            || (r.decision == DECISION_DENY
+                && r.tier == TIER_UNKNOWN
+                && r.deny_kind == DENY_KIND_SECRET_PATH
+                && r.decisive.to_u64() < classes.len
+                && classes[r.decisive.to_u64()] == CLASS_SECRET))
+    }
+{
+    let decision: u8 = DECISION_ALLOW
+    let tier: u8 = TIER_READ
+    let deny_kind: u8 = DENY_KIND_NONE
+    let decisive: u16 = DECISIVE_NONE
+
+    let k: u64 = 0u64
+    let n: u64 = classes.len
+    while k < n {
+        let cls: u8 = classes[k]
+        if cls == CLASS_SECRET {
+            return PipelineVerdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: DENY_KIND_SECRET_PATH,
+                cause: CAUSE_AGGREGATED,
+                lex_code: 0x00u8,
+                decisive: k.to_u16(),
+            }
+        } else if cls == CLASS_FORBIDDEN || cls == CLASS_UNKNOWN {
+            if decision != DECISION_DENY {
+                decision = DECISION_DENY
+                tier = TIER_UNKNOWN
+                deny_kind = DENY_KIND_CLASSIFICATION
+                decisive = k.to_u16()
+            }
+        } else if cls == CLASS_WRITE_REVERSIBLE || cls == CLASS_WRITE_IRREVERSIBLE {
+            if decision != DECISION_DENY {
+                let t: u8 = if cls == CLASS_WRITE_REVERSIBLE {
+                    TIER_WRITE_REVERSIBLE
+                } else {
+                    TIER_WRITE_IRREVERSIBLE
+                }
+                if tier == TIER_WRITE_IRREVERSIBLE {
+                    tier = TIER_WRITE_IRREVERSIBLE
+                } else {
+                    tier = t
+                }
+                decision = DECISION_REQUIRES_APPROVAL
+                deny_kind = DENY_KIND_NONE
+                decisive = k.to_u16()
+            }
+        }
+        // CLASS_READ: no change
+        k += 1u64
+    }
+
+    PipelineVerdict {
+        decision,
+        tier,
+        deny_kind,
+        cause: CAUSE_AGGREGATED,
+        lex_code: 0x00u8,
+        decisive,
+    }
+}
+
+/// Section 6.4 `AggregatePipelineVerdict`.
+/// Postconditions enforce Security Invariants I3 (Fail closed) and I4 (Secret dominance).
+pub fn aggregate_pipeline(cmd: [u8], raw_secret_hit: bool, classes: [u8]) -> PipelineOutcome
+    requires cmd.len <= CAP_COMMAND && classes.len <= CAP_CLASSES && all_classes_valid(classes)
+    ensures { r =>
+        match r {
+            .LimitExceeded => true
+            .ClassCountMismatch => true
+            .Verdict { v } =>
+                v.decision <= DECISION_ALLOW
+                && v.tier <= TIER_UNKNOWN
+                && v.deny_kind <= DENY_KIND_CLASSIFICATION
+                && v.cause <= CAUSE_NO_SEGMENTS
+                && (v.cause == CAUSE_LEX_ERROR || v.lex_code == 0x00u8)
+                && (v.decision != DECISION_ALLOW
+                    || (v.cause == CAUSE_AGGREGATED
+                        && is_valid_utf8(cmd)
+                        && !is_blank_utf8(cmd)
+                        && classes.len >= 1u64
+                        && all_classes_read(classes)))
+                && (!(v.cause == CAUSE_AGGREGATED && any_class_secret(classes))
+                    || (v.decision == DECISION_DENY && v.deny_kind == DENY_KIND_SECRET_PATH))
+        }
+    }
+{
+    // Step 1: UTF-8 validity
+    if !is_valid_utf8(cmd) {
+        return .Verdict {
+            v: PipelineVerdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: DENY_KIND_CLASSIFICATION,
+                cause: CAUSE_INVALID_UTF8,
+                lex_code: 0x00u8,
+                decisive: DECISIVE_NONE,
+            },
+        }
+    }
+    // Step 2: blank check
+    if is_blank_utf8(cmd) {
+        return .Verdict {
+            v: PipelineVerdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: DENY_KIND_CLASSIFICATION,
+                cause: CAUSE_BLANK,
+                lex_code: 0x00u8,
+                decisive: DECISIVE_NONE,
+            },
+        }
+    }
+    // Step 3: lex
+    let segs: Vec<Vec<Vec<u8>>> = match lex_command(cmd) {
+        .Lexed { segs } => segs
+        .Err { code, detail: _ } => {
+            let dk: u8 = if code == LEX_PATH_EXPANSION || raw_secret_hit {
+                DENY_KIND_SECRET_PATH
+            } else {
+                DENY_KIND_CLASSIFICATION
+            }
+            return .Verdict {
+                v: PipelineVerdict {
+                    decision: DECISION_DENY,
+                    tier: TIER_UNKNOWN,
+                    deny_kind: dk,
+                    cause: CAUSE_LEX_ERROR,
+                    lex_code: code,
+                    decisive: DECISIVE_NONE,
+                },
+            }
+        }
+    }
+
+    // Step 4: empty segments, output caps, class count
+    if segs.len() == 0u64 {
+        return .Verdict {
+            v: PipelineVerdict {
+                decision: DECISION_DENY,
+                tier: TIER_UNKNOWN,
+                deny_kind: DENY_KIND_CLASSIFICATION,
+                cause: CAUSE_NO_SEGMENTS,
+                lex_code: 0x00u8,
+                decisive: DECISIVE_NONE,
+            },
+        }
+    }
+    if segs.len() > CAP_SEGMENTS || count_lex_tokens(segs) > CAP_TOKENS {
+        return .LimitExceeded
+    }
+    if classes.len != segs.len() {
+        return .ClassCountMismatch
+    }
+
+    // Steps 5-6: aggregate segment classes
+    .Verdict { v: aggregate_classes(classes) }
+}

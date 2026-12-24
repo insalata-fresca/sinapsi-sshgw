@@ -1,0 +1,34 @@
+# Offline sandbox for the Stage 4 builds: Blood v0.0.20, clang and lld from Debian 13.
+# Building the image needs the network. Everything after that runs with --network=none.
+FROM docker.io/library/debian@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Debian packages as they were on the day of the benchmark.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates; \
+    rm -f /etc/apt/sources.list.d/*; \
+    printf '%s\n' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261223T000000Z trixie main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261223T000000Z trixie-security main' \
+      > /etc/apt/sources.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends --allow-downgrades clang lld binutils libc6-dev python3 patch curl; \
+    rm -rf /var/lib/apt/lists/*
+
+# The compiler, from the release page, and pkg/verify, from the source of the same tag.
+RUN set -eux; \
+    cd /tmp; \
+    curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-linux-x86_64.tar.gz; \
+    echo '84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7  blood-0.0.20-linux-x86_64.tar.gz' | sha256sum -c -; \
+    mkdir -p /opt/blood /opt/blood-src; \
+    tar -xzf blood-0.0.20-linux-x86_64.tar.gz -C /opt/blood; \
+    curl -fsSL https://github.com/anomalyco/blood/archive/refs/tags/v0.0.20.tar.gz | tar -xz -C /opt/blood-src --strip-components=1; \
+    cd /opt/blood-src/pkg/verify; \
+    test "$(LC_ALL=C find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)" \
+       = e3b07fcd39ba59cb76ddf5fabb213089619f561ba7fa7e6b6dea29388b7b5adb; \
+    rm /tmp/blood-0.0.20-linux-x86_64.tar.gz
+
+ENV PATH="/opt/blood:${PATH}" BLOOD_STD_STORE=/opt/blood/std-store BLOOD_CC=clang
+WORKDIR /work

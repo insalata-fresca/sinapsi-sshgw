@@ -1,0 +1,129 @@
+/// Tests of section 4: tokens, the printed table, and the automaton against a naive matcher.
+namespace core.tests
+
+/// `MATCH(glob, s)` through the core.
+pub fn matches(glob: [u8], s: [u8]) -> bool {
+    let .Some(g) = core.glob.compile(glob) else { return false }
+    let .Some(key) = core.text.key_of(s) else { return false }
+    core.glob.matches_key(g, key)
+}
+
+test "star runs tokenize longest first" {
+    let three: Vec<u16> = [42, 42, 42]
+    let four: Vec<u16> = [42, 42, 42, 42]
+    let mixed: Vec<u16> = [42, 63, 91, 93, 92]
+    assert core.glob.tokenize(three) == [core.glob.Token.DoubleStar, .Star]
+    assert core.glob.tokenize(four) == [core.glob.Token.DoubleStar, .DoubleStar]
+    assert core.glob.tokenize(mixed) == [core.glob.Token.Star, .AnyUnit, .Literal(91), .Literal(93), .Literal(92)]
+}
+
+test "glob table of section 4" {
+    assert !matches(b"/demo/**", b"/demo/a\nb")
+    assert matches(b"/demo/*", b"/demo/a\nb")
+    assert matches(b"/demo/**", b"/demo/a\n")
+    assert !matches(b"/demo/**", b"/demo/a\n\n")
+    assert matches(b"/demo/*", b"/demo/")
+    assert matches(b"**/x", b"/x")
+    assert !matches(b"/demo/?", b"/demo/\xF0\x9F\x98\x80")
+    assert matches(b"/demo/??", b"/demo/\xF0\x9F\x98\x80")
+    assert matches(b"**/*.key", b"/demo/a.\xE2\x84\xAAey")
+    assert !matches(b"/i", b"/\xC4\xB0")
+    assert matches(b"/DEMO/A", b"/demo/a")
+    assert matches(b"", b"")
+    assert matches(b"", b"\n")
+}
+
+test "glob corner cases" {
+    assert !matches(b"", b"\n\n")
+    assert matches(b"*", b"\n\n")
+    assert !matches(b"/demo/?", b"/demo//")
+    assert matches(b"/demo/?", b"/demo/\n")
+    assert matches(b"a\n", b"a\n")
+    assert matches(b"a\n", b"a\n\n")
+    assert !matches(b"a\n", b"a")
+    assert matches(b"***", b"a/b\nc")
+    assert !matches(b"***", b"a\nb/c")
+    // Not a greedy match: the first `b` that `*` finds is not the one that works.
+    assert matches(b"*b**c", b"ab\nb/c")
+    assert !matches(b"**b*c", b"ab/b\n/c")
+    assert matches(b"[a]\\", b"[A]\\")
+    assert core.glob.compile(b"/\xFF") is .None
+}
+
+test "globs that fill the state words match at their borders" {
+    let sizes: [u64; 11] = [62, 63, 64, 65, 127, 128, 129, 191, 192, 255, 256]
+    for n in sizes {
+        let glob: Vec<u8> = Vec.filled<u8>(n, 'a')
+        assert matches(glob, glob)
+        assert !matches(glob, glob.slice(0, n - 1))
+        glob[n - 1] = '*'
+        assert matches(glob, glob.slice(0, n - 1))
+        assert !matches(glob, glob.slice(0, n - 2))
+        glob[n - 2] = '*'
+        let deep: Vec<u8> = glob.slice(0, n - 2)
+        assert matches(glob, deep)
+        deep.push_bytes(b"/x/y")
+        assert matches(glob, deep)
+    }
+}
+
+/// A glob and a string to try it on.
+@derive(Eq, Show)
+pub struct Pair {
+    pub glob: Vec<u8>
+    pub s: Vec<u8>
+}
+
+test "automaton equals the naive matcher" {
+    verify.compare<Pair, bool>(
+        .{ name: "glob", seed: 401, trials: 6000 },
+        { mut t: std.Tape => Pair { glob: draw_glob(mut t, 8), s: draw_path(mut t, 5) } },
+        { c: Pair => matches(c.glob, c.s) },
+        { c: Pair => ref_match(c.glob, c.s) },
+    )
+}
+
+/// A string and a glob grown from it by replacing stretches with wildcards, so that long globs
+/// spanning several state words still match often.
+priv fn draw_near_pair(mut t: std.Tape) -> Pair {
+    let glob: Vec<u8> = []
+    let s: Vec<u8> = []
+    for _ in 0..t.pick(200) {
+        let unit: u8 = match t.pick(8) {
+            0 => '/',
+            1 => 'b',
+            2 => '\n',
+            _ => 'a',
+        }
+        match t.pick(60) {
+            0 | 1 => glob.push('*'),
+            2 | 3 => glob.push_bytes(b"**"),
+            4 | 5 => glob.push('?'),
+            6 => {},
+            _ => glob.push(if unit == 'a' { 'A' } else { unit }),
+        }
+        s.push(unit)
+    }
+    if glob.len() > 256 { t.reject() }
+    glob.truncate(256)
+    Pair { glob, s }
+}
+
+test "long globs equal the naive matcher" {
+    verify.compare<Pair, bool>(
+        .{ name: "long_glob", seed: 402, trials: 3000 },
+        { mut t: std.Tape => draw_near_pair(mut t) },
+        { c: Pair => matches(c.glob, c.s) },
+        { c: Pair => ref_match(c.glob, c.s) },
+    )
+}
+
+test "a wildcard-free glob matches itself" {
+    verify.property(name: "self_match", seed: 403, trials: 1000) { mut t =>
+        let s: Vec<u8> = b"/"
+        s.push_bytes(t.utf8(30))
+        for b in s { t.assume(b != '*' && b != '?') }
+        t.show("s", s)
+        matches(s, s)
+    }
+}

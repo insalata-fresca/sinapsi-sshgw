@@ -1,0 +1,92 @@
+namespace core
+
+// Scalar DP over token prefixes. No bit masks, run compression or blocks.
+priv fn scalar_match(pattern: [u16], text: [u16]) -> bool {
+    let row: Vec<bool> = [true]
+    for _ in 0u64..text.len() { row.push(false) }
+    let i: u64 = 0
+    while i < pattern.len() {
+        let token = pattern[i]
+        i += 1
+        if token == '*' {
+            let pair = i < pattern.len() && pattern[i] == '*'
+            if pair { i += 1 }
+            let blocked: u16 = if pair { 10 } else { '/' }
+            for j in 0u64..text.len() {
+                row[j + 1] = row[j + 1] || (row[j] && text[j] != blocked)
+            }
+        } else {
+            let j = text.len()
+            while j > 0 {
+                let c = text[j - 1]
+                let accepts = if token == '?' { c != '/' } else { c == token }
+                row[j] = row[j - 1] && accepts
+                j -= 1
+            }
+            row[0] = false
+        }
+    }
+    let n = text.len()
+    row[n] || (n > 0 && text[n - 1] == 10 && row[n - 1])
+}
+
+test "glob block boundaries preserve closure, carry and high-byte literals" {
+    for n in 0u64..=253 {
+        let pattern: Vec<u16> = []
+        let text: Vec<u16> = []
+        for _ in 0u64..n {
+            pattern.push(0x1234)
+            text.push(0x1234)
+        }
+        pattern.push('*')
+        pattern.push('*')
+        pattern.push('*')
+        text.push('/')
+        text.push(10)
+        text.push(97)
+        assert matches(pattern.view_of(), text.view_of())
+        text[0] = 0x2234
+        if n > 0 { assert !matches(pattern.view_of(), text.view_of()) }
+    }
+}
+
+test "property glob transitions agree with scalar DP" {
+    verify.property(name: "glob", seed: 4101, trials: 1600) { mut t =>
+        let alphabet: [u16; 12] = ['a', 'b', '/', 10, 0, 0x1261, 0xd800, 0xdc00, '?', '*', '*', '*']
+        let g: Vec<u16> = []
+        let s: Vec<u16> = []
+        let prefix = t.pick(225)
+        for _ in 0u64..prefix {
+            let c = alphabet[t.pick(8)]
+            g.push(c)
+            s.push(c)
+        }
+        let m = t.pick(33)
+        let n = t.pick(33)
+        for _ in 0u64..m { g.push(alphabet[t.pick(12)]) }
+        for _ in 0u64..n { s.push(alphabet[t.pick(8)]) }
+        if t.bool() { s.push(10) }
+        matches(g.view_of(), s.view_of()) == scalar_match(g.view_of(), s.view_of())
+    }
+}
+
+test "property valid Unicode key lengths surrogate pairs and idempotent folding" {
+    verify.property(name: "unicode", seed: 3101, trials: 500) { mut t =>
+        let text = t.utf8(80)
+        let units = key(text)
+        let expected: Vec<u16> = []
+        for c in text.chars() {
+            if c <= 65535 {
+                expected.push(lower(c.to_u16()))
+            } else {
+                expected.push((0xd7c0 + (c >> 10)).to_u16())
+                expected.push((0xdc00 + (c & 1023)).to_u16())
+            }
+        }
+        let stable = true
+        for u in units {
+            if lower(u) != u { stable = false }
+        }
+        units == expected && stable
+    }
+}

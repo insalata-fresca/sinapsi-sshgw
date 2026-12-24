@@ -1,0 +1,13 @@
+--- a/core/verdict.blood
++++ b/core/verdict.blood
+@@ -118,7 +118,9 @@
+     let v = Verdict { decision: .Allow, tier: .Read, deny_kind: .None, cause: .Aggregated, decisive: .None }
+     for k in 0..classes.len() {
+         match classes[k] {
+-            .Secret => return denied(.SecretPath, .Aggregated, .Some(k)),
++            .Secret => {
++                if !(v.decision is .RequiresApproval) { return denied(.SecretPath, .Aggregated, .Some(k)) }
++            },
+             .Forbidden | .Unknown => {
+                 if !(v.decision is .Deny) { v = denied(.Classification, .Aggregated, .Some(k)) }
+             },

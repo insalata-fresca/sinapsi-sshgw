@@ -1,0 +1,149 @@
+/// Tests of section 6.1: the printed table, precedence, redirections, and the reference lexer.
+namespace core.tests
+
+/// Whether `cmd` lexes to exactly these segments.
+priv fn lexes(cmd: [u8], segments: Vec<Vec<Vec<u8>>>) -> bool {
+    let r: Lexed = nested(core.lex.lex(cmd))
+    r.code == 0 && r.detail == 0 && r.segments == segments
+}
+
+/// Whether `cmd` is refused with this fault.
+priv fn faults(cmd: [u8], fault: core.lex.Fault) -> bool { core.lex.lex(cmd) is .Err(got) && got == fault }
+
+test "lexer table of section 6.2: accepted commands" {
+    assert lexes(b"a \"\\\\\" b", [[b"a", b"\\", b"b"]])
+    assert lexes(b"a\"\\q\"", [[b"a\\q"]])
+    assert lexes(b"a\"b\"c '' d", [[b"abc", b"", b"d"]])
+    assert lexes(b"\"\"#", [[b"#"]])
+    assert lexes(b"a#b", [[b"a#b"]])
+    assert lexes(b"cat f 2>/dev/null | wc", [[b"cat", b"f"], [b"wc"]])
+    assert lexes(b"a >\t/dev/null", [[b"a"]])
+    assert lexes(b"a >>/dev/null|b", [[b"a"], [b"b"]])
+    assert lexes(b"a >&2", [[b"a"]])
+    assert lexes(b"a &>/dev/null", [[b"a"]])
+    assert lexes(b"'x'~", [[b"x~"]])
+    assert lexes(b"ls \xFF\xFE", [[b"ls", b"\xFF\xFE"]])
+    assert lexes(b"a\x00b", [[b"a\x00b"]])
+    assert lexes(b"", [])
+    assert lexes(b"2>/dev/null", [])
+}
+
+test "lexer table of section 6.2: refused commands" {
+    assert faults(b"a\"\\$\"", .DquoteExpansion('$'))
+    assert faults(b"#a", .Comment)
+    assert faults(b"a &>&1", .Ampersand)
+    assert faults(b"a x>/dev/null", .Redirect)
+    assert faults(b"\"a\">/dev/null", .Redirect)
+    assert faults(b"a 1>2", .Redirect)
+    assert faults(b"a >/dev/null;", .Redirect)
+    assert faults(b"a||b", .EmptyStage)
+    assert faults(b"| a", .EmptyStage)
+    assert faults(b"a |", .EmptyFinalStage)
+    assert faults(b"ls * ;", .Semicolon)
+    assert faults(b"ls *|", .EmptyFinalStage)
+    assert faults(b"ls ~", .PathExpansion)
+    assert faults(b"a=~", .PathExpansion)
+}
+
+test "every control byte is refused with itself as detail" {
+    let controls: [u8; 10] = ['<', '(', ')', '{', '}', '`', '$', '\\', '\n', '\r']
+    for b in controls {
+        let cmd: Vec<u8> = b"a "
+        cmd.push(b)
+        assert faults(cmd, .Control(b))
+        assert core.lex.Fault.Control(b).code() == 0x08 && core.lex.Fault.Control(b).detail() == b
+    }
+}
+
+test "quotes" {
+    assert faults(b"\"a\\\"b\"", .EscapedDquote)
+    assert faults(b"\"`\"", .DquoteExpansion('`'))
+    assert lexes(b"'$`\\\"'", [[b"$`\\\""]])
+    assert faults(b"'a", .UnterminatedQuote)
+    assert faults(b"\"a\\", .UnterminatedQuote)
+    // A trailing pair of backslashes yields one; the closing quote still closes.
+    assert lexes(b"\"\\\\\"", [[b"\\"]])
+    assert lexes(b"''", [[b""]])
+    // An empty quoted token still counts as a quoted token before `>`.
+    assert faults(b"''>/dev/null", .Redirect)
+    assert lexes(b"'' >/dev/null", [[b""]])
+}
+
+test "redirections" {
+    assert lexes(b"a 12>&34|b", [[b"a"], [b"b"]])
+    assert lexes(b"a 2&>/dev/null", [[b"a", b"2"]])
+    assert lexes(b"a >>  \t/dev/null\tb", [[b"a", b"b"]])
+    assert lexes(b">/dev/null 1>/dev/null", [])
+    assert faults(b"a >&", .Redirect)
+    assert faults(b"a >&2x", .Redirect)
+    assert faults(b"a >", .Redirect)
+    assert faults(b"a >/dev/nul", .Redirect)
+    assert faults(b"a >/dev/nullx", .Redirect)
+    assert faults(b"a >>>/dev/null", .Redirect)
+    assert faults(b"a &", .Ampersand)
+    assert faults(b"a && b", .Ampersand)
+    assert faults(b"a &>/dev/nullx", .Ampersand)
+    assert faults(b">/dev/null|a", .EmptyStage)
+}
+
+test "expansion is deferred behind every other error" {
+    assert faults(b"* 'a", .UnterminatedQuote)
+    assert faults(b"*|", .EmptyFinalStage)
+    assert faults(b"* $", .Control('$'))
+    assert faults(b"a? b", .PathExpansion)
+    assert faults(b"[", .PathExpansion)
+    // A dropped expansion still counts, and only an unquoted one does.
+    assert lexes(b"']' '*' \"~\" ]", [[b"]", b"*", b"~", b"]"]])
+    assert lexes(b"a~ ''~ 'a='~", [[b"a~", b"~", b"a=~"]])
+    assert faults(b"'a'=~", .PathExpansion)
+}
+
+test "lexer equals the reference and reaches every result code" {
+    let seen: [u64; 12] = [0; 12]
+    verify.property(name: "lex", seed: 601, trials: 12000) { mut t =>
+        let cmd: Vec<u8> = draw_command(mut t, 10)
+        t.show("cmd", cmd)
+        let got: Lexed = nested(core.lex.lex(cmd))
+        seen[got.code.to_u64()] += 1
+        got == ref_lex(cmd)
+    }
+    for n in seen { assert n > 5 }
+}
+
+test "arbitrary bytes lex as the reference does" {
+    verify.compare<Vec<u8>, Lexed>(
+        .{ name: "lex_bytes", seed: 602, trials: 4000 },
+        { mut t: std.Tape => t.bytes(24) },
+        { cmd: Vec<u8> => nested(core.lex.lex(cmd)) },
+        { cmd: Vec<u8> => ref_lex(cmd) },
+    )
+}
+
+/// Wraps a token in single quotes; it must hold none itself.
+priv fn quoted(token: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = b"'"
+    out.push_bytes(token)
+    out.push('\'')
+    out
+}
+
+test "single-quoted tokens come back byte for byte" {
+    verify.property(name: "quote_round_trip", seed: 603, trials: 2000) { mut t =>
+        let segments: Vec<Vec<Vec<u8>>> = []
+        let cmd: Vec<u8> = []
+        for s in 0..1 + t.pick(4) {
+            if s > 0 { cmd.push('|') }
+            let seg: Vec<Vec<u8>> = []
+            for _ in 0..1 + t.pick(3) {
+                let token: Vec<u8> = []
+                for b in t.bytes(6) { token.push(if b == '\'' { '"' } else { b }) }
+                cmd.push_bytes(quoted(token))
+                cmd.push(' ')
+                seg.push(token)
+            }
+            segments.push(seg)
+        }
+        t.show("cmd", cmd)
+        lexes(cmd, segments)
+    }
+}

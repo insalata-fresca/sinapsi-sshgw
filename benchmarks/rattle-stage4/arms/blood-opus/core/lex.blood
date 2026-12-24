@@ -1,0 +1,231 @@
+/// The read-surface command lexer of section 6.1, byte by byte.
+namespace core.lex
+
+/// Every way a command is refused. `DquoteExpansion` and `Control` carry the offending byte.
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    EscapedDquote
+    DquoteExpansion(u8)
+    Ampersand
+    Semicolon
+    EmptyStage
+    Redirect
+    Comment
+    Control(u8)
+    UnterminatedQuote
+    EmptyFinalStage
+    PathExpansion
+}
+
+/// The result code of a fault on the wire (`0x00` is `LEXED`).
+pub fn Fault.code(f: Fault) -> u8 {
+    match f {
+        .EscapedDquote => 0x01,
+        .DquoteExpansion(_) => 0x02,
+        .Ampersand => 0x03,
+        .Semicolon => 0x04,
+        .EmptyStage => 0x05,
+        .Redirect => 0x06,
+        .Comment => 0x07,
+        .Control(_) => 0x08,
+        .UnterminatedQuote => 0x09,
+        .EmptyFinalStage => 0x0A,
+        .PathExpansion => 0x0B,
+    }
+}
+
+/// The detail byte of a fault on the wire.
+pub fn Fault.detail(f: Fault) -> u8 {
+    match f {
+        .DquoteExpansion(b) | .Control(b) => b,
+        _ => 0x00,
+    }
+}
+
+/// A lexed pipeline, stored flat. Token `t` is `text[token_ends[t - 1]..token_ends[t]]` and stage
+/// `s` is the tokens `stage_ends[s - 1]..stage_ends[s]`, both reading 0 before the first.
+@derive(Eq, Show)
+pub struct Pipeline {
+    pub text: Vec<u8> = []
+    pub token_ends: Vec<u64> = []
+    pub stage_ends: Vec<u64> = []
+}
+
+/// How many pipeline stages (segments) there are.
+pub fn Pipeline.stages(p: Pipeline) -> u64 { p.stage_ends.len() }
+
+/// How many tokens there are across all stages.
+pub fn Pipeline.tokens(p: Pipeline) -> u64 { p.token_ends.len() }
+
+/// Whether token ends never fall back and cover the text, and every stage holds a token.
+pub fn is_well_formed(p: Pipeline) -> bool {
+    let text_at: u64 = 0
+    for end in p.token_ends {
+        if end < text_at { return false }
+        text_at = end
+    }
+    let token_at: u64 = 0
+    for end in p.stage_ends {
+        if end <= token_at { return false }
+        token_at = end
+    }
+    text_at == p.text.len() && token_at == p.token_ends.len()
+}
+
+/// The scanner's state: finished tokens, plus the token under construction, whose bytes are the
+/// tail of `done.text`.
+priv struct Scan {
+    priv done: Pipeline
+    priv in_token: bool
+    priv quoted: bool
+}
+
+/// Where the text of the current token starts.
+priv fn token_start(s: Scan) -> u64 {
+    let n: u64 = s.done.token_ends.len()
+    if n == 0 { 0 } else { s.done.token_ends[n - 1] }
+}
+
+/// Whether the current stage has no finished token.
+priv fn stage_is_empty(s: Scan) -> bool {
+    let n: u64 = s.done.stage_ends.len()
+    s.done.token_ends.len() == (if n == 0 { 0 } else { s.done.stage_ends[n - 1] })
+}
+
+/// Appends one byte to the current token, opening it if needed.
+priv fn take_byte(mut s: Scan, b: u8) {
+    s.done.text.push(b)
+    s.in_token = true
+}
+
+/// `END()`: finishes the current token, if one is open.
+priv fn end_token(mut s: Scan) {
+    if !s.in_token { return }
+    s.done.token_ends.push(s.done.text.len())
+    s.in_token = false
+    s.quoted = false
+}
+
+/// Finishes the current stage.
+priv fn end_stage(mut s: Scan) { s.done.stage_ends.push(s.done.token_ends.len()) }
+
+/// `BOUND(j)`: end of input, blank or pipe.
+priv fn is_bound(c: [u8], at: u64) -> bool { at == c.len() || at < c.len() && c[at] is ' ' | '\t' | '|' }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The only file a redirection may name. Fixed lexer syntax, not policy.
+priv const TARGET: [u8; 9] = b"/dev/null"
+
+/// `REDIR(c, s, allowFD)`: the end of a harmless redirection whose `>` is at `at`, or `.None`.
+pub fn redirect_end(c: [u8], at: u64, allow_fd: bool) -> Option<u64>
+    requires at < c.len()
+    ensures { r => r is .None || r is .Some(end) && end > at + 1 && is_bound(c, end) }
+{
+    let next: u64 = at + 1
+    if next < c.len() && c[next] == '&' {
+        if !allow_fd { return .None }
+        let end: u64 = c.len()
+        for i in next + 1..c.len() {
+            if !is_digit(c[i]) {
+                end = i
+                break
+            }
+        }
+        return if end > next + 1 && is_bound(c, end) { .Some(end) } else { .None }
+    }
+    let from: u64 = if next < c.len() && c[next] == '>' { next + 1 } else { next }
+    let name: u64 = c.len()
+    for i in from..c.len() {
+        if !(c[i] is ' ' | '\t') {
+            name = i
+            break
+        }
+    }
+    if c.len() - name < TARGET.len() { return .None }
+    for k in 0..TARGET.len() {
+        if c[name + k] != TARGET[k] { return .None }
+    }
+    let end: u64 = name + TARGET.len()
+    if is_bound(c, end) { .Some(end) } else { .None }
+}
+
+/// `LEX(c)`: the pipeline, or the first fault in the order of section 6.1.
+pub fn lex(c: [u8]) -> Result<Pipeline, Fault>
+    ensures { r => r is .Err(_) || r is .Ok(p) && is_well_formed(p) && p.text.len() <= c.len() }
+{
+    let s = Scan { done: Pipeline {}, in_token: false, quoted: false }
+    s.done.text.reserve(c.len())
+    let quote: u8 = 0
+    let expands: bool = false
+    let resume: u64 = 0
+    for i in 0..c.len() {
+        if i < resume { continue }
+        let b: u8 = c[i]
+        if quote != 0 {
+            if quote == '"' && b == '\\' && i + 1 < c.len() {
+                if c[i + 1] == '"' { return .Err(.EscapedDquote) }
+                // The pair yields one backslash.
+                if c[i + 1] == '\\' { resume = i + 2 }
+            }
+            if b == quote {
+                quote = 0
+            } else if quote == '"' && b is '$' | '`' {
+                return .Err(.DquoteExpansion(b))
+            } else {
+                take_byte(mut s, b)
+            }
+            continue
+        }
+        match b {
+            '\'' | '"' => {
+                quote = b
+                s.in_token = true
+                s.quoted = true
+            },
+            ' ' | '\t' => end_token(mut s),
+            '&' => {
+                if i + 1 >= c.len() || c[i + 1] != '>' { return .Err(.Ampersand) }
+                let .Some(end) = redirect_end(c, i + 1, false) else { return .Err(.Ampersand) }
+                end_token(mut s)
+                resume = end
+            },
+            ';' => return .Err(.Semicolon),
+            '|' => {
+                end_token(mut s)
+                if stage_is_empty(s) { return .Err(.EmptyStage) }
+                end_stage(mut s)
+            },
+            '>' => {
+                let start: u64 = token_start(s)
+                for at in start..s.done.text.len() {
+                    if !is_digit(s.done.text[at]) { return .Err(.Redirect) }
+                }
+                if s.quoted { return .Err(.Redirect) }
+                let .Some(end) = redirect_end(c, i, true) else { return .Err(.Redirect) }
+                // The descriptor digits are dropped, not tokenized.
+                s.done.text.truncate(start)
+                s.in_token = false
+                resume = end
+            },
+            '#' => {
+                if !s.in_token { return .Err(.Comment) }
+                take_byte(mut s, b)
+            },
+            '<' | '(' | ')' | '{' | '}' | '`' | '$' | '\\' | '\n' | '\r' => return .Err(.Control(b)),
+            _ => {
+                if b is '*' | '?' | '[' || b == '~' && (!s.in_token || c[i - 1] == '=') { expands = true }
+                take_byte(mut s, b)
+            },
+        }
+    }
+    if quote != 0 { return .Err(.UnterminatedQuote) }
+    end_token(mut s)
+    if !stage_is_empty(s) {
+        end_stage(mut s)
+    } else if s.done.stage_ends.len() > 0 {
+        return .Err(.EmptyFinalStage)
+    }
+    if expands { return .Err(.PathExpansion) }
+    .Ok(s.done)
+}

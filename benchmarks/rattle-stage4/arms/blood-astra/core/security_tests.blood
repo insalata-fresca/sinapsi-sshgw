@@ -1,0 +1,170 @@
+namespace core
+
+priv fn ruleset(mut t: std.Tape) -> Vec<Vec<str>> {
+    let patterns: Vec<str> = ["**", "/?", "/a", "*/b", "/x/**", "/a/*", "/a/b", "**/z", "/x/../a", ""]
+    let lists: Vec<Vec<str>> = [[], [], [], [], [], []]
+    for i in 0u64..6 {
+        let n = t.pick(4)
+        for _ in 0u64..n { lists[i].push(patterns[t.pick(patterns.len())].clone()) }
+    }
+    lists
+}
+
+test "property I1 raw or canonical protection defeats all other rules" {
+    verify.property(name: "protected", seed: 5101, trials: 1000) { mut t =>
+        let lists = ruleset(mut t)
+        lists[0].clear()
+        lists[1].clear()
+        if t.bool() {
+            lists[0].push("/X/**")
+            lists[1].push("/a")
+        } else {
+            lists[0].push("/A")
+            lists[1].push("/x/../a")
+        }
+        let r = path_case("/x/../A", lists)
+        r == [0, 5, 0, 2, 47, 65]
+    }
+}
+
+test "property I2 appending denies cannot create an allow" {
+    verify.property(name: "monotone", seed: 5102, trials: 1500) { mut t =>
+        let paths: Vec<str> = ["/", "/A", "/x/../a", "/x/b", "/a/b", "/a/./z/", "/a\n", "/x/K", "/../z"]
+        let path = paths[t.pick(paths.len())].clone()
+        let lists = ruleset(mut t)
+        let before = path_case(path, lists)
+        let additions = ruleset(mut t)
+        let groups: [u64; 3] = [0, 2, 5]
+        for j in groups {
+            for g in additions[j] { lists[j].push(g.clone()) }
+        }
+        lists[groups[t.pick(3)]].push(if t.bool() { "**" } else { "/x/**" })
+        let after = path_case(path, lists)
+        before[0] == 0 && after[0] == 0 && (after[1] != 0 || before[1] == 0)
+    }
+}
+
+priv fn flag(bits: u64, bit: u64) -> bool {
+    (bits & (1u64 << bit)) != 0
+}
+
+test "I1 I2 all 64 policy hit states and eight deny extensions" {
+    for bits in 0u64..64 {
+        let p = flag(bits, 0)
+        let mode = flag(bits, 1)
+        let allowed = flag(bits, 2)
+        let d = flag(bits, 3)
+        let g = flag(bits, 4)
+        let exemption = flag(bits, 5)
+        let v = decide(p, mode, allowed, d, g, exemption)
+        if p { assert v == 5 }
+        for more in 0u64..8 {
+            let extended = decide(p || flag(more, 0), mode, allowed, d || flag(more, 1),
+                                  g || flag(more, 2), exemption)
+            assert extended != 0 || v == 0
+        }
+    }
+}
+
+test "property canonicalization stack respects valid and exhausted prefixes" {
+    verify.property(name: "stack", seed: 5103, trials: 750) { mut t =>
+        let path: Vec<u8> = ['/']
+        let components: Vec<str> = ["", ".", "..", "A", "K", "a\nb", "😀", ".x", "..."]
+        let stack: Vec<str> = []
+        let escaped = false
+        let n = t.pick(100)
+        for _ in 0u64..n {
+            let j = t.pick(components.len())
+            path.push('/')
+            path.push_bytes(components[j])
+            if j == 2 {
+                if stack.is_empty() { escaped = true } else { stack.truncate(stack.len() - 1) }
+            } else if j > 2 {
+                stack.push(components[j].clone())
+            }
+        }
+        let result = canonicalize(path.view_of())
+        let expected: Vec<u8> = ['/']
+        expected.push_bytes(std.text.join(stack, "/"))
+        if escaped { result.is_empty() } else { result == expected && canonicalize(result.view_of()) == result }
+    }
+}
+
+// A separate summary model chooses an index only after collecting
+// candidates. No early returns or state transitions from aggregate().
+priv fn summary(classes: [u8]) -> Vec<u8> {
+    let secret: u64 = 65535
+    let denied: u64 = 65535
+    let last: u64 = 65535
+    let irreversible = false
+    for i in 0u64..classes.len() {
+        let k = classes[i]
+        if k == 5 && secret == 65535 { secret = i }
+        if (k == 3 || k == 4) && denied == 65535 { denied = i }
+        if k == 1 || k == 2 { last = i }
+        if k == 2 { irreversible = true }
+    }
+    if secret < 65535 { return [0, 0, 3, 1, 0, 0, 0, secret.to_u8()] }
+    if denied < 65535 { return [0, 0, 3, 2, 0, 0, 0, denied.to_u8()] }
+    if last < 65535 {
+        let tier: u8 = if irreversible { 2 } else { 1 }
+        return [0, 1, tier, 0, 0, 0, 0, last.to_u8()]
+    }
+    [0, 2, 0, 0, 0, 0, 255, 255]
+}
+
+test "I3 I4 every class vector through five segments" {
+    let count: u64 = 1
+    for n in 1u64..=5 {
+        count *= 6
+        for index in 0u64..count {
+            let classes: Vec<u8> = []
+            let v = index
+            for _ in 0u64..n {
+                classes.push((v % 6).to_u8())
+                v /= 6
+            }
+            assert aggregate(classes.view_of()) == summary(classes.view_of())
+        }
+    }
+}
+
+test "property I4 first secret dominates and all verdict fields match model" {
+    verify.property(name: "aggregate", seed: 6104, trials: 1400) { mut t =>
+        let n = t.uint_span(1, 64)
+        let classes: Vec<u8> = []
+        let cmd: Vec<u8> = []
+        let bound = t.uint_span(1, 6)
+        for i in 0u64..n {
+            if i > 0 { cmd.push('|') }
+            cmd.push_bytes(b"''")
+            classes.push(t.pick(bound).to_u8())
+        }
+        let original = command(cmd.view_of(), classes.view_of(), t.pick(2).to_u8())
+        let correct = original == summary(classes.view_of())
+        classes[t.pick(n)] = 5
+        let forced = command(cmd.view_of(), classes.view_of(), t.pick(2).to_u8())
+        correct && forced == summary(classes.view_of()) && forced[1] == 0 && forced[3] == 1
+    }
+}
+
+test "property I3 allow iff valid nonblank lexed nonempty and all read" {
+    verify.property(name: "closed", seed: 6103, trials: 2400) { mut t =>
+        let cmd = t.bytes(96)
+        let mode = t.pick(5)
+        if mode == 0 { cmd = std.bytes.of_str(t.utf8(32)) }
+        if mode == 1 { cmd = std.bytes.of_str(t.ascii(60)) }
+        if mode == 2 { cmd = [39, 39] }
+        let parsed = lex(cmd.view_of())
+        let has_stages = parsed.len() >= 5 && parsed[1] == 0 && read16(parsed.view_of(), 3) > 0
+        let n = if has_stages && t.bool() { read16(parsed.view_of(), 3) } else { t.pick(5) }
+        let classes = repeated(0, n)
+        let nonread = n > 0 && t.bool()
+        if nonread { classes[t.pick(n)] = t.uint_span(1, 5).to_u8() }
+        let r = command(cmd.view_of(), classes.view_of(), t.pick(2).to_u8())
+        let text = std.text.from_utf8_slice(cmd.view_of()) ?? ""
+        let should = cmd.view_of().is_valid_utf8() && !blank(text) && has_stages &&
+            read16(parsed.view_of(), 3) == n && !nonread
+        (r.len() == 8 && r[1] == 2) == should
+    }
+}

@@ -1,0 +1,20 @@
+--- a/core/verdict.blood
++++ b/core/verdict.blood
+@@ -119,7 +119,7 @@
+     for k in 0..classes.len() {
+         match classes[k] {
+             .Secret => return denied(.SecretPath, .Aggregated, .Some(k)),
+-            .Forbidden | .Unknown => {
++            .Forbidden => {
+                 if !(v.decision is .Deny) { v = denied(.Classification, .Aggregated, .Some(k)) }
+             },
+             .WriteReversible | .WriteIrreversible => {
+@@ -130,7 +130,7 @@
+                     v.decisive = .Some(k)
+                 }
+             },
+-            .Read => {},
++            .Read | .Unknown => {},
+         }
+     }
+     v

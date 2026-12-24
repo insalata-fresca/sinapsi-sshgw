@@ -1,0 +1,294 @@
+/// Section 7 wire protocol decoder, cap/precedence enforcement, and response encoder.
+namespace core
+
+pub const STATUS_OK: u8 = 0x00u8
+pub const STATUS_MALFORMED: u8 = 0x01u8
+pub const STATUS_UNKNOWN_OPCODE: u8 = 0x02u8
+pub const STATUS_LIMIT_EXCEEDED: u8 = 0x03u8
+pub const STATUS_BAD_POLICY: u8 = 0x04u8
+pub const STATUS_CLASS_COUNT_MISMATCH: u8 = 0x05u8
+
+pub const OP_EVAL_PATH_POLICY: u8 = 0x01u8
+pub const OP_LEX_COMMAND: u8 = 0x02u8
+pub const OP_AGGREGATE_PIPELINE: u8 = 0x03u8
+
+pub const CAP_FRAME_BODY: u64 = 65536u64
+pub const CAP_PATH: u64 = 4096u64
+pub const CAP_GLOB_LEN: u64 = 256u64
+pub const CAP_GLOB_TOTAL: u64 = 256u64
+pub const CAP_SAFE_COUNT: u64 = 32u64
+pub const CAP_SAFE_LEN: u64 = 256u64
+
+@derive(Copy)
+priv struct MalformedPayload {}
+
+priv fn read_u8(buf: [u8], mut pos: u64) -> u8 fails { MalformedPayload }
+    requires pos <= buf.len
+{
+    if pos >= buf.len {
+        fail MalformedPayload {}
+    }
+    let v: u8 = buf[pos]
+    pos += 1u64
+    v
+}
+
+priv fn read_u16_be(buf: [u8], mut pos: u64) -> u16 fails { MalformedPayload }
+    requires pos <= buf.len
+{
+    if buf.len - pos < 2u64 {
+        fail MalformedPayload {}
+    }
+    let hi: u16 = buf[pos].to_u16()
+    let lo: u16 = buf[pos + 1u64].to_u16()
+    pos += 2u64
+    (hi << 8u16) | lo
+}
+
+priv fn read_bytes_span(buf: [u8], mut pos: u64) -> Span fails { MalformedPayload }
+    requires pos <= buf.len
+{
+    let n: u64 = read_u16_be(buf, mut pos)?.to_u64()
+    if buf.len - pos < n {
+        fail MalformedPayload {}
+    }
+    let start: u64 = pos
+    pos += n
+    Span { start, end: pos }
+}
+
+priv fn read_list_spans(buf: [u8], mut pos: u64) -> Vec<Span> fails { MalformedPayload }
+    requires pos <= buf.len
+{
+    let count: u64 = read_u16_be(buf, mut pos)?.to_u64()
+    // Each element needs at least a 2-byte length prefix; reject upfront before reserving.
+    if count > (buf.len - pos) / 2u64 {
+        fail MalformedPayload {}
+    }
+    let out: Vec<Span> = Vec.with_capacity(count)
+    let i: u64 = 0u64
+    while i < count {
+        let sp: Span = read_bytes_span(buf, mut pos)?
+        out.push(sp)
+        i += 1u64
+    }
+    out
+}
+
+priv fn spans_within_len(spans: [Span], max_len: u64) -> bool {
+    let i: u64 = 0u64
+    while i < spans.len {
+        let sp: Span = spans[i]
+        if sp.end - sp.start > max_len {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn error_response(status: u8) -> Vec<u8>
+    requires status >= STATUS_MALFORMED && status <= STATUS_CLASS_COUNT_MISMATCH
+    ensures { r => r.len() == 1u64 && r[0u64] == status }
+{
+    [status]
+}
+
+priv fn handle_op_path_policy(body: [u8]) -> Vec<u8>
+    requires body.len >= 1u64 && body.len <= CAP_FRAME_BODY
+    ensures { r =>
+        r.len() >= 1u64
+        && r.len() <= CAP_FRAME_BODY
+        && r[0u64] <= STATUS_CLASS_COUNT_MISMATCH
+        && (r[0u64] == STATUS_OK || r.len() == 1u64)
+        && (r[0u64] != STATUS_OK || r.len() >= 4u64)
+    }
+{
+    // Precedence 2: full structural validation first (MALFORMED before LIMIT_EXCEEDED).
+    let pos: u64 = 1u64
+    let path_sp: Span = try { read_bytes_span(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let prot_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let safe_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let gdeny_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let gover_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let allow_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let deny_sps: Vec<Span> = try { read_list_spans(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    if pos != body.len {
+        return error_response(STATUS_MALFORMED)
+    }
+
+    // Precedence 3: input caps (section 7.3).
+    if path_sp.end - path_sp.start > CAP_PATH {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+    let total_globs: u64 = prot_sps.len() + gdeny_sps.len() + gover_sps.len() + allow_sps.len() + deny_sps.len()
+    if total_globs > CAP_GLOB_TOTAL {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+    if safe_sps.len() > CAP_SAFE_COUNT {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+    if !spans_within_len(prot_sps.view_of(), CAP_GLOB_LEN)
+        || !spans_within_len(gdeny_sps.view_of(), CAP_GLOB_LEN)
+        || !spans_within_len(gover_sps.view_of(), CAP_GLOB_LEN)
+        || !spans_within_len(allow_sps.view_of(), CAP_GLOB_LEN)
+        || !spans_within_len(deny_sps.view_of(), CAP_GLOB_LEN)
+        || !spans_within_len(safe_sps.view_of(), CAP_SAFE_LEN)
+    {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+
+    // Precedence 4: BAD_POLICY over every glob and safe entry (section 5.1).
+    if !glob_spans_valid(body, prot_sps.view_of())
+        || !safe_spans_valid(body, safe_sps.view_of())
+        || !glob_spans_valid(body, gdeny_sps.view_of())
+        || !glob_spans_valid(body, gover_sps.view_of())
+        || !glob_spans_valid(body, allow_sps.view_of())
+        || !glob_spans_valid(body, deny_sps.view_of())
+    {
+        return error_response(STATUS_BAD_POLICY)
+    }
+
+    // Precedence 5: evaluate path policy.
+    let res: PathEvalResult = eval_path_policy(
+        body[path_sp.start..path_sp.end],
+        body,
+        prot_sps.view_of(),
+        safe_sps.view_of(),
+        gdeny_sps.view_of(),
+        gover_sps.view_of(),
+        allow_sps.view_of(),
+        deny_sps.view_of(),
+    )
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64 + res.canonical.len())
+    out.push_byte(STATUS_OK)
+    out.push_byte(res.verdict)
+    out.push_u16_be(res.canonical.len().to_u16())
+    out.push_bytes(res.canonical.view_of())
+    out.into_vec()
+}
+
+priv fn handle_op_lex_command(body: [u8]) -> Vec<u8>
+    requires body.len >= 1u64 && body.len <= CAP_FRAME_BODY
+    ensures { r =>
+        r.len() >= 1u64
+        && r.len() <= CAP_FRAME_BODY
+        && r[0u64] <= STATUS_CLASS_COUNT_MISMATCH
+        && (r[0u64] == STATUS_OK || r.len() == 1u64)
+        && (r[0u64] != STATUS_OK || r.len() >= 3u64)
+    }
+{
+    // Precedence 2: structural validation.
+    let pos: u64 = 1u64
+    let cmd_sp: Span = try { read_bytes_span(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    if pos != body.len {
+        return error_response(STATUS_MALFORMED)
+    }
+
+    // Precedence 3: command input cap.
+    if cmd_sp.end - cmd_sp.start > CAP_COMMAND {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+
+    // Precedence 5: lex, then check output caps only on LEXED.
+    match lex_command(body[cmd_sp.start..cmd_sp.end]) {
+        .Err { code, detail } => [STATUS_OK, code, detail]
+        .Lexed { segs } => {
+            if segs.len() > CAP_SEGMENTS || count_lex_tokens(segs) > CAP_TOKENS {
+                return error_response(STATUS_LIMIT_EXCEEDED)
+            }
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64 + (cmd_sp.end - cmd_sp.start))
+            out.push_byte(STATUS_OK)
+            out.push_byte(LEX_LEXED)
+            out.push_byte(0x00u8)
+            out.push_u16_be(segs.len().to_u16())
+            let i: u64 = 0u64
+            while i < segs.len() {
+                let s_len: u64 = segs[i].len()
+                out.push_u16_be(s_len.to_u16())
+                let j: u64 = 0u64
+                while j < s_len {
+                    let t_len: u64 = segs[i][j].len()
+                    out.push_u16_be(t_len.to_u16())
+                    out.push_bytes(segs[i][j].view_of())
+                    j += 1u64
+                }
+                i += 1u64
+            }
+            out.into_vec()
+        }
+    }
+}
+
+priv fn handle_op_aggregate_pipeline(body: [u8]) -> Vec<u8>
+    requires body.len >= 1u64 && body.len <= CAP_FRAME_BODY
+    ensures { r =>
+        r.len() >= 1u64
+        && r.len() <= CAP_FRAME_BODY
+        && r[0u64] <= STATUS_CLASS_COUNT_MISMATCH
+        && (r[0u64] == STATUS_OK || r.len() == 1u64)
+        && (r[0u64] != STATUS_OK || r.len() == 8u64)
+    }
+{
+    // Precedence 2: structural and enum validation of the ENTIRE payload.
+    let pos: u64 = 1u64
+    let cmd_sp: Span = try { read_bytes_span(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let raw_secret_byte: u8 = try { read_u8(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }
+    let cls_count: u64 = try { read_u16_be(body, mut pos)? } catch { MalformedPayload {} => return error_response(STATUS_MALFORMED) }.to_u64()
+    if body.len - pos != cls_count {
+        return error_response(STATUS_MALFORMED)
+    }
+    let cls_start: u64 = pos
+    let cls_end: u64 = pos + cls_count
+    if raw_secret_byte > 0x01u8 || !all_classes_valid(body[cls_start..cls_end]) {
+        return error_response(STATUS_MALFORMED)
+    }
+
+    // Precedence 3: input caps (command size and class count).
+    if cmd_sp.end - cmd_sp.start > CAP_COMMAND || cls_count > CAP_CLASSES {
+        return error_response(STATUS_LIMIT_EXCEEDED)
+    }
+
+    // Precedence 5: evaluate pipeline verdict.
+    let raw_secret_hit: bool = raw_secret_byte == 0x01u8
+    match aggregate_pipeline(body[cmd_sp.start..cmd_sp.end], raw_secret_hit, body[cls_start..cls_end]) {
+        .LimitExceeded => error_response(STATUS_LIMIT_EXCEEDED)
+        .ClassCountMismatch => error_response(STATUS_CLASS_COUNT_MISMATCH)
+        .Verdict { v } => {
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8u64)
+            out.push_byte(STATUS_OK)
+            out.push_byte(v.decision)
+            out.push_byte(v.tier)
+            out.push_byte(v.deny_kind)
+            out.push_byte(v.cause)
+            out.push_byte(v.lex_code)
+            out.push_u16_be(v.decisive)
+            out.into_vec()
+        }
+    }
+}
+
+/// Pure core wire-protocol entry point: one request frame body -> one response frame body.
+pub fn handle_frame(body: [u8]) -> Vec<u8>
+    requires body.len >= 1u64 && body.len <= CAP_FRAME_BODY
+    ensures { r =>
+        r.len() >= 1u64
+        && r.len() <= CAP_FRAME_BODY
+        && r[0u64] <= STATUS_CLASS_COUNT_MISMATCH
+        && (r[0u64] == STATUS_OK || r.len() == 1u64)
+    }
+{
+    let op: u8 = body[0u64]
+    if op == OP_EVAL_PATH_POLICY {
+        return handle_op_path_policy(body)
+    }
+    if op == OP_LEX_COMMAND {
+        return handle_op_lex_command(body)
+    }
+    if op == OP_AGGREGATE_PIPELINE {
+        return handle_op_aggregate_pipeline(body)
+    }
+    // Precedence 1: unknown opcode ignores the rest of the body.
+    error_response(STATUS_UNKNOWN_OPCODE)
+}

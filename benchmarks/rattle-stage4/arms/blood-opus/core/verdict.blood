@@ -1,0 +1,176 @@
+/// Pipeline verdict aggregation of section 6.4, failing closed.
+namespace core.verdict
+
+/// The class the caller gives one segment (section 6.3), in wire order.
+@derive(Copy, Eq, Show)
+pub enum Class {
+    Read
+    WriteReversible
+    WriteIrreversible
+    Forbidden
+    Unknown
+    Secret
+}
+
+/// The class of a wire byte, or `.None` above `0x05`.
+pub fn Class.from_byte(b: u8) -> Option<Class> {
+    match b {
+        0x00 => .Some(.Read),
+        0x01 => .Some(.WriteReversible),
+        0x02 => .Some(.WriteIrreversible),
+        0x03 => .Some(.Forbidden),
+        0x04 => .Some(.Unknown),
+        0x05 => .Some(.Secret),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Decision {
+    Deny
+    RequiresApproval
+    Allow
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tier {
+    Read
+    WriteReversible
+    WriteIrreversible
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub enum DenyKind {
+    None
+    SecretPath
+    Classification
+}
+
+/// Which step decided. A lexer error carries its fault.
+@derive(Copy, Eq, Show)
+pub enum Cause {
+    Aggregated
+    InvalidUtf8
+    Blank
+    LexError(core.lex.Fault)
+    NoSegments
+}
+
+/// One pipeline verdict; `decisive` is the segment that determined it, if any.
+@derive(Copy, Eq, Show)
+pub struct Verdict {
+    pub decision: Decision
+    pub tier: Tier
+    pub deny_kind: DenyKind
+    pub cause: Cause
+    pub decisive: Option<u64>
+}
+
+/// What opcode `0x03` answers: a verdict, or one of its two evaluation statuses.
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Decided(Verdict)
+    LimitExceeded
+    ClassCountMismatch
+}
+
+/// Section 7.3 caps on a successful lex.
+pub const MAX_STAGES: u64 = 64
+pub const MAX_TOKENS: u64 = 512
+
+/// `LIMITS(segs)`: whether a lexed pipeline is within the output caps.
+pub fn within_limits(p: core.lex.Pipeline) -> bool { p.stages() <= MAX_STAGES && p.tokens() <= MAX_TOKENS }
+
+/// A deny by segment `decisive`, or by a pre-check when it is `.None`.
+priv fn denied(kind: DenyKind, cause: Cause, decisive: Option<u64>) -> Verdict {
+    Verdict { decision: .Deny, tier: .Unknown, deny_kind: kind, cause, decisive }
+}
+
+/// Whether some class is `Secret`.
+pub fn has_secret(classes: Vec<Class>) -> bool {
+    for class in classes {
+        if class is .Secret { return true }
+    }
+    false
+}
+
+/// Whether every class is `Read`.
+pub fn all_read(classes: Vec<Class>) -> bool {
+    for class in classes {
+        if !(class is .Read) { return false }
+    }
+    true
+}
+
+/// Whether `v` denies because of a secret path.
+pub fn denies_secret(v: Verdict) -> bool { v.decision is .Deny && v.deny_kind is .SecretPath }
+
+/// Steps 5 and 6: folds the classes of a pipeline that passed every pre-check. `Allow` means
+/// exactly "all read" (I3), a secret always wins (I4), and only a denial names a kind.
+pub fn fold(classes: Vec<Class>) -> Verdict
+    requires classes.len() > 0
+    ensures { v => (v.decision is .Allow) == all_read(classes) }
+    ensures { v => denies_secret(v) == has_secret(classes) }
+    ensures { v => (v.decision is .Deny) == !(v.deny_kind is .None) }
+    ensures { v => v.decisive is .None && v.decision is .Allow || v.decisive is .Some(k) && k < classes.len() }
+{
+    let v = Verdict { decision: .Allow, tier: .Read, deny_kind: .None, cause: .Aggregated, decisive: .None }
+    for k in 0..classes.len() {
+        match classes[k] {
+            .Secret => return denied(.SecretPath, .Aggregated, .Some(k)),
+            .Forbidden | .Unknown => {
+                if !(v.decision is .Deny) { v = denied(.Classification, .Aggregated, .Some(k)) }
+            },
+            .WriteReversible | .WriteIrreversible => {
+                if !(v.decision is .Deny) {
+                    let irreversible: bool = classes[k] is .WriteIrreversible || v.tier is .WriteIrreversible
+                    v.decision = .RequiresApproval
+                    v.tier = if irreversible { .WriteIrreversible } else { .WriteReversible }
+                    v.decisive = .Some(k)
+                }
+            },
+            .Read => {},
+        }
+    }
+    v
+}
+
+/// Whether steps 1 to 4 pass: the command is valid UTF-8, not blank and lexed, within the caps, into
+/// at least one segment and exactly `count` of them.
+pub fn reaches_fold(command: [u8], lexed: Result<core.lex.Pipeline, core.lex.Fault>, count: u64) -> bool {
+    match lexed {
+        .Ok(p) => count > 0 && p.stages() == count && within_limits(p) && core.text.is_utf8(command) && !core.text.is_blank(command),
+        .Err(_) => false,
+    }
+}
+
+/// `AggregatePipelineVerdict` (opcode `0x03`).
+pub fn aggregate(command: [u8], raw_secret_hit: bool, classes: Vec<Class>) -> Outcome {
+    resolve(command, core.lex.lex(command), raw_secret_hit, classes)
+}
+
+/// Steps 1 to 6 given `lexed = LEX(command)`. The first postcondition is I3 (fail closed, and
+/// the converse: a filter that always denies is wrong), the second I4 (secret dominance).
+pub fn resolve(command: [u8], lexed: Result<core.lex.Pipeline, core.lex.Fault>, raw_secret_hit: bool, classes: Vec<Class>) -> Outcome
+    ensures { r => is_allow(r) == (all_read(classes) && reaches_fold(command, lexed, classes.len())) }
+    ensures { r => !has_secret(classes) || !reaches_fold(command, lexed, classes.len()) || r is .Decided(v) && denies_secret(v) }
+{
+    if !core.text.is_utf8(command) { return .Decided(denied(.Classification, .InvalidUtf8, .None)) }
+    if core.text.is_blank(command) { return .Decided(denied(.Classification, .Blank, .None)) }
+    match lexed {
+        .Err(fault) => {
+            let secret: bool = raw_secret_hit || fault is .PathExpansion;
+            .Decided(denied(if secret { .SecretPath } else { .Classification }, .LexError(fault), .None))
+        },
+        .Ok(p) => {
+            if p.stages() == 0 { return .Decided(denied(.Classification, .NoSegments, .None)) }
+            if !within_limits(p) { return .LimitExceeded }
+            if classes.len() != p.stages() { return .ClassCountMismatch }
+            .Decided(fold(classes))
+        },
+    }
+}
+
+/// Whether the outcome allows the command.
+pub fn is_allow(r: Outcome) -> bool { r is .Decided(v) && v.decision is .Allow }

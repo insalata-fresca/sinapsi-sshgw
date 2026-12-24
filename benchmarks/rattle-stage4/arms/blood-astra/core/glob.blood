@@ -1,0 +1,80 @@
+namespace core
+
+// Bit k means the first k tokens of this block can end at the current
+// position. Bit zero comes from the previous block. Split literal masks
+// by byte, intersecting them to test full UTF-16 equality.
+priv struct Masks {
+    high: [u64; 256],
+    low: [u64; 256],
+    single: u64 = 0,
+    double: u64 = 0,
+    question: u64 = 0,
+    last: u64 = 1,
+}
+
+// A run of stars tokenizes as DSTARs and at most one trailing STAR.
+// Adjacent DSTARs have the same language as one, so at most two
+// successive tokens in a block can consume the empty string.
+priv fn closure(bits: u64, stars: u64) -> u64
+ensures { r => (r & bits) == bits && (r & (bits | stars)) == r }
+{
+    let once = bits | ((bits << 1) & stars)
+    once | ((once << 1) & stars)
+}
+
+priv fn advance(m: Masks, text: [u16], mut ends: Vec<u64>)
+requires ends.len() == text.len() + 1 && m.last > 1 && (m.last & (m.last - 1)) == 0
+{
+    let stars = m.single | m.double
+    let state = closure(ends[0], stars)
+    ends[0] = if (state & m.last) != 0 { 1 } else { 0 }
+    for j in 0u64..text.len() {
+        let u = text[j].to_u64()
+        let next = m.high[u / 256] & m.low[u % 256]
+        let repeat: u64 = 0
+        if u != '/' {
+            next |= m.question
+            repeat = m.single
+        }
+        if u != 10 { repeat |= m.double }
+        state = closure(((state << 1) & next) | (state & repeat) | ends[j + 1], stars)
+        ends[j + 1] = if (state & m.last) != 0 { 1 } else { 0 }
+    }
+}
+
+priv fn matches(pattern: [u16], text: [u16]) -> bool
+requires pattern.len() <= 256 && text.len() <= 4096
+ensures { hit => pattern.len() != 0 || (hit == (text.len() == 0 || (text.len() == 1 && text[0] == 10))) }
+{
+    let ends: Vec<u64> = Vec.with_capacity(text.len() + 1)
+    ends.push(1)
+    for _ in 0u64..text.len() { ends.push(0) }
+    let i: u64 = 0
+    while i < pattern.len() {
+        let m = Masks { high: [0; 256], low: [0; 256] }
+        while i < pattern.len() && m.last < (1u64 << 63) {
+            m.last = m.last << 1
+            let u = pattern[i].to_u64()
+            i += 1
+            if u == '*' {
+                if i < pattern.len() && pattern[i] == '*' {
+                    i += 1
+                    while i + 1 < pattern.len() && pattern[i] == '*' && pattern[i + 1] == '*' {
+                        i += 2
+                    }
+                    m.double |= m.last
+                } else {
+                    m.single |= m.last
+                }
+            } else if u == '?' {
+                m.question |= m.last
+            } else {
+                m.high[u / 256] |= m.last
+                m.low[u % 256] |= m.last
+            }
+        }
+        advance(m, text, mut ends)
+    }
+    let n = text.len()
+    ends[n] == 1 || (n > 0 && text[n - 1] == 10 && ends[n - 1] == 1)
+}
