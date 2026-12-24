@@ -1,0 +1,66 @@
+diff --git a/report.schema.json b/report.schema.json
+index 8db8a3f..74b39bc 100644
+--- a/report.schema.json
++++ b/report.schema.json
+@@ -100,7 +100,7 @@
+     "result":{
+       "type":"object","additionalProperties":false,"required":["requires","ensures","proved"],
+       "properties":{
+-        "requires":{"$ref":"#/$defs/list"},"ensures":{"$ref":"#/$defs/list"},
++        "requires":{"$ref":"#/$defs/list"},"ensures":{"$ref":"#/$defs/list"},"always":{"$ref":"#/$defs/list"},
+         "proved":{"type":"array","uniqueItems":true,"items":{"enum":["ensures","never_panics","total"]}}
+       },
+       "if":{"properties":{"proved":{"contains":{"const":"ensures"}}}},
+diff --git a/scripts/diff.jq b/scripts/diff.jq
+index 4bd473f..c41884c 100644
+--- a/scripts/diff.jq
++++ b/scripts/diff.jq
+@@ -47,11 +47,11 @@ def build_key:
+   if .build == null then null else .build | del(.revision) end;
+ # A textual change cannot establish logical weakening or strengthening.
+ def classify:
+-  if .field=="ensures" and (.removed|length)>0 then "potential_regression"
++  if (.field=="ensures" or .field=="always") and (.removed|length)>0 then "potential_regression"
+   elif .field=="requires" and (.added|length)>0 then "potential_regression"
+   elif .field=="proved" and (.removed|length)>0 then "proof_loss"
+   elif .field=="proved" then "proof_gain"
+-  elif .field=="ensures" then "postcondition_added"
++  elif .field=="ensures" or .field=="always" then "postcondition_added"
+   else "precondition_removed" end;
+ .[0] as $a | .[1] as $b |
+ if length != 2 or ($a|build_key) != ($b|build_key)
+@@ -61,9 +61,9 @@ then error("expected two comparable builds") else
+    ($a|results)[$id] as $x | ($b|results)[$id] as $y |
+    select($x != null) |
+    (if $a.verification.verdict=="checked" and $b.verification.verdict=="checked"
+-    then ["requires","ensures","proved"] else ["requires","ensures"] end)[] as $field |
+-   (if $field=="proved" then ($x|guarantees) else $x[$field] end) as $p |
+-   (if $field=="proved" then ($y|guarantees) else $y[$field] end) as $q |
++    then ["requires","ensures","always","proved"] else ["requires","ensures","always"] end)[] as $field |
++   (if $field=="proved" then ($x|guarantees) else $x[$field] // [] end) as $p |
++   (if $field=="proved" then ($y|guarantees) else $y[$field] // [] end) as $q |
+    select(($p|sort)!=($q|sort)) |
+    {function:$id,field:$field,removed:($p-$q),added:($q-$p)} |
+    .classification=classify],
+diff --git a/scripts/inventory.awk b/scripts/inventory.awk
+index a4059fe..0d3ff80 100644
+--- a/scripts/inventory.awk
++++ b/scripts/inventory.awk
+@@ -19,7 +19,7 @@ function emit(kind,value) { print id,dir FILENAME,line,kind,value }
+     if (!depth && !pending && !flag && raw=="#[cfg(test)]") { testmod=1; next }
+     if (check ~ /"|\/\*|#\[cfg/ || raw ~ /r#*"/) fail("unsupported syntax")
+     if (!depth && !pending && !flag && raw=="#![targets(\"\")]") next
+-    if (clause || (pending && match(raw,/^(requires|ensures)([ \t]+[A-Za-z_][A-Za-z_0-9]*)?[ \t]*\{/,m))) {
++    if (clause || (pending && match(raw,/^(requires|ensures|always)([ \t]+[A-Za-z_][A-Za-z_0-9]*)?[ \t]*\{/,m))) {
+         if (!clause) {
+             clause=m[1]
+             label=m[2]
+@@ -59,7 +59,7 @@ function emit(kind,value) { print id,dir FILENAME,line,kind,value }
+             next
+         }
+         if (match(raw,/^(pub(\([^)]*\))? )?fn +([a-zA-Z_][a-zA-Z_0-9]*)[(<]/,m)) {
+-            if (pending || raw ~ /(ensures|requires)( +[A-Za-z_0-9]+)? *\{/) fail("put contract clauses on separate lines")
++            if (pending || raw ~ /(ensures|requires|always)( +[A-Za-z_0-9]+)? *\{/) fail("put contract clauses on separate lines")
+             id=prefix[FILENAME] "::" m[3]
+             line=FNR
+             emit("function",flag)

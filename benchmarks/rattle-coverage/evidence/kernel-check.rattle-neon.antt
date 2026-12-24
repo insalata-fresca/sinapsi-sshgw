@@ -1,0 +1,33 @@
+use Rattle.glob.specs as kg
+use Rattle.glob.types as kt
+from std.Path use refl
+kchk-M05 : kg.tokenize_glob_spec [ 47, 100, 101, 109, 111, 47, 42 ] ≡ [ kt.Lit 47, kt.Lit 100, kt.Lit 101, kt.Lit 109, kt.Lit 111, kt.Lit 47, kt.Star ]
+kchk-M05 = refl
+
+kchk-M06 : kg.tokenize_glob_spec [ 47, 100, 101, 109, 111, 47, 107, 101, 121, 63 ] ≡ [ kt.Lit 47, kt.Lit 100, kt.Lit 101, kt.Lit 109, kt.Lit 111, kt.Lit 47, kt.Lit 107, kt.Lit 101, kt.Lit 121, kt.QMark ]
+kchk-M06 = refl
+
+
+use Rattle.unicode.specs as ku
+from std.Path use refl
+kchk-M07 : ku.lower_u16_spec 304 ≡ 304
+unfolding Rattle.unicode.specs.lower_u16_spec
+kchk-M07 = refl
+
+use Rattle.core_proto.specs as kp
+from std.Path use refl
+from RattleGenerated.Prelude use List, ℕ, ◌∷◌
+kchk-M08 : kp.HandleOpcode3Spec [ 3, 0, 16, 99, 97, 116, 32, 97, 32, 62, 47, 100, 101, 109, 111, 47, 111, 117, 116, 0, 0, 1, 0 ] ≡ [ 0, 0, 3, 2, 3, 6, 255, 255 ]
+unfolding Rattle.aggregate.specs.aggregate_pipeline_verdict_spec Rattle.aggregate.specs.aggregate_classes_spec Rattle.lexer.specs.lex_command_spec Rattle.lexer.specs.parse_redir_spec Rattle.unicode.specs.is_valid_utf8_spec Rattle.unicode.specs.is_blank_utf8_spec
+kchk-M08 = refl
+
+kchk-M09 : kp.HandleOpcode3Spec [ 3, 0, 5, 99, 97, 116, 32, 97, 0, 0, 1, 4 ] ≡ [ 0, 0, 3, 2, 0, 0, 0, 0 ]
+unfolding Rattle.aggregate.specs.aggregate_pipeline_verdict_spec Rattle.aggregate.specs.aggregate_classes_spec Rattle.lexer.specs.lex_command_spec Rattle.lexer.specs.parse_redir_spec Rattle.unicode.specs.is_valid_utf8_spec Rattle.unicode.specs.is_blank_utf8_spec
+kchk-M09 = refl
+
+kchk-M10 : kp.HandleOpcode3Spec [ 3, 0, 5, 97, 32, 124, 32, 98, 0, 0, 2, 1, 5 ] ≡ [ 0, 0, 3, 1, 0, 0, 0, 1 ]
+unfolding Rattle.aggregate.specs.aggregate_pipeline_verdict_spec Rattle.aggregate.specs.aggregate_classes_spec Rattle.lexer.specs.lex_command_spec Rattle.lexer.specs.parse_redir_spec Rattle.unicode.specs.is_valid_utf8_spec Rattle.unicode.specs.is_blank_utf8_spec
+kchk-M10 = refl
+
+kchk-M11 : (r : List ℕ) → kp.HandleFrameSpec [ 4, 0, 5, 99, 97, 116, 32, 97, 0, 0, 1, 0 ] r → r ≡ [ 2 ]
+kchk-M11 _ h = h
