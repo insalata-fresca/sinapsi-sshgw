@@ -1,0 +1,35 @@
+-- What the private functions do. This is no part of the program's contract.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.filter.specs.Contract use CallFailed, InputEnded, has_succeeded
+from Rattle.std.specs.System.Io use Exchange, Transfers
+from RattleLanguage.Options use all
+from native.List use length, take
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The calls after `old` read and wrote these bytes, and did nothing else.
+abbrev pub Adds : (old calls : List Exchange) (read written : List ℕ) → Type 0
+Adds old calls read written =
+    (before sent : List ℕ) → Transfers 0 1 old before sent → Transfers 0 1 calls (before ++ read) (sent ++ written)
+
+abbrev pub Fine : List Exchange → Type 0
+Fine calls = all has_succeeded calls ≡ true
+
+abbrev pub Filling : (size : ℕ) (old calls : List Exchange) → Type 0
+Filling size old calls = (got : List ℕ) × (length got ≤ size) × Adds old calls got []
+
+abbrev pub Filled : (size : ℕ) (new : List ℕ) (result : Option ℕ) (old calls : List Exchange) → Type 0
+Filled _ _ none _ calls = CallFailed calls
+Filled size new (some count) old calls =
+    Adds old calls (take count new) []
+    × (((count ≡ size) × (Fine old → Fine calls)) ⊎ ((count < size) × (Fine old → InputEnded calls)))
+
+abbrev pub Putting : (byte : ℕ) (old calls : List Exchange) → Type 0
+Putting byte old calls = Adds old calls [] [] ⊎ Adds old calls [] [ byte ]
+
+abbrev pub Put : (byte : ℕ) (result : Bool) (old calls : List Exchange) → Type 0
+Put _ Bool.false _ calls = CallFailed calls
+Put byte Bool.true old calls = Adds old calls [] [ byte ] × (Fine old → Fine calls)

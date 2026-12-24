@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.filter.crate.given use fill-given, serve-given
+from Rattle.filter.specs use Adds, Fine, Served
+from native.List use take
+from std.List use []
+
+abbrev pub fill {𝓁} : fill-given {𝓁, _}
+fill = record {
+  fill = λ now. (now.have ≤ now.size) × Adds now.io.old now.io.now (take now.have now.buffer.old) []
+      × (Fine now.io.old → Fine now.io.now);
+}
+
+abbrev pub serve {𝓁} : serve-given {𝓁, _}
+serve = record { serve = λ now. Served now.io.now [] [] × Fine now.io.now }

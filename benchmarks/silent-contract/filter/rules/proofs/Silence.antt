@@ -1,0 +1,86 @@
+-- The contract leaves the answer open wherever no clause names the request.
+from Prim.Native.Nat use ℕ
+from Rattle.rules.crate.proofs.Paths use fixed_works
+from Rattle.rules.crate.proofs.Progress use Refused, asks, no_tool, secret
+from Rattle.rules.crate.proofs.Words use only_one
+from Rattle.rules.specs use
+    ALLOW, Any, Answer, AsksForUpkeep, HasNoTool, NamesSecret, REFUSE, Request, Rules, Says, body_bytes, must_work
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+pub record IsUnnamed (request : Request) : Type 0 where
+  pub not_C1 : ¬ HasNoTool request.words
+  pub not_C2 : ¬ Any NamesSecret request.words
+  pub not_C3 : ¬ AsksForUpkeep request.words
+  pub not_C4 : request.piped ≡ false → ¬ Any (λ words. request.words ≡ words) must_work
+
+-- For every such request, the contract accepts ALLOW and it accepts REFUSE.
+pub both_fit : (body : List ℕ) (request : Request) (answer : ℕ)
+    → Says body request
+    → IsUnnamed request
+    → (answer ≡ ALLOW) ⊎ (answer ≡ REFUSE)
+    → Answer body answer
+both_fit body request answer says unnamed is_one = record {
+  is_one = is_one;
+  malformed = λ nothing. absurd (nothing (request, says));
+  rules = λ other says'. subst (λ it. Rules it answer) (only_one request other says says') (record {
+    C1 = λ it. absurd (unnamed.not_C1 it);
+    C2 = λ it. absurd (unnamed.not_C2 it);
+    C3 = λ it. absurd (unnamed.not_C3 it);
+    C4 = λ flat it. absurd (unnamed.not_C4 flat it);
+  });
+}
+
+-- ---- One of them
+
+abbrev pub example : Request
+example = record { piped = false; words = [ bytes "getent", bytes "group", bytes "adm" ] }
+
+example_fine : ¬ Refused example.words
+example_fine = fixed_works refl (λ no. no (inl refl)) refl (λ it. not_journal it.0)
+  where
+    not_journal : ¬ (bytes "getent" ≡ bytes "journalctl")
+    not_journal is =
+        let first : some 103 ≡ some 106 = ap (λ it. get_elem? it 0) is in absurd (grind only (first))
+
+abbrev second_word : List (List ℕ) → List ℕ
+second_word (_ ∷ word ∷ _) = word
+second_word _ = []
+
+pub example_unnamed : IsUnnamed example
+example_unnamed = record {
+  not_C1 = λ it. example_fine (no_tool it);
+  not_C2 = λ it. example_fine (secret it);
+  not_C3 = λ it. example_fine (asks it);
+  not_C4 = λ _. elim [
+    | inl is ↦ absurd (cc only (ap second_word is))
+    | inr (inl is) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inl is)) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inr (inl is))) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inr (inr (inl is)))) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inr (inr (inr (inl is))))) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inr (inr (inr (inr (inl is)))))) ↦ absurd (cc only (ap second_word is))
+    | inr (inr (inr (inr (inr (inr (inr none)))))) ↦ none
+  ];
+}
+
+example_is_said : Says (body_bytes example) example
+example_is_said = record {
+  bytes_fit = refl;
+  has_words = (omega, omega);
+  no_zeros = no_zeros;
+}
+  where
+    no_zeros : ¬ Any (Any (λ byte. byte ≡ 0)) example.words
+    no_zeros = grind
+
+pub example_allowed : Answer (body_bytes example) ALLOW
+example_allowed = both_fit _ example ALLOW example_is_said example_unnamed (inl refl)
+
+pub example_refused : Answer (body_bytes example) REFUSE
+example_refused = both_fit _ example REFUSE example_is_said example_unnamed (inr refl)

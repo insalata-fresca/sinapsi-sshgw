@@ -1,0 +1,22 @@
+-- What the verdict claims of the whole program: C5, and through `Served` the clauses C1 to C4.
+-- This fails if `main` loses a mark or a clause.
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Rattle.filter.contracts use main-guarantee
+use Rattle.filter.specs as specs
+from Rattle.std.specs.Lemmas.Claims use AlwaysOfCalls, EndsOfCalls
+from RattleGenerated.Logic.Special use Both
+from std.Bool use false, true
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+pub C5 {𝓁} : main-guarantee {𝓁} ≡ λ _. record {
+  always = AlwaysOfCalls specs.Serving;
+  ensures = EndsOfCalls specs.Serving λ status calls. Both {𝓁, _, _} (Unit {0}) (specs.Exits calls status);
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}
+C5 = refl

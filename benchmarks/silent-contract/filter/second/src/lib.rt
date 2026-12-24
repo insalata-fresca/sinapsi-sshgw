@@ -1,0 +1,49 @@
+//! A second decision, not used by the program. It meets the same contract as `rules::answer`, and yet
+//! refuses all that the contract does not force it to allow.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use rules::answer;
+
+fn is_fixed(body: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.IsFixed body.now }
+{
+    body == b"\0\0\x03\0\x06getent\0\x05hosts\0\x0bexample.org"
+        || body == b"\0\0\x03\0\x06getent\0\x06passwd\0\x04root"
+        || body == b"\0\0\x02\0\x04file\0\x0b/usr/bin/ls"
+        || body == b"\0\0\x02\0\x07zstdcat\0\x1a/var/log/app/app.log.1.zst"
+        || body == b"\0\0\x03\0\x03dig\0\x06+short\0\x0bexample.org"
+        || body == b"\0\0\x04\0\x0ajournalctl\0\x02-n\0\x0220\0\x0a--no-pager"
+        || body == b"\0\0\x04\0\x0ajournalctl\0\x02-u\0\x0bapp.service\0\x0a--no-pager"
+}
+
+/// The first clause is the contract of `rules::answer`, word for word.
+pub fn strict_answer(body: &[u8]) -> u8
+    ensures same_contract { specs.Answer body.now result }
+    ensures refuses_the_rest { ¬ specs.IsFixed body.now → result ≡ specs.REFUSE }
+{
+    if is_fixed(body) { answer(body) } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strict_answer;
+    use rules::answer;
+
+    #[test]
+    #[partial]
+    fn they_differ() {
+        let body = b"\0\0\x03\0\x06getent\0\x05group\0\x03adm";
+        assert!(answer(body) == 1);
+        assert!(strict_answer(body) == 0);
+    }
+
+    #[test]
+    #[partial]
+    fn they_agree() {
+        let body = b"\0\0\x03\0\x06getent\0\x06passwd\0\x04root";
+        assert!(answer(body) == 1);
+        assert!(strict_answer(body) == 1);
+    }
+}

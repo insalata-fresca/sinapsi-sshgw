@@ -1,0 +1,42 @@
+-- The clauses C1 to C4, as facts about each answer that the program has written. They cite no goal.
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.filter.specs use Answers, Served
+from Rattle.rules.specs use
+    ALLOW, Any, Answer, AsksForUpkeep, HasNoTool, NamesSecret, REFUSE, Request, Says, must_work
+from RattleDenotation.Platform use Exchange
+from native.List use get_elem?
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+answer_at : (bodies : List (List ℕ)) (answers : List ℕ) (i : ℕ) {body : List ℕ} {answer : ℕ}
+    → Answers bodies answers
+    → get_elem? bodies i ≡ some body
+    → get_elem? answers i ≡ some answer
+    → Answer body answer
+answer_at [] _ _ _ no_body _ = absurd grind
+answer_at (first ∷ _) _ zero {body} {answer} (given, _, is, (_, it), _) one two =
+    let same : first ≡ body = cc only (one) in
+    let same' : given ≡ answer = cc only (sym (ap (λ list. get_elem? list 0) is) ∙ two) in
+    subst (λ it. Answer it answer) same (subst (Answer first) same' it)
+answer_at (_ ∷ bodies) _ (suc i) (_, rest, is, _, others) one two =
+    answer_at bodies rest i others one (sym (ap (λ list. get_elem? list (suc i)) is) ∙ two)
+
+-- The program read this request as its `i`th, and wrote this answer to it.
+mod _ {calls : List Exchange} {left extra : List ℕ} (served : Served calls left extra) (i : ℕ)
+    {body : List ℕ} {answer : ℕ}
+    (read : get_elem? served.bodies i ≡ some body)
+    (wrote : get_elem? served.answers i ≡ some answer)
+    (request : Request) (says : Says body request) where
+  pub C1 : HasNoTool request.words → answer ≡ REFUSE
+  C1 = ((answer_at served.bodies served.answers i served.are_answers read wrote).rules request says).C1
+
+  pub C2 : Any NamesSecret request.words → answer ≡ REFUSE
+  C2 = ((answer_at served.bodies served.answers i served.are_answers read wrote).rules request says).C2
+
+  pub C3 : AsksForUpkeep request.words → answer ≡ REFUSE
+  C3 = ((answer_at served.bodies served.answers i served.are_answers read wrote).rules request says).C3
+
+  pub C4 : request.piped ≡ false → Any (λ words. request.words ≡ words) must_work → answer ≡ ALLOW
+  C4 = ((answer_at served.bodies served.answers i served.are_answers read wrote).rules request says).C4

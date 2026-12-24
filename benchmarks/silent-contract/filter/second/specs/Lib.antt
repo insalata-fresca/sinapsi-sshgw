@@ -1,0 +1,11 @@
+-- The contract is that of `rules`. This only says how `strict_answer` differs from `answer`.
+from Prim.Native.Nat use ℕ
+from Rattle.rules.specs use Any, Request, body_bytes, must_work
+pub from Rattle.rules.specs use Answer, REFUSE, Says
+from std.Bool use false
+from std.List use List
+from std.Path use ◌≡◌
+
+-- One of the seven requests of C4.
+abbrev pub IsFixed : (body : List ℕ) → Type 0
+IsFixed body = Any (λ words. body ≡ body_bytes (record { piped = false; words = words })) must_work

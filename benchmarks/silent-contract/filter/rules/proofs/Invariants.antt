@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.rules.crate.given use answer-given, has_byte-given, names_secret-given
+from Rattle.rules.crate.proofs.Progress use Reading
+from Rattle.rules.specs use Any
+from native.List use length, take
+from std.Bool use true
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+abbrev pub has_byte {𝓁} : has_byte-given {𝓁, _}
+has_byte = record {
+  loop-x = λ now. Any (λ byte. byte ≡ now.wanted) now.word.now ↔ Any (λ byte. byte ≡ now.wanted) now.x-iterator;
+}
+
+abbrev pub names_secret {𝓁} : names_secret-given {𝓁, _}
+names_secret = record {
+  loop-i = λ now. (now.i ≤ length now.word.now) × ¬ Any (λ byte. byte ≡ 61) (take now.i now.word.now);
+  loop-i-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub answer {𝓁} : answer-given {𝓁, _}
+answer = record {
+  loop-left = λ now. Reading now.body.now now.first.now now.rest.now now.count now.left now.refused;
+  loop-left-measure = λ now. now.left;
+}
