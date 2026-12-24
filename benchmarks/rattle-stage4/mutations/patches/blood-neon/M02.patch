@@ -1,0 +1,12 @@
+--- a/core/path_policy.blood
++++ b/core/path_policy.blood
+@@ -340,7 +340,8 @@
+     let key_c: Vec<u16> = utf8_to_key(c.view_of())
+ 
+     // Step 6: protected rules on both canonical c and raw path p
+-    let prot_c: bool = is_protected_key(key_c.view_of(), body, safe_spans, prot_spans)
++    let key_first: Vec<u16> = utf8_to_key(path)
++    let prot_c: bool = is_protected_key(key_first.view_of(), body, safe_spans, prot_spans)
+     let prot_p: bool = if prot_c || bytes_eq(c.view_of(), path) {
+         prot_c
+     } else {

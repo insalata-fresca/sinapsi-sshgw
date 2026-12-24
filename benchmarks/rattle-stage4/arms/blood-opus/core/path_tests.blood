@@ -1,0 +1,229 @@
+/// Tests of section 5: printed examples, the reference evaluator, and invariants I1 and I2.
+namespace core.tests
+
+/// The policy of section 5.3.
+priv fn example_rules() -> Rules {
+    Rules {
+        protected: [b"/demo/dev/**", b"**/.demo-keys/**"],
+        safe: [b"/demo/dev/null"],
+        global_deny: [b"**/secrets/**"],
+        global_allow_override: [b"**/app/**/*.conf"],
+        allow: [],
+        deny: [b"/demo/private/**"],
+    }
+}
+
+/// Whether the example policy with allowlist `allow` answers `verdict` and `canonical`.
+priv fn answers(path: [u8], allow: Vec<Vec<u8>>, verdict: core.path.Verdict, canonical: [u8]) -> bool {
+    let rules: Rules = example_rules()
+    rules.allow = allow.clone()
+    let e: core.path.Evaluation = core.path.evaluate(path, policy_of(rules))
+    e.verdict == verdict && e.canonical.view_of().eq(canonical)
+}
+
+test "path table of section 5.3" {
+    assert answers(b"/demo/dev/null", [], .Allow, b"/demo/dev/null")
+    assert answers(b"/DEMO/DEV/NULL", [], .Allow, b"/DEMO/DEV/NULL")
+    assert answers(b"/demo/dev/null/", [], .DenyProtected, b"/demo/dev/null")
+    assert answers(b"/demo/dev/./null", [], .DenyProtected, b"/demo/dev/null")
+    assert answers(b"/demo/dev/null\n", [], .DenyProtected, b"/demo/dev/null\n")
+    assert answers(b"/demo/x/../.demo-keys/../ok", [], .DenyProtected, b"/demo/ok")
+    assert answers(b"/demo/secrets/token.txt", [], .DenyDenylist, b"/demo/secrets/token.txt")
+    assert answers(b"/demo/secrets/app/a/b.conf", [], .Allow, b"/demo/secrets/app/a/b.conf")
+    assert answers(b"/a//b/./c/", [], .Allow, b"/a/b/c")
+    assert answers(b"/a/..", [], .Allow, b"/")
+    assert answers(b"/..", [], .RefusedEscapesRoot, b"")
+    assert answers(b"demo", [], .RefusedRelative, b"")
+    assert answers(b"\xFF", [], .RefusedRelative, b"")
+    assert answers(b"/x\xFF", [], .RefusedInvalidUtf8, b"")
+    assert answers(b"/a]", [], .RefusedWildcard, b"")
+}
+
+test "allowlist mode of section 5.3" {
+    let allow: Vec<Vec<u8>> = [b"/demo/**"]
+    assert answers(b"/demo/secrets/token.txt", allow, .Allow, b"/demo/secrets/token.txt")
+    assert answers(b"/demo/private/x", allow, .DenyRule, b"/demo/private/x")
+    assert answers(b"/other", allow, .DenyNotAllowlisted, b"/other")
+    assert answers(b"/demo/dev/tty", allow, .DenyProtected, b"/demo/dev/tty")
+}
+
+test "refusals follow the step order" {
+    assert answers(b"", [], .RefusedRelative, b"")
+    assert answers(b"/*\xFF", [], .RefusedInvalidUtf8, b"")
+    assert answers(b"/../*", [], .RefusedWildcard, b"")
+    assert answers(b"/a/../../demo/dev/tty", [], .RefusedEscapesRoot, b"")
+    assert answers(b"/", [], .Allow, b"/")
+    assert answers(b"/.../..a/a..", [], .Allow, b"/.../..a/a..")
+}
+
+test "the override lifts explicit deny as well as the default denylist" {
+    assert answers(b"/demo/private/app/x/y.conf", [], .Allow, b"/demo/private/app/x/y.conf")
+    assert answers(b"/demo/private/y.conf", [], .DenyDenylist, b"/demo/private/y.conf")
+    // It never lifts protection, and allowlist mode does not consult it.
+    assert answers(b"/demo/dev/app/x/y.conf", [], .DenyProtected, b"/demo/dev/app/x/y.conf")
+    assert answers(b"/demo/private/app/x/y.conf", [b"**"], .DenyRule, b"/demo/private/app/x/y.conf")
+}
+
+test "safe entries are bytes 0x20 to 0x7E without capitals" {
+    assert core.path.is_safe_entry(b"")
+    assert core.path.is_safe_entry(b" /a~[`{@")
+    assert !core.path.is_safe_entry(b"/A")
+    assert !core.path.is_safe_entry(b"/Z")
+    assert !core.path.is_safe_entry(b"\x1F")
+    assert !core.path.is_safe_entry(b"\x7F")
+    assert !core.path.is_safe_entry(b"/\xC3\xA9")
+}
+
+test "evaluate equals the reference on every verdict" {
+    let seen: [u64; 9] = [0; 9]
+    verify.property(name: "evaluate", seed: 501, trials: 6000) { mut t =>
+        let c: Case = draw_case(mut t)
+        t.show("case", c)
+        let got: core.path.Evaluation = core.path.evaluate(c.path, policy_of(c.rules))
+        seen[got.verdict.byte().to_u64()] += 1
+        got == ref_evaluate(c.path, c.rules)
+    }
+    // Not vacuous: every verdict came up.
+    for n in seen { assert n > 5 }
+}
+
+test "canonicalization is idempotent and keeps no dot segments" {
+    verify.property(name: "canonical", seed: 502, trials: 3000) { mut t =>
+        let path: Vec<u8> = b"/"
+        path.push_bytes(draw_path(mut t, 9))
+        t.show("path", path)
+        match core.path.canonicalize(path) {
+            .Some(c) => core.path.is_canonical(c) && core.path.canonicalize(c) == .Some(c.clone()),
+            .None => ref_canonical(path) is .Err(v) && v is .RefusedEscapesRoot || !path.view_of().is_valid_utf8() || core.path.has_wildcard(path),
+        }
+    }
+}
+
+test "I1: a protected spelling is never allowed, whatever the other lists hold" {
+    let protected: u64 = 0
+    verify.property(name: "I1", seed: 503, trials: 5000) { mut t =>
+        let c: Case = draw_case(mut t)
+        // Aim a rule at the path itself most of the time.
+        if t.pick(4) != 0 { c.rules.protected.push(if t.bool() { b"/**" } else { b"**/demo**" }) }
+        t.show("case", c)
+        let e: core.path.Evaluation = core.path.evaluate(c.path, policy_of(c.rules))
+        if e.verdict.is_refusal() { true } else {
+            let hit: bool = ref_protects(c.rules, e.canonical) || ref_protects(c.rules, c.path)
+            if hit { protected += 1 }
+            hit == (e.verdict is .DenyProtected)
+        }
+    }
+    assert protected > 500
+}
+
+test "I2: appending deny, default-deny or protected rules never turns a refusal into an allow" {
+    let allowed: u64 = 0
+    let flipped: u64 = 0
+    verify.property(name: "I2", seed: 504, trials: 9000) { mut t =>
+        let c: Case = draw_case(mut t)
+        let more = Rules {
+            protected: c.rules.protected.clone(),
+            safe: c.rules.safe.clone(),
+            global_deny: c.rules.global_deny.clone(),
+            global_allow_override: c.rules.global_allow_override.clone(),
+            allow: c.rules.allow.clone(),
+            deny: c.rules.deny.clone(),
+        }
+        more.deny.append_cloned(draw_globs(mut t, 2))
+        more.global_deny.append_cloned(draw_globs(mut t, 2))
+        if t.bool() { more.protected.append_cloned(draw_globs(mut t, 2)) }
+        t.show("case", c)
+        t.show("more", more)
+        let before: bool = core.path.evaluate(c.path, policy_of(c.rules)).verdict is .Allow
+        let after: bool = core.path.evaluate(c.path, policy_of(more)).verdict is .Allow
+        if after { allowed += 1 }
+        if before && !after { flipped += 1 }
+        !after || before
+    }
+    assert allowed > 300
+    assert flipped > 300
+}
+
+/// Two rule sets as `decide` sees them: the policy, and the policy after rules were appended.
+@derive(Copy, Eq, Hash, Show)
+pub struct Growth {
+    pub before: core.path.Findings
+    pub after: core.path.Findings
+}
+
+/// Appending one matching rule to a deny-side list can only raise that list's flag.
+@derive(Copy, Eq, Show)
+pub enum Append {
+    Protected
+    Deny
+    GlobalDeny
+}
+
+impl std.Hash for core.path.Findings {
+    fn hash(f: Self) -> u64 { findings_bits(f) }
+}
+
+priv fn findings_bits(f: core.path.Findings) -> u64 {
+    let flags: [bool; 6] = [f.protected, f.allowlist_mode, f.allowed, f.denied, f.globally_denied, f.overridden]
+    let bits: u64 = 0
+    for flag in flags { bits = bits * 2 + (if flag { 1 } else { 0 }) }
+    bits
+}
+
+priv fn findings_of(bits: u64) -> core.path.Findings {
+    core.path.Findings {
+        protected: bits >> 5 & 1 == 1,
+        allowlist_mode: bits >> 4 & 1 == 1,
+        allowed: bits >> 3 & 1 == 1,
+        denied: bits >> 2 & 1 == 1,
+        globally_denied: bits >> 1 & 1 == 1,
+        overridden: bits & 1 == 1,
+    }
+}
+
+/// Every combination of the six findings, grown by appended rules. `broken` swaps in a decision
+/// that forgets explicit deny rules in allowlist mode once a default-deny rule matches.
+@derive(Copy)
+pub struct GrowthModel { pub broken: bool }
+
+priv fn growth_decide(m: GrowthModel, f: core.path.Findings) -> core.path.Verdict {
+    if m.broken && f.allowlist_mode && f.globally_denied && !f.protected { return .Allow }
+    core.path.decide(f)
+}
+
+impl verify.Model<Growth, Append> for GrowthModel {
+    fn init(_m: Self, mut out: Vec<Growth>) {
+        for bits in 0u64..64 { out.push(Growth { before: findings_of(bits), after: findings_of(bits) }) }
+    }
+    fn actions(_m: Self, _s: Growth, mut out: Vec<Append>) {
+        out.push(.Protected)
+        out.push(.Deny)
+        out.push(.GlobalDeny)
+    }
+    fn step(_m: Self, s: Growth, a: Append) -> Option<Growth> {
+        let next: Growth = s
+        match a {
+            .Protected => { next.after.protected = true },
+            .Deny => { next.after.denied = true },
+            .GlobalDeny => { next.after.globally_denied = true },
+        }
+        .Some(next)
+    }
+    fn check(m: Self, s: Growth, mut broken: Vec<verify.FailureId>) {
+        let after: core.path.Verdict = growth_decide(m, s.after)
+        if after is .Allow && s.after.protected { broken.push(verify.FailureId.invariant("state", .Custom("I1"))) }
+        if after is .Allow && !(growth_decide(m, s.before) is .Allow) { broken.push(verify.FailureId.invariant("state", .Custom("I2"))) }
+    }
+}
+
+test "finite model: decide keeps I1 and I2 over all findings and appended rules" {
+    let found = verify.spec<GrowthModel, Growth, Append>(GrowthModel { broken: false }).try_explore(.{ name: "growth" })
+    found.verdict.assert_proved()
+    // 64 starts; each of the three deny-side flags is absent, appended or already there.
+    assert found.space.states_len() == 216
+}
+
+test "finite model: a decision that drops deny rules is caught" {
+    let proof = verify.spec<GrowthModel, Growth, Append>(GrowthModel { broken: true }).try_explore(.{ name: "growth" }).verdict
+    verify.breaks("allowlist forgets deny", proof, kind: .Some(.Custom("I2"))).assert_caught()
+}

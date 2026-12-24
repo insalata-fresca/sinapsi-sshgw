@@ -1,0 +1,178 @@
+namespace core
+
+priv fn gap(b: u8) -> bool {
+    b == ' ' || b == '\t'
+}
+
+priv fn digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn boundary(c: [u8], j: u64) -> bool
+requires j <= c.len()
+{
+    j == c.len() || gap(c[j]) || c[j] == '|'
+}
+
+// Zero denotes failure. A successful redirect consumes at least the '>'.
+priv fn redirect(c: [u8], start: u64, allow_fd: bool) -> u64
+requires start < c.len() && c[start] == '>'
+ensures { j => j == 0 || (j > start && j <= c.len() && boundary(c, j)) }
+{
+    let i = start + 1
+    if i < c.len() && c[i] == '&' {
+        if !allow_fd { return 0 }
+        i += 1
+        let first = i
+        while i < c.len() && digit(c[i]) { i += 1 }
+        if i > first && boundary(c, i) { return i }
+        return 0
+    }
+    if i < c.len() && c[i] == '>' { i += 1 }
+    while i < c.len() && gap(c[i]) { i += 1 }
+    if c.len() - i < 9 || !c[i..i+9].eq(b"/dev/null") { return 0 }
+    if boundary(c, i + 9) { i + 9 } else { 0 }
+}
+
+priv fn put16(mut data: Vec<u8>, at: u64, n: u64)
+requires at + 1 < data.len() && n <= 65535
+{
+    data[at] = (n / 256).to_u8()
+    data[at + 1] = (n % 256).to_u8()
+}
+
+// The current token remains separate until it can no longer be discarded
+// as a descriptor. A reserved count precedes each segment in the output.
+priv struct Scan {
+    bytes: Vec<u8>,
+    token: Vec<u8>,
+    active: bool = false,
+    descriptor: bool = true,
+    header: u64 = 5,
+    segments: u64 = 0,
+    count: u64 = 0,
+    total: u64 = 0,
+}
+
+priv fn finish_token(mut s: Scan) {
+    if !s.active { return }
+    s.bytes.push_u16_be(s.token.len().to_u16())
+    s.bytes.append_copy(s.token)
+    s.token.clear()
+    s.active = false
+    s.descriptor = true
+    s.count += 1
+    s.total += 1
+}
+
+priv fn finish_segment(mut s: Scan) {
+    put16(mut s.bytes, s.header, s.count)
+    s.segments += 1
+    s.count = 0
+}
+
+priv fn control(b: u8) -> bool {
+    b == '<' || b == '(' || b == ')' || b == '{' || b == '}' ||
+        b == 96 || b == '$' || b == '\\' || b == '\n' || b == '\r'
+}
+
+// Audit the complete nested encoding of successful lexer results.
+priv fn lex_shape(data: [u8]) -> bool {
+    if data.len() < 5 || data[2] != 0 { return false }
+    let stages = read16(data, 3)
+    if stages > 64 { return false }
+    let at: u64 = 5
+    let total: u64 = 0
+    for _ in 0u64..stages {
+        if at + 2 > data.len() { return false }
+        let words = read16(data, at)
+        total += words
+        if words == 0 || total > 512 { return false }
+        at += 2
+        for _ in 0u64..words {
+            if at + 2 > data.len() { return false }
+            at += 2 + read16(data, at)
+        }
+    }
+    at == data.len()
+}
+
+priv fn lex(c: [u8]) -> Vec<u8>
+requires c.len() <= 24576
+ensures { r => (r.len() == 1 && r[0] == 3) ||
+    (r.len() >= 3 && r.len() <= 25733 && r[0] == 0 && r[1] <= 11 &&
+    ((r[1] == 0 && lex_shape(r.view_of())) || (r[1] != 0 && r.len() == 3 &&
+    (r[1] == 2 || r[1] == 8 || r[2] == 0)))) }
+{
+    let s = Scan { bytes: [0, 0, 0, 0, 0, 0, 0], token: [] }
+    let expand = false
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < c.len() {
+        let b = c[i]
+        if quote != 0 {
+            if quote == '"' && b == '\\' && i + 1 < c.len() {
+                if c[i + 1] == '"' { return [0, 1, 0] }
+                if c[i + 1] == '\\' { i += 1 }
+            }
+            if b == quote {
+                quote = 0
+            } else {
+                if quote == '"' && (b == '$' || b == 96) { return [0, 2, b] }
+                s.token.push(b)
+            }
+        } else if b == 39 || b == '"' {
+            quote = b
+            s.active = true
+            s.descriptor = false
+        } else if gap(b) {
+            finish_token(mut s)
+        } else if b == '&' {
+            if i + 1 == c.len() || c[i + 1] != '>' { return [0, 3, 0] }
+            let j = redirect(c, i + 1, false)
+            if j == 0 { return [0, 3, 0] }
+            finish_token(mut s)
+            i = j
+            continue
+        } else if b == ';' {
+            return [0, 4, 0]
+        } else if b == '|' {
+            finish_token(mut s)
+            if s.count == 0 { return [0, 5, 0] }
+            finish_segment(mut s)
+            s.header = s.bytes.len()
+            s.bytes.push_u16_be(0)
+        } else if b == '>' {
+            if !s.descriptor { return [0, 6, 0] }
+            let j = redirect(c, i, true)
+            if j == 0 { return [0, 6, 0] }
+            s.token.clear()
+            s.active = false
+            i = j
+            continue
+        } else {
+            if b == '#' && !s.active { return [0, 7, 0] }
+            if control(b) { return [0, 8, b] }
+            if b == '*' || b == '?' || b == '[' || (b == '~' && (!s.active || c[i - 1] == '=')) {
+                expand = true
+            }
+            if !digit(b) { s.descriptor = false }
+            s.token.push(b)
+            s.active = true
+        }
+        i += 1
+    }
+    if quote != 0 { return [0, 9, 0] }
+    finish_token(mut s)
+    if s.count > 0 {
+        finish_segment(mut s)
+    } else if s.segments > 0 {
+        return [0, 10, 0]
+    } else {
+        s.bytes.truncate(5)
+    }
+    if expand { return [0, 11, 0] }
+    if s.segments > 64 || s.total > 512 { return [3] }
+    put16(mut s.bytes, 3, s.segments)
+    s.bytes
+}

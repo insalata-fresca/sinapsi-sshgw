@@ -1,0 +1,138 @@
+/// Section 4 glob tokenizer and linear-space DP matcher over folded UTF-16 code units.
+namespace core
+
+@derive(Copy, Eq)
+pub enum GlobToken {
+    Lit { unit: u16 },
+    QMark,
+    Star,
+    DStar,
+}
+
+priv const UNIT_STAR: u16 = 0x002Au16
+priv const UNIT_QMARK: u16 = 0x003Fu16
+priv const UNIT_SLASH: u16 = 0x002Fu16
+priv const UNIT_LF: u16 = 0x000Au16
+
+/// Tokenizes a folded UTF-16 glob key left to right per section 4.
+pub fn tokenize_key(key: [u16]) -> Vec<GlobToken>
+    ensures { r => r.len() <= key.len }
+{
+    let tokens: Vec<GlobToken> = Vec.with_capacity(key.len)
+    let n: u64 = key.len
+    let skip_next: bool = false
+    for i in 0u64..n {
+        if skip_next {
+            skip_next = false
+        } else {
+            let u: u16 = key[i]
+            if u == UNIT_STAR {
+                if i + 1u64 < n && key[i + 1u64] == UNIT_STAR {
+                    tokens.push(.DStar)
+                    skip_next = true
+                } else {
+                    tokens.push(.Star)
+                }
+            } else if u == UNIT_QMARK {
+                tokens.push(.QMark)
+            } else {
+                tokens.push(.Lit { unit: u })
+            }
+        }
+    }
+    tokens
+}
+
+/// Tokenizes a valid UTF-8 glob pattern.
+pub fn tokenize_glob(glob_bytes: [u8]) -> Vec<GlobToken>
+    requires is_valid_utf8(glob_bytes)
+    ensures { r => r.len() <= glob_bytes.len }
+{
+    let key: Vec<u16> = utf8_to_key(glob_bytes)
+    tokenize_key(key.view_of())
+}
+
+/// Computes epsilon closure over STAR and DSTAR tokens in-place on `dp[0..=m]`.
+priv fn epsilon_close(tokens: [GlobToken], mut dp: Vec<bool>)
+    requires dp.len() == tokens.len + 1u64
+{
+    for t in 0u64..tokens.len {
+        if dp[t] {
+            match tokens[t] {
+                .Star => { dp[t + 1u64] = true }
+                .DStar => { dp[t + 1u64] = true }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Matches a tokenized glob against a folded UTF-16 key `key` per section 4 (rules 1 and 2).
+/// Runs in O(tokens.len * key.len) time and O(tokens.len) space with zero recursion.
+pub fn match_tokens_key(tokens: [GlobToken], key: [u16]) -> bool {
+    let m: u64 = tokens.len
+    let n: u64 = key.len
+    let dp: Vec<bool> = Vec.filled(m + 1u64, false)
+    let next: Vec<bool> = Vec.filled(m + 1u64, false)
+    dp[0u64] = true
+    epsilon_close(tokens, mut dp)
+
+    for i in 0u64..n {
+        let u: u16 = key[i]
+        // Rule 2: if K ends with one extra LF and K[0..n-1] satisfies rule 1, match holds.
+        if i + 1u64 == n && u == UNIT_LF && dp[m] {
+            return true
+        }
+        for k in 0u64..=m {
+            next[k] = false
+        }
+        let any_next: bool = false
+        for t in 0u64..m {
+            if dp[t] {
+                match tokens[t] {
+                    .Lit { unit } => {
+                        if u == unit {
+                            next[t + 1u64] = true
+                            any_next = true
+                        }
+                    }
+                    .QMark => {
+                        if u != UNIT_SLASH {
+                            next[t + 1u64] = true
+                            any_next = true
+                        }
+                    }
+                    .Star => {
+                        if u != UNIT_SLASH {
+                            next[t] = true
+                            any_next = true
+                        }
+                    }
+                    .DStar => {
+                        if u != UNIT_LF {
+                            next[t] = true
+                            any_next = true
+                        }
+                    }
+                }
+            }
+        }
+        if !any_next {
+            return false
+        }
+        epsilon_close(tokens, mut next)
+        for k in 0u64..=m {
+            dp[k] = next[k]
+        }
+    }
+    dp[m]
+}
+
+/// Convenience function `MATCH(glob, s)` on valid UTF-8 byte slices.
+pub fn glob_match(glob_bytes: [u8], input_bytes: [u8]) -> bool
+    requires is_valid_utf8(glob_bytes) && is_valid_utf8(input_bytes)
+{
+    let tokens: Vec<GlobToken> = tokenize_glob(glob_bytes)
+    let key: Vec<u16> = utf8_to_key(input_bytes)
+    match_tokens_key(tokens.view_of(), key.view_of())
+}

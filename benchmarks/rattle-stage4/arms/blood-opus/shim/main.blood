@@ -1,0 +1,51 @@
+/// The process around the core: section 7.1 framing over stdin and stdout, and exit codes.
+namespace shim
+
+/// Largest frame body the protocol admits.
+const MAX_BODY: u64 = 65_536
+
+/// Bytes of the big-endian length that precedes every body.
+const HEADER: u64 = 4
+
+/// Exit status for end of input exactly at a frame boundary.
+const EXIT_CLEAN: u8 = 0
+
+/// Exit status for a bad length, a truncated frame or a failed read or write.
+const EXIT_BROKEN: u8 = 2
+
+/// Answers every complete frame of `input` in order, one write each, and returns how many bytes
+/// were consumed; `.None` when a frame announces a length outside `1..=65536`.
+priv fn answer_frames(input: [u8]) -> Option<u64> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let at: u64 = 0
+    while input.len() - at >= HEADER {
+        let length: u64 = input.load_u32_be(at).to_u64()
+        if length == 0 || length > MAX_BODY { return .None }
+        let start: u64 = at + HEADER
+        if input.len() - start < length { break }
+        let response: Vec<u8> = core.gate.handle_frame(input[start..start + length])
+        let frame: std.bytes.Bytes = std.bytes.Bytes.with_capacity(HEADER + response.len())
+        frame.push_u32_be(response.len().to_u32())
+        frame.push_bytes(response)
+        std.sys.Stdio.write_out(frame)?
+        at = start + length
+    }
+    .Some(at)
+}
+
+/// Serves frames until the input ends or breaks, and returns the exit status.
+pub fn serve() -> u8 needs { std.sys.Stdio } {
+    let pending: std.bytes.Bytes = std.bytes.Bytes.with_capacity(HEADER + MAX_BODY)
+    try {
+        while std.sys.Stdio.read_in(mut pending)? > 0 {
+            let .Some(used) = answer_frames(pending)? else { return EXIT_BROKEN }
+            pending.consume(used)
+        }
+        if pending.is_empty() { EXIT_CLEAN } else { EXIT_BROKEN }
+    } catch {
+        std.sys.IoError { .. } => EXIT_BROKEN,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { serve() }
+}

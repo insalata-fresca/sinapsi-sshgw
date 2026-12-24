@@ -1,0 +1,114 @@
+namespace core
+
+priv fn repeated(byte: u8, n: u64) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0u64..n { data.push(byte) }
+    data
+}
+
+priv fn rules(group: u64, count: u64, entry: [u8]) -> Vec<u8> {
+    let body = request(1, "/")
+    for j in 0u64..6 {
+        if group == j {
+            body.push_u16_be(count.to_u16())
+            for _ in 0u64..count { field(mut body, entry) }
+        } else {
+            body.push_u16_be(0)
+        }
+    }
+    body
+}
+
+test "section 7 input structure outranks limits policy and evaluation" {
+    assert handle_frame([]) == [1]
+    assert handle_frame([255, 1]) == [2]
+    assert handle_frame([1, 0, 0, 255, 255]) == [1]
+    assert handle_frame([2, 255, 255]) == [1]
+    assert handle_frame([2, 0, 0, 9]) == [1]
+    assert handle_frame([3, 0, 0, 1, 0, 1]) == [1]
+    assert handle_frame([3, 0, 0, 1, 0, 0, 1]) == [1]
+    assert command("", [], 2) == [1]
+    assert command("a|b", [5, 6], 1) == [1]
+    let body = rules(0, 257, b"\xff")
+    assert handle_frame(body.view_of()) == [3]
+    body.push(0)
+    assert handle_frame(body.view_of()) == [1]
+    let full = rules(5, 1, b"\xff")
+    assert handle_frame(full.view_of()) == [4]
+    for i in 1u64..full.len() { assert handle_frame(full.view_of()[..i]) == [1] }
+    assert path_case("relative", [[], ["A"], [], [], [], []]) == [4]
+    assert path_case("/ok", [[], ["\x1f"], [], [], [], []]) == [4]
+    assert path_case("/ok", [[], ["\x7f"], [], [], [], []]) == [4]
+    assert path_case("/ok", [[], [" ~"], [], [], [], []]) == [0, 0, 0, 3, 47, 111, 107]
+}
+
+test "section 7 path policy caps including cross-list totals" {
+    let p = repeated('/', 4096)
+    let empty: Vec<Vec<str>> = [[], [], [], [], [], []]
+    assert path_case(p.view_of(), empty) == [0, 0, 0, 1, 47]
+    p.push('/')
+    assert path_case(p.view_of(), empty) == [3]
+    let entry = repeated('a', 257)
+    for kind in 0u64..6 {
+        let n: u64 = if kind == 1 { 32 } else { 256 }
+        let exact = rules(kind, n, "")
+        let over = rules(kind, n + 1, "")
+        let max_entry = rules(kind, 1, entry.view_of()[..256])
+        let long_entry = rules(kind, 1, entry.view_of())
+        assert handle_frame(exact.view_of())[0] == 0
+        assert handle_frame(over.view_of()) == [3]
+        assert handle_frame(max_entry.view_of())[0] == 0
+        assert handle_frame(long_entry.view_of()) == [3]
+    }
+    let two = rules(0, 256, "")
+    let end = two.len() - 2
+    two.truncate(end)
+    two.push_u16_be(1)
+    field(mut two, "")
+    assert handle_frame(two.view_of()) == [3]
+}
+
+test "section 7 commands class caps success and error precedence" {
+    let cmd = repeated('x', 24576)
+    let max_cmd = request(2, cmd.view_of())
+    let result = handle_frame(max_cmd.view_of())
+    assert result.len() == 24585
+    assert result.view_of()[9..].eq(cmd.view_of())
+    assert command(cmd.view_of(), [0], 0)[1] == 2
+    cmd.push(0)
+    let over = request(2, cmd.view_of())
+    assert handle_frame(over.view_of()) == [3]
+    assert command(cmd.view_of(), [], 0) == [3]
+    assert command(cmd.view_of(), [6], 0) == [1]
+    let classes = repeated(0, 64)
+    let stages: Vec<u8> = ['a']
+    for _ in 1u64..64 { stages.push_bytes(b"|a") }
+    assert command(stages.view_of(), classes.view_of(), 1)[1] == 2
+    stages.push_bytes(b"|a")
+    assert command(stages.view_of(), [], 0) == [3]
+    assert lex(stages.view_of()) == [3]
+    stages.push(';')
+    assert lex(stages.view_of()) == [0, 4, 0]
+    assert command(stages.view_of(), [], 0) == [0, 0, 3, 2, 3, 4, 255, 255]
+    classes.push(0)
+    assert command("", classes.view_of(), 0) == [3]
+    classes.push(255)
+    assert command("", classes.view_of(), 0) == [1]
+}
+
+test "section 7 tokens counted globally only after lex success" {
+    let words: Vec<u8> = []
+    for _ in 0u64..256 { words.push_bytes(b"a ") }
+    words.push('|')
+    for _ in 0u64..256 { words.push_bytes(b"'' ") }
+    assert command(words.view_of(), [0, 0], 0)[1] == 2
+    words.push('x')
+    assert lex(words.view_of()) == [3]
+    assert command(words.view_of(), [], 0) == [3]
+    words.push('*')
+    assert lex(words.view_of()) == [0, 11, 0]
+    words.push('|')
+    assert lex(words.view_of()) == [0, 10, 0]
+    words.push(39)
+    assert lex(words.view_of()) == [0, 9, 0]
+}

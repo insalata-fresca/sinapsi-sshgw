@@ -1,0 +1,113 @@
+/// Tests of section 3: the pinned fold table, UTF-8, keys and blankness.
+namespace core.tests
+
+test "fold table is the frozen artifact, byte for byte" {
+    let tsv: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..core.text.FOLD_FROM.len() {
+        tsv.push_hex(core.text.FOLD_FROM[i].to_u64(), 4, .Upper)
+        tsv.push_byte('\t')
+        tsv.push_hex(core.text.FOLD_TO[i].to_u64(), 4, .Upper)
+        tsv.push_byte('\n')
+    }
+    let digest: std.bytes.Bytes = std.bytes.Bytes.new()
+    let sum: [u8; 32] = std.crypto.sha256(tsv)
+    for b in sum { digest.push_hex(b.to_u64(), 2, .Lower) }
+    assert digest.to_str()? == "9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf"
+}
+
+test "LOWER agrees with the table on all 65,536 units" {
+    let row: u64 = 0
+    let wrong: u64 = 0
+    for u in 0u64..65_536 {
+        let want: u16 = u.to_u16()
+        if row < core.text.FOLD_FROM.len() && core.text.FOLD_FROM[row].to_u64() == u {
+            want = core.text.FOLD_TO[row]
+            row += 1
+        }
+        if core.text.lower(u.to_u16()) != want { wrong += 1 }
+    }
+    assert row == 1_172
+    assert wrong == 0
+}
+
+test "LOWER examples of section 3" {
+    assert core.text.lower('A') == 'a'
+    assert core.text.lower(0x212A) == 'k'
+    assert core.text.lower(0x0130) == 0x0130
+    assert core.text.lower(0xD801) == 0xD801
+    // U+10400 is a surrogate pair and is not folded.
+    let deseret: Vec<u16> = core.text.key_of(b"\xF0\x90\x90\x80") ?? []
+    assert deseret == [0xD801, 0xDC00]
+}
+
+test "UTF-8 boundaries of RFC 3629" {
+    assert core.text.is_utf8(b"")
+    assert core.text.is_utf8(b"\x00\x7F\xC2\x80\xDF\xBF\xE0\xA0\x80\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBF\xF0\x90\x80\x80\xF4\x8F\xBF\xBF")
+    assert !core.text.is_utf8(b"\x80")
+    assert !core.text.is_utf8(b"\xC0\xAF")
+    assert !core.text.is_utf8(b"\xC1\xBF")
+    assert !core.text.is_utf8(b"\xE0\x9F\xBF")
+    assert !core.text.is_utf8(b"\xED\xA0\x80")
+    assert !core.text.is_utf8(b"\xED\xBF\xBF")
+    assert !core.text.is_utf8(b"\xF0\x8F\xBF\xBF")
+    assert !core.text.is_utf8(b"\xF4\x90\x80\x80")
+    assert !core.text.is_utf8(b"\xF5\x80\x80\x80")
+    assert !core.text.is_utf8(b"a\xE2\x82")
+    assert !core.text.is_utf8(b"\xC3(")
+}
+
+test "blank strings of section 3" {
+    assert core.text.is_blank(b"")
+    assert core.text.is_blank(b"\t\n\x0B\x0C\r ")
+    assert core.text.is_blank(b"\xC2\x85\xC2\xA0\xE1\x9A\x80\xE2\x80\x80\xE2\x80\x8A\xE2\x80\xA8\xE2\x80\xA9\xE2\x80\xAF\xE2\x81\x9F\xE3\x80\x80")
+    // U+180E, U+200B and U+001C are not whitespace here.
+    assert !core.text.is_blank(b"\xE1\xA0\x8E")
+    assert !core.text.is_blank(b"\xE2\x80\x8B")
+    assert !core.text.is_blank(b"\x1C")
+    assert !core.text.is_blank(b" x ")
+}
+
+/// Bytes that are often, but not always, valid UTF-8: whole scalars with stray bytes between them.
+priv fn draw_text(mut t: std.Tape) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..t.pick(8) {
+        match t.pick(5) {
+            0 => out.push_bytes(t.ascii(3)),
+            1 => out.push_bytes(t.utf8(3)),
+            2 => out.push(t.pick(256).to_u8()),
+            3 => {
+                // Around the U+2000 whitespace block.
+                let _ = out.push_scalar((0x1FF0 + t.pick(0x70)).to_u32())
+            },
+            _ => {
+                // Three-byte shapes, some overlong or surrogate.
+                out.push((0xE0 + t.pick(16)).to_u8())
+                out.push((0x80 + t.pick(64)).to_u8())
+                out.push((0x80 + t.pick(64)).to_u8())
+            },
+        }
+    }
+    out
+}
+
+test "keys, validity and blankness agree with the standard library decoder" {
+    verify.property(name: "text", seed: 301, trials: 4000) { mut t =>
+        let s: Vec<u8> = draw_text(mut t)
+        t.show("s", s)
+        core.text.key_of(s) == ref_key(s) && core.text.is_utf8(s) == s.view_of().is_valid_utf8() && core.text.is_blank(s) == ref_blank(s)
+    }
+}
+
+test "scalars of every width and plane decode to themselves" {
+    let wrong: u64 = 0
+    // Every 7th code point up to U+10FFFF.
+    for i in 0u64..159_158 {
+        let code: u32 = (i * 7).to_u32()
+        if core.text.is_surrogate(code) { continue }
+        let s: Vec<u8> = []
+        let width: u64 = s.push_scalar(code)
+        let back: bool = core.text.scalar_at(s, 0) is .Some(c) && c.code == code && c.width == width
+        if !back { wrong += 1 }
+    }
+    assert wrong == 0
+}

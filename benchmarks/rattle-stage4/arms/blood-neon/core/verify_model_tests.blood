@@ -1,0 +1,204 @@
+/// Exhaustive finite model checks via pkg/verify (`verify.spec` / `Spec.explore`)
+/// proving I1, I2 on the finite path decision space and I3, I4 on all pipelines up to depth 5.
+namespace core
+
+// ---------------------------------------------------------------------------
+// Finite Model 1: Exhaustive path decision state space (I1 & I2)
+// ---------------------------------------------------------------------------
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct PathModelState {
+    pub bits: u8, // 7 bits: prot_c, prot_p, has_allow, in_allow, in_deny, in_gdeny, in_gover
+    pub prev_verdict: u8,
+    pub was_monotone_step: bool,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum PathModelAct {
+    SetProtC,
+    SetProtP,
+    SetDeny,
+    SetGlobalDeny,
+}
+
+priv fn flags_of_bits(bits: u8) -> PathMatchFlags {
+    PathMatchFlags {
+        prot_c: (bits & 1u8) != 0u8,
+        prot_p: (bits & 2u8) != 0u8,
+        has_allow: (bits & 4u8) != 0u8,
+        in_allow: (bits & 8u8) != 0u8,
+        in_deny: (bits & 16u8) != 0u8,
+        in_gdeny: (bits & 32u8) != 0u8,
+        in_gover: (bits & 64u8) != 0u8,
+    }
+}
+
+@derive(Copy)
+priv struct PathDecisionModel {}
+
+impl verify.Model<PathModelState, PathModelAct> for PathDecisionModel {
+    fn init(_m: PathDecisionModel, mut out: Vec<PathModelState>) {
+        // Start from every single one of the 128 possible boolean combinations!
+        for b in 0u64..128u64 {
+            let bits: u8 = b.to_u8()
+            let v: u8 = decide_path_verdict(flags_of_bits(bits))
+            out.push(PathModelState { bits, prev_verdict: v, was_monotone_step: false })
+        }
+    }
+
+    fn actions(_m: PathDecisionModel, s: PathModelState, mut out: Vec<PathModelAct>) {
+        if (s.bits & 1u8) == 0u8 { out.push(.SetProtC) }
+        if (s.bits & 2u8) == 0u8 { out.push(.SetProtP) }
+        if (s.bits & 16u8) == 0u8 { out.push(.SetDeny) }
+        if (s.bits & 32u8) == 0u8 { out.push(.SetGlobalDeny) }
+    }
+
+    fn step(_m: PathDecisionModel, s: PathModelState, a: PathModelAct) -> Option<PathModelState> {
+        let mask: u8 = match a {
+            .SetProtC => 1u8
+            .SetProtP => 2u8
+            .SetDeny => 16u8
+            .SetGlobalDeny => 32u8
+        }
+        let next_bits: u8 = s.bits | mask
+        if next_bits == s.bits {
+            .None
+        } else {
+            let cur_v: u8 = decide_path_verdict(flags_of_bits(s.bits))
+            .Some(PathModelState { bits: next_bits, prev_verdict: cur_v, was_monotone_step: true })
+        }
+    }
+
+    fn check(_m: PathDecisionModel, s: PathModelState, mut broken: Vec<verify.FailureId>) {
+        let f: PathMatchFlags = flags_of_bits(s.bits)
+        let v: u8 = decide_path_verdict(f)
+        // I1: Protected dominance
+        if (f.prot_c || f.prot_p) && v != VERDICT_DENY_PROTECTED {
+            broken.push(verify.FailureId.invariant("I1_protected_dominance", .Custom("protected_not_denied")))
+        }
+        // I2: Deny monotonicity (stricter ALLOW => previous ALLOW)
+        if s.was_monotone_step && v == VERDICT_ALLOW && s.prev_verdict != VERDICT_ALLOW {
+            broken.push(verify.FailureId.invariant("I2_deny_monotonicity", .Custom("monotone_broken")))
+        }
+    }
+}
+
+test "model check path decision space exhaustively proves I1 and I2" {
+    let sp = verify.spec<PathDecisionModel, PathModelState, PathModelAct>(PathDecisionModel {})
+    let explored = sp.explore(verify.ExploreOptions { name: "path_decision_i1_i2", deadlock: false })
+    assert explored.is_exhausted()
+    assert explored.states_len() >= 128u64
+}
+
+// ---------------------------------------------------------------------------
+// Finite Model 2: Exhaustive pipeline class sequences up to length 5 (I3 & I4)
+// ---------------------------------------------------------------------------
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct PipeModelState {
+    pub len: u8,
+    pub c0: u8,
+    pub c1: u8,
+    pub c2: u8,
+    pub c3: u8,
+    pub c4: u8,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct PipeModelAct {
+    pub cls: u8,
+}
+
+@derive(Copy)
+priv struct PipelineAggModel {}
+
+priv fn state_classes(s: PipeModelState) -> Vec<u8> {
+    let v: Vec<u8> = []
+    if s.len >= 1u8 { v.push(s.c0) }
+    if s.len >= 2u8 { v.push(s.c1) }
+    if s.len >= 3u8 { v.push(s.c2) }
+    if s.len >= 4u8 { v.push(s.c3) }
+    if s.len >= 5u8 { v.push(s.c4) }
+    v
+}
+
+impl verify.Model<PipeModelState, PipeModelAct> for PipelineAggModel {
+    fn init(_m: PipelineAggModel, mut out: Vec<PipeModelState>) {
+        out.push(PipeModelState { len: 0u8, c0: 0u8, c1: 0u8, c2: 0u8, c3: 0u8, c4: 0u8 })
+    }
+
+    fn actions(_m: PipelineAggModel, s: PipeModelState, mut out: Vec<PipeModelAct>) {
+        if s.len < 5u8 {
+            for c in 0u64..6u64 {
+                out.push(PipeModelAct { cls: c.to_u8() })
+            }
+        }
+    }
+
+    fn step(_m: PipelineAggModel, s: PipeModelState, a: PipeModelAct) -> Option<PipeModelState> {
+        if s.len >= 5u8 {
+            return .None
+        }
+        if s.len == 0u8 {
+            .Some(PipeModelState { len: 1u8, c0: a.cls, c1: 0u8, c2: 0u8, c3: 0u8, c4: 0u8 })
+        } else if s.len == 1u8 {
+            .Some(PipeModelState { len: 2u8, c0: s.c0, c1: a.cls, c2: 0u8, c3: 0u8, c4: 0u8 })
+        } else if s.len == 2u8 {
+            .Some(PipeModelState { len: 3u8, c0: s.c0, c1: s.c1, c2: a.cls, c3: 0u8, c4: 0u8 })
+        } else if s.len == 3u8 {
+            .Some(PipeModelState { len: 4u8, c0: s.c0, c1: s.c1, c2: s.c2, c3: a.cls, c4: 0u8 })
+        } else {
+            .Some(PipeModelState { len: 5u8, c0: s.c0, c1: s.c1, c2: s.c2, c3: s.c3, c4: a.cls })
+        }
+    }
+
+    fn check(_m: PipelineAggModel, s: PipeModelState, mut broken: Vec<verify.FailureId>) {
+        if s.len == 0u8 {
+            return
+        }
+        let cls: Vec<u8> = state_classes(s)
+        let v: PipelineVerdict = aggregate_classes(cls.view_of())
+
+        // I3: ALLOW iff every class is READ
+        let all_read: bool = all_classes_read(cls.view_of())
+        if (v.decision == DECISION_ALLOW) != all_read {
+            broken.push(verify.FailureId.invariant("I3_fail_closed", .Custom("allow_iff_all_read")))
+        }
+
+        // I4: SECRET dominates and decisive is the FIRST SECRET index
+        let first_sec: u64 = 999u64
+        let first_cls_deny: u64 = 999u64
+        let last_write: u64 = 999u64
+        let any_irrev: bool = false
+        for i in 0u64..cls.len() {
+            if cls[i] == CLASS_SECRET && first_sec == 999u64 { first_sec = i }
+            if (cls[i] == CLASS_FORBIDDEN || cls[i] == CLASS_UNKNOWN) && first_cls_deny == 999u64 { first_cls_deny = i }
+            if cls[i] == CLASS_WRITE_REVERSIBLE || cls[i] == CLASS_WRITE_IRREVERSIBLE {
+                last_write = i
+                if cls[i] == CLASS_WRITE_IRREVERSIBLE { any_irrev = true }
+            }
+        }
+        if first_sec != 999u64 {
+            if v.decision != DECISION_DENY || v.tier != TIER_UNKNOWN || v.deny_kind != DENY_KIND_SECRET_PATH || v.decisive.to_u64() != first_sec {
+                broken.push(verify.FailureId.invariant("I4_secret_dominance", .Custom("secret_first_index")))
+            }
+        } else if first_cls_deny != 999u64 {
+            if v.decision != DECISION_DENY || v.tier != TIER_UNKNOWN || v.deny_kind != DENY_KIND_CLASSIFICATION || v.decisive.to_u64() != first_cls_deny {
+                broken.push(verify.FailureId.invariant("classification_deny", .Custom("first_deny_wins")))
+            }
+        } else if last_write != 999u64 {
+            let want_tier: u8 = if any_irrev { TIER_WRITE_IRREVERSIBLE } else { TIER_WRITE_REVERSIBLE }
+            if v.decision != DECISION_REQUIRES_APPROVAL || v.tier != want_tier || v.deny_kind != DENY_KIND_NONE || v.decisive.to_u64() != last_write {
+                broken.push(verify.FailureId.invariant("approval_tier", .Custom("last_write_and_tier")))
+            }
+        }
+    }
+}
+
+test "model check pipeline aggregation exhaustively proves I3 and I4 up to length 5" {
+    let sp = verify.spec<PipelineAggModel, PipeModelState, PipeModelAct>(PipelineAggModel {})
+    let explored = sp.explore(verify.ExploreOptions { name: "pipeline_agg_i3_i4", deadlock: false })
+    // 1 + 6 + 36 + 216 + 1296 + 7776 = 9,331 states
+    assert explored.is_exhausted()
+    assert explored.states_len() == 9331u64
+}

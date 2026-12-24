@@ -1,0 +1,220 @@
+/// Tape generators shared by the property tests. Alphabets are small and hostile so that globs hit
+/// paths, quotes meet their closers, and every status and code is reached.
+namespace core.tests
+
+/// Path segments: dots, empties, case pairs, folding and non-folding letters, supplementary, `LF`.
+priv fn draw_segment(mut t: std.Tape) -> Vec<u8> {
+    match t.pick(18) {
+        0 => b"a",
+        1 => b"b",
+        2 => b"demo",
+        3 => b"DEMO",
+        4 => b".",
+        5 => b"..",
+        6 => b"",
+        7 => b"dev",
+        8 => b"null",
+        9 => b"a.key",
+        10 => b"\xE2\x84\xAAey",
+        11 => b"\xC3\x89",
+        12 => b"\xC3\xA9",
+        13 => b"\xF0\x9F\x98\x80",
+        14 => b"\xC4\xB0",
+        15 => b"x\n",
+        16 => b"aab",
+        _ => b"\n",
+    }
+}
+
+/// A mostly absolute, mostly valid path of up to `max` segments.
+pub fn draw_path(mut t: std.Tape, max: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..t.pick(max + 1) {
+        out.push('/')
+        out.push_bytes(draw_segment(mut t))
+    }
+    match t.pick(40) {
+        1 => out.push_bytes(b"\xFF"),
+        2 => out.push_bytes(b"\xED\xA0\x80"),
+        3 => out.push_bytes(b"\xC0\xAF"),
+        4 => out.push_bytes(b"]"),
+        5 => out.push_bytes(b"*"),
+        6 => { out = b"demo/x" },
+        7 => out.push('/'),
+        8 => out.push('\n'),
+        _ => {},
+    }
+    out
+}
+
+/// The pieces globs are grown from; they resemble the generated paths.
+priv fn draw_glob_piece(mut t: std.Tape) -> Vec<u8> {
+    match t.pick(20) {
+        0 | 1 | 2 => b"/",
+        3 | 4 | 5 => b"**",
+        6 | 7 => b"*",
+        8 => b"***",
+        9 => b"?",
+        10 => b"a",
+        11 => b"B",
+        12 => b"/demo",
+        13 => b"dev",
+        14 => b"null",
+        15 => b".key",
+        16 => b"\xC3\x89",
+        17 => b"\n",
+        18 => b"\xF0\x9F\x98\x80",
+        _ => b"[",
+    }
+}
+
+/// A valid glob of up to `max` pieces.
+pub fn draw_glob(mut t: std.Tape, max: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..t.pick(max + 1) { out.push_bytes(draw_glob_piece(mut t)) }
+    out
+}
+
+/// Up to `max` valid globs.
+pub fn draw_globs(mut t: std.Tape, max: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..t.pick(max + 1) { out.push(draw_glob(mut t, 6)) }
+    out
+}
+
+/// Up to two `safe` entries, sometimes the folded path itself so the exemption is exercised.
+priv fn draw_safe(mut t: std.Tape, path: Vec<u8>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    if t.pick(4) == 1 {
+        let entry: Vec<u8> = []
+        for b in path {
+            if b >= 0x20 && b <= 0x7E { entry.push(if b >= 'A' && b <= 'Z' { b + 32 } else { b }) }
+        }
+        out.push(entry)
+    }
+    if t.pick(4) == 1 { out.push(b"/demo/dev/null") }
+    out
+}
+
+/// A path and a policy to judge it.
+@derive(Eq, Show)
+pub struct Case {
+    pub path: Vec<u8>
+    pub rules: Rules
+}
+
+/// Draws a path with valid rules; the allowlist is empty about half the time.
+pub fn draw_case(mut t: std.Tape) -> Case {
+    let path: Vec<u8> = draw_path(mut t, 6)
+    let safe: Vec<Vec<u8>> = draw_safe(mut t, path)
+    let rules = Rules {
+        protected: draw_globs(mut t, 2),
+        safe,
+        global_deny: draw_globs(mut t, 2),
+        global_allow_override: draw_globs(mut t, 1),
+        allow: if t.bool() { draw_globs(mut t, 3) } else { [] },
+        deny: draw_globs(mut t, 2),
+    }
+    Case { path, rules }
+}
+
+/// Words and separators of an ordinary pipeline.
+priv fn draw_tame_piece(mut t: std.Tape) -> Vec<u8> {
+    match t.pick(14) {
+        0 | 1 | 2 => b" ",
+        3 => b"cat",
+        4 => b"f",
+        5 | 6 => b" | a",
+        7 => b"'x y'",
+        8 => b"\"q\\\\\"",
+        9 => b" 2>/dev/null",
+        10 => b" >>\t/dev/null ",
+        11 => b"''",
+        12 => b" &>/dev/null",
+        _ => b" 1>&2",
+    }
+}
+
+/// Bytes that break or bend an ordinary pipeline.
+priv fn draw_wild_piece(mut t: std.Tape) -> Vec<u8> {
+    match t.pick(32) {
+        0 => b"a",
+        1 => b"\"",
+        2 => b"'",
+        3 => b"\\",
+        4 => b"$",
+        5 => b"`",
+        6 => b"&",
+        7 => b">",
+        8 => b"/dev/null",
+        9 => b"~",
+        10 => b"=",
+        11 => b"#",
+        12 => b"*",
+        13 => b";",
+        14 => b"<",
+        15 => b"\n",
+        16 => b"\r",
+        17 => b"\xFF",
+        18 => b"\x00",
+        19 => b"\xC2\xA0",
+        20 => b"\xE3\x80\x80",
+        21 => b"\xE2\x80\x8B",
+        22 => b"7",
+        23 => b"]",
+        24 => b"[?",
+        25 => b"(){}",
+        26 => b"\t",
+        27 => b"\xC3\xA9",
+        28 => b"|",
+        29 => b"\"\\\"",
+        30 => b"\"$",
+        _ => b" ",
+    }
+}
+
+/// A command from shell fragments: a plausible pipeline, or that with hostile bytes mixed in.
+pub fn draw_command(mut t: std.Tape, max: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let wild: bool = t.bool()
+    for _ in 0..t.pick(max + 1) {
+        out.push_bytes(if wild && t.bool() { draw_wild_piece(mut t) } else { draw_tame_piece(mut t) })
+    }
+    out
+}
+
+/// Class bytes for `cmd`: usually as many as it has segments, a third of the time all reads.
+pub fn draw_classes(mut t: std.Tape, cmd: [u8]) -> Vec<u8> {
+    let count: u64 = ref_lex(cmd).segments.len()
+    if t.pick(12) == 1 { count += 1 }
+    let quiet: bool = t.pick(3) == 0
+    let out: Vec<u8> = []
+    for _ in 0..count { out.push(if quiet { 0 } else { t.pick(6).to_u8() }) }
+    out
+}
+
+/// A frame body: well formed for one of the opcodes, then sometimes damaged.
+pub fn draw_body(mut t: std.Tape) -> Vec<u8> {
+    let body: Vec<u8> = match t.pick(3) {
+        0 => lex_body(draw_command(mut t, 10)),
+        1 => {
+            let cmd: Vec<u8> = draw_command(mut t, 10)
+            let hit: u8 = t.pick(2).to_u8()
+            verdict_body(cmd, hit, draw_classes(mut t, cmd))
+        },
+        _ => {
+            let c: Case = draw_case(mut t)
+            path_body(c.path, c.rules)
+        },
+    }
+    match t.pick(12) {
+        1 => {
+            let at: u64 = t.pick(body.len())
+            body[at] = t.pick(256).to_u8()
+        },
+        2 => body.truncate(1 + t.pick(body.len())),
+        3 => body.push(t.pick(256).to_u8()),
+        _ => {},
+    }
+    body
+}

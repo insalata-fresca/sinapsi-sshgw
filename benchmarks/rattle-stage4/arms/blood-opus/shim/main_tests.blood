@@ -1,0 +1,216 @@
+/// Wrapper tests W1 to W5 of section 8, over in-memory standard streams.
+namespace shim.tests
+
+/// Appends one request frame to `input`.
+priv fn push_frame(mut input: std.bytes.Bytes, body: [u8]) {
+    input.push_u32_be(body.len().to_u32())
+    input.push_bytes(body)
+}
+
+/// Request bodies of every opcode and outcome, sizes from 1 byte to the 65,536 cap.
+priv fn sample_bodies() -> Vec<Vec<u8>> {
+    let largest: Vec<u8> = Vec.filled<u8>(65_536, 0x02)
+    [
+        b"\x02\x00\x03a|b",
+        b"\x09",
+        b"\x02\x00\x02a;",
+        largest,
+        b"\x01\x00\x02/a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+        b"\x03\x00\x01a\x00\x00\x01\x00",
+        b"\x02",
+    ]
+}
+
+/// The request frames of `bodies`, back to back.
+priv fn requests(bodies: Vec<Vec<u8>>) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for body in bodies { push_frame(mut out, body) }
+    out
+}
+
+/// The response frames the core gives for `bodies`, back to back.
+priv fn responses(bodies: Vec<Vec<u8>>) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for body in bodies { push_frame(mut out, core.gate.handle_frame(body)) }
+    out
+}
+
+/// What one run of the wrapper left behind.
+priv struct Run {
+    priv status: u8
+    priv out: Vec<u8>
+    priv err: Vec<u8>
+    priv unread: u64
+}
+
+/// Runs the wrapper over `input` handed out in reads of at most `chunk` bytes.
+priv fn run(input: [u8], chunk: u64) -> Run needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    std.sys.Stdio.Capture.feed(input)
+    let status: u8 = provide { Chunked(chunk) } { shim.serve() }
+    Run {
+        status,
+        out: std.sys.Stdio.Capture.stdout_bytes(),
+        err: std.sys.Stdio.Capture.stderr_bytes(),
+        unread: std.sys.Stdio.Capture.stdin_left(),
+    }
+}
+
+/// Standard streams whose reads return at most `chunk` bytes, over the captured ones.
+priv layer Chunked(chunk: u64): std.sys.Stdio needs { std.sys.Stdio } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        std.sys.Stdio.read_in_max(mut into, chunk)?
+    }
+    ..
+}
+
+/// Standard input that breaks on the first read.
+priv layer BrokenInput: std.sys.Stdio needs { std.sys.Stdio } {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io_of(5, "<stdin>")
+    }
+    ..
+}
+
+test "W1 W4 W5: every frame gets its own response, in order and unchanged, however reads split" {
+    let bodies: Vec<Vec<u8>> = sample_bodies()
+    let input: std.bytes.Bytes = requests(bodies)
+    let want: std.bytes.Bytes = responses(bodies)
+    let chunks: [u64; 8] = [1, 2, 3, 5, 7, 4_096, 65_540, 1_000_000]
+    for chunk in chunks {
+        provide { std.sys.Stdio.Capture } {
+            let r: Run = run(input, chunk)
+            assert r.status == 0
+            assert r.out.view_of().eq(want)
+            assert r.err.is_empty()
+            assert r.unread == 0
+        }
+    }
+}
+
+test "W2: end of input at a frame boundary exits 0" {
+    provide { std.sys.Stdio.Capture } {
+        let empty: Run = run(b"", 4_096)
+        assert empty.status == 0 && empty.out.is_empty() && empty.err.is_empty()
+        let one: Run = run(b"\x00\x00\x00\x01\x09", 4_096)
+        assert one.status == 0 && one.out == b"\x00\x00\x00\x01\x02" && one.err.is_empty()
+    }
+}
+
+test "W3: a length of 0 or above 65,536 exits 2 with no response for that frame" {
+    let headers: [[u8; 4]; 4] = [[0, 0, 0, 0], [0, 1, 0, 1], [0x80, 0, 0, 1], [0xFF, 0xFF, 0xFF, 0xFF]]
+    for header in headers {
+        provide { std.sys.Stdio.Capture } {
+            // Alone, and after a good frame whose response must survive.
+            let alone: Run = run(header, 4_096)
+            assert alone.status == 2 && alone.out.is_empty() && alone.err.is_empty()
+            let input: std.bytes.Bytes = requests([b"\x09"])
+            input.push_bytes(header)
+            push_frame(mut input, b"\x09")
+            let after: Run = run(input, 4_096)
+            assert after.status == 2 && after.out == b"\x00\x00\x00\x01\x02" && after.err.is_empty()
+        }
+    }
+}
+
+test "W3: a complete 65,537-byte frame is still refused, and nothing after it is served" {
+    let input: std.bytes.Bytes = requests([Vec.filled<u8>(65_537, 0x09), b"\x09"])
+    provide { std.sys.Stdio.Capture } {
+        let r: Run = run(input, 1_000_000)
+        assert r.status == 2 && r.out.is_empty() && r.err.is_empty()
+    }
+}
+
+test "W3: end of input inside a frame exits 2 with no response for that frame" {
+    let input: std.bytes.Bytes = requests([b"\x09", b"\x02\x00\x01a"])
+    // The first frame is 5 bytes, the second 8.
+    for cut in 6u64..13 {
+        provide { std.sys.Stdio.Capture } {
+            let r: Run = run(input.view_range(0, cut), 3)
+            assert r.status == 2
+            assert r.out == b"\x00\x00\x00\x01\x02"
+            assert r.err.is_empty()
+        }
+    }
+    for cut in 1u64..5 {
+        provide { std.sys.Stdio.Capture } {
+            let r: Run = run(input.view_range(0, cut), 4_096)
+            assert r.status == 2 && r.out.is_empty() && r.err.is_empty()
+        }
+    }
+}
+
+test "W4: each response is written whole before the next read" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed(requests(sample_bodies()))
+        let status: u8 = provide { Lockstep } { shim.serve() }
+        assert status == 0
+        assert std.sys.Stdio.Capture.stdout_bytes().view_of().eq(responses(sample_bodies()))
+    }
+}
+
+/// Hands out one whole frame per read, and breaks the read unless every earlier frame has already
+/// been answered in full.
+priv layer Lockstep: std.sys.Stdio needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let left: u64 = std.sys.Stdio.Capture.stdin_left()
+        if !answered_so_far(std.sys.Stdio.Capture.stdout_bytes(), left) { fail std.sys.io_of(5, "<stdin>") }
+        let bodies: Vec<Vec<u8>> = sample_bodies()
+        let tail: u64 = 0
+        for back in 1u64..bodies.len() + 1 {
+            let frame: u64 = 4 + bodies[bodies.len() - back].len()
+            if tail + frame == left { return read_exactly(mut into, frame)? }
+            tail += frame
+        }
+        0
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_out(bytes)? }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(bytes)? }
+    fn eprintln(s: str) { std.sys.Stdio.eprintln(s) }
+    fn is_tty(fd: i32) -> bool { std.sys.Stdio.is_tty(fd) }
+}
+
+/// Reads until `count` more bytes are in `into`.
+priv fn read_exactly(mut into: std.bytes.Bytes, count: u64) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got: u64 = 0
+    while got < count {
+        let n: u64 = std.sys.Stdio.read_in_max(mut into, count - got)?
+        if n == 0 { break }
+        got += n
+    }
+    got
+}
+
+/// Whether `out` holds exactly the responses to the sample frames no longer among the `left` bytes.
+priv fn answered_so_far(out: Vec<u8>, left: u64) -> bool {
+    let bodies: Vec<Vec<u8>> = sample_bodies()
+    let unread: u64 = 0
+    for body in bodies { unread += 4 + body.len() }
+    let want: std.bytes.Bytes = std.bytes.Bytes.new()
+    for body in bodies {
+        if unread == left { break }
+        push_frame(mut want, core.gate.handle_frame(body))
+        unread -= 4 + body.len()
+    }
+    unread == left && out.view_of().eq(want)
+}
+
+test "failed reads and writes exit 2 and stay silent" {
+    provide { std.sys.Stdio.Capture } {
+        let status: u8 = provide { BrokenInput } { shim.serve() }
+        assert status == 2
+        assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+        assert std.sys.Stdio.Capture.stderr_bytes().is_empty()
+        std.sys.Stdio.Capture.feed(b"\x00\x00\x00\x01\x09")
+        let full: u8 = provide { FullOutput } { shim.serve() }
+        assert full == 2
+        assert std.sys.Stdio.Capture.stderr_bytes().is_empty()
+    }
+}
+
+/// Standard output on a full disk.
+priv layer FullOutput: std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(_bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io_of(28, "<stdout>") }
+    ..
+}

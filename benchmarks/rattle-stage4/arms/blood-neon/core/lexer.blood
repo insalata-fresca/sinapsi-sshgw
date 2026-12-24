@@ -1,0 +1,286 @@
+/// Section 6.1 byte-wise read-surface command lexer (`LexCommand`, opcode 0x02).
+namespace core
+
+pub const LEX_LEXED: u8 = 0x00u8
+pub const LEX_ESCAPED_DQUOTE: u8 = 0x01u8
+pub const LEX_DQUOTE_EXPANSION: u8 = 0x02u8
+pub const LEX_AMPERSAND: u8 = 0x03u8
+pub const LEX_SEMICOLON: u8 = 0x04u8
+pub const LEX_EMPTY_STAGE: u8 = 0x05u8
+pub const LEX_REDIRECT: u8 = 0x06u8
+pub const LEX_COMMENT: u8 = 0x07u8
+pub const LEX_CONTROL: u8 = 0x08u8
+pub const LEX_UNTERMINATED_QUOTE: u8 = 0x09u8
+pub const LEX_EMPTY_FINAL_STAGE: u8 = 0x0Au8
+pub const LEX_PATH_EXPANSION: u8 = 0x0Bu8
+
+pub enum LexResult {
+    Lexed { segs: Vec<Vec<Vec<u8>>> },
+    Err { code: u8, detail: u8 },
+}
+
+priv const BYTE_TAB: u8 = 0x09u8
+priv const BYTE_LF: u8 = 0x0Au8
+priv const BYTE_CR: u8 = 0x0Du8
+priv const BYTE_SP: u8 = 0x20u8
+priv const BYTE_DQUOTE: u8 = 0x22u8
+priv const BYTE_HASH: u8 = 0x23u8
+priv const BYTE_DOLLAR: u8 = 0x24u8
+priv const BYTE_AMP: u8 = 0x26u8
+priv const BYTE_SQUOTE: u8 = 0x27u8
+priv const BYTE_LPAREN: u8 = 0x28u8
+priv const BYTE_RPAREN: u8 = 0x29u8
+priv const BYTE_STAR: u8 = 0x2Au8
+priv const BYTE_ZERO: u8 = 0x30u8
+priv const BYTE_NINE: u8 = 0x39u8
+priv const BYTE_SEMI: u8 = 0x3Bu8
+priv const BYTE_LT: u8 = 0x3Cu8
+priv const BYTE_EQ: u8 = 0x3Du8
+priv const BYTE_GT: u8 = 0x3Eu8
+priv const BYTE_QMARK: u8 = 0x3Fu8
+priv const BYTE_LBRACK: u8 = 0x5Bu8
+priv const BYTE_BSLASH: u8 = 0x5Cu8
+priv const BYTE_BACKTICK: u8 = 0x60u8
+priv const BYTE_LBRACE: u8 = 0x7Bu8
+priv const BYTE_PIPE: u8 = 0x7Cu8
+priv const BYTE_RBRACE: u8 = 0x7Du8
+priv const BYTE_TILDE: u8 = 0x7Eu8
+
+priv const DEV_NULL: [u8; 9] = [
+    0x2Fu8, 0x64u8, 0x65u8, 0x76u8, 0x2Fu8, 0x6Eu8, 0x75u8, 0x6Cu8, 0x6Cu8,
+]
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= BYTE_ZERO && b <= BYTE_NINE
+}
+
+priv fn is_redir_bound(c: [u8], j: u64) -> bool
+    requires j <= c.len
+{
+    j == c.len || c[j] == BYTE_SP || c[j] == BYTE_TAB || c[j] == BYTE_PIPE
+}
+
+priv fn is_control_byte(b: u8) -> bool {
+    b == BYTE_LT
+        || b == BYTE_LPAREN
+        || b == BYTE_RPAREN
+        || b == BYTE_LBRACE
+        || b == BYTE_RBRACE
+        || b == BYTE_BACKTICK
+        || b == BYTE_DOLLAR
+        || b == BYTE_BSLASH
+        || b == BYTE_LF
+        || b == BYTE_CR
+}
+
+priv fn tok_has_non_digit(tok: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < tok.len {
+        if !is_ascii_digit(tok[i]) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Section 6.1 `REDIR(c, s, allowFD)` where `c[s] == '>'`.
+priv fn parse_redir(c: [u8], s: u64, allow_fd: bool) -> Option<u64>
+    requires s < c.len && c[s] == BYTE_GT
+    ensures { r =>
+        match r {
+            .None => true
+            .Some(j) => j > s && j <= c.len
+        }
+    }
+{
+    let n: u64 = c.len
+    let i: u64 = s + 1u64
+    if i < n && c[i] == BYTE_AMP {
+        if !allow_fd {
+            return .None
+        }
+        let j: u64 = i + 1u64
+        while j < n && is_ascii_digit(c[j]) {
+            j += 1u64
+        }
+        if j > i + 1u64 && is_redir_bound(c, j) {
+            return .Some(j)
+        }
+        return .None
+    }
+    if i < n && c[i] == BYTE_GT {
+        i += 1u64
+    }
+    while i < n && (c[i] == BYTE_SP || c[i] == BYTE_TAB) {
+        i += 1u64
+    }
+    if n - i < 9u64 {
+        return .None
+    }
+    let k: u64 = 0u64
+    while k < 9u64 {
+        if c[i + k] != DEV_NULL[k] {
+            return .None
+        }
+        k += 1u64
+    }
+    let end_pos: u64 = i + 9u64
+    if is_redir_bound(c, end_pos) {
+        return .Some(end_pos)
+    }
+    .None
+}
+
+/// Contract helper: verifies every lexed segment is non-empty.
+priv fn all_segs_nonempty(segs: Vec<Vec<Vec<u8>>>) -> bool {
+    let ok: bool = true
+    for i in 0u64..segs.len() {
+        if segs[i].len() == 0u64 {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// Counts total tokens across all lexed segments.
+pub fn count_lex_tokens(segs: Vec<Vec<Vec<u8>>>) -> u64 {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < segs.len() {
+        total += segs[i].len()
+        i += 1u64
+    }
+    total
+}
+
+/// Section 6.1 `LEX(c[0..n))` command lexer.
+pub fn lex_command(c: [u8]) -> LexResult
+    ensures { r =>
+        match r {
+            .Lexed { segs } => all_segs_nonempty(segs)
+            .Err { code, detail } =>
+                code >= LEX_ESCAPED_DQUOTE
+                && code <= LEX_PATH_EXPANSION
+                && (code == LEX_DQUOTE_EXPANSION || code == LEX_CONTROL || detail == 0x00u8)
+        }
+    }
+{
+    let n: u64 = c.len
+    let segs: Vec<Vec<Vec<u8>>> = []
+    let seg: Vec<Vec<u8>> = []
+    let tok: Vec<u8> = []
+    let in_tok: bool = false
+    let quoted: bool = false
+    let q: u8 = 0u8
+    let expand: bool = false
+    let i: u64 = 0u64
+
+    while i < n {
+        let b: u8 = c[i]
+        if q != 0u8 {
+            if q == BYTE_DQUOTE && b == BYTE_BSLASH && i + 1u64 < n {
+                if c[i + 1u64] == BYTE_DQUOTE {
+                    return .Err { code: LEX_ESCAPED_DQUOTE, detail: 0x00u8 }
+                }
+                if c[i + 1u64] == BYTE_BSLASH {
+                    i += 1u64
+                }
+            }
+            if b == q {
+                q = 0u8
+                i += 1u64
+                continue
+            }
+            if q == BYTE_DQUOTE && (b == BYTE_DOLLAR || b == BYTE_BACKTICK) {
+                return .Err { code: LEX_DQUOTE_EXPANSION, detail: b }
+            }
+            tok.push(b)
+            in_tok = true
+            i += 1u64
+            continue
+        }
+
+        if b == BYTE_SQUOTE || b == BYTE_DQUOTE {
+            q = b
+            in_tok = true
+            quoted = true
+        } else if b == BYTE_SP || b == BYTE_TAB {
+            if in_tok {
+                seg.push(std.mem.take(mut tok))
+                in_tok = false
+                quoted = false
+            }
+        } else if b == BYTE_AMP {
+            if i + 1u64 < n && c[i + 1u64] == BYTE_GT {
+                if parse_redir(c, i + 1u64, false) is .Some(j) {
+                    if in_tok {
+                        seg.push(std.mem.take(mut tok))
+                        in_tok = false
+                        quoted = false
+                    }
+                    i = j
+                    continue
+                }
+            }
+            return .Err { code: LEX_AMPERSAND, detail: 0x00u8 }
+        } else if b == BYTE_SEMI {
+            return .Err { code: LEX_SEMICOLON, detail: 0x00u8 }
+        } else if b == BYTE_PIPE {
+            if in_tok {
+                seg.push(std.mem.take(mut tok))
+                in_tok = false
+                quoted = false
+            }
+            if seg.len() == 0u64 {
+                return .Err { code: LEX_EMPTY_STAGE, detail: 0x00u8 }
+            }
+            segs.push(std.mem.take(mut seg))
+        } else if b == BYTE_GT {
+            if quoted || tok_has_non_digit(tok.view_of()) {
+                return .Err { code: LEX_REDIRECT, detail: 0x00u8 }
+            }
+            if parse_redir(c, i, true) is .Some(j) {
+                tok.clear()
+                in_tok = false
+                i = j
+                continue
+            }
+            return .Err { code: LEX_REDIRECT, detail: 0x00u8 }
+        } else if b == BYTE_HASH {
+            if !in_tok {
+                return .Err { code: LEX_COMMENT, detail: 0x00u8 }
+            }
+            tok.push(b)
+        } else if is_control_byte(b) {
+            return .Err { code: LEX_CONTROL, detail: b }
+        } else {
+            if b == BYTE_STAR || b == BYTE_QMARK || b == BYTE_LBRACK {
+                expand = true
+            } else if b == BYTE_TILDE {
+                if !in_tok || (i > 0u64 && c[i - 1u64] == BYTE_EQ) {
+                    expand = true
+                }
+            }
+            tok.push(b)
+            in_tok = true
+        }
+        i += 1u64
+    }
+
+    if q != 0u8 {
+        return .Err { code: LEX_UNTERMINATED_QUOTE, detail: 0x00u8 }
+    }
+    if in_tok {
+        seg.push(std.mem.take(mut tok))
+    }
+    if seg.len() > 0u64 {
+        segs.push(std.mem.take(mut seg))
+    } else if segs.len() > 0u64 {
+        return .Err { code: LEX_EMPTY_FINAL_STAGE, detail: 0x00u8 }
+    }
+    if expand {
+        return .Err { code: LEX_PATH_EXPANSION, detail: 0x00u8 }
+    }
+    .Lexed { segs: move segs }
+}

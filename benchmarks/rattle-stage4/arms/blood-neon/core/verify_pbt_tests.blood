@@ -1,0 +1,507 @@
+/// Property-based tests using unmodified pkg/verify covering sections 3 to 7 and invariants I1..I4.
+namespace core
+
+priv const GLOB_ALPHABET: [u8; 10] = [
+    0x2Fu8, // '/'
+    0x61u8, // 'a'
+    0x62u8, // 'b'
+    0x41u8, // 'A'
+    0x2Au8, // '*'
+    0x3Fu8, // '?'
+    0x0Au8, // '\n'
+    0x2Eu8, // '.'
+    0x5Bu8, // '['
+    0x5Du8, // ']'
+]
+
+priv const PATH_ALPHABET: [u8; 9] = [
+    0x2Fu8, // '/'
+    0x61u8, // 'a'
+    0x62u8, // 'b'
+    0x41u8, // 'A'
+    0x2Eu8, // '.'
+    0x0Au8, // '\n'
+    0x64u8, // 'd'
+    0x78u8, // 'x'
+    0x5Fu8, // '_'
+]
+
+priv const LEX_ALPHABET: [u8; 24] = [
+    0x61u8, 0x62u8, 0x30u8, 0x32u8, 0x20u8, 0x09u8,
+    0x27u8, 0x22u8, 0x5Cu8, 0x24u8, 0x60u8, 0x26u8,
+    0x3Bu8, 0x7Cu8, 0x3Eu8, 0x23u8, 0x3Cu8, 0x2Au8,
+    0x3Fu8, 0x5Bu8, 0x5Du8, 0x7Eu8, 0x3Du8, 0x0Au8,
+]
+
+priv fn gen_biased_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.uint_span(0u64, max_len)
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        let mode: u64 = t.pick(5u64)
+        let b: u8 = if mode == 0u64 {
+            t.uint_span(0u64, 0x7Fu64).to_u8()
+        } else if mode == 1u64 {
+            t.uint_span(0x80u64, 0xBFu64).to_u8()
+        } else if mode == 2u64 {
+            t.uint_span(0xC0u64, 0xDFu64).to_u8()
+        } else if mode == 3u64 {
+            t.uint_span(0xE0u64, 0xEFu64).to_u8()
+        } else {
+            t.uint_span(0xF0u64, 0xFFu64).to_u8()
+        }
+        out.push(b)
+    }
+    out
+}
+
+priv fn gen_ascii_from(mut t: std.Tape, alphabet: [u8], min_len: u64, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.uint_span(min_len, max_len)
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        let idx: u64 = t.pick(alphabet.len)
+        out.push(alphabet[idx])
+    }
+    out
+}
+
+priv fn gen_abs_path(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.uint_span(0u64, max_len)
+    let out: Vec<u8> = Vec.with_capacity(n + 1u64)
+    out.push(0x2Fu8)
+    for _ in 0u64..n {
+        let idx: u64 = t.pick(PATH_ALPHABET.len)
+        out.push(PATH_ALPHABET[idx])
+    }
+    out
+}
+
+priv fn gen_glob(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    gen_ascii_from(mut t, GLOB_ALPHABET, 0u64, max_len)
+}
+
+priv fn gen_safe_entry(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.uint_span(1u64, max_len)
+    let out: Vec<u8> = Vec.with_capacity(n)
+    out.push(0x2Fu8)
+    for _ in 1u64..n {
+        let pick: u64 = t.pick(5u64)
+        let b: u8 = if pick == 0u64 {
+            0x2Fu8
+        } else if pick == 1u64 {
+            0x61u8
+        } else if pick == 2u64 {
+            0x62u8
+        } else if pick == 3u64 {
+            0x64u8
+        } else {
+            0x78u8
+        }
+        out.push(b)
+    }
+    out
+}
+
+/// Independent naive recursive reference glob matcher (bounded inputs only) for differential PBT.
+priv fn ref_match_rec(tokens: [GlobToken], ti: u64, key: [u16], ki: u64) -> bool {
+    if ti == tokens.len {
+        return ki == key.len
+    }
+    match tokens[ti] {
+        .Lit { unit } => {
+            if ki < key.len && key[ki] == unit {
+                ref_match_rec(tokens, ti + 1u64, key, ki + 1u64)
+            } else {
+                false
+            }
+        }
+        .QMark => {
+            if ki < key.len && key[ki] != 0x002Fu16 {
+                ref_match_rec(tokens, ti + 1u64, key, ki + 1u64)
+            } else {
+                false
+            }
+        }
+        .Star => {
+            if ref_match_rec(tokens, ti + 1u64, key, ki) {
+                return true
+            }
+            if ki < key.len && key[ki] != 0x002Fu16 {
+                ref_match_rec(tokens, ti, key, ki + 1u64)
+            } else {
+                false
+            }
+        }
+        .DStar => {
+            if ref_match_rec(tokens, ti + 1u64, key, ki) {
+                return true
+            }
+            if ki < key.len && key[ki] != 0x000Au16 {
+                ref_match_rec(tokens, ti, key, ki + 1u64)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+priv fn ref_glob_match(glob_bytes: [u8], input_bytes: [u8]) -> bool {
+    let tokens: Vec<GlobToken> = tokenize_glob(glob_bytes)
+    let key: Vec<u16> = utf8_to_key(input_bytes)
+    if ref_match_rec(tokens.view_of(), 0u64, key.view_of(), 0u64) {
+        return true
+    }
+    if key.len() > 0u64 && key[key.len() - 1u64] == 0x000Au16 {
+        return ref_match_rec(tokens.view_of(), 0u64, key.view_of()[0u64..key.len() - 1u64], 0u64)
+    }
+    false
+}
+
+priv fn push_bytes_to(mut b: std.bytes.Bytes, xs: [u8]) {
+    b.push_u16_be(xs.len.to_u16())
+    b.push_bytes(xs)
+}
+
+priv fn push_list_to(mut b: std.bytes.Bytes, xs: Vec<Vec<u8>>) {
+    b.push_u16_be(xs.len().to_u16())
+    for i in 0u64..xs.len() {
+        push_bytes_to(mut b, xs[i].view_of())
+    }
+}
+
+priv fn pack_policy_frame(
+    path: [u8],
+    prot: Vec<Vec<u8>>,
+    safe: Vec<Vec<u8>>,
+    gdeny: Vec<Vec<u8>>,
+    gover: Vec<Vec<u8>>,
+    allow: Vec<Vec<u8>>,
+    deny: Vec<Vec<u8>>,
+) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(OP_EVAL_PATH_POLICY)
+    push_bytes_to(mut b, path)
+    push_list_to(mut b, prot)
+    push_list_to(mut b, safe)
+    push_list_to(mut b, gdeny)
+    push_list_to(mut b, gover)
+    push_list_to(mut b, allow)
+    push_list_to(mut b, deny)
+    b.into_vec()
+}
+
+priv fn gen_glob_list(mut t: std.Tape, max_count: u64, max_len: u64) -> Vec<Vec<u8>> {
+    let n: u64 = t.uint_span(0u64, max_count)
+    let out: Vec<Vec<u8>> = []
+    for _ in 0u64..n {
+        out.push(gen_glob(mut t, max_len))
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// PBT 1: Differential UTF-8 validator check against std.bytes.is_valid_utf8
+// ---------------------------------------------------------------------------
+
+test "pbt utf8 validator matches std.bytes.is_valid_utf8" {
+    verify.property(verify.TrialOptions { seed: 1001u64, trials: 1000u64, name: "utf8_diff" }) { mut t =>
+        let bs: Vec<u8> = gen_biased_bytes(mut t, 24u64)
+        is_valid_utf8(bs.view_of()) == std.bytes.is_valid_utf8(bs.view_of())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 2: Glob matcher differential oracle + Rule 2 + case-folding symmetry
+// ---------------------------------------------------------------------------
+
+test "pbt glob DP matches independent recursive reference oracle" {
+    verify.property(verify.TrialOptions { seed: 2002u64, trials: 600u64, name: "glob_diff" }) { mut t =>
+        let g: Vec<u8> = gen_glob(mut t, 8u64)
+        let s: Vec<u8> = gen_ascii_from(mut t, PATH_ALPHABET, 0u64, 10u64)
+        glob_match(g.view_of(), s.view_of()) == ref_glob_match(g.view_of(), s.view_of())
+    }
+}
+
+test "pbt glob trailing LF rule2 and ASCII case-folding symmetry" {
+    verify.property(verify.TrialOptions { seed: 2003u64, trials: 500u64, name: "glob_rules" }) { mut t =>
+        let g: Vec<u8> = gen_glob(mut t, 12u64)
+        let s: Vec<u8> = gen_ascii_from(mut t, PATH_ALPHABET, 0u64, 12u64)
+        let m1: bool = glob_match(g.view_of(), s.view_of())
+        // Flip ASCII case of s; match must be identical
+        let s_flip: Vec<u8> = Vec.with_capacity(s.len())
+        for i in 0u64..s.len() {
+            let b: u8 = s[i]
+            if b >= 0x61u8 && b <= 0x7Au8 {
+                s_flip.push(b - 32u8)
+            } else if b >= 0x41u8 && b <= 0x5Au8 {
+                s_flip.push(b + 32u8)
+            } else {
+                s_flip.push(b)
+            }
+        }
+        let case_ok: bool = m1 == glob_match(g.view_of(), s_flip.view_of())
+        // Rule 2: if m1 holds, appending one LF also matches (when s itself does not rely on rule 2)
+        let s_no_lf: Vec<u8> = []
+        for i in 0u64..s.len() {
+            if s[i] != 0x0Au8 { s_no_lf.push(s[i]) }
+        }
+        let s_with_lf: Vec<u8> = s_no_lf.clone()
+        s_with_lf.push(0x0Au8)
+        let lf_ok: bool = !glob_match(g.view_of(), s_no_lf.view_of()) || glob_match(g.view_of(), s_with_lf.view_of())
+        case_ok && lf_ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 3: Path canonicalizer idempotence and structural invariants
+// ---------------------------------------------------------------------------
+
+test "pbt canonicalize_path is idempotent and normalized" {
+    verify.property(verify.TrialOptions { seed: 3003u64, trials: 500u64, name: "canon_idempotent" }) { mut t =>
+        let p: Vec<u8> = gen_abs_path(mut t, 24u64)
+        match canonicalize_path(p.view_of()) {
+            .None => true
+            .Some(c) => {
+                match canonicalize_path(c.view_of()) {
+                    .None => false
+                    .Some(c2) => {
+                        if c.len() != c2.len() { return false }
+                        for i in 0u64..c.len() {
+                            if c[i] != c2[i] { return false }
+                        }
+                        // No consecutive slashes "//"
+                        for i in 1u64..c.len() {
+                            if c[i - 1u64] == 0x2Fu8 && c[i] == 0x2Fu8 { return false }
+                        }
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 4: Security Invariant I1 (Protected dominance) end-to-end on wire 0x01
+// ---------------------------------------------------------------------------
+
+test "pbt I1 protected dominance holds regardless of allow or override" {
+    verify.property(verify.TrialOptions { seed: 4001u64, trials: 500u64, name: "i1_protected_dominance" }) { mut t =>
+        let p: Vec<u8> = gen_abs_path(mut t, 18u64)
+        let prot: Vec<Vec<u8>> = gen_glob_list(mut t, 4u64, 10u64)
+        let safe_n: u64 = t.uint_span(0u64, 3u64)
+        let safe: Vec<Vec<u8>> = []
+        for _ in 0u64..safe_n {
+            safe.push(gen_safe_entry(mut t, 10u64))
+        }
+        let gdeny: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+        let gover: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+        let allow: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+        let deny: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+
+        // Add permissive allow + override globs ("**") to stress protected dominance
+        allow.push(std.bytes.of_str("**"))
+        gover.push(std.bytes.of_str("**"))
+
+        let req: Vec<u8> = pack_policy_frame(p.view_of(), prot, safe, gdeny, gover, allow, deny)
+        let resp: Vec<u8> = handle_frame(req.view_of())
+        if resp[0u64] != STATUS_OK { return false }
+        let v: u8 = resp[1u64]
+        if v >= VERDICT_REFUSED_RELATIVE && v <= VERDICT_REFUSED_ESCAPES_ROOT {
+            return true
+        }
+        let clen: u64 = ((resp[2u64].to_u64() << 8u64) | resp[3u64].to_u64())
+        let canon: [u8] = resp.view_of()[4u64..4u64 + clen]
+        // Recompute PROT(c) || PROT(p) independently
+        let kc: Vec<u16> = utf8_to_key(canon)
+        let kp: Vec<u16> = utf8_to_key(p.view_of())
+        let safe_c: bool = false
+        let safe_p: bool = false
+        for i in 0u64..safe.len() {
+            if kc.len() == safe[i].len() {
+                let eq: bool = true
+                for j in 0u64..kc.len() { if kc[j] != safe[i][j].to_u16() { eq = false } }
+                if eq { safe_c = true }
+            }
+            if kp.len() == safe[i].len() {
+                let eq: bool = true
+                for j in 0u64..kp.len() { if kp[j] != safe[i][j].to_u16() { eq = false } }
+                if eq { safe_p = true }
+            }
+        }
+        let match_c: bool = false
+        let match_p: bool = false
+        for i in 0u64..prot.len() {
+            if glob_match(prot[i].view_of(), canon) { match_c = true }
+            if glob_match(prot[i].view_of(), p.view_of()) { match_p = true }
+        }
+        let prot_holds: bool = (!safe_c && match_c) || (!safe_p && match_p)
+        if prot_holds {
+            v == VERDICT_DENY_PROTECTED && v != VERDICT_ALLOW
+        } else {
+            v != VERDICT_DENY_PROTECTED
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 5: Security Invariant I2 (Deny monotonicity) end-to-end on wire 0x01
+// ---------------------------------------------------------------------------
+
+test "pbt I2 deny monotonicity on appending to protected, deny, or globalDeny" {
+    verify.property(verify.TrialOptions { seed: 4002u64, trials: 500u64, name: "i2_deny_monotonicity" }) { mut t =>
+        let p: Vec<u8> = gen_abs_path(mut t, 18u64)
+        let prot: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+        let safe: Vec<Vec<u8>> = []
+        if t.bool() { safe.push(gen_safe_entry(mut t, 10u64)) }
+        let gdeny: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+        let gover: Vec<Vec<u8>> = gen_glob_list(mut t, 2u64, 10u64)
+        let allow: Vec<Vec<u8>> = gen_glob_list(mut t, 2u64, 10u64)
+        let deny: Vec<Vec<u8>> = gen_glob_list(mut t, 3u64, 10u64)
+
+        let req_base: Vec<u8> = pack_policy_frame(p.view_of(), prot, safe, gdeny, gover, allow, deny)
+        let resp_base: Vec<u8> = handle_frame(req_base.view_of())
+        if resp_base[0u64] != STATUS_OK { return false }
+
+        // Append extra rules to protected, deny, and globalDeny
+        let prot2: Vec<Vec<u8>> = prot.clone()
+        let deny2: Vec<Vec<u8>> = deny.clone()
+        let gdeny2: Vec<Vec<u8>> = gdeny.clone()
+        if t.bool() { prot2.push(gen_glob(mut t, 10u64)) }
+        if t.bool() { deny2.push(gen_glob(mut t, 10u64)) }
+        if t.bool() { gdeny2.push(gen_glob(mut t, 10u64)) }
+
+        let req_strict: Vec<u8> = pack_policy_frame(p.view_of(), prot2, safe, gdeny2, gover, allow, deny2)
+        let resp_strict: Vec<u8> = handle_frame(req_strict.view_of())
+        if resp_strict[0u64] != STATUS_OK { return false }
+
+        // I2: if stricter policy returns ALLOW, base policy MUST also return ALLOW
+        resp_strict[1u64] != VERDICT_ALLOW || resp_base[1u64] == VERDICT_ALLOW
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 6: Lexer totality, token-byte conservation, and deferred PATH_EXPANSION
+// ---------------------------------------------------------------------------
+
+test "pbt lexer totality, non-empty segments, and token length conservation" {
+    verify.property(verify.TrialOptions { seed: 6001u64, trials: 1000u64, name: "lexer_invariants" }) { mut t =>
+        let cmd: Vec<u8> = if t.bool() {
+            gen_ascii_from(mut t, LEX_ALPHABET, 0u64, 48u64)
+        } else {
+            gen_biased_bytes(mut t, 48u64)
+        }
+        match lex_command(cmd.view_of()) {
+            .Lexed { segs } => {
+                let total_bytes: u64 = 0u64
+                for i in 0u64..segs.len() {
+                    if segs[i].len() == 0u64 { return false }
+                    for j in 0u64..segs[i].len() {
+                        total_bytes += segs[i][j].len()
+                    }
+                }
+                total_bytes <= cmd.len()
+            }
+            .Err { code, detail } => {
+                if code < LEX_ESCAPED_DQUOTE || code > LEX_PATH_EXPANSION { return false }
+                if code == LEX_DQUOTE_EXPANSION {
+                    detail == 0x24u8 || detail == 0x60u8
+                } else if code == LEX_CONTROL {
+                    detail != 0x00u8
+                } else {
+                    detail == 0x00u8
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 7: Security Invariants I3 (Fail closed) and I4 (Secret dominance)
+// ---------------------------------------------------------------------------
+
+test "pbt I3 fail-closed and I4 secret dominance on aggregate_pipeline" {
+    verify.property(verify.TrialOptions { seed: 6401u64, trials: 1000u64, name: "i3_i4_pipeline" }) { mut t =>
+        let cmd: Vec<u8> = if t.pick(3u64) == 0u64 {
+            // Structured valid pipeline matching class count
+            let nsegs: u64 = t.uint_span(1u64, 6u64)
+            let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+            for i in 0u64..nsegs {
+                if i > 0u64 { buf.push_bytes(b" | ") }
+                buf.push_bytes(b"cmd")
+            }
+            buf.into_vec()
+        } else if t.bool() {
+            gen_ascii_from(mut t, LEX_ALPHABET, 0u64, 32u64)
+        } else {
+            gen_biased_bytes(mut t, 32u64)
+        }
+        let raw_secret: bool = t.bool()
+        let ncls: u64 = t.uint_span(0u64, 6u64)
+        let cls: Vec<u8> = Vec.with_capacity(ncls)
+        for _ in 0u64..ncls {
+            cls.push(t.pick(6u64).to_u8())
+        }
+        let outcome: PipelineOutcome = aggregate_pipeline(cmd.view_of(), raw_secret, cls.view_of())
+        match outcome {
+            .LimitExceeded => true
+            .ClassCountMismatch => true
+            .Verdict { v } => {
+                // I3: ALLOW iff valid UTF-8, not blank, LEXED with >= 1 segs, all READ
+                let all_read: bool = cls.len() > 0u64 && all_classes_read(cls.view_of())
+                let lex_ok_nonempty: bool = match lex_command(cmd.view_of()) {
+                    .Lexed { segs } => segs.len() > 0u64 && segs.len() == cls.len()
+                    .Err { .. } => false
+                }
+                let should_allow: bool = is_valid_utf8(cmd.view_of())
+                    && !is_blank_utf8(cmd.view_of())
+                    && lex_ok_nonempty
+                    && all_read
+                let i3_ok: bool = (v.decision == DECISION_ALLOW) == should_allow
+
+                // I4: whenever steps 1..4 pass (cause == AGGREGATED) and any class is SECRET -> DENY + SECRET_PATH
+                let has_sec: bool = any_class_secret(cls.view_of())
+                let i4_ok: bool = !(v.cause == CAUSE_AGGREGATED && has_sec)
+                    || (v.decision == DECISION_DENY && v.deny_kind == DENY_KIND_SECRET_PATH)
+                i3_ok && i4_ok
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBT 8: Arbitrary wire frame fuzzing up to 65,536 bytes (G9 + determinism)
+// ---------------------------------------------------------------------------
+
+test "pbt wire handle_frame deterministic and total on arbitrary and max-size frames" {
+    verify.property(verify.TrialOptions { seed: 7001u64, trials: 1000u64, name: "wire_fuzz" }) { mut t =>
+        let mode: u64 = t.pick(10u64)
+        let body: Vec<u8> = if mode == 0u64 {
+            // Stress 65,536-byte max frame body (valid opcodes 0x01..0x03 or unknown)
+            let op: u8 = t.pick(5u64).to_u8()
+            let fill: u8 = t.uint_span(0u64, 255u64).to_u8()
+            let big: Vec<u8> = Vec.filled(CAP_FRAME_BODY, fill)
+            big[0u64] = op
+            big
+        } else {
+            let n: u64 = t.uint_span(1u64, 128u64)
+            let buf: Vec<u8> = Vec.with_capacity(n)
+            // Bias first byte toward valid opcodes 0x01..0x03 and invalid opcodes
+            let op: u8 = if t.bool() { t.uint_span(1u64, 3u64).to_u8() } else { t.uint_span(0u64, 255u64).to_u8() }
+            buf.push(op)
+            for _ in 1u64..n {
+                buf.push(t.uint_span(0u64, 255u64).to_u8())
+            }
+            buf
+        }
+        let r1: Vec<u8> = handle_frame(body.view_of())
+        let r2: Vec<u8> = handle_frame(body.view_of())
+        if r1.len() != r2.len() { return false }
+        for i in 0u64..r1.len() {
+            if r1[i] != r2[i] { return false }
+        }
+        r1.len() >= 1u64
+            && r1.len() <= CAP_FRAME_BODY
+            && r1[0u64] <= STATUS_CLASS_COUNT_MISMATCH
+            && (r1[0u64] == STATUS_OK || r1.len() == 1u64)
+    }
+}

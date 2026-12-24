@@ -1,0 +1,22 @@
+/// Trial `k` of seed `s` draws from the tape `s + k`: two neighbouring seeds of `verify.property`,
+/// `verify.check` or `verify.compare` share all their trials but one.
+/// Copy this file into `core/` of any of the three builds.
+namespace core
+
+priv fn first_draws(seed: u64, trials: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let _ = verify.check(verify.TrialOptions { seed, trials, name: "draws" }) { mut t =>
+        out.push(t.pick(1000000000u64))
+        true
+    }
+    out
+}
+
+test "neighbouring seeds repeat each other's trials" {
+    let one: Vec<u64> = first_draws(1u64, 64u64)
+    let two: Vec<u64> = first_draws(2u64, 64u64)
+    assert one.len() == 64u64 && two.len() == 64u64
+    for k in 0u64..63u64 {
+        assert one[k + 1u64] == two[k]
+    }
+}

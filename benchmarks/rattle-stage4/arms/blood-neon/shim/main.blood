@@ -1,0 +1,88 @@
+/// Minimal I/O framing shim for section 7.1 (caps: [.Stdio]).
+namespace shim
+
+priv const MAX_FRAME_LEN: u64 = 65536u64
+
+priv fn decode_u32_be(buf: [u8], pos: u64) -> u64
+    requires pos + 4u64 <= buf.len
+{
+    let b0: u64 = buf[pos].to_u64()
+    let b1: u64 = buf[pos + 1u64].to_u64()
+    let b2: u64 = buf[pos + 2u64].to_u64()
+    let b3: u64 = buf[pos + 3u64].to_u64()
+    (b0 << 24u64) | (b1 << 16u64) | (b2 << 8u64) | b3
+}
+
+/// Reads framed requests from stdin, dispatches each body unchanged to `core.handle_frame`,
+/// and writes each length-prefixed response directly to stdout.
+/// Returns 0 on clean EOF at a frame boundary, or 2 on bad length / truncated frame / I/O error.
+priv fn run_framing() -> u8 needs { std.sys.Stdio } {
+    let in_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    let out_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    let pos: u64 = 0u64
+
+    while true {
+        // Ensure at least 4 bytes for the frame length header.
+        while in_buf.len() - pos < 4u64 {
+            let n: u64 = try {
+                std.sys.Stdio.read_in(mut in_buf)?
+            } catch {
+                std.sys.IoError { .. } => return 2u8,
+            }
+            if n == 0u64 {
+                if in_buf.len() == pos {
+                    return 0u8
+                }
+                return 2u8
+            }
+        }
+
+        let frame_len: u64 = decode_u32_be(in_buf.view_of(), pos)
+        if frame_len < 1u64 || frame_len > MAX_FRAME_LEN {
+            return 2u8
+        }
+        pos += 4u64
+
+        // Ensure the full frame body is buffered.
+        while in_buf.len() - pos < frame_len {
+            let n: u64 = try {
+                std.sys.Stdio.read_in(mut in_buf)?
+            } catch {
+                std.sys.IoError { .. } => return 2u8,
+            }
+            if n == 0u64 {
+                return 2u8
+            }
+        }
+
+        let resp: Vec<u8> = core.handle_frame(in_buf.view_range(pos, pos + frame_len))
+        pos += frame_len
+        if pos == in_buf.len() {
+            in_buf.clear()
+            pos = 0u64
+        } else if pos >= MAX_FRAME_LEN {
+            in_buf.consume(pos)
+            pos = 0u64
+        }
+
+        out_buf.clear()
+        out_buf.push_u32_be(resp.len().to_u32())
+        out_buf.push_bytes(resp.view_of())
+        let write_ok: bool = try {
+            std.sys.Stdio.write_out(out_buf.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !write_ok {
+            return 2u8
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_framing()
+    }
+}

@@ -1,0 +1,95 @@
+namespace core
+
+priv fn deny(kind: u8, cause: u8, code: u8) -> Vec<u8>
+requires (kind == 1 || kind == 2) && cause >= 1 && cause <= 4 && code <= 11 && ((cause == 3) == (code != 0))
+ensures { r => r.len() == 8 && r[0] == 0 && r[1] == 0 && r[2] == 3 && r[3] == kind &&
+    r[4] == cause && r[5] == code && read16(r.view_of(), 6) == 65535 }
+{
+    [0, 0, 3, kind, cause, code, 255, 255]
+}
+
+priv fn all_read(classes: [u8]) -> bool {
+    for k in classes {
+        if k != 0 { return false }
+    }
+    true
+}
+
+// The first secret decides, including after a classification denial.
+priv fn secret_dominates(classes: [u8], r: [u8]) -> bool {
+    for i in 0u64..classes.len() {
+        if classes[i] == 5 {
+            return r[1] == 0 && r[2] == 3 && r[3] == 1 && read16(r, 6) == i
+        }
+    }
+    r[3] != 1
+}
+
+priv fn aggregate(classes: [u8]) -> Vec<u8>
+requires classes.len() > 0 && classes.len() <= 64
+ensures { r => r.len() == 8 && r[0] == 0 && r[1] <= 2 && r[2] <= 3 && r[3] <= 2 &&
+    r[4] == 0 && r[5] == 0 && ((r[1] == 2) == all_read(classes)) &&
+    (r[1] == 2 || read16(r.view_of(), 6) < classes.len()) && secret_dominates(classes, r.view_of()) }
+{
+    let decision: u8 = 2
+    let tier: u8 = 0
+    let kind: u8 = 0
+    let decisive: u16 = 65535
+    for i in 0u64..classes.len() {
+        let k = classes[i]
+        if k == 5 { return [0, 0, 3, 1, 0, 0, 0, i.to_u8()] }
+        if decision == 0 || k == 0 { continue }
+        decisive = i.to_u16()
+        if k >= 3 {
+            decision = 0
+            tier = 3
+            kind = 2
+        } else {
+            decision = 1
+            if tier < k { tier = k }
+        }
+    }
+    let r: Vec<u8> = [0, decision, tier, kind, 0, 0]
+    r.push_u16_be(decisive)
+    r
+}
+
+priv fn pipeline(cmd: [u8], raw: bool, classes: [u8]) -> Vec<u8>
+requires cmd.len() <= 24576 && classes.len() <= 64
+ensures { r => (r.len() == 1 && (r[0] == 3 || r[0] == 5)) ||
+    (r.len() == 8 && r[0] == 0 && r[1] <= 2 && (r[1] != 2 || all_read(classes) && classes.len() > 0) &&
+    (r[4] == 0 || r[1] == 0) && (r[4] != 0 || secret_dominates(classes, r.view_of()))) }
+{
+    let text = std.text.from_utf8_slice(cmd) catch {
+        std.Malformed { .. } => return deny(2, 1, 0)
+    }
+    decoded_pipeline(text, blank(text), raw, classes)
+}
+
+// A str can only reach here after successful UTF-8 validation. Bind the
+// blank predicate once, before dispatch to the byte-oriented lexer.
+priv fn decoded_pipeline(text: str, is_blank: bool, raw: bool, classes: [u8]) -> Vec<u8>
+requires text.len() <= 24576 && classes.len() <= 64 && (text.len() > 0 || is_blank)
+ensures { r => !is_blank || (r.len() == 8 && r[1] == 0 && r[3] == 2 && r[4] == 2) }
+{
+    if is_blank { return deny(2, 2, 0) }
+    let result = lex(text)
+    after_lex(result.view_of(), raw, classes)
+}
+
+priv fn after_lex(result: [u8], raw: bool, classes: [u8]) -> Vec<u8>
+requires classes.len() <= 64 && ((result.len() == 1 && result[0] == 3) ||
+    (result.len() == 3 && result[1] >= 1 && result[1] <= 11) || result.len() >= 5)
+ensures { r => r.len() == 1 || r[1] != 2 || (result.len() >= 5 && result[0] == 0 &&
+    result[1] == 0 && read16(result, 3) == classes.len() && classes.len() > 0 && all_read(classes)) }
+{
+    if result[0] != 0 { return [3] }
+    if result[1] != 0 {
+        let kind: u8 = if raw || result[1] == 11 { 1 } else { 2 }
+        return deny(kind, 3, result[1])
+    }
+    let n = read16(result, 3)
+    if n == 0 { return deny(2, 4, 0) }
+    if n != classes.len() { return [5] }
+    aggregate(classes)
+}

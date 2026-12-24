@@ -1,0 +1,95 @@
+namespace shim
+
+priv fn check_stream(input: [u8], status: u8, expected: [u8]) needs { std.test.Asserts } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed(input)
+        let code = exit_status()
+        let got = std.sys.Stdio.Capture.stdout_bytes()
+        assert code == status
+        assert got.view_of().eq(expected)
+        assert std.sys.Stdio.Capture.stderr_bytes().is_empty()
+        if status == 0 { assert std.sys.Stdio.Capture.stdin_left() == 0 }
+    }
+}
+
+test "W1 coalesced frames consume exactly their declared lengths" {
+    check_stream(b"\x00\x00\x00\x01\xff\x00\x00\x00\x01\x02", 0,
+                 b"\x00\x00\x00\x01\x02\x00\x00\x00\x01\x01")
+}
+
+test "W2 clean EOF at start or after a complete response" {
+    check_stream(b"", 0, b"")
+    check_stream(b"\x00\x00\x00\x03\x02\x00\x00", 0,
+                 b"\x00\x00\x00\x05\x00\x00\x00\x00\x00")
+}
+
+test "W3 malformed length and every partial cut exit two without reply" {
+    check_stream(b"\x00\x00\x00\x00", 2, b"")
+    check_stream(b"\x00\x01\x00\x01", 2, b"")
+    check_stream(b"\xff\xff\xff\xff", 2, b"")
+    let full = b"\x00\x00\x00\x04\x02\x00\x01a"
+    for n in 1u64..full.len() { check_stream(full[..n], 2, b"") }
+    check_stream(b"\x00\x00\x00\x01\xff\x00\x00\x00\x01", 2, b"\x00\x00\x00\x01\x02")
+}
+
+test "W5 maximum frame spans reads and preserves arbitrary body bytes" {
+    let input: Vec<u8> = []
+    input.push_u32_be(65536)
+    input.push(255)
+    for i in 0u64..65535 { input.push((i % 256).to_u8()) }
+    check_stream(input.view_of(), 0, b"\x00\x00\x00\x01\x02")
+    let body = b"\x02\x00\x05\x00\xff\xfe\x01a"
+    let expected: Vec<u8> = []
+    let reply = core.handle_frame(body)
+    expected.push_u32_be(reply.len().to_u32())
+    expected.append_copy(reply)
+    input.clear()
+    input.push_u32_be(body.len().to_u32())
+    input.push_bytes(body)
+    check_stream(input.view_of(), 0, expected.view_of())
+}
+
+// The script admits exactly R R W R W R. An early read, a split write or
+// an altered reply fails immediately. Reads split both lengths and bodies.
+priv fn tick(state: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 {
+    std.sync.Shared.with_mutex<u64, u64>(state, { mut n: u64 =>
+        let step = n
+        n += 1
+        step
+    })
+}
+
+priv layer Script(broken: bool): std.sys.Stdio {
+    let state: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let before = into.len()
+        match tick(state) {
+            0 => into.push_bytes(b"\x00\x00"),
+            1 => into.push_bytes(b"\x00\x01\xff\x00\x00\x00\x03\x02"),
+            3 => into.push_bytes(b"\x00\x00"),
+            5 => return 0,
+            _ => fail std.sys.io_of(std.os.EIO, "out-of-order read"),
+        }
+        into.len() - before
+    }
+    fn write_out(data: [u8]) fails { std.sys.IoError } {
+        let step = tick(state)
+        if broken { fail std.sys.io_of(std.os.EIO, "broken output") }
+        if step == 2 && data.eq(b"\x00\x00\x00\x01\x02") { return }
+        if step == 4 && data.eq(b"\x00\x00\x00\x05\x00\x00\x00\x00\x00") { return }
+        fail std.sys.io_of(std.os.EIO, "unexpected write")
+    }
+    fn write_err_bytes(_data: [u8]) fails { std.sys.IoError } {
+        fail std.sys.io_of(std.os.EIO, "unexpected stderr")
+    }
+    fn eprintln(_s: str) { assert false }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+test "W4 a complete ordered write precedes each subsequent read" {
+    provide { Script(false) } { assert exit_status() == 0 }
+}
+
+test "W4 write failure terminates with exit two" {
+    provide { Script(true) } { assert exit_status() == 2 }
+}

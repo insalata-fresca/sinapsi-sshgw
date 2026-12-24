@@ -1,0 +1,181 @@
+namespace core
+
+priv fn safe_entry(entry: [u8]) -> bool {
+    for b in entry {
+        if b < 32 || b > 126 || (b >= 'A' && b <= 'Z') { return false }
+    }
+    true
+}
+
+// Remember the six list starts, never allocate from untrusted counts.
+// No semantic outcome can preempt a structural or input size error.
+priv fn path_request(path: [u8], tail: [u8]) -> Vec<u8>
+ensures { r => (r.len() == 1 && (r[0] == 1 || r[0] == 3 || r[0] == 4)) ||
+    (r.len() >= 4 && r[0] == 0 && r[1] <= 8 && read16(r.view_of(), 2) == r.len() - 4 &&
+    ((r.len() == 4) == (r[1] >= 1 && r[1] <= 4)) && r.len() <= 4100) }
+{
+    let offsets: [u64; 6] = [0; 6]
+    let pos: u64 = 0
+    let globs: u64 = 0
+    let over = path.len() > 4096
+    for group in 0u64..6 {
+        offsets[group] = pos
+        if tail.len() - pos < 2 { return [1] }
+        let n = read16(tail, pos)
+        pos += 2
+        if group == 1 {
+            if n > 32 { over = true }
+        } else {
+            globs += n
+        }
+        for _ in 0u64..n {
+            if tail.len() - pos < 2 { return [1] }
+            let size = read16(tail, pos)
+            pos += 2
+            if size > tail.len() - pos { return [1] }
+            if size > 256 { over = true }
+            pos += size
+        }
+    }
+    if pos != tail.len() { return [1] }
+    if over || globs > 256 { return [3] }
+    for group in 0u64..6 {
+        let start = offsets[group]
+        pos = start + 2
+        for _ in 0u64..read16(tail, start) {
+            let size = read16(tail, pos)
+            pos += 2
+            let entry = tail[pos..pos+size]
+            if group == 1 {
+                if !safe_entry(entry) { return [4] }
+            } else if !entry.is_valid_utf8() {
+                return [4]
+            }
+            pos += size
+        }
+    }
+    evaluate(path, tail, offsets)
+}
+
+priv fn exempt(rules: [u8], start: u64, text: [u16]) -> bool
+requires start <= rules.len() && rules.len() - start >= 2 && text.len() <= 4096
+{
+    let pos = start + 2
+    for _ in 0u64..read16(rules, start) {
+        let size = read16(rules, pos)
+        pos += 2
+        if size == text.len() {
+            let same = for i in 0u64..size {
+                if rules[pos + i].to_u16() != text[i] { break false }
+            } else { true }
+            if same { return true }
+        }
+        pos += size
+    }
+    false
+}
+
+priv fn any_glob(rules: [u8], start: u64, text: [u16]) -> bool
+requires start <= rules.len() && rules.len() - start >= 2 && text.len() <= 4096
+{
+    let pos = start + 2
+    for _ in 0u64..read16(rules, start) {
+        let size = read16(rules, pos)
+        pos += 2
+        let pattern = key(rules[pos..pos+size])
+        if matches(pattern.view_of(), text) { return true }
+        pos += size
+    }
+    false
+}
+
+priv fn protected_hit(rules: [u8], lists: [u64], text: [u16]) -> bool
+requires lists.len() == 6 && text.len() <= 4096
+{
+    !exempt(rules, lists[1], text) && any_glob(rules, lists[0], text)
+}
+
+// The ALLOW predicate is antitone in protected, deny and global_deny.
+// In particular an override cannot defeat a protected hit in either mode.
+priv fn decide(protected: bool, allow_mode: bool, allowed: bool, deny: bool,
+               global_deny: bool, exemption: bool) -> u8
+ensures { v => (protected == (v == 5)) && (v == 0 || (v >= 5 && v <= 8)) &&
+    ((v == 0) == (!protected && ((allow_mode && allowed && !deny) ||
+    (!allow_mode && (exemption || (!global_deny && !deny)))))) }
+{
+    if protected { return 5 }
+    if allow_mode {
+        if !allowed { return 6 }
+        if deny { return 7 }
+    } else if (global_deny || deny) && !exemption {
+        return 8
+    }
+    0
+}
+
+priv fn policy(path: [u8], canonical: [u8], rules: [u8], lists: [u64]) -> u8
+requires lists.len() == 6 && path.len() <= 4096 && canonical.len() <= path.len()
+ensures { v => v == 0 || (v >= 5 && v <= 8) }
+{
+    let folded = key(canonical)
+    let c = folded.view_of()
+    let protected = protected_hit(rules, lists, c)
+    if !protected && !path.eq(canonical) {
+        let raw = key(path)
+        protected = protected_hit(rules, lists, raw.view_of())
+    }
+    let allow_mode = read16(rules, lists[4]) != 0
+    let allowed = !protected && allow_mode && any_glob(rules, lists[4], c)
+    let deny = !protected && (!allow_mode || allowed) && any_glob(rules, lists[5], c)
+    let global_deny = !protected && !allow_mode && !deny && any_glob(rules, lists[2], c)
+    let exemption = !allow_mode && (deny || global_deny) && any_glob(rules, lists[3], c)
+    decide(protected, allow_mode, allowed, deny, global_deny, exemption)
+}
+
+// Each stack entry is the length before its segment and separator.
+// Empty output uniquely indicates an attempt to pop above root.
+priv fn canonicalize(path: [u8]) -> Vec<u8>
+requires path.len() > 0 && path[0] == '/' && path.len() <= 4096
+ensures { c => c.len() <= path.len() && (c.is_empty() ||
+    (c[0] == '/' && (c.len() == 1 || c[c.len() - 1] != '/'))) }
+{
+    let c: Vec<u8> = ['/']
+    let stack: Vec<u64> = []
+    let start: u64 = 1
+    for i in 1u64..=path.len() {
+        if i < path.len() && path[i] != '/' { continue }
+        let seg = path[start..i]
+        start = i + 1
+        if seg.len() == 0 || seg.eq(b".") { continue }
+        if seg.eq(b"..") {
+            if stack.is_empty() { return [] }
+            let last = stack.len() - 1
+            c.truncate(stack[last])
+            stack.truncate(last)
+        } else {
+            stack.push(c.len())
+            if c.len() > 1 { c.push('/') }
+            c.push_bytes(seg)
+        }
+    }
+    c
+}
+
+priv fn evaluate(path: [u8], rules: [u8], lists: [u64]) -> Vec<u8>
+requires lists.len() == 6 && path.len() <= 4096
+ensures { r => r.len() >= 4 && r[0] == 0 && r.len() <= path.len() + 4 &&
+    (r.len() == 4 || r[4] == '/') }
+{
+    if path.len() == 0 || path[0] != '/' { return [0, 1, 0, 0] }
+    if !path.is_valid_utf8() { return [0, 2, 0, 0] }
+    for b in path {
+        if b == '*' || b == '?' || b == '[' || b == ']' { return [0, 3, 0, 0] }
+    }
+    let c = canonicalize(path)
+    if c.is_empty() { return [0, 4, 0, 0] }
+    let verdict = policy(path, c.view_of(), rules, lists)
+    let response: Vec<u8> = [0, verdict]
+    response.push_u16_be(c.len().to_u16())
+    response.append_copy(c)
+    response
+}

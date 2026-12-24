@@ -1,0 +1,197 @@
+namespace core
+
+priv fn field(mut body: Vec<u8>, data: [u8]) {
+    body.push_u16_be(data.len().to_u16())
+    body.push_bytes(data)
+}
+
+priv fn request(op: u8, data: [u8]) -> Vec<u8> {
+    let body: Vec<u8> = [op]
+    field(mut body, data)
+    body
+}
+
+priv fn command(data: [u8], classes: [u8], raw: u8) -> Vec<u8> {
+    let body = request(3, data)
+    body.push(raw)
+    field(mut body, classes)
+    handle_frame(body.view_of())
+}
+
+priv fn path_case(path: [u8], lists: Vec<Vec<str>>) -> Vec<u8> {
+    let body = request(1, path)
+    for group in lists {
+        body.push_u16_be(group.len().to_u16())
+        for entry in group { field(mut body, entry) }
+    }
+    handle_frame(body.view_of())
+}
+
+priv fn demo(input: [u8], mode: bool, code: u8, canonical: [u8]) -> bool {
+    let lists: Vec<Vec<str>> = [
+        ["/demo/dev/**", "**/.demo-keys/**"], ["/demo/dev/null"],
+        ["**/secrets/**"], ["**/app/**/*.conf"], [], ["/demo/private/**"]
+    ]
+    if mode { lists[4].push("/demo/**") }
+    let expected: Vec<u8> = [0, code]
+    field(mut expected, canonical)
+    path_case(input, lists) == expected
+}
+
+test "section 3 UTF16 pairs lower exceptions and every frozen mapping" {
+    assert lower('A') == 'a'
+    assert lower(0x212a) == 'k'
+    assert lower(0x130) == 0x130
+    for i in 0u64..UPPER.len() { assert lower(UPPER[i]) == LOWER[i] }
+    for u in 0xd800u16..=0xdfff { assert lower(u) == u }
+    assert key("𐐀😀") == [0xd801, 0xdc00, 0xd83d, 0xde00]
+    assert key("Kİ") == [107, 0x130]
+}
+
+test "section 3 exact whitespace and UTF8 exclusion boundaries" {
+    assert blank("")
+    assert blank("\t\n\x0b\x0c\r ")
+    for c in 0u32..=0x3001 {
+        let expected = (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 ||
+            (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+        let text: str = ""
+        text.push_char(std.text.Char(c))
+        assert blank(text) == expected
+    }
+    let invalid: Vec<Vec<u8>> = [b"\x80", b"\xc0\x80", b"\xe0\x9f\xbf", b"\xed\xa0\x80",
+        b"\xf0\x8f\xbf\xbf", b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80", b"\xe2\x82"]
+    for data in invalid {
+        assert command(data.view_of(), b"", 1) == [0, 0, 3, 2, 1, 0, 255, 255]
+    }
+}
+
+priv fn glob(g: str, s: str) -> bool {
+    let pattern = key(g)
+    let text = key(s)
+    matches(pattern.view_of(), text.view_of())
+}
+
+test "section 4 anchored glob examples and terminal LF" {
+    assert !glob("/demo/**", "/demo/a\nb")
+    assert glob("/demo/*", "/demo/a\nb")
+    assert glob("/demo/**", "/demo/a\n")
+    assert !glob("/demo/**", "/demo/a\n\n")
+    assert glob("/demo/*", "/demo/")
+    assert glob("**/x", "/x")
+    assert !glob("/demo/?", "/demo/😀")
+    assert glob("/demo/??", "/demo/😀")
+    assert glob("**/*.key", "/demo/a.Key")
+    assert !glob("/i", "/İ")
+    assert glob("/DEMO/A", "/demo/a")
+    assert glob("", "")
+    assert glob("", "\n")
+    assert !glob("", "\n\n")
+    assert glob("***", "/\n")
+    assert !glob("****", "a\nb")
+    assert glob("[]\\", "[]\\")
+    assert !glob("?", "/")
+}
+
+test "section 5 safe keys protected raw paths and default override" {
+    assert demo("/demo/dev/null", false, 0, "/demo/dev/null")
+    assert demo("/DEMO/DEV/NULL", false, 0, "/DEMO/DEV/NULL")
+    assert demo("/demo/dev/null/", false, 5, "/demo/dev/null")
+    assert demo("/demo/dev/./null", false, 5, "/demo/dev/null")
+    assert demo("/demo/dev/null\n", false, 5, "/demo/dev/null\n")
+    assert demo("/demo/x/../.demo-keys/../ok", false, 5, "/demo/ok")
+    assert demo("/demo/secrets/token.txt", false, 8, "/demo/secrets/token.txt")
+    assert demo("/demo/secrets/app/a/b.conf", false, 0, "/demo/secrets/app/a/b.conf")
+    assert path_case("/a", [[], [], [], ["**"], [], ["**"]]) == [0, 0, 0, 2, 47, 97]
+}
+
+test "section 5 canonical stack and refusal order" {
+    assert demo("/a//b/./c/", false, 0, "/a/b/c")
+    assert demo("/a/..", false, 0, "/")
+    assert demo("/..", false, 4, "")
+    assert demo("demo", false, 1, "")
+    assert demo(b"\xff", false, 1, "")
+    assert demo(b"/x\xff", false, 2, "")
+    assert demo("/a]", false, 3, "")
+    assert demo(b"/..\xff*", false, 2, "")
+    assert demo("/../?", false, 3, "")
+    assert demo("/a/../../b", false, 4, "")
+    assert demo(b"/\x00/../\x00", false, 0, b"/\x00")
+}
+
+test "section 5 allowlist excludes global rules but preserves explicit denies" {
+    assert demo("/demo/secrets/token.txt", true, 0, "/demo/secrets/token.txt")
+    assert demo("/demo/private/x", true, 7, "/demo/private/x")
+    assert demo("/other", true, 6, "/other")
+    assert demo("/demo/dev/tty", true, 5, "/demo/dev/tty")
+}
+
+priv fn tokens(input: [u8], stages: Vec<Vec<Vec<u8>>>) -> bool {
+    let expected: Vec<u8> = [0, 0, 0]
+    expected.push_u16_be(stages.len().to_u16())
+    for stage in stages {
+        expected.push_u16_be(stage.len().to_u16())
+        for token in stage { field(mut expected, token.view_of()) }
+    }
+    let body = request(2, input)
+    handle_frame(body.view_of()) == expected
+}
+
+test "section 6 byte tokens quoting comments and literal expansion" {
+    assert tokens(b"a \"\\\\\" b", [[b"a", b"\\", b"b"]])
+    assert tokens(b"a\"\\q\"", [[b"a\\q"]])
+    assert tokens(b"a\"b\"c '' d", [[b"abc", b"", b"d"]])
+    assert tokens(b"\"\"#", [[b"#"]])
+    assert tokens("a#b", [[b"a#b"]])
+    assert tokens("'x'~", [[b"x~"]])
+    assert tokens(b"ls \xff\xfe", [[b"ls", b"\xff\xfe"]])
+    assert tokens(b"a\x00b", [[b"a\x00b"]])
+    assert tokens("a ]", [[b"a", b"]"]])
+    assert tokens("", [])
+}
+
+test "section 6 descriptor elision ampersand and append redirects" {
+    assert tokens("cat f 2>/dev/null | wc", [[b"cat", b"f"], [b"wc"]])
+    assert tokens("a >\t/dev/null", [[b"a"]])
+    assert tokens("a >>/dev/null|b", [[b"a"], [b"b"]])
+    assert tokens("a >&2", [[b"a"]])
+    assert tokens("a &>/dev/null", [[b"a"]])
+    assert tokens("a&>> /dev/null", [[b"a"]])
+    assert tokens("2>/dev/null", [])
+    assert lex("002>&127|a") == [0, 5, 0]
+    assert tokens("a 002>&127|b", [[b"a"], [b"b"]])
+}
+
+test "section 6 lexer error codes details and precedence" {
+    assert lex(b"a\"\\\"") == [0, 1, 0]
+    assert lex(b"a\"\\\x24\"") == [0, 2, 36]
+    assert lex(b"\"\x60\"") == [0, 2, 96]
+    assert lex("a &>&1") == [0, 3, 0]
+    assert lex("ls * ;") == [0, 4, 0]
+    assert lex("a||b") == [0, 5, 0]
+    assert lex("| a") == [0, 5, 0]
+    assert lex("a x>/dev/null") == [0, 6, 0]
+    assert lex("\"a\">/dev/null") == [0, 6, 0]
+    assert lex("a 1>2") == [0, 6, 0]
+    assert lex("a >/dev/null;") == [0, 6, 0]
+    assert lex("#a") == [0, 7, 0]
+    let controls = b"<(){}\x60\x24\\\n\r"
+    for b in controls { assert lex([b]) == [0, 8, b] }
+    assert lex("* '") == [0, 9, 0]
+    assert lex("a |") == [0, 10, 0]
+    assert lex("ls *|") == [0, 10, 0]
+    assert lex("ls ~") == [0, 11, 0]
+    assert lex("a=~") == [0, 11, 0]
+}
+
+test "section 6 aggregation decisions causes tiers and decisive index" {
+    assert command("a|b|c", [0, 2, 1], 0) == [0, 1, 2, 0, 0, 0, 0, 2]
+    assert command("a|b|c", [4, 1, 5], 0) == [0, 0, 3, 1, 0, 0, 0, 2]
+    assert command("a|b|c", [3, 4, 2], 0) == [0, 0, 3, 2, 0, 0, 0, 0]
+    assert command("a", [0], 1) == [0, 2, 0, 0, 0, 0, 255, 255]
+    assert command(" ", [5], 1) == [0, 0, 3, 2, 2, 0, 255, 255]
+    assert command("*", [], 0) == [0, 0, 3, 1, 3, 11, 255, 255]
+    assert command(";", [5], 0) == [0, 0, 3, 2, 3, 4, 255, 255]
+    assert command(";", [], 1) == [0, 0, 3, 1, 3, 4, 255, 255]
+    assert command("2>/dev/null", [], 1) == [0, 0, 3, 2, 4, 0, 255, 255]
+    assert command("a", [], 1) == [5]
+}

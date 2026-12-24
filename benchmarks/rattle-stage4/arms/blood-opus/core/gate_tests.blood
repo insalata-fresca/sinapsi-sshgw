@@ -1,0 +1,155 @@
+/// Tests of section 7: statuses, their precedence, caps, and whole frames against the reference.
+namespace core.tests
+
+/// The status byte the gate answers `body` with.
+priv fn status(body: [u8]) -> u8 { core.gate.handle_frame(body)[0] }
+
+/// `n` copies of one list entry.
+priv fn copies(n: u64, entry: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..n { out.push(entry.to_vec()) }
+    out
+}
+
+/// `/` followed by `a`s, `n` bytes in all.
+priv fn long_path(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled<u8>(n, 'a')
+    out[0] = '/'
+    out
+}
+
+test "unknown opcodes ignore the rest of the body" {
+    assert core.gate.handle_frame([0x00]) == [0x02]
+    assert core.gate.handle_frame([0x04, 0xFF, 0xFF]) == [0x02]
+    assert core.gate.handle_frame([0xFF]) == [0x02]
+}
+
+test "structure is validated over the whole payload first" {
+    assert core.gate.handle_frame([0x01]) == [0x01]
+    assert core.gate.handle_frame([0x02, 0x00]) == [0x01]
+    assert core.gate.handle_frame([0x02, 0x00, 0x02, 0x61]) == [0x01]
+    assert core.gate.handle_frame([0x02, 0x00, 0x00, 0x00]) == [0x01]
+    // A bad class or flag wins even where evaluation would never look.
+    assert core.gate.handle_frame(verdict_body(b"\xFF", 0, [6])) == [0x01]
+    assert core.gate.handle_frame(verdict_body(b"a", 2, [0])) == [0x01]
+    assert core.gate.handle_frame(verdict_body(b"a|b", 0, [5, 6])) == [0x01]
+    // Malformed outranks a broken cap: 65 classes, the last out of range.
+    let classes: Vec<u8> = Vec.filled<u8>(65, 0)
+    assert core.gate.handle_frame(verdict_body(b"a", 0, classes)) == [0x03]
+    classes[64] = 9
+    assert core.gate.handle_frame(verdict_body(b"a", 0, classes)) == [0x01]
+}
+
+test "input caps sit exactly where section 7.3 puts them" {
+    let any: Vec<Vec<u8>> = [b"**"]
+    assert status(path_body(long_path(4_096), Rules { allow: any.clone() })) == 0x00
+    assert status(path_body(long_path(4_097), Rules { allow: any.clone() })) == 0x03
+    assert status(path_body(b"/a", Rules { deny: [long_path(256)] })) == 0x00
+    assert status(path_body(b"/a", Rules { deny: [long_path(257)] })) == 0x03
+    assert status(path_body(b"/a", Rules { safe: [long_path(256)] })) == 0x00
+    assert status(path_body(b"/a", Rules { safe: [long_path(257)] })) == 0x03
+    assert status(path_body(b"/a", Rules { safe: copies(32, b"/s") })) == 0x00
+    assert status(path_body(b"/a", Rules { safe: copies(33, b"/s") })) == 0x03
+    // The glob cap counts all five glob lists together and not `safe`.
+    assert status(path_body(b"/a", Rules { protected: copies(100, b"x"), deny: copies(156, b"x"), safe: copies(1, b"s") })) == 0x00
+    assert status(path_body(b"/a", Rules { protected: copies(100, b"x"), global_deny: copies(156, b"x"), allow: copies(1, b"x") })) == 0x03
+    // Each list counts: 200 globs elsewhere plus 57 in one list is one too many.
+    assert status(path_body(b"/a", Rules { deny: copies(200, b"x"), protected: copies(57, b"x") })) == 0x03
+    assert status(path_body(b"/a", Rules { deny: copies(200, b"x"), global_deny: copies(57, b"x") })) == 0x03
+    assert status(path_body(b"/a", Rules { deny: copies(200, b"x"), global_allow_override: copies(57, b"x") })) == 0x03
+    assert status(path_body(b"/a", Rules { deny: copies(200, b"x"), allow: copies(57, b"x") })) == 0x03
+    assert status(path_body(b"/a", Rules { allow: copies(200, b"x"), deny: copies(57, b"x") })) == 0x03
+    assert status(lex_body(Vec.filled<u8>(24_576, 'a'))) == 0x00
+    assert status(lex_body(Vec.filled<u8>(24_577, 'a'))) == 0x03
+    assert status(verdict_body(Vec.filled<u8>(24_577, 'a'), 0, [0])) == 0x03
+}
+
+test "bad policy follows the caps and precedes evaluation" {
+    assert status(path_body(b"/a", Rules { deny: [b"\xFF"] })) == 0x04
+    assert status(path_body(b"/a", Rules { global_allow_override: [b"\xC0\xAF"] })) == 0x04
+    assert status(path_body(b"/a", Rules { safe: [b"/A"] })) == 0x04
+    assert status(path_body(b"/a", Rules { safe: [b"\n"] })) == 0x04
+    // A relative path would be refused by evaluation, a long one by the caps.
+    assert status(path_body(b"a", Rules { allow: [b"\xFF"] })) == 0x04
+    assert status(path_body(long_path(4_097), Rules { allow: [b"\xFF"] })) == 0x03
+}
+
+test "responses are encoded as sections 7.4 and 7.5 say" {
+    assert core.gate.handle_frame(path_body(b"/a/./b", Rules {})) == [0, 0, 0, 4, 0x2F, 0x61, 0x2F, 0x62]
+    assert core.gate.handle_frame(path_body(b"a", Rules {})) == [0, 1, 0, 0]
+    assert core.gate.handle_frame(lex_body(b"")) == [0, 0, 0, 0, 0]
+    assert core.gate.handle_frame(lex_body(b"a ''|b")) == [0, 0, 0, 0, 2, 0, 2, 0, 1, 0x61, 0, 0, 0, 1, 0, 1, 0x62]
+    assert core.gate.handle_frame(lex_body(b"a (")) == [0, 8, 0x28]
+}
+
+test "whole frames equal the reference on statuses 0, 1, 2, 4 and 5" {
+    let seen: [u64; 6] = [0; 6]
+    verify.property(name: "frame", seed: 801, trials: 12000) { mut t =>
+        let body: Vec<u8> = draw_body(mut t)
+        t.show("body", body)
+        let got: Vec<u8> = core.gate.handle_frame(body)
+        seen[got[0].to_u64()] += 1
+        core.gate.is_response(got) && got == ref_handle(body)
+    }
+    // Status 3 needs large inputs; the caps test and the next property reach it.
+    assert seen[0] > 5_000 && seen[1] > 500 && seen[2] > 20 && seen[4] > 3 && seen[5] > 50
+}
+
+test "short arbitrary bodies equal the reference" {
+    verify.property(name: "short_bodies", seed: 802, trials: 12000) { mut t =>
+        let body: Vec<u8> = [t.pick(5).to_u8()]
+        for _ in 0..t.pick(24) {
+            body.push(if t.pick(3) == 0 { t.pick(256).to_u8() } else { t.pick(3).to_u8() })
+        }
+        t.show("body", body)
+        core.gate.handle_frame(body) == ref_handle(body)
+    }
+}
+
+/// A body of any length up to 65,536 bytes made by repeating a short drawn pattern, behind a header
+/// that is honest about the payload length half the time.
+priv fn draw_large_body(mut t: std.Tape) -> Vec<u8> {
+    let size: u64 = match t.pick(5) {
+        0 => 65_536,
+        1 => t.uint_span(24_560, 24_600),
+        2 => t.uint_span(4_080, 4_120),
+        _ => t.uint_span(4, 65_536),
+    }
+    let pattern: Vec<u8> = draw_command(mut t, 6)
+    if pattern.is_empty() { pattern.push(t.pick(256).to_u8()) }
+    let out: Vec<u8> = Vec.with_capacity<u8>(size)
+    out.push(1 + t.pick(3).to_u8())
+    if t.bool() {
+        let left: u64 = size - 3
+        push_num(mut out, if left > 65_535 { 65_535 } else { left })
+    }
+    while out.len() < size {
+        for b in pattern {
+            if out.len() < size { out.push(b) }
+        }
+    }
+    out
+}
+
+test "arbitrary bodies up to 65,536 bytes get one legal response equal to the reference" {
+    let largest: u64 = 0
+    let limited: u64 = 0
+    verify.property(name: "large_bodies", seed: 803, trials: 400) { mut t =>
+        let body: Vec<u8> = draw_large_body(mut t)
+        if body.len() > largest { largest = body.len() }
+        let got: Vec<u8> = core.gate.handle_frame(body)
+        if got[0] == 0x03 { limited += 1 }
+        core.gate.is_response(got) && got == ref_handle(body)
+    }
+    assert largest == 65_536
+    assert limited > 20
+}
+
+test "the costliest policy a frame can hold is answered" {
+    // 230 globs of 256 bytes over a 4,096-byte path keep every state word live on every unit.
+    let glob: Vec<u8> = []
+    while glob.len() < 256 { glob.push_bytes(b"*a") }
+    let body: Vec<u8> = path_body(long_path(4_096), Rules { protected: copies(230, glob) })
+    assert body.len() <= core.gate.MAX_BODY
+    assert core.gate.handle_frame(body).len() == 4 + 4_096
+}

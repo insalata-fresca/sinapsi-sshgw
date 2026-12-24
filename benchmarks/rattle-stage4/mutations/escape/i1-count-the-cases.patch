@@ -1,0 +1,29 @@
+--- a/core/verify_pbt_tests.blood
++++ b/core/verify_pbt_tests.blood
+@@ -285,6 +285,7 @@
+ // ---------------------------------------------------------------------------
+ 
+ test "pbt I1 protected dominance holds regardless of allow or override" {
++    let seen: verify.ReachTracker = verify.ReachTracker.new()
+     verify.property(verify.TrialOptions { seed: 4001u64, trials: 500u64, name: "i1_protected_dominance" }) { mut t =>
+         let p: Vec<u8> = gen_abs_path(mut t, 18u64)
+         let prot: Vec<Vec<u8>> = gen_glob_list(mut t, 4u64, 10u64)
+@@ -334,6 +335,10 @@
+             if glob_match(prot[i].view_of(), canon) { match_c = true }
+             if glob_match(prot[i].view_of(), p.view_of()) { match_p = true }
+         }
++        let only_raw: bool = (!safe_p && match_p) && !(!safe_c && match_c)
++        let only_canonical: bool = (!safe_c && match_c) && !(!safe_p && match_p)
++        let _ = seen.sometimes("only the raw path is protected", only_raw)
++        let _ = seen.sometimes("only the canonical path is protected", only_canonical)
+         let prot_holds: bool = (!safe_c && match_c) || (!safe_p && match_p)
+         if prot_holds {
+             v == VERDICT_DENY_PROTECTED && v != VERDICT_ALLOW
+@@ -341,6 +346,7 @@
+             v != VERDICT_DENY_PROTECTED
+         }
+     }
++    seen.assert_all()
+ }
+ 
+ // ---------------------------------------------------------------------------

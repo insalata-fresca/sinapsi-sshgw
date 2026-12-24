@@ -1,0 +1,115 @@
+/// Text primitives of section 3: strict UTF-8, UTF-16 units, the `LOWER` fold, keys and blankness.
+///
+/// The scanners here and in the rest of the core walk `for at in 0..n` and skip the bytes a longer
+/// step already consumed (`at < resume`). Contract clauses may only call functions the checker
+/// accepts as total: a `for` over a half-open range is, a `while` or anything that allocates is not.
+namespace core.text
+
+/// One decoded Unicode scalar and the number of bytes it occupies.
+@derive(Copy, Eq, Show)
+pub struct Scalar {
+    pub code: u32
+    pub width: u64
+}
+
+/// The well-formed scalar starting at `s[at]` (RFC 3629: shortest form, no surrogate, at most
+/// U+10FFFF), or `.None` when the bytes there are not valid UTF-8.
+pub fn scalar_at(s: [u8], at: u64) -> Option<Scalar>
+    requires at < s.len()
+    ensures { r => scalar_is_sound(r, s.len() - at) }
+{
+    let lead: u32 = s[at].to_u32()
+    if lead < 0x80 { return .Some(Scalar { code: lead, width: 1 }) }
+    let width: u64 = if lead >= 0xC2 && lead <= 0xDF { 2 } else if lead >= 0xE0 && lead <= 0xEF { 3 } else if lead >= 0xF0 && lead <= 0xF4 { 4 } else { return .None }
+    if s.len() - at < width { return .None }
+    let code: u32 = if width == 2 { lead & 0x1F } else if width == 3 { lead & 0x0F } else { lead & 0x07 }
+    for i in at + 1..at + width {
+        let next: u32 = s[i].to_u32()
+        if next & 0xC0 != 0x80 { return .None }
+        code = (code << 6) | (next & 0x3F)
+    }
+    let least: u32 = if width == 2 { 0x80 } else if width == 3 { 0x800 } else { 0x10000 }
+    if code < least || code > 0x10FFFF || is_surrogate(code) { return .None }
+    .Some(Scalar { code, width })
+}
+
+/// Postcondition of `scalar_at`: a decoded scalar is a Unicode scalar value that fits in `room`.
+priv fn scalar_is_sound(decoded: Option<Scalar>, room: u64) -> bool {
+    match decoded {
+        .Some(c) => c.width >= 1 && c.width <= 4 && c.width <= room && c.code <= 0x10FFFF && !is_surrogate(c.code),
+        .None => true,
+    }
+}
+
+/// Whether `code` lies in the surrogate range U+D800..U+DFFF.
+pub fn is_surrogate(code: u32) -> bool { code >= 0xD800 && code <= 0xDFFF }
+
+/// Whether `s` is valid UTF-8 as section 3 defines it.
+pub fn is_utf8(s: [u8]) -> bool {
+    let resume: u64 = 0
+    for at in 0..s.len() {
+        if at < resume { continue }
+        if scalar_at(s, at) is .Some(c) { resume = at + c.width } else { return false }
+    }
+    true
+}
+
+/// `LOWER(u)` for one UTF-16 unit. The table holds neither U+0130 nor any surrogate, so both fold
+/// to themselves.
+pub fn lower(unit: u16) -> u16
+    ensures { r => r == unit || unit != 0x0130 && !is_surrogate(unit.to_u32()) }
+{
+    if unit < 0x80 {
+        return if unit >= 'A' && unit <= 'Z' { unit + 0x20 } else { unit }
+    }
+    let lo: u64 = 0
+    let hi: u64 = FOLD_FROM.len()
+    // 1,172 rows halve to nothing in 11 rounds.
+    for _ in 0..11 {
+        if lo >= hi { break }
+        let mid: u64 = lo + (hi - lo) / 2
+        let from: u16 = FOLD_FROM[mid]
+        if from == unit { return FOLD_TO[mid] }
+        if from < unit { lo = mid + 1 } else { hi = mid }
+    }
+    unit
+}
+
+/// `KEY(s)`: the UTF-16 units of `s`, each folded with `LOWER`; `.None` when `s` is not valid UTF-8.
+pub fn key_of(s: [u8]) -> Option<Vec<u16>>
+    ensures { r => r is .None || r is .Some(key) && key.len() <= s.len() }
+{
+    let key: Vec<u16> = Vec.with_capacity<u16>(s.len())
+    let resume: u64 = 0
+    for at in 0..s.len() {
+        if at < resume { continue }
+        let .Some(c) = scalar_at(s, at) else { return .None }
+        if c.code <= 0xFFFF {
+            key.push(lower(c.code.to_u16()))
+        } else {
+            let high: u32 = c.code - 0x10000
+            key.push((0xD800 + (high >> 10)).to_u16())
+            key.push((0xDC00 + (high & 0x3FF)).to_u16())
+        }
+        resume = at + c.width
+    }
+    .Some(key)
+}
+
+/// Whether one scalar is in the section 3 whitespace set.
+pub fn is_blank_scalar(code: u32) -> bool {
+    match code {
+        0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => code >= 0x09 && code <= 0x0D || code >= 0x2000 && code <= 0x200A,
+    }
+}
+
+/// Whether `s` is valid UTF-8 made only of whitespace scalars. The empty string is blank.
+pub fn is_blank(s: [u8]) -> bool {
+    let resume: u64 = 0
+    for at in 0..s.len() {
+        if at < resume { continue }
+        if scalar_at(s, at) is .Some(c) && is_blank_scalar(c.code) { resume = at + c.width } else { return false }
+    }
+    true
+}

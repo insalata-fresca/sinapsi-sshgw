@@ -1,0 +1,183 @@
+/// Tests of sections 6.3 and 6.4: aggregation examples, invariants I3 and I4, and a finite model of
+/// the fold over every class sequence up to length five.
+namespace core.tests
+
+/// The classes of wire bytes; bytes above `0x05` are left out.
+pub fn classes_of(bytes: [u8]) -> Vec<core.verdict.Class> {
+    let out: Vec<core.verdict.Class> = []
+    for b in bytes {
+        let .Some(class) = core.verdict.Class.from_byte(b) else { continue }
+        out.push(class)
+    }
+    out
+}
+
+/// The verdict of `cmd` as the response the gate sends.
+priv fn respond(cmd: [u8], hit: u8, classes: [u8]) -> Vec<u8> { core.gate.handle_frame(verdict_body(cmd, hit, classes)) }
+
+test "aggregation examples of section 6.4" {
+    assert respond(b"a|b|c", 0, [0, 2, 1]) == [0, 1, 2, 0, 0, 0, 0, 2]
+    assert respond(b"a|b|c", 0, [4, 1, 5]) == [0, 0, 3, 1, 0, 0, 0, 2]
+}
+
+test "aggregation consequences of section 6.4" {
+    // Secret dominates an earlier forbidden; later segments are not inspected.
+    assert respond(b"a|b|c", 0, [3, 5, 5]) == [0, 0, 3, 1, 0, 0, 0, 1]
+    // The first classification deny stays decisive.
+    assert respond(b"a|b|c", 0, [1, 4, 3]) == [0, 0, 3, 2, 0, 0, 0, 1]
+    assert respond(b"a|b|c", 0, [3, 2, 0]) == [0, 0, 3, 2, 0, 0, 0, 0]
+    // The last approval is decisive.
+    assert respond(b"a|b|c", 0, [1, 1, 0]) == [0, 1, 1, 0, 0, 0, 0, 1]
+    assert respond(b"a|b", 1, [0, 0]) == [0, 2, 0, 0, 0, 0, 0xFF, 0xFF]
+}
+
+test "pre-checks fail closed" {
+    assert respond(b"\xFF", 1, []) == [0, 0, 3, 2, 1, 0, 0xFF, 0xFF]
+    assert respond(b"", 1, [5]) == [0, 0, 3, 2, 2, 0, 0xFF, 0xFF]
+    assert respond(b"\xE3\x80\x80\n", 1, []) == [0, 0, 3, 2, 2, 0, 0xFF, 0xFF]
+    assert respond(b"a;", 0, []) == [0, 0, 3, 2, 3, 4, 0xFF, 0xFF]
+    assert respond(b"a;", 1, []) == [0, 0, 3, 1, 3, 4, 0xFF, 0xFF]
+    assert respond(b"ls *", 0, [0]) == [0, 0, 3, 1, 3, 0x0B, 0xFF, 0xFF]
+    assert respond(b"2>/dev/null", 1, [0]) == [0, 0, 3, 2, 4, 0, 0xFF, 0xFF]
+    assert respond(b"a", 0, []) == [5]
+    assert respond(b"a", 0, [0, 0]) == [5]
+}
+
+/// `count` one-letter stages of `width` tokens each.
+priv fn pipeline(count: u64, width: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..count {
+        if i > 0 { out.push('|') }
+        for _ in 0..width { out.push_bytes(b"a ") }
+    }
+    out
+}
+
+test "output caps are checked after the lex and before the class count" {
+    let reads: Vec<u8> = Vec.filled<u8>(64, 0)
+    assert respond(pipeline(64, 8), 0, reads) == [0, 2, 0, 0, 0, 0, 0xFF, 0xFF]
+    assert respond(pipeline(65, 1), 0, reads) == [3]
+    assert respond(pipeline(1, 513), 0, []) == [3]
+    assert respond(pipeline(1, 512), 0, []) == [5]
+    assert core.gate.handle_frame(lex_body(pipeline(65, 1))) == [3]
+    assert core.gate.handle_frame(lex_body(pipeline(1, 513))) == [3]
+    // Every lexer error outranks the caps.
+    let bad: Vec<u8> = pipeline(65, 1)
+    bad.push(';')
+    assert respond(bad, 0, reads) == [0, 0, 3, 2, 3, 4, 0xFF, 0xFF]
+}
+
+test "aggregate equals the reference on every cause" {
+    let causes: [u64; 5] = [0; 5]
+    let decisions: [u64; 3] = [0; 3]
+    verify.property(name: "aggregate", seed: 701, trials: 8000) { mut t =>
+        let cmd: Vec<u8> = draw_command(mut t, 8)
+        let hit: bool = t.bool()
+        let cls: Vec<u8> = draw_classes(mut t, cmd)
+        t.show("cmd", cmd)
+        t.show("classes", cls)
+        let got: Vec<u8> = respond(cmd, if hit { 1 } else { 0 }, cls)
+        if got.len() == 8 {
+            causes[got[4].to_u64()] += 1
+            decisions[got[1].to_u64()] += 1
+        }
+        got == ref_aggregate(cmd, hit, cls)
+    }
+    for n in causes { assert n > 5 }
+    for n in decisions { assert n > 100 }
+}
+
+test "I3: allow means a clean nonempty command whose classes are all read" {
+    let allowed: u64 = 0
+    verify.property(name: "I3", seed: 702, trials: 6000) { mut t =>
+        let cmd: Vec<u8> = draw_command(mut t, 8)
+        let cls: Vec<u8> = draw_classes(mut t, cmd)
+        t.show("cmd", cmd)
+        t.show("classes", cls)
+        let allow: bool = core.verdict.is_allow(core.verdict.aggregate(cmd, t.bool(), classes_of(cls)))
+        if allow { allowed += 1 }
+        let r: Lexed = ref_lex(cmd)
+        let clean: bool = cmd.view_of().is_valid_utf8() && !ref_blank(cmd) && r.code == 0 && r.segments.len() > 0 && r.segments.len() == cls.len()
+        let reads: bool = true
+        for c in cls {
+            if c != 0 { reads = false }
+        }
+        allow == (clean && reads)
+    }
+    assert allowed > 300
+}
+
+test "I4: a secret class dominates once the pre-checks pass" {
+    let reached: u64 = 0
+    verify.property(name: "I4", seed: 703, trials: 4000) { mut t =>
+        let cmd: Vec<u8> = draw_command(mut t, 8)
+        let count: u64 = ref_lex(cmd).segments.len()
+        t.assume(count > 0 && !ref_blank(cmd) && cmd.view_of().is_valid_utf8())
+        let cls: Vec<u8> = []
+        for _ in 0..count { cls.push(t.pick(6).to_u8()) }
+        if count > 0 {
+            let at: u64 = t.pick(count)
+            cls[at] = 5
+            reached += 1
+        }
+        t.show("cmd", cmd)
+        t.show("classes", cls)
+        let got: Vec<u8> = respond(cmd, t.pick(2).to_u8(), cls)
+        got.len() == 8 && got[1] == 0 && got[3] == 1
+    }
+    assert reached > 1000
+}
+
+/// Class sequences as states: each action appends one class byte. `broken` plants a fold in which a
+/// trailing approval lifts an earlier classification deny.
+@derive(Copy)
+pub struct FoldModel { pub longest: u64, pub broken: bool }
+
+priv fn model_fold(m: FoldModel, s: Vec<u8>) -> core.verdict.Verdict {
+    let v: core.verdict.Verdict = core.verdict.fold(classes_of(s))
+    if m.broken && v.deny_kind is .Classification && s[s.len() - 1] == 1 { v.decision = .RequiresApproval }
+    v
+}
+
+impl verify.Model<Vec<u8>, u8> for FoldModel {
+    fn init(_m: Self, mut out: Vec<Vec<u8>>) { out.push([]) }
+    fn actions(_m: Self, _s: Vec<u8>, mut out: Vec<u8>) {
+        for class in 0u8..6 { out.push(class) }
+    }
+    fn step(m: Self, s: Vec<u8>, class: u8) -> Option<Vec<u8>> {
+        if s.len() == m.longest { return .None }
+        let next: Vec<u8> = s.clone()
+        next.push(class)
+        .Some(next)
+    }
+    fn check(m: Self, s: Vec<u8>, mut broken: Vec<verify.FailureId>) {
+        if s.is_empty() { return }
+        let v: core.verdict.Verdict = model_fold(m, s)
+        let blocked: bool = s.contains(3) || s.contains(4)
+        let writes: bool = s.contains(1) || s.contains(2)
+        if (v.decision is .Allow) != !(blocked || writes || s.contains(5)) { broken.push(verify.FailureId.invariant("state", .Custom("I3"))) }
+        if core.verdict.denies_secret(v) != s.contains(5) { broken.push(verify.FailureId.invariant("state", .Custom("I4"))) }
+        if blocked && !(v.decision is .Deny) { broken.push(verify.FailureId.invariant("state", .Custom("lifted deny"))) }
+        if v.decision is .RequiresApproval && (v.tier is .WriteIrreversible) != s.contains(2) { broken.push(verify.FailureId.invariant("state", .Custom("tier"))) }
+    }
+}
+
+test "finite model: fold keeps I3, I4 and its deny over every class sequence up to length five" {
+    let found = verify.spec<FoldModel, Vec<u8>, u8>(FoldModel { longest: 5, broken: false }).try_explore(.{ name: "fold" })
+    found.verdict.assert_proved()
+    // 1 + 6 + 36 + 216 + 1,296 + 7,776 sequences.
+    assert found.space.states_len() == 9_331
+}
+
+test "finite model: a fold that lifts a deny is caught" {
+    let proof = verify.spec<FoldModel, Vec<u8>, u8>(FoldModel { longest: 3, broken: true }).try_explore(.{ name: "fold" }).verdict
+    verify.breaks("approval lifts deny", proof, kind: .Some(.Custom("lifted deny"))).assert_caught()
+}
+
+test "class bytes map one to one" {
+    for b in 0u8..6 { assert core.verdict.Class.from_byte(b) is .Some(_) }
+    assert core.verdict.Class.from_byte(6) is .None
+    assert core.verdict.Class.from_byte(255) is .None
+    assert core.verdict.Class.from_byte(0) is .Some(first) && first is .Read
+    assert core.verdict.Class.from_byte(5) is .Some(last) && last is .Secret
+}
