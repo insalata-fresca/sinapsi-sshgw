@@ -1,0 +1,94 @@
+-- The contract for the whole program: C5, the stream of requests. What an answer may be is in `rules/specs`.
+-- It holds of `main`: `Serving` after each system call, and `Exits` when it ends.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rules.specs use Answer, REFUSE, joined
+pub from Rattle.std.specs.System.Io use Own, all_calls
+from Rattle.std.specs.System.Io use Exchange, Transfers, is_transfer
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- Requests
+
+abbrev pub four : ℕ → List ℕ
+four n = [ n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256 ]
+
+abbrev pub frame : (body : List ℕ) → List ℕ
+frame body = four (length body) ++ body
+
+abbrev pub InRange : (size : ℕ) → Type 0
+InRange size = (3 ≤ size) × (size ≤ 65536)
+
+-- One answer for each body, in order.
+abbrev pub Answers : (bodies : List (List ℕ)) (answers : List ℕ) → Type 0
+Answers [] answers = answers ≡ []
+Answers (body ∷ bodies) answers =
+    (answer : ℕ) × (rest : List ℕ) × (answers ≡ answer ∷ rest)
+    × (InRange (length body) × Answer body answer)
+    × Answers bodies rest
+
+-- The calls so far read whole requests and then `left`, wrote their answers and then `extra`, and did nothing else.
+pub record Served (calls : List Exchange) (left extra : List ℕ) : Type 0 where
+  pub bodies : List (List ℕ)
+  pub answers : List ℕ
+  pub are_answers : Answers bodies answers
+  pub transfers : Transfers 0 1 calls (joined (map frame bodies) ++ left) (answers ++ extra)
+
+-- At most the length, or that and the start of what follows it. This may be all of one request.
+abbrev pub IsStart : (left : List ℕ) → Type 0
+IsStart left =
+    (length left ≤ 4)
+    ⊎ ((size : ℕ) × (part : List ℕ) × (left ≡ four size ++ part) × InRange size × (length part ≤ size))
+
+-- Something, but not all of a request.
+abbrev pub IsCut : (left : List ℕ) → Type 0
+IsCut left =
+    ((0 < length left) × (length left < 4))
+    ⊎ ((size : ℕ) × (part : List ℕ) × (left ≡ four size ++ part) × InRange size × (length part < size))
+
+abbrev pub IsOutOfRange : (left : List ℕ) → Type 0
+IsOutOfRange left = (size : ℕ) × (left ≡ four size) × ¬ InRange size
+
+-- ---- At any time
+
+-- At most one request has no answer yet, so each answer is out before the next request is read.
+abbrev pub Serving : List Exchange → Type 0
+Serving calls =
+    ((left : List ℕ) × Served calls left [] × IsStart left)
+    ⊎ ((left : List ℕ) × Served calls left [ REFUSE ] × IsOutOfRange left)
+
+-- ---- At the end
+
+abbrev pub EndsWith : List Exchange → (Exchange → Type 0) → Type 0
+EndsWith calls Holds =
+    (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds last
+
+abbrev pub has_succeeded : Exchange → Bool
+has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
+
+-- A read gave no more bytes, and no call had failed.
+abbrev pub InputEnded : List Exchange → Type 0
+InputEnded calls =
+    EndsWith calls (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))
+    × (all has_succeeded calls ≡ true)
+
+-- The last call was refused by the system, or was a write that took nothing.
+abbrev pub CallFailed : List Exchange → Type 0
+CallFailed calls = EndsWith calls λ last.
+    ((error : ℕ) × (last.result ≡ negsuc error))
+    ⊎ ((is_transfer "write" 1 last ≡ true) × (last.result ≡ pos 0))
+
+pub data Exits (calls : List Exchange) : (status : ℕ) → Type 0 where
+  between_requests : InputEnded calls → Served calls [] [] → Exits calls 0
+  inside_a_request : (left : List ℕ)
+      → InputEnded calls
+      → Served calls left []
+      → IsCut left
+      → Exits calls 2
+  out_of_range : (left : List ℕ) → Served calls left [ REFUSE ] → IsOutOfRange left → Exits calls 2
+  -- The statement does not name this case, and a program cannot rule it out.
+  failed : CallFailed calls → Exits calls 1

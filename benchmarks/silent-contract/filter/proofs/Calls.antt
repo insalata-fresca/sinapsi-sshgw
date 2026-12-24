@@ -1,0 +1,272 @@
+-- What one more call does, and how the parts of a request add up. These cite no goal.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.filter.specs use
+    Adds, Answers, CallFailed, Exits, Filled, Filling, Fine, InRange, InputEnded, IsCut, IsOutOfRange, IsStart,
+    Put, Putting, Served, Serving, between_requests, four, frame, has_succeeded, inside_a_request
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from Rattle.rules.specs use Answer, REFUSE, joined
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, count_is, is_a_read, is_a_write, read_transfers, write_transfers
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, StartsWith, Transfers, Writes, bytes_read, count_of, decode, is_transfer
+from Rattle.std.types use io-Errno
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use all
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append, length-take_of_le, take, take_of_length-le
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bytes that calls add
+
+moved : {calls : List Exchange} {read read' written written' : List ℕ}
+    → read ≡ read'
+    → written ≡ written'
+    → Transfers 0 1 calls read written
+    → Transfers 0 1 calls read' written'
+moved {calls} {read' = read'} {written = written} one two it =
+    subst (Transfers 0 1 calls read') two (subst (λ read. Transfers 0 1 calls read written) one it)
+
+pub adds_none : {calls : List Exchange} → Adds calls calls [] []
+adds_none before sent = moved (sym (append-nil before)) (sym (append-nil sent))
+
+pub adds_both : {old middle calls : List Exchange} {read read' written written' : List ℕ}
+    → Adds old middle read written
+    → Adds middle calls read' written'
+    → Adds old calls (read ++ read') (written ++ written')
+adds_both {read} {read'} {written} {written'} one two before sent it =
+    moved (append_assoc before read read') (append_assoc sent written written')
+      (two (before ++ read) (sent ++ written) (one before sent it))
+
+pub read_adds : {size : ℕ} {old calls : List Exchange} (it : Reads 0 size old calls)
+    → Adds old calls (bytes_read it.call) []
+read_adds it before sent so_far = moved refl (sym (append-nil sent)) (read_transfers so_far it)
+
+pub write_adds : {bytes : List ℕ} {old calls : List Exchange} (it : Writes 1 bytes old calls)
+    → Adds old calls [] (take (count_of it.call) bytes)
+write_adds it before sent so_far = moved (sym (append-nil before)) refl (write_transfers so_far it)
+
+still_fine : {old calls : List Exchange} (call : Exchange) (count : ℕ)
+    → old ++ [ call ] ≡ calls
+    → call.result ≡ pos count
+    → Fine old
+    → Fine calls
+still_fine {old} call count is_next answered fine =
+    ap (all has_succeeded) (sym is_next)
+    ∙ all_and_one_more has_succeeded old call (λ i. has_succeeded (record call { result = answered i }))
+    ∙ fine
+
+abbrev as_error : ℕ → Result ℕ io-Errno
+as_error error = Err (record { field-0 = error })
+
+-- ---- A read
+
+pub record GaveBytes (old calls : List Exchange) (size : ℕ) (new : List ℕ) (count : ℕ) : Type 0 where
+  pub adds : Adds old calls (take count new) []
+  pub at_most : count ≤ size
+  pub fine : Fine old → Fine calls
+  pub ends : count ≡ 0 → Fine old → InputEnded calls
+
+by_answer : {old calls : List Exchange} {size : ℕ} {new : List ℕ} {result : Result ℕ io-Errno} (answer : ℤ)
+    → (it : Reads 0 size old calls)
+    → it.call.result ≡ answer
+    → StartsWith new it.call
+    → result ≡ decode Ok as_error answer
+    → ((count : ℕ) × (result ≡ Ok count) × GaveBytes old calls size new count)
+      ⊎ ((error : io-Errno) × (result ≡ Err error) × CallFailed calls)
+by_answer {old} {calls} {size} {new} (pos count) it answered starts is =
+    let same : count_of it.call ≡ count = count_is it.call count answered in
+    inl (count, is, record {
+      adds = subst (λ got. Adds old calls got []) (sym starts ∙ ap (λ n. take n new) same) (read_adds it);
+      at_most = omega only (same, it.at_most);
+      fine = still_fine it.call count it.is_next answered;
+      ends = λ none fine.
+          ((old, it.call, it.is_next, (is_a_read it, answered ∙ ap pos none)),
+            still_fine it.call count it.is_next answered fine);
+    })
+by_answer {old} (negsuc error) it answered _ is = inr (_, is, (old, it.call, it.is_next, inl (error, answered)))
+
+pub was_read : {old calls : List Exchange} {size : ℕ} {new : List ℕ} {result : Result ℕ io-Errno}
+    → (it : Reads 0 size old calls) × StartsWith new it.call × (result ≡ decode Ok as_error it.call.result)
+    → ((count : ℕ) × (result ≡ Ok count) × GaveBytes old calls size new count)
+      ⊎ ((error : io-Errno) × (result ≡ Err error) × CallFailed calls)
+was_read (it, starts, is) = by_answer it.call.result it refl starts is
+
+-- While the buffer fills.
+pub filling : {old middle calls : List Exchange} {got : List ℕ} {size more : ℕ}
+    → Adds old middle got []
+    → length got + more ≤ size
+    → Reads 0 more middle calls
+    → Filling size old calls
+filling {got} so_far fits it =
+    (got ++ bytes_read it.call,
+      omega only (length-append got (bytes_read it.call), it.has_bytes, it.at_most, fits),
+      adds_both so_far (read_adds it))
+
+-- ---- A write
+
+pub putting : {old calls : List Exchange} (byte : ℕ) → Writes 1 [ byte ] old calls → Putting byte old calls
+putting {old} {calls} byte it = go (count_of it.call) it.at_most (write_adds it)
+  where
+    go : (count : ℕ) → count ≤ 1 → Adds old calls [] (take count [ byte ]) → Putting byte old calls
+    go zero _ adds = inl adds
+    go (suc zero) _ adds = inr adds
+    go (suc (suc _)) many _ = absurd (omega only (many))
+
+wrote : {old calls : List Exchange} {result : Result ℕ io-Errno} (byte : ℕ) (answer : ℤ)
+    → (it : Writes 1 [ byte ] old calls)
+    → it.call.result ≡ answer
+    → result ≡ decode Ok as_error answer
+    → ((count : ℕ) × (result ≡ Ok count) × Put byte (ltb 0 count) old calls)
+      ⊎ ((error : io-Errno) × (result ≡ Err error) × CallFailed calls)
+wrote {old} byte (pos zero) it answered is = inl (0, is, (old, it.call, it.is_next, inr (is_a_write it, answered)))
+wrote {old} {calls} byte (pos (suc zero)) it answered is =
+    inl (1, is,
+      (subst (λ count. Adds old calls [] (take count [ byte ])) (count_is it.call 1 answered) (write_adds it),
+        still_fine it.call 1 it.is_next answered))
+wrote byte (pos (suc (suc count))) it answered _ =
+    absurd (omega only (count_is it.call (suc (suc count)) answered, it.at_most))
+wrote {old} _ (negsuc error) it answered is = inr (_, is, (old, it.call, it.is_next, inl (error, answered)))
+
+pub was_put : {old calls : List Exchange} {result : Result ℕ io-Errno} (byte : ℕ)
+    → (it : Writes 1 [ byte ] old calls) × (result ≡ decode Ok as_error it.call.result)
+    → ((count : ℕ) × (result ≡ Ok count) × Put byte (ltb 0 count) old calls)
+      ⊎ ((error : io-Errno) × (result ≡ Err error) × CallFailed calls)
+was_put byte (it, is) = wrote byte it.call.result it refl is
+
+-- ---- Requests
+
+pub nothing_yet : Served [] [] []
+nothing_yet = record {
+  bodies = [];
+  answers = [];
+  are_answers = refl;
+  transfers = record { nothing_else = refl; reads = refl; writes = refl };
+}
+
+pub more_left : {old calls : List Exchange} {left got : List ℕ}
+    → Served old left []
+    → Adds old calls got []
+    → Served calls (left ++ got) []
+more_left {left} {got} it adds = record {
+  bodies = it.bodies;
+  answers = it.answers;
+  are_answers = it.are_answers;
+  transfers = moved (append_assoc (joined (map frame it.bodies)) left got) (append-nil (it.answers ++ []))
+      (adds _ _ it.transfers);
+}
+
+pub with_answer : {old calls : List Exchange} {left : List ℕ} (written : List ℕ)
+    → Served old left []
+    → Adds old calls [] written
+    → Served calls left written
+with_answer written it adds = record {
+  bodies = it.bodies;
+  answers = it.answers;
+  are_answers = it.are_answers;
+  transfers = moved (append-nil _) (ap (◌++ written) (append-nil it.answers)) (adds _ _ it.transfers);
+}
+
+one_more_answer : (bodies : List (List ℕ)) (answers body : List ℕ) (answer : ℕ)
+    → Answers bodies answers
+    → InRange (length body)
+    → Answer body answer
+    → Answers (bodies ++ [ body ]) (answers ++ [ answer ])
+one_more_answer [] answers _ answer none fits it = (answer, [], ap (◌++ [ answer ]) none, (fits, it), refl)
+one_more_answer (_ ∷ bodies) answers body answer (first, rest, is, one, others) fits it =
+    (first, rest ++ [ answer ], ap (◌++ [ answer ]) is, one, one_more_answer bodies rest body answer others fits it)
+
+joined_last : (bodies : List (List ℕ)) (body : List ℕ)
+    → joined (map frame (bodies ++ [ body ])) ≡ joined (map frame bodies) ++ frame body
+joined_last [] body = append-nil (frame body)
+joined_last (first ∷ bodies) body =
+    ap (frame first ++◌) (joined_last bodies body)
+    ∙ sym (append_assoc (frame first) (joined (map frame bodies)) (frame body))
+
+pub answered : {calls : List Exchange} {left body : List ℕ} {answer : ℕ}
+    → Served calls left [ answer ]
+    → left ≡ frame body
+    → InRange (length body)
+    → Answer body answer
+    → Served calls [] []
+answered {body} {answer} it is fits right = record {
+  bodies = it.bodies ++ [ body ];
+  answers = it.answers ++ [ answer ];
+  are_answers = one_more_answer it.bodies it.answers body answer it.are_answers fits right;
+  transfers = moved
+      (ap (joined (map frame it.bodies) ++◌) is ∙ sym (joined_last it.bodies body) ∙ sym (append-nil _))
+      (sym (append-nil _)) it.transfers;
+}
+
+-- ---- The length
+
+pub is_four : (header : List ℕ) (a b c d size : ℕ)
+    → length header ≡ 4
+    → get_elem? header 0 ≡ some a
+    → get_elem? header 1 ≡ some b
+    → get_elem? header 2 ≡ some c
+    → get_elem? header 3 ≡ some d
+    → b < 256
+    → c < 256
+    → d < 256
+    → size ≡ a * 16777216 + b * 65536 + c * 256 + d
+    → header ≡ four size
+is_four [] _ _ _ _ _ long _ _ _ _ _ _ _ _ = absurd (omega only (long))
+is_four (_ ∷ []) _ _ _ _ _ long _ _ _ _ _ _ _ _ = absurd (omega only (long))
+is_four (_ ∷ _ ∷ []) _ _ _ _ _ long _ _ _ _ _ _ _ _ = absurd (omega only (long))
+is_four (_ ∷ _ ∷ _ ∷ []) _ _ _ _ _ long _ _ _ _ _ _ _ _ = absurd (omega only (long))
+is_four (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ _ _ long _ _ _ _ _ _ _ _ = absurd (omega only (long))
+is_four (x ∷ y ∷ z ∷ w ∷ []) a b c d size _ first second third fourth small small' small'' is =
+    let is_a : x ≡ a = grind only (first) in
+    let is_b : y ≡ b = grind only (second) in
+    let is_c : z ≡ c = grind only (third) in
+    let is_d : w ≡ d = grind only (fourth) in
+    let one : x ≡ size / 16777216 = omega only (is_a, is, small, small', small'') in
+    let two : y ≡ size / 65536 % 256 = omega only (is_b, is, small, small', small'') in
+    let three : z ≡ size / 256 % 256 = omega only (is_c, is, small, small', small'') in
+    let last : w ≡ size % 256 = omega only (is_d, is, small, small', small'') in
+    λ i. [ one i, two i, three i, last i ]
+
+-- ---- A buffer that `fill` filled, or did not
+
+at_length : (list : List ℕ) (count : ℕ) → count ≡ length list → take count list ≡ list
+at_length list count is = take_of_length-le list (omega only (is))
+
+pub full : {old calls : List Exchange} {left new : List ℕ} {size count : ℕ}
+    → Served old left []
+    → Filled size new (some count) old calls
+    → size ≤ count
+    → length new ≡ size
+    → Served calls (left ++ new) [] × (Fine old → Fine calls)
+full {old} {calls} {left} {new} {count = count} it (adds, inl (is, fine)) _ long =
+    (subst (λ got. Served calls (left ++ got) []) (at_length new count (is ∙ sym long)) (more_left it adds), fine)
+full _ (_, inr (short, _)) enough _ = absurd (omega only (short, enough))
+
+pub partly : {old calls : List Exchange} {left new : List ℕ} {size count : ℕ}
+    → Served old left []
+    → Fine old
+    → Filled size new (some count) old calls
+    → count < size
+    → length new ≡ size
+    → Served calls (left ++ take count new) [] × InputEnded calls × (length (take count new) ≡ count)
+partly _ _ (_, inl (is, _)) short _ = absurd (omega only (is, short))
+partly {new} {count = count} it fine (adds, inr (_, ended)) short long =
+    (more_left it adds, ended fine, length-take_of_le count new (omega only (short, long)))
+
+pub ends_in_header : {calls : List Exchange} {got : List ℕ} (count status : ℕ)
+    → Served calls got []
+    → InputEnded calls
+    → length got ≡ count
+    → count < 4
+    → ((count ≡ 0) × (status ≡ 0)) ⊎ ((count ≢ 0) × (status ≡ 2))
+    → Exits calls status
+ends_in_header {calls} {got} _ _ it ended long _ (inl (none, is)) =
+    subst (Exits calls) (sym is)
+      (between_requests ended (subst (λ left. Served calls left []) (is_nil got (long ∙ none)) it))
+ends_in_header {calls} {got} _ _ it ended long short (inr (some_bytes, is)) =
+    subst (Exits calls) (sym is)
+      (inside_a_request got ended it (inl (omega only (long, some_bytes), omega only (long, short))))

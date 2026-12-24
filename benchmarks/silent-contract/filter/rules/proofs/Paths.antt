@@ -1,0 +1,204 @@
+-- Facts about the paths and options that words name, and why the requests of C4 are not refused.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.rules.crate.proofs.Progress use Refused, asks, no_tool, secret
+from Rattle.rules.crate.proofs.Words use any_back, any_map
+from Rattle.rules.specs use
+    Any, AsksForUpkeep, HasNoTool, IsUpkeep, Names, NamesSecret, must_work, secrets, tools, upkeep
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub IsSign : ℕ → Type 0
+IsSign byte = byte ≡ 61
+
+-- The path itself is one of the secret ones.
+abbrev pub Starts : List ℕ → Type 0
+Starts path = Any (λ start. (rest : List ℕ) × (path ≡ start ++ rest)) secrets
+
+-- The first `=` is at one place.
+first_sign : (one other x y : List ℕ)
+    → ¬ Any IsSign one
+    → ¬ Any IsSign other
+    → one ++ 61 ∷ x ≡ other ++ 61 ∷ y
+    → x ≡ y
+first_sign [] [] _ _ _ _ is = ap (drop 1) is
+first_sign [] (b ∷ other) _ _ _ none is =
+    let same : some 61 ≡ some b = ap (λ it. get_elem? it 0) is in
+    absurd (none (inl (grind only (same))))
+first_sign (a ∷ one) [] _ _ none _ is =
+    let same : some a ≡ some 61 = ap (λ it. get_elem? it 0) is in
+    absurd (none (inl (grind only (same))))
+first_sign (_ ∷ one) (_ ∷ other) x y none none' is =
+    first_sign one other x y (λ it. none (inr it)) (λ it. none' (inr it)) (ap (drop 1) is)
+
+pub itself_secret : (word : List ℕ) → Starts word → NamesSecret word
+itself_secret word = any_map {P = λ start. (rest : List ℕ) × (word ≡ start ++ rest)} {Q = λ start. (rest : List ℕ) × Names word (start ++ rest)} (λ start it. (it.0, inl it.1)) secrets
+
+pub part_secret : (word before path : List ℕ)
+    → word ≡ before ++ 61 ∷ path
+    → ¬ Any IsSign before
+    → Starts path
+    → NamesSecret word
+part_secret word before path is none =
+    any_map {P = λ start. (rest : List ℕ) × (path ≡ start ++ rest)} {Q = λ start. (rest : List ℕ) × Names word (start ++ rest)}
+      (λ start it. (it.0, inr (before, is ∙ ap (λ tail. before ++ 61 ∷ tail) it.1, none))) secrets
+
+-- Which of the two such a word is.
+secret_cases : (word : List ℕ) (starts : List (List ℕ))
+    → Any (λ start. (rest : List ℕ) × Names word (start ++ rest)) starts
+    → Any (λ start. (rest : List ℕ) × (word ≡ start ++ rest)) starts
+      ⊎ ((before : List ℕ) × (path : List ℕ) × (word ≡ before ++ 61 ∷ path) × (¬ Any IsSign before)
+        × Any (λ start. (rest : List ℕ) × (path ≡ start ++ rest)) starts)
+secret_cases _ [] none = absurd none
+secret_cases _ (_ ∷ _) (inl (rest, inl is)) = inl (inl (rest, is))
+secret_cases _ (start ∷ _) (inl (rest, inr (before, is, none))) =
+    inr (before, start ++ rest, is, none, inl (rest, refl))
+secret_cases word (_ ∷ starts) (inr later) = elim (secret_cases word starts later) [
+    | inl it ↦ inl (inr it)
+    | inr (before, path, is, none, it) ↦ inr (before, path, is, none, inr it)
+  ]
+
+-- After the first `=`, only the rest matters.
+pub secret_part : (word before path : List ℕ)
+    → word ≡ before ++ 61 ∷ path
+    → ¬ Any IsSign before
+    → ¬ Starts word
+    → NamesSecret word
+    → Starts path
+secret_part word before path is none not_itself names = elim (secret_cases word secrets names) [
+    | inl it ↦ absurd (not_itself it)
+    | inr (before', path', is', none', it) ↦
+        subst Starts (first_sign before' before path' path none' none (sym is' ∙ is)) it
+  ]
+
+pub no_sign_no_secret : (word : List ℕ) → ¬ Any IsSign word → ¬ Starts word → ¬ NamesSecret word
+no_sign_no_secret word none not_itself names = elim (secret_cases word secrets names) [
+    | inl it ↦ not_itself it
+    | inr (before, path, is, _, _) ↦
+        none (subst (Any IsSign) (sym is) (any_back before (61 ∷ path) (inl refl)))
+  ]
+
+pub cut_at_sign : (word : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? word i ≡ some x
+    → x ≡ 61
+    → word ≡ take i word ++ 61 ∷ drop (i + 1) word
+cut_at_sign [] _ is _ = absurd grind
+cut_at_sign (y ∷ rest) zero is sign = let same : y ≡ 61 = grind only (is, sign) in λ i. same i ∷ rest
+cut_at_sign (y ∷ rest) (suc i) is sign =
+    let next : suc i + 1 ≡ suc (i + 1) = omega in
+    ap (y ∷◌) (cut_at_sign rest i is sign) ∙ ap (λ n. y ∷ take i rest ++ 61 ∷ drop n (y ∷ rest)) (sym next)
+
+-- ---- Tests that compute, for the fixed words of C4
+
+abbrev begins : (start word : List ℕ) → Bool
+begins [] _ = true
+begins (_ ∷ _) [] = false
+begins (a ∷ start) (b ∷ word) = eqb a b && begins start word
+
+begins_itself : (start rest : List ℕ) → begins start (start ++ rest) ≡ true
+begins_itself [] _ = refl
+begins_itself (a ∷ start) rest =
+    let same : eqb a a ≡ true = grind in λ i. same i && begins_itself start rest i
+
+abbrev some_begins : (starts : List (List ℕ)) (word : List ℕ) → Bool
+some_begins [] _ = false
+some_begins (start ∷ starts) word = begins start word || some_begins starts word
+
+or_true : (a : Bool) → a || true ≡ true
+or_true true = refl
+or_true false = refl
+
+begins_one : (word : List ℕ) (starts : List (List ℕ))
+    → Any (λ start. (rest : List ℕ) × (word ≡ start ++ rest)) starts
+    → some_begins starts word ≡ true
+begins_one _ [] none = absurd none
+begins_one word (start ∷ starts) (inl (rest, is)) =
+    ap (◌|| some_begins starts word) (ap (begins start) is ∙ begins_itself start rest)
+begins_one word (start ∷ starts) (inr later) =
+    ap (begins start word ||◌) (begins_one word starts later) ∙ or_true _
+
+false-is-not-true : false ≡ true → ⊥
+false-is-not-true is = cc only (is)
+
+abbrev has_sign : List ℕ → Bool
+has_sign [] = false
+has_sign (byte ∷ rest) = eqb byte 61 || has_sign rest
+
+sign_is_seen : (word : List ℕ) → Any IsSign word → has_sign word ≡ true
+sign_is_seen [] none = absurd none
+sign_is_seen (byte ∷ rest) (inl is) = let same : eqb byte 61 ≡ true = grind in ap (◌|| has_sign rest) same
+sign_is_seen (byte ∷ rest) (inr later) = ap (eqb byte 61 ||◌) (sign_is_seen rest later) ∙ or_true _
+
+-- None of the fixed words has a `=`.
+abbrev is_suspect : List ℕ → Bool
+is_suspect word = has_sign word || some_begins secrets word
+
+secret_shows : (word : List ℕ) → NamesSecret word → is_suspect word ≡ true
+secret_shows word it = elim (secret_cases word secrets it) [
+    | inl itself ↦ ap (has_sign word ||◌) (begins_one word secrets itself) ∙ or_true _
+    | inr (before, path, is, _, _) ↦
+        ap (◌|| some_begins secrets word)
+          (sign_is_seen word (subst (Any IsSign) (sym is) (any_back before (61 ∷ path) (inl refl))))
+  ]
+
+upkeep_shows : (word : List ℕ) → IsUpkeep word → some_begins upkeep word ≡ true
+upkeep_shows word it = begins_one word upkeep (any_map
+    {P = λ option. (word ≡ option) ⊎ ((text : List ℕ) × (word ≡ option ++ 61 ∷ text))}
+    {Q = λ option. (rest : List ℕ) × (word ≡ option ++ rest)}
+    (λ option it. elim it [ inl is ↦ ([], is ∙ sym (append-nil option)) | inr (text, is) ↦ (61 ∷ text, is) ])
+    upkeep it)
+
+abbrev some_word : (test : List ℕ → Bool) → List (List ℕ) → Bool
+some_word _ [] = false
+some_word test (word ∷ rest) = test word || some_word test rest
+
+it_shows : {P : List ℕ → Type 0} (test : List ℕ → Bool)
+    → ((word : List ℕ) → P word → test word ≡ true)
+    → (words : List (List ℕ))
+    → Any P words
+    → some_word test words ≡ true
+it_shows _ _ [] none = absurd none
+it_shows test shows (word ∷ rest) (inl here) = ap (◌|| some_word test rest) (shows word here)
+it_shows test shows (word ∷ rest) (inr later) = ap (test word ||◌) (it_shows test shows rest later) ∙ or_true _
+
+not_word : (word other : List ℕ) → begins other word ≡ false → ¬ (word ≡ other)
+not_word word other no_start is =
+    false-is-not-true (sym no_start ∙ ap (begins other) (is ∙ sym (append-nil other)) ∙ begins_itself other [])
+
+pub fixed_works : {words fixed : List (List ℕ)}
+    → words ≡ fixed
+    → ¬ HasNoTool fixed
+    → some_word is_suspect fixed ≡ false
+    → ¬ AsksForUpkeep fixed
+    → ¬ Refused words
+fixed_works {words} {fixed} is has_tool quiet no_upkeep refused = go (subst Refused is refused)
+  where
+    go : Refused fixed → ⊥
+    go (no_tool it) = has_tool it
+    go (secret it) = false-is-not-true (sym quiet ∙ it_shows {P = NamesSecret} is_suspect secret_shows fixed it)
+    go (asks it) = no_upkeep it
+
+no_option : (words : List (List ℕ)) → some_word (some_begins upkeep) words ≡ false → ¬ Any IsUpkeep words
+no_option words quiet it =
+    false-is-not-true (sym quiet ∙ it_shows {P = IsUpkeep} (some_begins upkeep) upkeep_shows words it)
+
+pub works : (words : List (List ℕ)) → Any (λ fixed. words ≡ fixed) must_work → ¬ Refused words
+works _ (inl is) = fixed_works is (λ no. no (inl refl)) refl λ it. not_word _ _ refl it.0
+works _ (inr (inl is)) = fixed_works is (λ no. no (inl refl)) refl λ it. not_word _ _ refl it.0
+works _ (inr (inr (inl is))) = fixed_works is (λ no. no (inr (inl refl))) refl λ it. not_word _ _ refl it.0
+works _ (inr (inr (inr (inl is)))) =
+    fixed_works is (λ no. no (inr (inr (inl refl)))) refl λ it. not_word _ _ refl it.0
+works _ (inr (inr (inr (inr (inl is))))) =
+    fixed_works is (λ no. no (inr (inr (inr (inl refl))))) refl λ it. not_word _ _ refl it.0
+works _ (inr (inr (inr (inr (inr (inl is)))))) =
+    fixed_works is (λ no. no (inr (inr (inr (inr (inl refl)))))) refl
+      λ it. no_option [ bytes "-n", bytes "20", bytes "--no-pager" ] refl it.1
+works _ (inr (inr (inr (inr (inr (inr (inl is))))))) =
+    fixed_works is (λ no. no (inr (inr (inr (inr (inl refl)))))) refl
+      λ it. no_option [ bytes "-u", bytes "app.service", bytes "--no-pager" ] refl it.1
+works _ (inr (inr (inr (inr (inr (inr (inr none))))))) = absurd none

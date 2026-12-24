@@ -1,0 +1,78 @@
+//! Reads requests from standard input, and writes one answer byte for each.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use rules::answer;
+use std::io;
+
+/// Reads until the buffer is full or the input ends, and returns how many bytes that gave.
+fn fill(buffer: &mut [u8]) -> Option<usize>
+    ensures { length buffer.new ≡ length buffer.old }
+    always io { specs.Own (specs.Filling (length buffer.old) io.old) io.log }
+    ensures io { specs.Filled (length buffer.old) buffer.new result io.old io.new }
+{
+    let size = buffer.len();
+    let mut have = 0;
+    'fill: while have < size {
+        match io::read(0, buffer.split_at_mut(have).1) {
+            Ok(0) => return Some(have),
+            Ok(count) => have += count,
+            Err(_) => return None,
+        }
+    }
+    Some(have)
+}
+
+/// Writes one byte.
+fn put(byte: u8) -> bool
+    always io { specs.Own (specs.Putting byte io.old) io.log }
+    ensures io { specs.Put byte result io.old io.new }
+{
+    match io::write(1, &[byte]) {
+        Ok(count) => count > 0,
+        Err(_) => false,
+    }
+}
+
+fn serve() -> u8
+    requires io { io.old ≡ [] }
+    always io { specs.Own specs.Serving io.log }
+    ensures io { specs.Exits io.new result }
+{
+    let mut buffer = [0; 65536];
+    let mut header = [0; 4];
+    'serve: loop {
+        let Some(have) = fill(&mut header) else {
+            return 1;
+        };
+        if have < 4 {
+            return if have == 0 { 0 } else { 2 };
+        }
+        prove! { specs.Served io.now header [] × specs.Fine io.now };
+        let size = header[0] as usize * 16777216 + header[1] as usize * 65536 + header[2] as usize * 256 + header[3] as usize;
+        prove! { header ≡ specs.four size };
+        if size < 3 || size > 65536 {
+            return if put(0) { 2 } else { 1 };
+        }
+        let body = buffer.split_at_mut(size).0;
+        let Some(have) = fill(body) else {
+            return 1;
+        };
+        if have < size {
+            return 2;
+        }
+        prove! { (specs.Served io.now (specs.frame body.old) [] × specs.Fine io.now) × specs.InRange (length body.old) };
+        if !put(answer(body)) {
+            return 1;
+        }
+    }
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Own specs.Serving io.log }
+    ensures io { specs.Exits (specs.all_calls io.log) result }
+{
+    serve()
+}

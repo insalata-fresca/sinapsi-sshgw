@@ -1,0 +1,250 @@
+-- From what the program knows to its answer. These cite no goal.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rules.crate.proofs.Paths use works
+from Rattle.rules.crate.proofs.Progress use HasZero, Reading, Refused, asks, no_tool, secret
+from Rattle.rules.crate.proofs.Words use
+    Header, any_back, any_front, any_last, header, only_one, resume, same_header, short_body, written,
+    written_last
+from Rattle.rules.specs use
+    ALLOW, Any, Answer, AsksForUpkeep, HasNoTool, IsUpkeep, NamesSecret, REFUSE, Request, Rules, Says, tools,
+    word_bytes
+from native.List use drop, get_elem?, length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+-- ---- The flag
+
+pub first_flag : (word : List ℕ) (is_tool is_secret : Bool)
+    → (is_tool ≡ true) ↔ Any (λ tool. word ≡ tool) tools
+    → (is_secret ≡ true) ↔ NamesSecret word
+    → (not is_tool || is_secret ≡ true) ↔ Refused [ word ]
+first_flag _ false _ tool _ = (λ _. no_tool (λ it. let wrong : false ≡ true = tool.1 it in cc only (wrong)), λ _. refl)
+first_flag _ true true _ bad = (λ _. secret (inl (bad.0 refl)), λ _. refl)
+first_flag word true false tool bad = (λ wrong. absurd (cc only (wrong)), other)
+  where
+    other : Refused [ word ] → false ≡ true
+    other (no_tool it) = absurd (it (tool.0 refl))
+    other (secret (inl it)) = bad.1 it
+    other (secret (inr none)) = absurd none
+    other (asks (_, none)) = absurd none
+
+-- One more word can only add a reason.
+one_more : (first : List ℕ) (later : List (List ℕ)) (word : List ℕ)
+    → Refused (first ∷ later)
+    → Refused (first ∷ (later ++ [ word ]))
+one_more _ _ _ (no_tool it) = no_tool it
+one_more first later word (secret it) = secret (any_front (first ∷ later) [ word ] it)
+one_more _ later word (asks (is, it)) = asks (is, any_front later [ word ] it)
+
+pub next_flag : (first : List ℕ) (later : List (List ℕ)) (word : List ℕ) (refused is_secret is_journal is_upkeep : Bool)
+    → (refused ≡ true) ↔ Refused (first ∷ later)
+    → (is_secret ≡ true) ↔ NamesSecret word
+    → (is_journal ≡ true) ↔ (first ≡ bytes "journalctl")
+    → (is_upkeep ≡ true) ↔ IsUpkeep word
+    → ((refused || is_secret) || (is_journal && is_upkeep) ≡ true) ↔ Refused (first ∷ (later ++ [ word ]))
+next_flag first later word refused is_secret is_journal is_upkeep old bad journal upkeep =
+    (forth refused is_secret is_journal is_upkeep old bad journal upkeep, back)
+  where
+    forth : (refused is_secret is_journal is_upkeep : Bool)
+        → (refused ≡ true) ↔ Refused (first ∷ later)
+        → (is_secret ≡ true) ↔ NamesSecret word
+        → (is_journal ≡ true) ↔ (first ≡ bytes "journalctl")
+        → (is_upkeep ≡ true) ↔ IsUpkeep word
+        → (refused || is_secret) || (is_journal && is_upkeep) ≡ true
+        → Refused (first ∷ (later ++ [ word ]))
+    forth true _ _ _ old _ _ _ _ = one_more first later word (old.0 refl)
+    forth false true _ _ _ bad _ _ _ = secret (any_back (first ∷ later) [ word ] (inl (bad.0 refl)))
+    forth false false true true _ _ journal upkeep _ =
+        asks (journal.0 refl, any_back later [ word ] (inl (upkeep.0 refl)))
+    forth false false true false _ _ _ _ wrong = absurd (cc only (wrong))
+    forth false false false _ _ _ _ _ wrong = absurd (cc only (wrong))
+    was : refused ≡ true → (refused || is_secret) || (is_journal && is_upkeep) ≡ true
+    was is = ap (λ it. (it || is_secret) || (is_journal && is_upkeep)) is
+    back : Refused (first ∷ (later ++ [ word ])) → (refused || is_secret) || (is_journal && is_upkeep) ≡ true
+    back (no_tool it) = was (old.1 (no_tool it))
+    back (secret it) = elim (any_last (first ∷ later) word it) [
+        | inl front ↦ was (old.1 (secret front))
+        | inr here ↦ let now : is_secret ≡ true = bad.1 here in grind_qf only (now)
+      ]
+    back (asks (is, it)) = elim (any_last later word it) [
+        | inl front ↦ was (old.1 (asks (is, front)))
+        | inr here ↦
+            let one : is_journal ≡ true = journal.1 is in
+            let two : is_upkeep ≡ true = upkeep.1 here in
+            grind_qf only (one, two)
+      ]
+
+-- ---- The loop
+
+pub begin : {body first after : List ℕ} {count left : ℕ} {refused : Bool}
+    → drop 3 body ≡ word_bytes first ++ after
+    → ¬ HasZero first
+    → count ≢ 0
+    → left ≡ count - 1
+    → (refused ≡ true) ↔ Refused [ first ]
+    → Reading body first after count left refused
+begin {first} {after} is clean some_words left flag = record {
+  later = [];
+  parts = is ∙ ap (◌++ after) (sym (append-nil (word_bytes first)));
+  counted = omega only (some_words, left);
+  clean = elim [ inl it ↦ clean it | inr none ↦ none ];
+  flag = flag;
+}
+
+pub step : {body first rest word after : List ℕ} {count left next : ℕ} {refused refused' : Bool}
+    → (it : Reading body first rest count left refused)
+    → rest ≡ word_bytes word ++ after
+    → ¬ HasZero word
+    → 0 < left
+    → next ≡ left - 1
+    → (refused' ≡ true) ↔ Refused (first ∷ (it.later ++ [ word ]))
+    → Reading body first after count next refused'
+step {first} {word} {after} it is clean more next flag = record {
+  later = it.later ++ [ word ];
+  parts =
+      it.parts
+      ∙ ap (written (first ∷ it.later) ++◌) is
+      ∙ sym (append_assoc (written (first ∷ it.later)) (word_bytes word) after)
+      ∙ ap (◌++ after) (sym (written_last (first ∷ it.later) word));
+  counted = omega only (it.counted, length-append it.later [ word ], more, next);
+  clean = λ zero. elim (any_last (first ∷ it.later) word zero) [ inl old ↦ it.clean old | inr here ↦ clean here ];
+  flag = flag;
+}
+
+-- ---- A body that says no request
+
+abbrev pub SaysNothing : List ℕ → Type 0
+SaysNothing body = ¬ ((request : Request) × Says body request)
+
+pub malformed : {body : List ℕ} → SaysNothing body → Answer body REFUSE
+malformed nothing = record {
+  is_one = inr refl;
+  malformed = λ _. refl;
+  rules = λ request says. absurd (nothing (request, says));
+}
+
+pub too_short : {body : List ℕ} → length body < 3 → SaysNothing body
+too_short {body} short (request, says) = absurd (omega only (short, short_body body request says))
+
+flag_small : (flag : Bool) → cond flag 1 0 ≤ 1
+flag_small true = omega
+flag_small false = omega
+
+pub bad_header : {body rest : List ℕ} {piped count : ℕ}
+    → Header body piped count rest
+    → (1 < piped) ⊎ (count ≡ 0) ⊎ (256 < count)
+    → SaysNothing body
+bad_header it bad (request, says) =
+    let (flag, count, _) = same_header request it says in
+    let small = flag_small request.piped in
+    elim bad [
+      | inl big ↦ absurd (omega only (flag, small, big))
+      | inr (inl none) ↦ absurd (omega only (count, none, says.has_words.0))
+      | inr (inr many) ↦ absurd (omega only (count, many, says.has_words.1))
+    ]
+
+-- After the words `done`, the rest does not start with a clean word, though there should be one.
+pub no_next : {body rest : List ℕ} {piped count : ℕ} (done : List (List ℕ))
+    → Header body piped count (drop 3 body)
+    → drop 3 body ≡ written done ++ rest
+    → length done < count
+    → ((word after : List ℕ) → rest ≡ word_bytes word ++ after → HasZero word)
+    → SaysNothing body
+no_next {rest} done it parts few none (request, says) =
+    let (_, count, all) = same_header request it says in
+    let (more, whole, left) = resume done request.words rest (omega only (count, few)) (sym parts ∙ all) in
+    go more whole left
+  where
+    go : (more : List (List ℕ)) → request.words ≡ done ++ more → rest ≡ written more → ⊥
+    go [] whole _ =
+        let (_, count, _) = same_header request it says in
+        absurd (omega only (few, count, ap length (whole ∙ append-nil done)))
+    go (word ∷ more) whole left =
+        says.no_zeros (subst (Any HasZero) (sym whole)
+          (any_back done (word ∷ more) (inl (none word (written more) left))))
+
+-- The words are all read, and something is left.
+pub left_over : {body rest : List ℕ} {piped count : ℕ} (done : List (List ℕ))
+    → Header body piped count (drop 3 body)
+    → drop 3 body ≡ written done ++ rest
+    → length done ≡ count
+    → 0 < length rest
+    → SaysNothing body
+left_over {rest} {count} done it parts all_read some_left (request, says) =
+    let (_, count, all) = same_header request it says in
+    let (more, whole, left) = resume done request.words rest (omega only (count, all_read)) (sym parts ∙ all) in
+    go more left (ap length whole ∙ length-append done more) count
+  where
+    go : (more : List (List ℕ))
+        → rest ≡ written more
+        → length request.words ≡ length done + length more
+        → count ≡ length request.words
+        → ⊥
+    go [] left _ _ = absurd (omega only (some_left, ap length left))
+    go (word ∷ more) _ whole same = absurd (omega only (whole, same, all_read))
+
+-- ---- A body that says one
+
+obeys : (request : Request) (answer : ℕ)
+    → ((answer ≡ ALLOW) × ¬ Refused request.words) ⊎ ((answer ≡ REFUSE) × Refused request.words)
+    → Rules request answer
+obeys request answer (inl (is, fine)) = record {
+  C1 = λ it. absurd (fine (no_tool it));
+  C2 = λ it. absurd (fine (secret it));
+  C3 = λ it. absurd (fine (asks it));
+  C4 = λ _ _. is;
+}
+obeys request answer (inr (is, bad)) = record {
+  C1 = λ _. is;
+  C2 = λ _. is;
+  C3 = λ _. is;
+  C4 = λ _ it. absurd (works request.words it bad);
+}
+
+pub well_formed : {body : List ℕ} {answer : ℕ} (request : Request)
+    → Says body request
+    → ((answer ≡ ALLOW) × ¬ Refused request.words) ⊎ ((answer ≡ REFUSE) × Refused request.words)
+    → Answer body answer
+well_formed {answer} request says decided = record {
+  is_one = elim decided [ inl it ↦ inl it.0 | inr it ↦ inr it.0 ];
+  malformed = λ nothing. absurd (nothing (request, says));
+  rules = λ other says'. subst (λ it. Rules it answer) (only_one request other says says') (obeys request answer decided);
+}
+
+flag_of : (piped : ℕ) → piped ≤ 1 → (flag : Bool) × (cond flag 1 0 ≡ piped)
+flag_of zero _ = (false, refl)
+flag_of (suc zero) _ = (true, refl)
+flag_of (suc (suc _)) small = absurd (omega only (small))
+
+-- The words are all read, and nothing is left.
+pub whole : {body first rest : List ℕ} {piped count left : ℕ} {refused : Bool}
+    → Header body piped count (drop 3 body)
+    → piped ≤ 1
+    → count ≤ 256
+    → (it : Reading body first rest count left refused)
+    → left ≤ 0
+    → length rest ≡ 0
+    → (request : Request) × Says body request × ((refused ≡ true) ↔ Refused request.words)
+whole {body} {first} {rest} {piped} {count} head small few it done empty =
+    let (flag, is_flag) = flag_of piped small in
+    let long : length (first ∷ it.later) ≡ count = omega only (it.counted, done) in
+    let nothing : rest ≡ [] = is_empty rest empty in
+    let all : drop 3 body ≡ written (first ∷ it.later) =
+      it.parts ∙ ap (written (first ∷ it.later) ++◌) nothing ∙ append-nil (written (first ∷ it.later)) in
+    (record { piped = flag; words = first ∷ it.later },
+      record {
+        bytes_fit =
+            head.is
+            ∙ λ i. sym is_flag i ∷ sym long i / 256 ∷ sym long i % 256 ∷ all i;
+        has_words = (omega only (long), omega only (long, few));
+        no_zeros = it.clean;
+      },
+      it.flag)
+  where
+    is_empty : (list : List ℕ) → length list ≡ 0 → list ≡ []
+    is_empty [] _ = refl
+    is_empty (_ ∷ _) wrong = absurd (omega only (wrong))

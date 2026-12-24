@@ -1,0 +1,173 @@
+-- Facts about lists of bytes and how a request is written as bytes. They cite no goal.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rules.specs use Any, Request, Says, body_bytes, joined, word_bytes
+from native.List use
+    drop, drop_left, get_elem?, length, length-append, length-take_of_le, take, take-append-drop, take_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub any_map : {P Q : A → Type 0} → ((x : A) → P x → Q x) → (xs : List A) → Any P xs → Any Q xs
+  any_map _ [] none = absurd none
+  any_map f (x ∷ _) (inl here) = inl (f x here)
+  any_map f (_ ∷ xs) (inr later) = inr (any_map f xs later)
+
+  pub any_front : {P : A → Type 0} (xs ys : List A) → Any P xs → Any P (xs ++ ys)
+  any_front [] _ none = absurd none
+  any_front (_ ∷ _) _ (inl here) = inl here
+  any_front (_ ∷ xs) ys (inr later) = inr (any_front xs ys later)
+
+  pub any_back : {P : A → Type 0} (xs ys : List A) → Any P ys → Any P (xs ++ ys)
+  any_back [] _ it = it
+  any_back (_ ∷ xs) ys it = inr (any_back xs ys it)
+
+  pub any_split : {P : A → Type 0} (xs ys : List A) → Any P (xs ++ ys) → Any P xs ⊎ Any P ys
+  any_split [] _ it = inr it
+  any_split (_ ∷ _) _ (inl here) = inl (inl here)
+  any_split (_ ∷ xs) ys (inr later) =
+      elim (any_split xs ys later) [ inl front ↦ inl (inr front) | inr back ↦ inr back ]
+
+  pub any_last : {P : A → Type 0} (xs : List A) (x : A) → Any P (xs ++ [ x ]) → Any P xs ⊎ P x
+  any_last xs x it = elim (any_split xs [ x ] it) [
+      | inl front ↦ inl front
+      | inr back ↦ elim back [ inl here ↦ inr here | inr none ↦ absurd none ]
+    ]
+
+-- ---- One word
+
+pub front_word : (rest : List ℕ) (a b size : ℕ)
+    → get_elem? rest 0 ≡ some a
+    → get_elem? rest 1 ≡ some b
+    → b < 256
+    → size ≡ a * 256 + b
+    → size ≤ length (drop 2 rest)
+    → rest ≡ word_bytes (take size (drop 2 rest)) ++ drop size (drop 2 rest)
+front_word [] _ _ _ first _ _ _ _ = absurd grind
+front_word (_ ∷ []) _ _ _ _ second _ _ _ = absurd grind
+front_word (x ∷ y ∷ tail) a b size first second small is fits =
+    let is_a : x ≡ a = grind only (first) in
+    let is_b : y ≡ b = grind only (second) in
+    let long : length (take size tail) ≡ size = length-take_of_le size tail fits in
+    let high : x ≡ length (take size tail) / 256 = omega only (is_a, long, is, small) in
+    let low : y ≡ length (take size tail) % 256 = omega only (is_b, long, is, small) in
+    λ i. high i ∷ low i ∷ sym (take-append-drop size tail) i
+
+pub same_word : (rest word after : List ℕ) (a b : ℕ)
+    → rest ≡ word_bytes word ++ after
+    → get_elem? rest 0 ≡ some a
+    → get_elem? rest 1 ≡ some b
+    → (a * 256 + b ≡ length word) × (drop 2 rest ≡ word ++ after)
+same_word rest word after a b is first second =
+    let high : some (length word / 256) ≡ some a = ap (λ it. get_elem? it 0) (sym is) ∙ first in
+    let low : some (length word % 256) ≡ some b = ap (λ it. get_elem? it 1) (sym is) ∙ second in
+    let is_a : length word / 256 ≡ a = grind only (high) in
+    let is_b : length word % 256 ≡ b = grind only (low) in
+    (omega only (is_a, is_b), ap (drop 2) is)
+
+pub word_is_front : (rest word after : List ℕ) (size : ℕ)
+    → size ≡ length word
+    → rest ≡ word ++ after
+    → (take size rest ≡ word) × (drop size rest ≡ after)
+word_is_front rest word after size long is =
+    ((λ i. take (long i) (is i)) ∙ take_left word after, (λ i. drop (long i) (is i)) ∙ drop_left word after)
+
+pub long_enough : (rest word after : List ℕ) → rest ≡ word_bytes word ++ after → 2 ≤ length rest
+long_enough rest word after is =
+    let long : length rest ≡ suc (suc (length (word ++ after))) = ap length is in
+    omega only (long)
+
+word_cancel : (one other x y : List ℕ) → word_bytes one ++ x ≡ word_bytes other ++ y → (one ≡ other) × (x ≡ y)
+word_cancel one other x y is =
+    let (long, tails) = same_word _ other y (length one / 256) (length one % 256) is refl refl in
+    let same : length one ≡ length other = omega only (long) in
+    let (front, back) = word_is_front (one ++ x) other y (length one) same tails in
+    (sym (take_left one x) ∙ front, sym (drop_left one x) ∙ back)
+
+-- ---- Many words
+
+abbrev pub written : List (List ℕ) → List ℕ
+written words = joined (map word_bytes words)
+
+pub written_last : (words : List (List ℕ)) (word : List ℕ)
+    → written (words ++ [ word ]) ≡ written words ++ word_bytes word
+written_last [] word = append-nil (word_bytes word)
+written_last (first ∷ rest) word =
+    ap (word_bytes first ++◌) (written_last rest word)
+    ∙ sym (append_assoc (word_bytes first) (written rest) (word_bytes word))
+
+-- What is left after some words of a request is its other words.
+pub resume : (done all : List (List ℕ)) (rest : List ℕ)
+    → length done ≤ length all
+    → written done ++ rest ≡ written all
+    → (more : List (List ℕ)) × (all ≡ done ++ more) × (rest ≡ written more)
+resume [] all _ _ is = (all, refl, is)
+resume (_ ∷ _) [] _ few _ = absurd (omega only (few))
+resume (one ∷ done) (other ∷ all) rest few is =
+    let (same, tails) = word_cancel one other (written done ++ rest) (written all)
+      (sym (append_assoc (word_bytes one) (written done) rest) ∙ is) in
+    let (more, parts, left) = resume done all rest (omega only (few)) tails in
+    (more, (λ i. sym same i ∷ parts i), left)
+
+-- ---- The whole body
+
+pub record Header (body : List ℕ) (piped count : ℕ) (rest : List ℕ) : Type 0 where
+  pub is : body ≡ piped ∷ count / 256 ∷ count % 256 ∷ rest
+
+pub header : (body : List ℕ) (a b c count : ℕ)
+    → get_elem? body 0 ≡ some a
+    → get_elem? body 1 ≡ some b
+    → get_elem? body 2 ≡ some c
+    → c < 256
+    → count ≡ b * 256 + c
+    → Header body a count (drop 3 body)
+header [] _ _ _ _ first _ _ _ _ = absurd grind
+header (_ ∷ []) _ _ _ _ _ second _ _ _ = absurd grind
+header (_ ∷ _ ∷ []) _ _ _ _ _ _ third _ _ = absurd grind
+header (x ∷ y ∷ z ∷ rest) a b c count first second third small is =
+    let is_a : x ≡ a = grind only (first) in
+    let is_b : y ≡ b = grind only (second) in
+    let is_c : z ≡ c = grind only (third) in
+    let high : y ≡ count / 256 = omega only (is_b, is, small) in
+    let low : z ≡ count % 256 = omega only (is_c, is, small) in
+    record { is = λ i. is_a i ∷ high i ∷ low i ∷ rest }
+
+pub same_header : {body rest : List ℕ} {piped count : ℕ} (request : Request)
+    → Header body piped count rest
+    → Says body request
+    → (cond request.piped 1 0 ≡ piped) × (count ≡ length request.words) × (rest ≡ written request.words)
+same_header {body} {rest} {piped} {count} request it says =
+    let same = sym says.bytes_fit ∙ it.is in
+    let head : some (cond request.piped 1 0) ≡ some piped = ap (λ list. get_elem? list 0) same in
+    let high : some (length request.words / 256) ≡ some (count / 256) = ap (λ list. get_elem? list 1) same in
+    let low : some (length request.words % 256) ≡ some (count % 256) = ap (λ list. get_elem? list 2) same in
+    let high' : length request.words / 256 ≡ count / 256 = grind only (high) in
+    let low' : length request.words % 256 ≡ count % 256 = grind only (low) in
+    (grind only (head), omega only (high', low'), sym (ap (drop 3) same))
+
+pub short_body : (body : List ℕ) (request : Request) → Says body request → 3 ≤ length body
+short_body body request says =
+    let long : length body ≡ suc (suc (suc (length (written request.words)))) = ap length says.bytes_fit in
+    omega only (long)
+
+same_flag : (one other : Bool) → ◌≡◌ {A = ℕ} (cond one 1 0) (cond other 1 0) → one ≡ other
+same_flag true true _ = refl
+same_flag false false _ = refl
+same_flag true false is = absurd (omega only (is))
+same_flag false true is = absurd (omega only (is))
+
+no_more : (words more : List (List ℕ)) → length (words ++ more) ≡ length words → more ≡ []
+no_more _ [] _ = refl
+no_more words (x ∷ more) is = absurd (omega only (is, length-append words (x ∷ more)))
+
+-- A body says at most one request.
+pub only_one : {body : List ℕ} (one other : Request) → Says body one → Says body other → one ≡ other
+only_one one other says says' =
+    let it : Header _ (cond one.piped 1 0) (length one.words) (written one.words) = record { is = says.bytes_fit } in
+    let (flag, count, rest) = same_header other it says' in
+    let (more, parts, _) = resume one.words other.words [] (omega only (count)) (append-nil _ ∙ rest) in
+    let nothing : more ≡ [] = no_more one.words more (sym (ap length parts) ∙ sym count) in
+    let same : one.words ≡ other.words = sym (parts ∙ ap (one.words ++◌) nothing ∙ append-nil _) in
+    λ i. record { piped = same_flag one.piped other.piped (sym flag) i; words = same i }

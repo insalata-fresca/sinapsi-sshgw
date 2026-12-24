@@ -1,0 +1,281 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Calls
+pub mod Clauses
+pub mod Guarantee
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.filter.crate.needs use
+    fill-fill-init-goal, fill-fill-preserved-goal, fill-read-always-goal, fill-returns-in_0-goal,
+    main-returns-goal, put-returns-goal, put-write-always-goal,
+    serve-fill-have-2-always-goal, serve-fill-have-always-goal, serve-prove-goal, serve-prove-2-goal, serve-prove-3-goal, serve-put-2-always-goal,
+    serve-put-always-goal, serve-returns-else-fill-2-goal, serve-returns-else-fill-goal,
+    serve-returns-then-have-lt4-goal, serve-returns-then-have-size-goal, serve-returns-then-not-put-goal,
+    serve-returns-then-size-gt65536-goal, serve-serve-init-goal, serve-serve-preserved-goal
+from Rattle.filter.crate.proofs.Calls use
+    adds_both, adds_none, answered, ends_in_header, filling, full, is_four, more_left, nothing_yet, partly,
+    putting, was_put, was_read, with_answer
+from Rattle.filter.specs use
+    Adds, Exits, Filled, Fine, Put, Served, failed, four, frame, inside_a_request, out_of_range
+from Rattle.rules.specs use REFUSE
+from Rattle.std.specs.Lemmas.Claims use only_own
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, length, length-append, length-drop, length-take_of_le, take, take-append, take_of_length-le
+from native.Bool use ltb
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+pub fill-fill-init {𝓁} : fill-fill-init-goal {𝓁}
+fill-fill-init known = (omega, adds_none, λ fine. fine)
+
+pub fill-read-always {𝓁} : fill-read-always-goal {𝓁}
+fill-read-always known = own_steps λ _ it.
+    let rest = length-drop known.fill.have known.fill.buffer in
+    let some_left : length (take known.fill.have known.fill.buffer) ≡ known.fill.have =
+      length-take_of_le known.fill.have known.fill.buffer
+        (omega only (known.fill.invariant.0, known.len-size.ensures.value, known.fill.buffer-keeps_length)) in
+    filling known.fill.invariant.1
+      (omega only (some_left, rest, ap length known.split_at_mut.ensures.rest, known.fill.invariant.0,
+        known.len-size.ensures.value, known.fill.buffer-keeps_length))
+      it
+
+pub put-write-always {𝓁} : put-write-always-goal {𝓁}
+put-write-always known = own_steps λ _ it. putting known.args.byte it
+
+pub put-returns {𝓁} : put-returns-goal {𝓁}
+put-returns known = elim (was_put known.args.byte known.write.ensures.io) [
+    | inl (count, is, it) ↦ elim known.match-write.branch [
+      | inl way ↦
+        let same : count ≡ way.in-Ok.field-0 = cc only (is, way.in-Ok.is) in
+        record {
+          plain = tt;
+          io = subst (λ result. Put known.args.byte result known.io.old known.write.io)
+              (ap (ltb 0) same ∙ sym way.value-is) it;
+        }
+      | inr way ↦ absurd (cc only (is, way.in-Err.is))
+    ]
+    | inr (_, is, it) ↦ elim known.match-write.branch [
+      | inl way ↦ absurd (cc only (is, way.in-Ok.is))
+      | inr way ↦ record {
+        plain = tt;
+        io = subst (λ result. Put known.args.byte result known.io.old known.write.io) (sym way.value-is) it;
+      }
+    ]
+  ]
+
+pub serve-prove-2 {𝓁} : serve-prove-2-goal {𝓁}
+serve-prove-2 known = is_four _ _ _ _ _ _ known.ranges-returned-header.header-length known.element-header.is
+    known.element-header-2.is known.element-header-3.is known.element-header-4.is known.ranges-header-2.value
+    known.ranges-header-3.value known.ranges-header-4.value known.size.is
+
+pub serve-fill-have-always {𝓁} : serve-fill-have-always-goal {𝓁}
+serve-fill-have-always known = own_steps λ _ it.
+    let (got, few, adds) = it in
+    inl (got, more_left known.serve.invariant.0 adds, inl (omega only (few, known.ranges-serve.header-length)))
+
+pub serve-returns-else-fill {𝓁} : serve-returns-else-fill-goal {𝓁}
+serve-returns-else-fill known =
+    record { plain = tt; io = failed (rw known.in-None.is at known.fill-have.ensures.io) }
+
+body_length : (size : ℕ) (buffer body : List ℕ)
+    → size ≤ length buffer
+    → length body ≡ length (take size buffer)
+    → length body ≡ size
+body_length size buffer _ fits is = is ∙ length-take_of_le size buffer fits
+
+-- After the read, the buffer starts with what it had and what the read gave.
+start_of : (buffer old rest new : List ℕ) (have count : ℕ)
+    → have ≤ length buffer
+    → new ≡ take have buffer ++ rest
+    → take (have + count) new ≡ take have buffer ++ take count rest
+start_of buffer _ rest new have count fits is =
+    let long : length (take have buffer) ≡ have = length-take_of_le have buffer fits in
+    let left : have + count - length (take have buffer) ≡ count = omega only (long) in
+    ap (take (have + count)) is
+    ∙ take-append (have + count) (take have buffer) rest
+    ∙ λ i. take_of_length-le (take have buffer) {i = have + count} (omega only (long)) i ++ take (left i) rest
+
+pub fill-returns-in_0 {𝓁} : fill-returns-in_0-goal {𝓁}
+fill-returns-in_0 known = elim (was_read known.read.ensures.io) [
+    | inl (count, is, gave) ↦
+      let none : count ≡ 0 = cc only (is, known.in-Ok.is, known.in_0.is) in
+      let new : known.args.buffer.new ≡ take known.fill.have known.fill.buffer ++ known.borrow-read.new =
+        known.end-buffer ∙ known.split_at_mut.ensures.writes_back
+        ∙ λ i. (known.end-value.0 ∙ known.split_at_mut.ensures.front) i ++ known.end-value.1.0 i in
+      let same = start_of known.fill.buffer [] known.borrow-read.new known.args.buffer.new known.fill.have count
+        (omega only (known.fill.invariant.0, known.len-size.ensures.value, known.fill.buffer-keeps_length)) new in
+      let total : known.fill.have + count ≡ known.fill.have = omega only (none) in
+      record {
+        plain = known.ranges.buffer-last_length;
+        io = (subst (λ got. Adds known.io.old known.read.io got [])
+              (sym same ∙ ap (λ n. take n known.args.buffer.new) total)
+              (adds_both known.fill.invariant.1 gave.adds),
+            inr (omega only (known.fill-test.is, known.len-size.ensures.value),
+              λ fine. gave.ends none (known.fill.invariant.2 fine)));
+      }
+    | inr (_, is, _) ↦ absurd (cc only (is, known.in-Ok.is))
+  ]
+
+pub fill-fill-preserved {𝓁} : fill-fill-preserved-goal {𝓁}
+fill-fill-preserved known = elim (was_read known.read.ensures.io) [
+    | inl (count, is, gave) ↦
+      let same_count : count ≡ known.in-Ok.field-0 = cc only (is, known.in-Ok.is) in
+      let new : known.borrow-split_at_mut.new ≡ take known.fill.have known.fill.buffer ++ known.borrow-read.new =
+        known.split_at_mut.ensures.writes_back
+        ∙ λ i. (known.end-value.0 ∙ known.split_at_mut.ensures.front) i ++ known.end-value.1.0 i in
+      let same = start_of known.fill.buffer [] known.borrow-read.new known.borrow-split_at_mut.new known.fill.have
+        count (omega only (known.fill.invariant.0, known.len-size.ensures.value, known.fill.buffer-keeps_length))
+        new in
+      let total : known.fill.have + count ≡ known.have.result = omega only (known.have.is, same_count) in
+      (omega only (known.have.is, same_count, gave.at_most, ap length known.split_at_mut.ensures.rest,
+          length-drop known.fill.have known.fill.buffer, known.fill.invariant.0, known.len-size.ensures.value,
+          known.fill.buffer-keeps_length),
+        subst (λ got. Adds known.io.old known.read.io got [])
+          (sym same ∙ ap (λ n. take n known.borrow-split_at_mut.new) total)
+          (adds_both known.fill.invariant.1 gave.adds),
+        λ fine. gave.fine (known.fill.invariant.2 fine))
+    | inr (_, is, _) ↦ absurd (cc only (is, known.in-Ok.is))
+  ]
+
+pub serve-returns-then-have-lt4 {𝓁} : serve-returns-then-have-lt4-goal {𝓁}
+serve-returns-then-have-lt4 known =
+    let long = known.ranges-returned-header.header-length in
+    let filled = rw known.in-Some.is at known.fill-have.ensures.io in
+    let (it, ended, count) = partly {size = 4} known.serve.invariant.0 known.serve.invariant.1
+      (subst (λ size. Filled size known.borrow-fill.new (some known.in-Some.field-0) known.serve.io known.fill-have.io)
+        known.ranges-serve.header-length filled)
+      known.if-have-lt4.is long in
+    record {
+      plain = tt;
+      io = ends_in_header known.in-Some.field-0 known.if-have-eq0.value it ended count known.if-have-lt4.is
+          (elim known.if-have-eq0.branch [
+            | inl way ↦ inl (way.if-have-eq0.is, way.value-is)
+            | inr way ↦ inr (way.if-have-eq0.is, way.value-is)
+          ]);
+    }
+
+pub serve-prove {𝓁} : serve-prove-goal {𝓁}
+serve-prove known =
+    let filled = rw known.in-Some.is at known.fill-have.ensures.io in
+    let (it, fine) = full {left = []} {size = 4} known.serve.invariant.0
+      (subst (λ size. Filled size known.borrow-fill.new (some known.in-Some.field-0) known.serve.io known.fill-have.io)
+        known.ranges-serve.header-length filled)
+      known.if-have-lt4.is known.ranges-returned-header.header-length in
+    (it, fine known.serve.invariant.1)
+
+pub serve-put-always {𝓁} : serve-put-always-goal {𝓁}
+serve-put-always known = own_steps λ _. elim [
+    | inl nothing ↦
+      inl (known.borrow-fill.new, with_answer [] known.prove.0 nothing,
+        inl (omega only (known.ranges-returned-header.header-length)))
+    | inr zero ↦
+      inr (known.borrow-fill.new, with_answer [ REFUSE ] known.prove.0 zero,
+        (known.size.result, known.prove-2, λ fits. elim known.after-if-size-lt3-2.branch [
+          | inl way ↦ absurd (omega only (way.if-size-lt3.is, fits.0))
+          | inr way ↦ absurd (omega only (way.if-size-gt65536.is, fits.1))
+        ]))
+  ]
+
+pub serve-fill-have-2-always {𝓁} : serve-fill-have-2-always-goal {𝓁}
+serve-fill-have-2-always known = own_steps λ _ it.
+    let (got, few, adds) = it in
+    let size = known.size.result in
+    let long : length known.split_at_mut-body.result.0.old ≡ size =
+      ap length known.split_at_mut-body.ensures.front
+      ∙ length-take_of_le size known.serve.buffer
+        (omega only (known.if-size-gt65536.is, known.ranges-serve.buffer-length)) in
+    inl (known.borrow-fill.new ++ got, more_left known.prove.0 adds,
+      inr (size, got, ap (◌++ got) known.prove-2, (known.if-size-lt3.is, known.if-size-gt65536.is),
+        omega only (few, long)))
+
+pub serve-returns-else-fill-2 {𝓁} : serve-returns-else-fill-2-goal {𝓁}
+serve-returns-else-fill-2 known =
+    record { plain = tt; io = failed (rw known.in-None-fill.is at known.fill-have-2.ensures.io) }
+pub serve-returns-then-size-gt65536 {𝓁} : serve-returns-then-size-gt65536-goal {𝓁}
+serve-returns-then-size-gt65536 known = elim known.if-put.branch [
+    | inl way ↦
+      let it = rw way.if-put.is at known.put.ensures.io in
+      record {
+        plain = tt;
+        io = subst (Exits known.put.io) (sym way.value-is)
+            (out_of_range known.borrow-fill.new (with_answer [ REFUSE ] known.prove.0 it.0)
+              (known.size.result, known.prove-2, λ fits. elim known.after-if-size-lt3-2.branch [
+                | inl small ↦ absurd (omega only (small.if-size-lt3.is, fits.0))
+                | inr large ↦ absurd (omega only (large.if-size-gt65536.is, fits.1))
+              ]));
+      }
+    | inr way ↦ record {
+      plain = tt;
+      io = subst (Exits known.put.io) (sym way.value-is) (failed (rw way.if-put.is at known.put.ensures.io));
+    }
+  ]
+
+pub serve-returns-then-have-size {𝓁} : serve-returns-then-have-size-goal {𝓁}
+serve-returns-then-have-size known =
+    let size = known.size.result in
+    let body = known.borrow-fill-2.new in
+    let long = body_length size known.serve.buffer body (omega only (known.if-size-gt65536.is, known.ranges-serve.buffer-length))
+      (known.borrow-fill-2.length ∙ ap length known.split_at_mut-body.ensures.front) in
+    let filled = rw known.in-Some-fill.is at known.fill-have-2.ensures.io in
+    let (it, ended, count) = partly {size = size} known.prove.0 known.prove.1
+      (subst (λ size. Filled size body (some known.in-Some-fill.field-0) known.fill-have.io known.fill-have-2.io)
+        (sym known.borrow-fill-2.length ∙ long) filled)
+      known.if-have-size.is long in
+    let got = take known.in-Some-fill.field-0 body in
+    record {
+      plain = tt;
+      io = inside_a_request (known.borrow-fill.new ++ got) ended it
+          (inr (size, got, ap (◌++ got) known.prove-2, (known.if-size-lt3.is, known.if-size-gt65536.is),
+            omega only (count, known.if-have-size.is)));
+    }
+
+pub serve-prove-3 {𝓁} : serve-prove-3-goal {𝓁}
+serve-prove-3 known =
+    let size = known.size.result in
+    let body = known.borrow-fill-2.new in
+    let long = body_length size known.serve.buffer body (omega only (known.if-size-gt65536.is, known.ranges-serve.buffer-length))
+      (known.borrow-fill-2.length ∙ ap length known.split_at_mut-body.ensures.front) in
+    let filled = rw known.in-Some-fill.is at known.fill-have-2.ensures.io in
+    let (it, fine) = full {size = size} known.prove.0
+      (subst (λ size. Filled size body (some known.in-Some-fill.field-0) known.fill-have.io known.fill-have-2.io)
+        (sym known.borrow-fill-2.length ∙ long) filled)
+      known.if-have-size.is long in
+    let whole : known.borrow-fill.new ++ body ≡ frame body =
+      ap (◌++ body) (known.prove-2 ∙ ap four (sym long)) in
+    ((subst (λ left. Served known.fill-have-2.io left []) whole it, fine known.prove.1),
+      (omega only (known.if-size-lt3.is, long), omega only (known.if-size-gt65536.is, long)))
+
+pub serve-put-2-always {𝓁} : serve-put-2-always-goal {𝓁}
+serve-put-2-always known = own_steps λ _.
+    let body = known.borrow-fill-2.new in
+    let ((it, _), fits) = known.prove-3 in
+    elim [
+      | inl nothing ↦
+        inl (frame body, with_answer [] it nothing, inr (length body, body, refl, fits, omega))
+      | inr one ↦
+        inl ([], answered (with_answer [ known.answer.result ] it one) refl fits known.answer.ensures.value,
+          inl omega)
+    ]
+
+pub serve-returns-then-not-put {𝓁} : serve-returns-then-not-put-goal {𝓁}
+serve-returns-then-not-put known =
+    record { plain = tt; io = failed (rw known.if-not-put.is at known.put-2.ensures.io) }
+
+pub serve-serve-preserved {𝓁} : serve-serve-preserved-goal {𝓁}
+serve-serve-preserved known =
+    let ((it, was_fine), fits) = known.prove-3 in
+    let (one, fine) = rw known.if-not-put.is at known.put-2.ensures.io in
+    (answered (with_answer [ known.answer.result ] it one) refl fits known.answer.ensures.value, fine was_fine)
+
+pub serve-serve-init {𝓁} : serve-serve-init-goal {𝓁}
+serve-serve-init known =
+    subst (λ calls. Served calls [] [] × Fine calls) (sym known.requires.io) (nothing_yet, refl)
+
+pub main-returns {𝓁} : main-returns-goal {𝓁}
+main-returns known _ ends = rw (only_own ends) known.serve.ensures

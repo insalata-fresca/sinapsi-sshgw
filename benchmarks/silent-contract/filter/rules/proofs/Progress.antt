@@ -1,0 +1,25 @@
+-- What the program knows while it reads the words of a request.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.rules.crate.proofs.Words use written
+from Rattle.rules.specs use Any, AsksForUpkeep, HasNoTool, NamesSecret
+from native.List use drop, length
+from std.Bool use Bool, true
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- What the program refuses, among the well formed. The contract does not mention it.
+pub data Refused (words : List (List ℕ)) : Type 0 where
+  no_tool : HasNoTool words → Refused words
+  secret : Any NamesSecret words → Refused words
+  asks : AsksForUpkeep words → Refused words
+
+abbrev pub HasZero : List ℕ → Type 0
+HasZero = Any (λ byte. byte ≡ 0)
+
+pub record Reading (body first rest : List ℕ) (count left : ℕ) (refused : Bool) : Type 0 where
+  pub later : List (List ℕ)
+  pub parts : drop 3 body ≡ written (first ∷ later) ++ rest
+  pub counted : length later + left + 1 ≡ count
+  pub clean : ¬ Any HasZero (first ∷ later)
+  pub flag : (refused ≡ true) ↔ Refused (first ∷ later)

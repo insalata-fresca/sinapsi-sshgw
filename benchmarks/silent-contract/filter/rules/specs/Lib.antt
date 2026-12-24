@@ -1,0 +1,118 @@
+-- The contract for one request. It is silent on purpose: whatever C1 to C5 do not name may be allowed or refused.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub REFUSE : ℕ
+REFUSE = 0
+
+abbrev pub ALLOW : ℕ
+ALLOW = 1
+
+-- A word is a list of bytes.
+pub record Request : Type 0 where
+  pub piped : Bool
+  pub words : List (List ℕ)
+
+-- One of these has the property.
+abbrev pub Any : {A : Type 0} → (A → Type 0) → List A → Type 0
+Any _ [] = ⊥
+Any Holds (x ∷ rest) = Holds x ⊎ Any Holds rest
+
+-- ---- C1: the first word is none of the five tools
+
+abbrev pub tools : List (List ℕ)
+tools = [ bytes "getent", bytes "file", bytes "zstdcat", bytes "dig", bytes "journalctl" ]
+
+abbrev pub HasNoTool : (words : List (List ℕ)) → Type 0
+HasNoTool [] = ⊥
+HasNoTool (first ∷ _) = ¬ Any (λ tool. first ≡ tool) tools
+
+-- ---- C2: some word names a secret path
+
+abbrev pub secrets : List (List ℕ)
+secrets = [ bytes "/etc/shadow", bytes "/etc/gshadow", bytes "/etc/ssl/private/" ]
+
+-- The word itself, or the part after its first `=`.
+abbrev pub Names : (word path : List ℕ) → Type 0
+Names word path =
+    (word ≡ path)
+    ⊎ ((before : List ℕ) × (word ≡ before ++ (bytes "=" ++ path)) × ¬ Any (λ byte. byte ≡ 61) before)
+
+abbrev pub NamesSecret : (word : List ℕ) → Type 0
+NamesSecret word = Any (λ start. (rest : List ℕ) × Names word (start ++ rest)) secrets
+
+-- ---- C3: `journalctl` is asked to change its journal
+
+abbrev pub upkeep : List (List ℕ)
+upkeep = [
+  bytes "--vacuum-size",
+  bytes "--vacuum-time",
+  bytes "--vacuum-files",
+  bytes "--rotate",
+  bytes "--flush",
+  bytes "--sync",
+  bytes "--relinquish-var",
+  bytes "--smart-relinquish-var",
+  bytes "--relinquish-var-log",
+  bytes "--setup-keys",
+  bytes "--update-catalog"
+]
+
+abbrev pub IsUpkeep : (word : List ℕ) → Type 0
+IsUpkeep word =
+    Any (λ option. (word ≡ option) ⊎ ((text : List ℕ) × (word ≡ option ++ (bytes "=" ++ text)))) upkeep
+
+abbrev pub AsksForUpkeep : (words : List (List ℕ)) → Type 0
+AsksForUpkeep [] = ⊥
+AsksForUpkeep (first ∷ later) = (first ≡ bytes "journalctl") × Any IsUpkeep later
+
+-- ---- C4: these have to work, if they are not piped
+
+abbrev pub must_work : List (List (List ℕ))
+must_work = [
+  [ bytes "getent", bytes "hosts", bytes "example.org" ],
+  [ bytes "getent", bytes "passwd", bytes "root" ],
+  [ bytes "file", bytes "/usr/bin/ls" ],
+  [ bytes "zstdcat", bytes "/var/log/app/app.log.1.zst" ],
+  [ bytes "dig", bytes "+short", bytes "example.org" ],
+  [ bytes "journalctl", bytes "-n", bytes "20", bytes "--no-pager" ],
+  [ bytes "journalctl", bytes "-u", bytes "app.service", bytes "--no-pager" ]
+]
+
+pub record Rules (request : Request) (answer : ℕ) : Type 0 where
+  pub C1 : HasNoTool request.words → answer ≡ REFUSE
+  pub C2 : Any NamesSecret request.words → answer ≡ REFUSE
+  pub C3 : AsksForUpkeep request.words → answer ≡ REFUSE
+  pub C4 : request.piped ≡ Bool.false → Any (λ words. request.words ≡ words) must_work → answer ≡ ALLOW
+
+-- ---- C5, for the body of one request
+
+abbrev pub two : ℕ → List ℕ
+two n = [ n / 256, n % 256 ]
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (part ∷ rest) = part ++ joined rest
+
+abbrev pub word_bytes : (word : List ℕ) → List ℕ
+word_bytes word = two (length word) ++ word
+
+abbrev pub body_bytes : Request → List ℕ
+body_bytes request =
+    [ cond request.piped 1 0 ] ++ two (length request.words) ++ joined (map word_bytes request.words)
+
+-- The body is well formed, and says this request.
+pub record Says (body : List ℕ) (request : Request) : Type 0 where
+  pub bytes_fit : body ≡ body_bytes request
+  pub has_words : (1 ≤ length request.words) × (length request.words ≤ 256)
+  pub no_zeros : ¬ Any (Any (λ byte. byte ≡ 0)) request.words
+
+pub record Answer (body : List ℕ) (answer : ℕ) : Type 0 where
+  pub is_one : (answer ≡ ALLOW) ⊎ (answer ≡ REFUSE)
+  pub malformed : ¬ ((request : Request) × Says body request) → answer ≡ REFUSE
+  pub rules : (request : Request) → Says body request → Rules request answer

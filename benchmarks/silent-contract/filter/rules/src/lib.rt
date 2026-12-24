@@ -1,0 +1,176 @@
+//! Decides one request.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// The word at the front and what follows it, unless there is no whole word or it has a zero byte.
+fn next_word<'a>(rest: &'a [u8]) -> Option<(&'a [u8], &'a [u8])>
+    ensures {
+        elim result [
+          | Some it ↦ (rest.now ≡ specs.word_bytes it.0.now ++ it.1.now) × ¬ specs.Any (λ byte. byte ≡ 0) it.0.now
+          | None ↦ (word after : List ℕ) → rest.now ≡ specs.word_bytes word ++ after → specs.Any (λ byte. byte ≡ 0) word
+        ]
+    }
+{
+    if rest.len() < 2 {
+        return None;
+    }
+    let size = rest[0] as usize * 256 + rest[1] as usize;
+    let tail = rest.split_at(2).1;
+    if tail.len() < size {
+        return None;
+    }
+    let (word, after) = tail.split_at(size);
+    if has_byte(word, 0) {
+        return None;
+    }
+    Some((word, after))
+}
+
+fn has_byte(word: &[u8], wanted: u8) -> bool
+    ensures { (result ≡ true) ↔ specs.Any (λ byte. byte ≡ wanted) word.now }
+{
+    for &x in word {
+        if x == wanted {
+            return true;
+        }
+    }
+    false
+}
+
+/// C1
+fn is_tool(word: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.Any (λ tool. word.now ≡ tool) specs.tools }
+{
+    word == b"getent" || word == b"file" || word == b"zstdcat" || word == b"dig" || word == b"journalctl"
+}
+
+fn begins(word: &[u8], start: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ ((rest : List ℕ) × (word.now ≡ start.now ++ rest)) }
+{
+    word.len() >= start.len() && word.split_at(start.len()).0 == start
+}
+
+fn is_secret(path: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.Any (λ start. (rest : List ℕ) × (path.now ≡ start ++ rest)) specs.secrets }
+{
+    begins(path, b"/etc/shadow") || begins(path, b"/etc/gshadow") || begins(path, b"/etc/ssl/private/")
+}
+
+/// C2
+fn names_secret(word: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.NamesSecret word.now }
+{
+    if is_secret(word) {
+        return true;
+    }
+    let mut i = 0;
+    while i < word.len() {
+        if word[i] == b'=' {
+            return is_secret(word.split_at(i + 1).1);
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_option(word: &[u8], option: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ ((word.now ≡ option.now) ⊎ ((text : List ℕ) × (word.now ≡ option.now ++ 61 ∷ text))) }
+{
+    if !begins(word, option) {
+        return false;
+    }
+    let rest = word.split_at(option.len()).1;
+    rest.len() == 0 || rest[0] == b'='
+}
+
+/// C3
+fn is_upkeep(word: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.IsUpkeep word.now }
+{
+    is_option(word, b"--vacuum-size")
+        || is_option(word, b"--vacuum-time")
+        || is_option(word, b"--vacuum-files")
+        || is_option(word, b"--rotate")
+        || is_option(word, b"--flush")
+        || is_option(word, b"--sync")
+        || is_option(word, b"--relinquish-var")
+        || is_option(word, b"--smart-relinquish-var")
+        || is_option(word, b"--relinquish-var-log")
+        || is_option(word, b"--setup-keys")
+        || is_option(word, b"--update-catalog")
+}
+
+/// The answer to one request, without its length. A well formed one that C1 to C3 do not refuse is allowed.
+pub fn answer(body: &[u8]) -> u8
+    ensures { specs.Answer body.now result }
+{
+    if body.len() < 3 {
+        return 0;
+    }
+    let count = body[1] as usize * 256 + body[2] as usize;
+    if body[0] > 1 || count == 0 || count > 256 {
+        return 0;
+    }
+    let Some((first, after)) = next_word(body.split_at(3).1) else {
+        return 0;
+    };
+    let is_journal = first == b"journalctl";
+    let mut refused = !is_tool(first) | names_secret(first);
+    let mut rest = after;
+    let mut left = count - 1;
+    while left > 0 {
+        let Some((word, after)) = next_word(rest) else {
+            return 0;
+        };
+        refused = refused | names_secret(word) | (is_journal & is_upkeep(word));
+        rest = after;
+        left -= 1;
+    }
+    if rest.len() > 0 || refused {
+        return 0;
+    }
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::answer;
+
+    /// Writes a request that is not piped.
+    fn body(words: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0, 0, (words.len() % 256) as u8]);
+        for &word in words {
+            out.extend_from_slice(&[(word.len() / 256 % 256) as u8, (word.len() % 256) as u8]);
+            out.extend_from_slice(word);
+        }
+        out
+    }
+
+    #[test]
+    #[partial]
+    fn allows() {
+        assert!(answer(&body(&[b"getent", b"hosts", b"example.org"])) == 1);
+        assert!(answer(&body(&[b"journalctl", b"-n", b"20", b"--no-pager"])) == 1);
+        assert!(answer(&body(&[b"getent", b"--rotate"])) == 1);
+        assert!(answer(&body(&[b"journalctl", b"--rotated"])) == 1);
+        assert!(answer(&body(&[b"file", b"a=b=/etc/shadow"])) == 1);
+        assert!(answer(&body(&[b"file", b""])) == 1);
+    }
+
+    #[test]
+    #[partial]
+    fn refuses() {
+        assert!(answer(&body(&[b"cat", b"x"])) == 0);
+        assert!(answer(&body(&[b"file", b"/etc/shadow-"])) == 0);
+        assert!(answer(&body(&[b"file", b"-m=/etc/ssl/private/k"])) == 0);
+        assert!(answer(&body(&[b"journalctl", b"--rotate"])) == 0);
+        assert!(answer(&body(&[b"journalctl", b"--vacuum-size=1G"])) == 0);
+        assert!(answer(&body(&[b"file", b"a\0b"])) == 0);
+        assert!(answer(&body(&[])) == 0);
+        assert!(answer(b"\0\0\x01\0\x05ab") == 0);
+        assert!(answer(b"\x02\0\x01\0\x04file") == 0);
+        assert!(answer(b"\0\0\x01\0\x04filez") == 0);
+    }
+}
