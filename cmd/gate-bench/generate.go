@@ -6,8 +6,8 @@ import (
 	"math/rand/v2"
 	"strings"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1gate"
 )
 
 // generator draws requests from a PCG stream, which is stable across Go releases.

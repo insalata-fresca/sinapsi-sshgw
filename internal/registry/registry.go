@@ -30,6 +30,8 @@ type ServerEntry struct {
 	WriteRoots             []string
 	WriteUnits             []string
 	WriteDenyTokens        []string
+	SiteDeniedWords        []string
+	excludedAddresses      map[netip.Addr]bool
 	writePolicySet         bool
 	UploadPaths            []string
 	UploadEventTarget      string
@@ -72,12 +74,16 @@ type Registry struct {
 	byName  map[string]int
 }
 
-func Load(path string) (*Registry, error) {
+func Load(path, sitePath string) (*Registry, error) {
+	site, err := loadSite(sitePath)
+	if err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	reg, err := ParseJSON(data)
+	reg, err := site.ParseJSON(data)
 	if err != nil {
 		return nil, fmt.Errorf("registry %q: %w", path, err)
 	}
@@ -101,24 +107,18 @@ func (r *Registry) resolve(ctx context.Context, lookup func(context.Context, str
 			return fmt.Errorf("cannot resolve SSH target %q", e.Name)
 		}
 		for _, addr := range addrs {
-			if ExcludedAddress(addr) {
-				return fmt.Errorf("server %q resolves to off-limits CT9001-denied-host", e.Name)
+			if e.ExcludedAddress(addr) {
+				return fmt.Errorf("server %q resolves to an excluded address", e.Name)
 			}
 		}
 	}
 	return nil
 }
 
-func ExcludedAddress(addr netip.Addr) bool { return addr.Unmap() == netip.MustParseAddr("192.0.2.44") }
-
-func excludedTarget(s string) bool {
-	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
-	host, _, _ := strings.Cut(s, ".")
-	addr, err := netip.ParseAddr(strings.Trim(s, "[]"))
-	return host == "9001" || host == "ct9001" || host == "denied-host" || strings.HasPrefix(host, "ct9001-") || (err == nil && ExcludedAddress(addr))
-}
-
-func ParseJSON(data []byte) (*Registry, error) {
+func (p SitePolicy) ParseJSON(data []byte) (*Registry, error) {
+	if p.addresses == nil {
+		return nil, fmt.Errorf("site exclusions are required")
+	}
 	var raw []json.RawMessage
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &raw); err != nil {
 		return nil, err
@@ -132,8 +132,8 @@ func ParseJSON(data []byte) (*Registry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("server entry %d: %w", i, err)
 		}
-		if excludedTarget(entry.Name) || excludedTarget(entry.Host) || excludedTarget(entry.UploadEventTarget) {
-			return nil, fmt.Errorf("server entry %d: CT9001-denied-host is off limits", i)
+		if p.excludedTarget(entry.Name) || p.excludedTarget(entry.Host) || p.excludedTarget(entry.UploadEventTarget) {
+			return nil, fmt.Errorf("server entry %d: excluded target", i)
 		}
 		if strings.TrimSpace(entry.Name) == "" {
 			continue
@@ -147,6 +147,8 @@ func ParseJSON(data []byte) (*Registry, error) {
 		if _, exists := reg.byName[entry.Name]; exists {
 			return nil, fmt.Errorf("duplicate server name %q", entry.Name)
 		}
+		entry.excludedAddresses = p.addresses
+		entry.SiteDeniedWords = p.words
 		reg.byName[entry.Name] = len(reg.entries)
 		reg.entries = append(reg.entries, entry)
 	}

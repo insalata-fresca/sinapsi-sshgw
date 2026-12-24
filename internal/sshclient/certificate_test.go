@@ -101,11 +101,12 @@ func TestUserCertificateReload(t *testing.T) {
 	host := testSigner(t, testEd25519Key(t))
 	ca := testSigner(t, testEd25519Key(t))
 	dir := t.TempDir()
-	entry := registry.ServerEntry{
-		Name: "fixture", Username: "fixture", Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
-		PrivateKey: filepath.Join(dir, "key"), Certificate: filepath.Join(dir, "cert.pub"),
-		HostKeyFingerprints: []string{ssh.FingerprintSHA256(host.PublicKey())},
-	}
+	entry := fixtureEntry(t, nil)
+	entry.Host = "127.0.0.1"
+	entry.Port = listener.Addr().(*net.TCPAddr).Port
+	entry.PrivateKey = filepath.Join(dir, "key")
+	entry.Certificate = filepath.Join(dir, "cert.pub")
+	entry.HostKeyFingerprints = []string{ssh.FingerprintSHA256(host.PublicKey())}
 	client := testClient(t, config.Defaults())
 	identity := writeIdentity(t, entry.PrivateKey)
 	for serial := uint64(1); serial <= 3; serial++ {

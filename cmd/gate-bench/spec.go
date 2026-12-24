@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/stage1gate"
 )
 
 // The expected values below are transcribed from docs/rattle-stage1-spec.md, not

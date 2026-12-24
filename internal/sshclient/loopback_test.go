@@ -122,10 +122,12 @@ func loopbackServerWithRequests(t *testing.T, handleGlobal func(*ssh.Request), h
 		}
 	}()
 
-	return registry.ServerEntry{
-		Name: "fixture", Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Username: "fixture",
-		PrivateKey: keyPath, HostKeyFingerprints: []string{ssh.FingerprintSHA256(hostSigners[0].PublicKey())},
-	}
+	entry := fixtureEntry(t, nil)
+	entry.Host = "127.0.0.1"
+	entry.Port = listener.Addr().(*net.TCPAddr).Port
+	entry.PrivateKey = keyPath
+	entry.HostKeyFingerprints = []string{ssh.FingerprintSHA256(hostSigners[0].PublicKey())}
+	return entry
 }
 
 func testClient(t *testing.T, opts config.Options) *Client {

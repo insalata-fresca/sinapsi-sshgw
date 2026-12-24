@@ -143,7 +143,7 @@ func (a *Authorizer) authorizeSegment(tokens []string, stageIndex int) Result {
 		}
 	}
 
-	if !safeDisclosure(verb, tokens[1:]) {
+	if !safeDisclosure(verb, tokens[1:]) || !strictDisclosure(verb, tokens[1:]) {
 		return denySecret("sensitive command or operand")
 	}
 	for _, token := range tokens[1:] {
@@ -196,6 +196,12 @@ func (a *Authorizer) authorizeSegment(tokens []string, stageIndex int) Result {
 		}
 	}
 	if !allowsLeafInvocation(verb, tokens[1:]) {
+		return deny(fmt.Sprintf("'%s' requires a supported read-only invocation", verb))
+	}
+	if !trustedExecutable(tokens) {
+		return deny(fmt.Sprintf("'%s' is not a recognised read command", tokens[0]))
+	}
+	if !strictRead(verb, tokens[1:], stageIndex) {
 		return deny(fmt.Sprintf("'%s' requires a supported read-only invocation", verb))
 	}
 	return Result{Decision: DecisionAllow}

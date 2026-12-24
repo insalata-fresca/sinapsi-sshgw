@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
 
@@ -26,7 +25,7 @@ func TestCSharpHTTPContract(t *testing.T) {
 		}
 	}
 	loadFixture(t, "testdata/contract.json", &fixture)
-	reg, err := registry.ParseJSON(fixture.Registry)
+	reg, err := testSite(t).ParseJSON(fixture.Registry)
 	if err != nil {
 		t.Fatal(err)
 	}

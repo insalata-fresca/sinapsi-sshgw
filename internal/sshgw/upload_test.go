@@ -32,7 +32,11 @@ func uploadFixture(t *testing.T, cloud *httptest.Server) (*Tools, http.Handler, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := registry.ParseJSON(regJSON)
+	site, err := registry.ParseSite([]byte(`{"excludedServerNames":[],"excludedAddresses":[],"deniedWords":["9001","denied-host"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := site.ParseJSON(regJSON)
 	if err != nil {
 		t.Fatal(err)
 	}

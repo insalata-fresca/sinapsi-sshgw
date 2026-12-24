@@ -61,7 +61,7 @@ func (c *auditConnection) Publish(subject string, payload []byte) error {
 
 func writeTools(t *testing.T, f Transport, p *Publisher) *Tools {
 	t.Helper()
-	reg, err := registry.ParseJSON([]byte(`[{"name":"default","writable":true,"writeUnits":[],"writeDenyTokens":["9001","denied-host"],"writeRoots":["/srv/app/files"]},{"name":"other"}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","writable":true,"writeUnits":[],"writeDenyTokens":["9001","denied-host"],"writeRoots":["/srv/app/files"]},{"name":"other"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestWriteReadFileDenyTokens(t *testing.T) {
 }
 
 func TestWriteRollbackKeepsEnforcement(t *testing.T) {
-	reg, err := registry.ParseJSON([]byte(`[{"name":"default","writable":false}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","writable":false}]`))
 	if err != nil {
 		t.Fatal(err)
 	}

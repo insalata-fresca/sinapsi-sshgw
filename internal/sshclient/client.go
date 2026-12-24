@@ -175,7 +175,7 @@ func withSSH[T any](ctx context.Context, c *Client, entry registry.ServerEntry, 
 	// between registry load and use.
 	dialer := net.Dialer{Deadline: connectDeadline, Control: func(_, address string, _ syscall.RawConn) error {
 		peer, err := netip.ParseAddrPort(address)
-		if err != nil || registry.ExcludedAddress(peer.Addr()) {
+		if err != nil || entry.ExcludedAddress(peer.Addr()) {
 			return errors.New("blocked SSH address")
 		}
 		return nil

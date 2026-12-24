@@ -12,7 +12,7 @@ type authorizationGroup struct {
 func TestCommandAuthorizerTests(t *testing.T) {
 	groups := []authorizationGroup{
 		{"Shared disclosure restrictions", DecisionDeny, nil, []string{
-			"git -C /opt/mcps/proxmox-mcp remote -v",
+			"git -C /srv/example/widget remote -v",
 			"headscale apikeys list",
 			"headscale preauthkeys list",
 			"uci show network",
@@ -42,7 +42,7 @@ func TestCommandAuthorizerTests(t *testing.T) {
 			"docker ps --format '{{.Names}}'",
 			"ps axo pcpu,pmem,comm --sort=-pcpu",
 			"ls -la /opt/example-tools/forge-adapter",
-			"git log --oneline -20",
+			"git rev-parse HEAD",
 			"ip route get 192.0.2.1",
 			"ss -tlnp",
 			"which python3 ffmpeg curl",
@@ -333,7 +333,7 @@ func TestReversibilityTierTests(t *testing.T) {
 			"ls -la /opt",
 			"journalctl -u foo --no-pager | grep err",
 			"podman ps -a",
-			"git log --oneline",
+			"git branch --show-current",
 			"pct config 639",
 		}},
 		{"Denies_AreTaggedUnknown", DecisionDeny, tierPointer(TierUnknown), []string{

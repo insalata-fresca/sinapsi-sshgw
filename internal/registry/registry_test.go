@@ -74,7 +74,7 @@ func TestRegistry(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			reg, err := ParseJSON([]byte(tt.input))
+			reg, err := exampleSite(t).ParseJSON([]byte(tt.input))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +95,7 @@ func TestRegistryFingerprints(t *testing.T) {
 		{"explicit_null_is_nil", `[{"name":"s","hostKeyFingerprint":null}]`, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			reg, err := ParseJSON([]byte(tt.input))
+			reg, err := exampleSite(t).ParseJSON([]byte(tt.input))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestInvalidRegistry(t *testing.T) {
 		{"null_pin_array_element", `[{"name":"s","hostKeyFingerprint":[null]}]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := ParseJSON([]byte(tt.input)); err == nil {
+			if _, err := exampleSite(t).ParseJSON([]byte(tt.input)); err == nil {
 				t.Fatal("invalid registry was accepted")
 			}
 		})
@@ -139,12 +139,12 @@ func TestRegistryUnicodeNames(t *testing.T) {
 	for _, name := range []string{"\ufffd", "😀�", `\\ud800�`} {
 		t.Run(name, func(t *testing.T) {
 			source := `[{"name":"` + name + `"}]`
-			if _, err := ParseJSON([]byte(source)); err != nil {
+			if _, err := exampleSite(t).ParseJSON([]byte(source)); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	if _, err := ParseJSON([]byte(`[{"name":"\ud83d\ude00\ufffd"}]`)); err != nil {
+	if _, err := exampleSite(t).ParseJSON([]byte(`[{"name":"\ud83d\ude00\ufffd"}]`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -166,7 +166,7 @@ func TestRegistryRejectsLoneSurrogatesInStrings(t *testing.T) {
 		{"fingerprint_array", `[{"name":"s","hostKeyFingerprint":["\ud800"]}]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := ParseJSON([]byte(tt.input)); err == nil {
+			if _, err := exampleSite(t).ParseJSON([]byte(tt.input)); err == nil {
 				t.Fatalf("lone surrogate accepted in %s", tt.name)
 			}
 		})
@@ -174,11 +174,11 @@ func TestRegistryRejectsLoneSurrogatesInStrings(t *testing.T) {
 }
 func TestWriteRegistry(t *testing.T) {
 	for _, src := range []string{`[{"name":"CT9001-denied-host"}]`, `[{"name":"ct9001-x","writable":true}]`, `[{"name":"a.*","writable":true}]`, `[{"name":"a","writable":"true"}]`, `[{"name":"a","writable":true,"writable":false}]`, `[{"name":"a","writeAllow":null}]`, `[{"name":"a","writeDenyTokens":[""]}]`} {
-		if _, err := ParseJSON([]byte(src)); err == nil {
+		if _, err := exampleSite(t).ParseJSON([]byte(src)); err == nil {
 			t.Errorf("accepted %s", src)
 		}
 	}
-	reg, err := ParseJSON([]byte(`[{"name":"default","Writable":true},{"name":"app","writable":true,"writeRoots":[],"writeUnits":[],"writeAllow":[],"writeDenyTokens":["9001"]}]`))
+	reg, err := exampleSite(t).ParseJSON([]byte(`[{"name":"default","Writable":true},{"name":"app","writable":true,"writeRoots":[],"writeUnits":[],"writeAllow":[],"writeDenyTokens":["9001"]}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,11 +193,11 @@ func TestWriteScopeRegistry(t *testing.T) {
 		`[{"name":"denied-host"}]`, `[{"name":"alias","host":"192.0.2.44"}]`, `[{"name":"alias","host":"CT9001-denied-host.example"}]`, `[{"name":"alias","uploadEventTarget":"9001"}]`,
 		`[{"name":"alias","uploadEventTarget":"CT9001-denied-host"}]`, `[{"name":"app","writeRoots":["/srv/../etc"]}]`, `[{"name":"app","writeRoots":["relative"]}]`, `[{"name":"app","writeUnits":null}]`,
 	} {
-		if _, err := ParseJSON([]byte(raw)); err == nil {
+		if _, err := exampleSite(t).ParseJSON([]byte(raw)); err == nil {
 			t.Errorf("accepted %s", raw)
 		}
 	}
-	reg, err := ParseJSON([]byte(`[{"name":"CT9002-denied-host-extra","host":"192.0.2.45","writable":true,"writeUnits":["app.service"],"writeRoots":["/srv/app/files"]}]`))
+	reg, err := exampleSite(t).ParseJSON([]byte(`[{"name":"CT9002-denied-host-extra","host":"192.0.2.45","writable":true,"writeUnits":["app.service"],"writeRoots":["/srv/app/files"]}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,17 +211,17 @@ func TestMandatoryWriteScopes(t *testing.T) {
 	for _, raw := range []string{
 		`[{"name":"app","writable":true}]`, `[{"name":"app","writable":true,"writeRoots":[]}]`, `[{"name":"app","writable":true,"writeUnits":[]}]`,
 	} {
-		if _, err := ParseJSON([]byte(raw)); err == nil {
+		if _, err := exampleSite(t).ParseJSON([]byte(raw)); err == nil {
 			t.Errorf("accepted missing scope: %s", raw)
 		}
 	}
-	if _, err := ParseJSON([]byte(`[{"name":"app","writable":true,"writeRoots":[],"writeUnits":[]}]`)); err != nil {
+	if _, err := exampleSite(t).ParseJSON([]byte(`[{"name":"app","writable":true,"writeRoots":[],"writeUnits":[]}]`)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRegistryRejectsExcludedDNSAnswers(t *testing.T) {
-	reg, err := ParseJSON([]byte(`[{"name":"alias","host":"fixture.invalid"}]`))
+	reg, err := exampleSite(t).ParseJSON([]byte(`[{"name":"alias","host":"fixture.invalid"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestRegistryRejectsExcludedDNSAnswers(t *testing.T) {
 func TestWriteRootDepth(t *testing.T) {
 	check := func(root string, want bool) {
 		t.Helper()
-		_, err := ParseJSON([]byte(`[{"name":"app","writable":true,"writeUnits":[],"writeRoots":["` + root + `"]}]`))
+		_, err := exampleSite(t).ParseJSON([]byte(`[{"name":"app","writable":true,"writeUnits":[],"writeRoots":["` + root + `"]}]`))
 		if (err == nil) != want {
 			t.Errorf("root %q, want accepted=%v, error=%v", root, want, err)
 		}

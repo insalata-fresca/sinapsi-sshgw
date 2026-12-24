@@ -13,17 +13,17 @@ import (
 // Allow disables writes. Prefixes name argv words, not shell source.
 type WritePolicy struct {
 	Allow, DenyTokens, Units, Roots []string
+	SiteDeniedWords                 []string
 }
 
 // Blocks applies to reads too. Match inside paths, option values and IDs.
 func (p WritePolicy) Blocks(value string) bool {
 	value = strings.ToLower(value)
-	if matchesDenyToken(value, "9001") || strings.Contains(value, "denied-host") {
-		return true
-	}
-	for _, denied := range p.DenyTokens {
-		if matchesDenyToken(value, strings.ToLower(denied)) {
-			return true
+	for _, tokens := range [][]string{p.SiteDeniedWords, p.DenyTokens} {
+		for _, denied := range tokens {
+			if matchesDenyToken(value, strings.ToLower(denied)) {
+				return true
+			}
 		}
 	}
 	return false

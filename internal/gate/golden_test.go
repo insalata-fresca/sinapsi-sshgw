@@ -3,9 +3,14 @@ package gate
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -85,33 +90,6 @@ func toEvalVerdict(r pathResult) *evalVerdict {
 		CanonicalPath: r.CanonicalPath,
 		Refusal:       r.Refusal,
 	}
-}
-
-func sameAuthVerdict(a, b *authVerdict) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameEvalVerdict(a, b *evalVerdict) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameDivergence(a, b divergenceEntry) bool {
-	return a.Vector == b.Vector &&
-		a.Source == b.Source &&
-		a.Kind == b.Kind &&
-		a.Policy == b.Policy &&
-		a.Input == b.Input &&
-		a.Rule == b.Rule &&
-		sameAuthVerdict(a.CSAuth, b.CSAuth) &&
-		sameAuthVerdict(a.GoAuth, b.GoAuth) &&
-		sameEvalVerdict(a.CSEval, b.CSEval) &&
-		sameEvalVerdict(a.GoEval, b.GoEval)
 }
 
 type goldenDivergence struct {
@@ -279,44 +257,66 @@ func classifyEvalDivergence(input string, got, want pathResult) string {
 	return ""
 }
 
-func loadDivergenceManifest(t *testing.T) []divergenceEntry {
+func checkDivergences(t *testing.T, entries []divergenceEntry) {
 	t.Helper()
-	file, err := os.Open(divergenceManifest)
-	if err != nil {
-		t.Fatalf("open divergence manifest %s: %v", divergenceManifest, err)
-	}
-	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 2<<20)
-	var entries []divergenceEntry
-	line := 0
-	for scanner.Scan() {
-		line++
-		var entry divergenceEntry
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			t.Fatalf("%s line %d: %v", divergenceManifest, line, err)
-		}
-		entries = append(entries, entry)
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("read divergence manifest %s: %v", divergenceManifest, err)
-	}
-	return entries
-}
-
-func writeDivergenceManifest(t *testing.T, entries []divergenceEntry) {
-	t.Helper()
+	slices.SortFunc(entries, func(a, b divergenceEntry) int {
+		return cmp.Or(cmp.Compare(a.Vector, b.Vector), cmp.Compare(a.Policy, b.Policy), cmp.Compare(a.Kind, b.Kind))
+	})
+	counts := map[string][3]int{}
 	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	for _, entry := range entries {
-		raw, err := json.Marshal(entry)
+		row := counts[entry.Rule]
+		row[entry.Policy]++
+		counts[entry.Rule] = row
+		if err := enc.Encode(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if path := os.Getenv("SSHGW_DIVERGENCE_DUMP"); path != "" {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			t.Fatal(err)
 		}
-		buf.Write(raw)
-		buf.WriteByte('\n')
+		_, err = f.Write(buf.Bytes())
+		if closeErr := f.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(divergenceManifest, buf.Bytes(), 0o644); err != nil {
-		t.Fatalf("write divergence manifest %s: %v", divergenceManifest, err)
+	type ruleCount struct {
+		Rule   string `json:"rule"`
+		Policy int    `json:"policy"`
+		Count  int    `json:"count"`
+	}
+	var summary bytes.Buffer
+	rows := json.NewEncoder(&summary)
+	for _, rule := range slices.Sorted(maps.Keys(counts)) {
+		for policy, count := range counts[rule] {
+			if err := rows.Encode(ruleCount{rule, policy, count}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(buf.Bytes()))
+	if err := rows.Encode(map[string]string{"sha256": digest}); err != nil {
+		t.Fatal(err)
+	}
+	data := summary.Bytes()
+	if os.Getenv("UPDATE_GOLDEN") == "divergences" && !t.Failed() {
+		if err := os.WriteFile(divergenceManifest, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(divergenceManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, want) {
+		t.Errorf("divergence summary changed: %s", data)
 	}
 }
 
@@ -340,11 +340,6 @@ func TestCSharpGolden(t *testing.T) {
 		authors[i] = NewAuthorizer(policies[i])
 	}
 
-	updateManifest := os.Getenv("UPDATE_GOLDEN_DIVERGENCES") == "1"
-	var manifest []divergenceEntry
-	if !updateManifest {
-		manifest = loadDivergenceManifest(t)
-	}
 	var observed []divergenceEntry
 
 	file, err := os.Open("testdata/golden/vectors.jsonl.gz")
@@ -385,10 +380,10 @@ func TestCSharpGolden(t *testing.T) {
 		if vector.Input != nil {
 			input = *vector.Input
 		}
-		mismatch := func(name string, policy int, got, want any) {
+		mismatch := func(name string, policy int) {
 			mismatches++
 			if mismatches <= 20 {
-				t.Errorf("vector %d (%q), %s policy %d: Go %#v, C# %#v", total, input, name, policy, got, want)
+				t.Errorf("vector %d, %s policy %d: unexpected difference", total, name, policy)
 			}
 		}
 		for i := range authors {
@@ -420,7 +415,7 @@ func TestCSharpGolden(t *testing.T) {
 						GoAuth: toAuthVerdict(got),
 					})
 				} else {
-					mismatch("Authorize", i, got, want)
+					mismatch("Authorize", i)
 				}
 			}
 			canonical, refusal := policies[i].Evaluate(input)
@@ -438,7 +433,7 @@ func TestCSharpGolden(t *testing.T) {
 						GoEval: toEvalVerdict(got),
 					})
 				} else {
-					mismatch("Evaluate", i, got, vector.Evaluate[i])
+					mismatch("Evaluate", i)
 				}
 			}
 		}
@@ -451,7 +446,7 @@ func TestCSharpGolden(t *testing.T) {
 			{"Sanitize", Sanitize(input), vector.Sanitize},
 		} {
 			if check.got != check.want {
-				mismatch(check.name, -1, check.got, check.want)
+				mismatch(check.name, -1)
 			}
 		}
 	}
@@ -475,29 +470,7 @@ func TestCSharpGolden(t *testing.T) {
 			t.Errorf("expected Evaluate divergence rule %q never fired", rule.name)
 		}
 	}
-	if updateManifest {
-		if mismatches == 0 {
-			writeDivergenceManifest(t, observed)
-		}
-		t.Logf("wrote %d divergence entries to %s", len(observed), divergenceManifest)
-		return
-	}
-	if len(observed) != len(manifest) {
-		t.Errorf("divergence count = %d, manifest has %d", len(observed), len(manifest))
-	}
-	limit := min(len(observed), len(manifest))
-	manifestMismatches := 0
-	for i := 0; i < limit; i++ {
-		if !sameDivergence(observed[i], manifest[i]) {
-			manifestMismatches++
-			if manifestMismatches <= 20 {
-				t.Errorf("divergence[%d] mismatch:\n  got:  %+v\n  want: %+v", i, observed[i], manifest[i])
-			}
-		}
-	}
-	if manifestMismatches > 0 {
-		t.Errorf("%d divergence manifest mismatches", manifestMismatches)
-	}
+	checkDivergences(t, observed)
 	t.Logf("%d vectors (%v), %d unexpected mismatches, %d pinned divergences (auth=%v, eval=%v)",
 		total, counts, mismatches, len(observed), authDivs, evalDivs)
 }

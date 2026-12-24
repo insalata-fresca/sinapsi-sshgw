@@ -32,7 +32,7 @@ type target struct {
 }
 
 func (t target) writePolicy() gate.WritePolicy {
-	return gate.WritePolicy{Allow: t.entry.WriteAllow, DenyTokens: t.entry.WriteDenyTokens, Units: t.entry.WriteUnits, Roots: t.entry.WriteRoots}
+	return gate.WritePolicy{Allow: t.entry.WriteAllow, DenyTokens: t.entry.WriteDenyTokens, SiteDeniedWords: t.entry.SiteDeniedWords, Units: t.entry.WriteUnits, Roots: t.entry.WriteRoots}
 }
 
 type Tools struct {
@@ -153,7 +153,7 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 		return nil, errors.New("read_file policy unavailable")
 	}
 	v, err := t.authorize(target.policy, *cmd)
-	v = gate.CheckDirectory(*cmd, stringValue(directory), v)
+	v = gate.NewAuthorizer(target.policy).CheckDirectory(*cmd, stringValue(directory), v)
 	if target.entry.Writable || (target.entry.WriteDenyTokens != nil && v.Decision == gate.DecisionAllow) {
 		if err != nil {
 			return t.executeWrite(ctx, target, args, caller, *cmd, "read authorization failed", admit)
@@ -255,8 +255,8 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 	if !exists {
 		return unknownServer(name), nil
 	}
-	policy := gate.WritePolicy{DenyTokens: target.entry.WriteDenyTokens}
-	if gate.SensitivePath(*path) {
+	policy := target.writePolicy()
+	if gate.SensitivePath(*path) || gate.RecordStore(*path) {
 		return failure("path blocked by read_file secret denylist"), nil
 	}
 	if (target.entry.Writable || len(policy.DenyTokens) > 0) && policy.Blocks(*path) {
@@ -275,7 +275,7 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 		return transportFailure(err)
 	}
 	if resolved != "" && resolved != canonical {
-		if gate.SensitivePath(resolved) {
+		if gate.SensitivePath(resolved) || gate.RecordStore(resolved) {
 			return failure("symlink target blocked: path blocked by read_file secret denylist"), nil
 		}
 		if (target.entry.Writable || len(policy.DenyTokens) > 0) && policy.Blocks(resolved) {
