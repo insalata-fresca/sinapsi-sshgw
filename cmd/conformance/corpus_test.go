@@ -46,7 +46,7 @@ func TestPathDivergences(t *testing.T) {
 			}
 		}
 	}
-	if scan.Err() != nil || fmt.Sprintf("%x", h.Sum(nil)) != "3f961774b3d875948701168e9306c676b10624ad5366ebd61a68c2ad6ced6b4d" {
+	if scan.Err() != nil || fmt.Sprintf("%x", h.Sum(nil)) != "ba03f580d4bc321d0afc22b68648265983310bba378533facfa4d9391a1e1fb2" {
 		t.Fatalf("changed legacy exceptions: %v %x", m, h.Sum(nil))
 	}
 }

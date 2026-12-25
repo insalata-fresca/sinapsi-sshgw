@@ -112,8 +112,9 @@ func TestPolicyLimitsAtStartup(t *testing.T) {
 		return "[" + strings.TrimSuffix(strings.Repeat(quote(strings.Repeat("a", size))+",", n), ",") + "]"
 	}
 	for _, tc := range []struct{ fields, want string }{
-		{`"readFilePolicy":{"allow":` + list(179, 1) + `,"deny":["x"]}`, ""},
-		{`"readFilePolicy":{"allow":` + list(180, 1) + `,"deny":["x"]}`, "180 globs"},
+		{`"readFilePolicy":{"allow":` + list(106, 1) + `,"deny":["x"]}`, ""},
+		{`"readFilePolicy":{"allow":` + list(106, 256) + `,"deny":` + list(1, 256) + `}`, ""},
+		{`"readFilePolicy":{"allow":` + list(107, 1) + `,"deny":["x"]}`, "107 globs"},
 		{`"readFilePolicy":{"deny":` + list(1, 257) + `}`, "256 bytes"},
 		{`"writeUnits":` + list(1025, 1), "1024 entries"},
 		{`"writeAllow":` + list(1, 4097), "4096 bytes"},

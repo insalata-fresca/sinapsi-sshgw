@@ -60,6 +60,16 @@ func auditCommand(command string) string {
 	return command
 }
 
+// auditText is the command as the write audit shows it. The target of a write
+// that carries content stays visible.
+func auditText(command string) string {
+	logged := auditCommand(command)
+	if _, content := gate.ContentSummary(command); !content {
+		logged = hideCommand(logged, command)
+	}
+	return logged
+}
+
 type writeEvent struct {
 	start  time.Time
 	target string
@@ -165,7 +175,7 @@ func newWriteEvent(target target, args arguments, caller, command string) writeE
 	event := writeEvent{start, target.entry.Name, object{
 		"rules_sha256": rules.Checksum, "id": uuid(), "peer": caller, "cmd_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
 		"ts": start.UTC().Format(time.RFC3339Nano), "caller": caller, "target": target.entry.Name,
-		"command": auditCommand(command),
+		"command": auditText(command),
 	}}
 	if args.callerHint != "" {
 		event.data["caller_hint"] = args.callerHint
@@ -175,7 +185,10 @@ func newWriteEvent(target target, args arguments, caller, command string) writeE
 }
 
 func (t *Tools) markCoreRefusal(e writeEvent, command string, cause error) {
-	e.data["command"] = t.coreRefusalCommand(command)
+	e.data["command"] = auditText(command)
+	if t.decider.Health() != nil {
+		e.data["command"] = decisionUnavailable
+	}
 	if digest := core.QuestionSHA256(cause); digest != "" {
 		e.data["question_sha256"] = digest
 	}

@@ -37,8 +37,8 @@ The specifications are the `specs/Lib.antt` files below [`sshgw_core`](sshgw_cor
 
 ## Use
 
-Use the v0.2.0 gateway or build it from the v0.2.0 tag. v0.1.0 ignores these settings and always uses the Go core. The
-[README](../../README.md#try-v020-on-linux-x86-64) shows how to start the gateway with Go and Rattle in comparison mode.
+Use the gateway of v0.2.0 or later, or build it from the tag of such a version. v0.1.0 ignores these settings and always uses the Go core. The
+[README](../../README.md#try-v030-on-linux-x86-64) shows how to start the gateway with Go and Rattle in comparison mode.
 
 ```
 SSHGW_CORE=external

@@ -46,6 +46,12 @@ func (d *Decider) Comparing(op p.Op) bool {
 	return e != nil && e.compare && slices.Contains(e.hello.Ops, op)
 }
 
+// Alone reports whether an external core answers this operation unchecked.
+func (d *Decider) Alone(op p.Op) bool {
+	e := d.external
+	return e != nil && !e.compare && slices.Contains(e.hello.Ops, op)
+}
+
 func (e *external) route(op p.Op) Core {
 	if slices.Contains(e.hello.Ops, op) {
 		return e

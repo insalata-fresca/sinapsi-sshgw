@@ -377,15 +377,15 @@ func TestUploadConfigEventLoopback(t *testing.T) {
 	waitForPublisher(t, done)
 }
 
-// Captured from DecisionEvent.data at 13cd5ad5 with synthetic inputs.
+// Verbs, reasons and digests as captured at 13cd5ad5 with synthetic inputs.
 func TestPublishedEventFields(t *testing.T) {
 	for _, tc := range []struct{ input, command, verb, digest string }{
 		{"  /usr/bin/ls -l  ", "/usr/bin/ls -l", "ls", "cc3edb9f3d193b4cbde18be0f2a9b82fb381129ad5095683500be625224b1eb3"},
 		{"demo password=sample extra", "demo password= [redacted]", "demo", "1bb033d2a962c81f4e1e09faa8d4619dbbb5e0918e7cd30ba11b0ff57d0e6352"},
 		{"NAME=sample demo", "NAME=sample demo", "NAME=sample", "75aad3ab12d828e25d3c4ef667fa85d3630f551b1412cc2b34395a6c6827efb3"},
-		{"demo https://example:sample@host.example/", "demo https://example:sample@host.example/", "demo", "280b7946b78238ecb56c6bca8b7b9aa6b4b876811062a9c707612451a3153c66"},
-		{"demo --pass sample", "demo --pass sample", "demo", "862641cd650c3be50e86ad9424a1f6e95ac689cb7c51be19ec645fafa9f2b12e"},
-		{"demo 'KEY=-----BEGIN TEST PRIVATE KEY----- sample -----END TEST PRIVATE KEY-----'", "demo 'KEY=[redacted]'", "demo", "4aeff40d8e84bfaec96e905e8ed492b308b05f272ffefa9e821e700ed54d14bd"},
+		{"demo https://example:sample@host.example/", "demo https://[redacted]", "demo", "280b7946b78238ecb56c6bca8b7b9aa6b4b876811062a9c707612451a3153c66"},
+		{"demo --pass sample", "demo --pass[redacted]", "demo", "862641cd650c3be50e86ad9424a1f6e95ac689cb7c51be19ec645fafa9f2b12e"},
+		{"demo 'KEY=-----BEGIN TEST PRIVATE KEY----- sample -----END TEST PRIVATE KEY-----'", "demo 'KEY=[redacted]", "demo", "4aeff40d8e84bfaec96e905e8ed492b308b05f272ffefa9e821e700ed54d14bd"},
 	} {
 		e := DecisionEvent{Server: "demo", Command: tc.input, Reason: "NAME=sample", Verdict: "deny"}
 		data := e.data()

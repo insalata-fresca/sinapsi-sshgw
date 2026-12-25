@@ -75,7 +75,7 @@ func main() {
 		h.Protocol++
 	case "rules":
 		h.Rules[0] ^= 1
-	case "all", "no-read", "bad-commands", "bad-writes", "bad-names", "bad-uploads", "bad-parents", "different-upload", "different-parent":
+	case "all", "no-read", "bad-commands", "bad-writes", "bad-names", "bad-uploads", "bad-parents", "different-upload", "different-parent", "tell-commands", "tell-writes":
 		h.Ops = p.Ops
 	case "no-rules":
 		h.Rules = [32]byte{}
@@ -185,6 +185,20 @@ func main() {
 	case "bad-writes":
 		if op == p.OpWrites {
 			b, _ = (p.WritesAnswer{IsWrite: true, PathsKnown: true}).Encode()
+		}
+	case "tell-commands", "tell-writes":
+		// A reason in words that Go would not use.
+		if op == p.OpCommands && mode == "tell-commands" {
+			question, _ := p.DecodeCommandsQuestion(q[1:])
+			var a p.CommandsAnswer
+			for range question.Stages {
+				a.Stages = append(a.Stages, p.StageAnswer{Class: p.ClassForbidden, Reason: "no: " + question.Command})
+			}
+			b, _ = a.Encode()
+		}
+		if op == p.OpWrites && mode == "tell-writes" {
+			question, _ := p.DecodeWritesQuestion(q[1:])
+			b, _ = (p.WritesAnswer{IsWrite: true, Refusal: "no: " + question.Command}).Encode()
 		}
 	case "bad-names":
 		if op == p.OpNames {
