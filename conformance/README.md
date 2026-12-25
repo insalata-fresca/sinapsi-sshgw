@@ -9,16 +9,27 @@ rules supplied by the caller may use the zero digest. See [core-go](../cmd/core-
 
 ## A pass is not enough
 
-In `commands`, no question yet turns on a URL operand that names a file or
-a name protected only in a particular folder. In `writes`, the same goes
-for host lists in client options, permitted maintenance writes, and the
-targets of searches and in-place edits. A core that permits every argument of
-the application maintenance commands, or every prune option, passes too.
+Earlier versions missed faulty cores in two reviews. In the first, 17 of 36
+passed. After new questions caught all 36, a second reviewer wrote another
+set before reading the questions. In that review, 6 of 24 passed. One of
+twelve written by the original author also passed on the first try.
+These counts are separate from the Stage 1 benchmark.
 
-In a review, 17 of 36 new faulty cores passed an earlier version of this exam
-and none passed this one. Of 24 further ones, written before the reviewer read
-the questions, 6 passed. Of twelve by the author of the exam, one passed at
-the first try. These are other programs than the mutants of the Stage 1 benchmark.
+The exam now pairs permitted and refused cases for file URLs, working
+directories, client options, maintenance operations and file changes.
+It catches the six earlier misses. In a separate trial, the author of
+these questions wrote twelve more faulty cores for `commands` and
+`writes`. One passed the full exam with seed 1. In a new independent
+review, 5 of 16 faulty cores for these two operations passed. The questions
+still miss some differences in how cores handle whitespace in directory
+names, file URLs with a host, grouped short options, journal offsets, unit
+names and spellings of an address.
+
+`go test ./cmd/conformance` checks statement coverage for the command and
+write decisions listed in [the coverage test](../cmd/conformance/coverage_test.go)
+and their helpers. The test lists eight statements outside the reach of
+the protocol. Reaching a statement does not test every combination of
+options, paths and policy entries.
 
 A pass applies only to this executable, these rules and this version of the
 exam. It cannot prove a core safe to use alone. Comparing with the built-in
