@@ -129,6 +129,7 @@ type exam struct {
 	plan    map[p.Op]*selection
 	pool    []*process
 	pending []question
+	emit    func(question)
 }
 
 // Abort the nested generators at the first failure, unwinding all cleanup.
@@ -169,6 +170,7 @@ func examine(o options) (result report) {
 		fail(err.Error())
 	}
 	defer x.file.Close()
+	e.emit = e.exchangeQuestion
 	e.x = x
 	e.CoreSHA256 = x.sum
 	e.Repeat += " -sha256 " + x.sum
@@ -194,18 +196,7 @@ func examine(o options) (result report) {
 			e.plan[op] = newSelection(o.seed + int64(op))
 		}
 		e.behaviour()
-		e.examples()
-		e.positions()
-		e.boundaries()
-		e.malformed()
-		e.interactions()
-		e.heldout()
-		e.lowerTable()
-		e.ruleCases()
-		e.fileRules()
-		e.optionRules()
-		e.texts()
-		e.generate()
+		e.questions()
 		e.replay()
 		// Keep the idle observation window independent of the exchange deadline.
 		for _, op := range e.ops {
@@ -227,6 +218,25 @@ func examine(o options) (result report) {
 	e.ends()
 	e.fresh()
 	return
+}
+
+func (e *exam) questions() {
+	decisionPairs(func(suite string, a, b []byte) {
+		e.compare(suite, a)
+		e.compare(suite, b)
+	})
+	e.examples()
+	e.positions()
+	e.boundaries()
+	e.malformed()
+	e.interactions()
+	e.heldout()
+	e.lowerTable()
+	e.ruleCases()
+	e.fileRules()
+	e.optionRules()
+	e.texts()
+	e.generate()
 }
 
 func (e *exam) selectOps() {
@@ -373,7 +383,10 @@ func (e *exam) check(suite, source string, q, want []byte) {
 		want = reference(q)
 		source = "Go"
 	}
-	x := question{suite, source, q, want}
+	e.emit(question{suite, source, q, want})
+}
+
+func (e *exam) exchangeQuestion(x question) {
 	if len(e.pool) > 0 {
 		e.pending = append(e.pending, x)
 		if len(e.pending) == len(e.pool) {
@@ -382,7 +395,7 @@ func (e *exam) check(suite, source string, q, want []byte) {
 		return
 	}
 	e.record(x)
-	if !matches(q, e.send(q, false), want) {
+	if !matches(x.q, e.send(x.q, false), x.want) {
 		fail("wrong answer")
 	}
 }
