@@ -100,7 +100,7 @@ func TestRecordDirectoryPolicy(t *testing.T) {
 }
 
 func TestComposeReads(t *testing.T) {
-	if !maps.Equal(nestedReads["docker"]["compose"], words("ls version config")) {
+	if !maps.Equal(nestedReads["docker"]["compose"], set("ls", "version", "config")) {
 		t.Error("unexpected compose read list")
 	}
 }

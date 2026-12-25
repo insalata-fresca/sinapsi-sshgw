@@ -20,7 +20,7 @@ suite is clean, 1 means a failure, 2 means the harness could not run.
 | Suite | Content |
 | --- | --- |
 | `spec` | Expected bytes transcribed from the specification (also judges the reference), caps, status precedence, and process framing (W1 to W4). W5 is covered only by the byte-equality of responses |
-| `golden` | The 21,047 C# vectors: lex, evaluate and aggregate frames. Fails on any reference mismatch, unpinned difference from C#, or verdict looser than C# |
+| `golden` | The 21,047 C# vectors: lex, evaluate and aggregate frames. Fails on any reference mismatch, a changed case file or reference answer (both pinned by SHA-256), or a verdict looser than C# |
 | `heldout` | `testdata/stage1-heldout.bin`, seed 2026122101, frame pairs of request and expected response. `--gen-heldout` rewrites it |
 | `fuzz` | `--fuzz-iters` (default 5000) structured, mutated and random frame bodies from `--fuzz-seed`, compared byte for byte |
 

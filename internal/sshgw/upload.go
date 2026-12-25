@@ -139,7 +139,7 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 	}
 	file.Size = *size
 	policy := target.writePolicy()
-	if policy.Blocks(file.Path) || !file.Valid(target.policy, u.opts.Limit) || !slices.Contains(target.entry.UploadPaths, file.Path) {
+	if target.policy == nil || !file.Valid(u.opts.Limit) || !t.decider.Upload(r.Context(), file.Path, *target.policy, policy).Allowed || !slices.Contains(target.entry.UploadPaths, file.Path) {
 		return failure("upload refused by policy")
 	}
 	v := ticket{server: name, file: file}

@@ -18,12 +18,17 @@ import (
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"golang.org/x/crypto/ssh"
 )
 
+// SetDecider binds the same upload policy engine before serving requests.
+func (c *Client) SetDecider(d *core.Decider) { c.decider = d }
+
 type Client struct {
+	decider    *core.Decider
 	opts       config.Options
 	loadSigner func(registry.ServerEntry) (ssh.Signer, error)
 }
@@ -32,7 +37,7 @@ func New(opts config.Options) (*Client, error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
-	return &Client{opts: opts, loadSigner: privateKeySigner}, nil
+	return &Client{opts: opts, decider: core.Builtin(), loadSigner: privateKeySigner}, nil
 }
 
 type HostKeyRejectedError struct {

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 const latestProtocol = "2025-11-25"
@@ -29,7 +31,7 @@ func Handler(tools *Tools) http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, object{"status": "unavailable", "registry_loaded": false})
 			return
 		}
-		writeJSON(w, http.StatusOK, object{"status": "ok", "registry_loaded": true})
+		writeJSON(w, http.StatusOK, object{"status": "ok", "registry_loaded": true, "cores": tools.CoreNames(), "rules_sha256": rules.Checksum})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(r.Header.Values("Origin")) != 0 {

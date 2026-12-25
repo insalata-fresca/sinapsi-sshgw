@@ -1,6 +1,7 @@
 package sshgw
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 func TestInitialize(t *testing.T) {
@@ -85,7 +87,7 @@ func TestHealth(t *testing.T) {
 	w := httptest.NewRecorder()
 	Handler(testTools(t)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" ||
-		strings.TrimSpace(w.Body.String()) != `{"registry_loaded":true,"status":"ok"}` {
+		strings.TrimSpace(w.Body.String()) != `{"cores":{"commands":"go","names":"go","parents":"go","paths":"go","uploads":"go","verdict":"go","words":"go","writes":"go"},"registry_loaded":true,"rules_sha256":"`+rules.Checksum+`","status":"ok"}` {
 		t.Fatalf("health returned %d: %s", w.Code, w.Body)
 	}
 }
@@ -157,9 +159,9 @@ func TestExactJSONFieldsBeforeDispatch(t *testing.T) {
 	fake := &fakeTransport{}
 	tools := fixtureTools(t, fake, false, nil)
 	authorize := tools.authorize
-	tools.authorize = func(p *gate.ReadFilePolicy, command string) (gate.Result, error) {
+	tools.authorize = func(ctx context.Context, command, dir string, p core.Policy) core.CommandAnswer {
 		verdicts++
-		return authorize(p, command)
+		return authorize(ctx, command, dir, p)
 	}
 	for _, c := range []struct {
 		name, method, params, errorCode string

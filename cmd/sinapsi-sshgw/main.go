@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -18,6 +19,12 @@ import (
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshgw"
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
+)
+
+var (
+	version = "dev"
+	commit  = "unknown"
 )
 
 func main() {
@@ -27,13 +34,17 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Printf("sinapsi-sshgw %s commit=%s rules_sha256=%s\n", version, commit, rules.Checksum)
+		return nil
+	}
 	addr, err := listenAddress()
 	if err != nil {
 		return err
 	}
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "healthcheck" {
-			return errors.New("usage: sinapsi-sshgw [healthcheck]")
+			return errors.New("usage: sinapsi-sshgw [healthcheck|version]")
 		}
 		return healthcheck(addr)
 	}
@@ -115,7 +126,7 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	log.Printf("listening on %s", listener.Addr())
+	log.Printf("listening on %s rules_sha256=%s cores=%v", listener.Addr(), rules.Checksum, tools.CoreNames())
 	servers := []*http.Server{server}
 	results := make(chan error, 2)
 	if data != nil {

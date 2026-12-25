@@ -12,7 +12,7 @@ import (
 	"regexp"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"golang.org/x/crypto/ssh"
@@ -27,8 +27,8 @@ type Upload struct {
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var ErrInvalidStream = errors.New("upload length or digest mismatch")
 
-func (u Upload) Valid(policy *gate.ReadFilePolicy, limit int) bool {
-	return u.Size >= 0 && u.Size <= limit && u.Size <= config.MaxUploadBytes && digestPattern.MatchString(u.SHA256) && policy.AllowsUpload(u.Path)
+func (u Upload) Valid(limit int) bool {
+	return u.Size >= 0 && u.Size <= limit && u.Size <= config.MaxUploadBytes && digestPattern.MatchString(u.SHA256)
 }
 
 // A fixed exec request. Line-framed metadata travels on stdin, never in
@@ -148,7 +148,7 @@ func (u Upload) CopyVerified(ctx context.Context, dst io.Writer, src io.Reader) 
 
 func (c *Client) Upload(ctx context.Context, entry registry.ServerEntry, u Upload, src io.Reader) (string, error) {
 	pins, err := hostkey.New(entry.HostKeyFingerprints, true)
-	if err != nil || !pins.HasPin() || !u.Valid(&gate.ReadFilePolicy{}, config.MaxUploadBytes) {
+	if err != nil || !pins.HasPin() || !u.Valid(config.MaxUploadBytes) || !c.decider.Upload(ctx, u.Path, core.Policy{}, core.WritePolicy{}).Allowed {
 		return "", errors.New("invalid upload or missing host key pin")
 	}
 	// An empty file has no last byte to hold back.

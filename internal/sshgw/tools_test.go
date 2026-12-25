@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
@@ -169,13 +169,13 @@ func TestSelectorAliases(t *testing.T) {
 func TestAuthorizationFailure(t *testing.T) {
 	for _, c := range []struct {
 		name      string
-		authorize func(*gate.ReadFilePolicy, string) (gate.Result, error)
+		authorize func(context.Context, string, string, core.Policy) core.CommandAnswer
 	}{
-		{"panic", func(*gate.ReadFilePolicy, string) (gate.Result, error) { panic("fixture") }},
-		{"error even with allow", func(*gate.ReadFilePolicy, string) (gate.Result, error) {
-			return gate.Result{Decision: gate.DecisionAllow}, errors.New("fixture")
+		{"panic", func(context.Context, string, string, core.Policy) core.CommandAnswer { panic("fixture") }},
+		{"error even with allow", func(context.Context, string, string, core.Policy) core.CommandAnswer {
+			return core.CommandAnswer{Result: core.Result{Decision: core.Allow}, Err: errors.New("fixture")}
 		}},
-		{"zero verdict", func(*gate.ReadFilePolicy, string) (gate.Result, error) { return gate.Result{}, nil }},
+		{"zero verdict", func(context.Context, string, string, core.Policy) core.CommandAnswer { return core.CommandAnswer{} }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fake := &fakeTransport{}
@@ -194,9 +194,9 @@ func TestAuthorizationFailure(t *testing.T) {
 func TestSurrogatesBeforeAuthorization(t *testing.T) {
 	fake := &fakeTransport{}
 	tools := fixtureTools(t, fake, true, nil)
-	tools.authorize = func(*gate.ReadFilePolicy, string) (gate.Result, error) {
+	tools.authorize = func(context.Context, string, string, core.Policy) core.CommandAnswer {
 		t.Error("bad argument reached authorizer")
-		return gate.Result{}, nil
+		return core.CommandAnswer{}
 	}
 	for _, body := range []string{
 		`{"cmdString":"ls \ud800"}`, `{"cmdString":"ls \udc00"}`,
@@ -435,5 +435,17 @@ func TestReadFileRecordPolicy(t *testing.T) {
 				t.Errorf("suffix %q resolved %v: %v calls %v", suffix, resolved, out, f.calls)
 			}
 		}
+	}
+}
+
+func TestWritableAuthorizationFailure(t *testing.T) {
+	f := &fakeTransport{}
+	tools := writeTools(t, f, nil)
+	tools.authorize = func(context.Context, string, string, core.Policy) core.CommandAnswer {
+		return core.CommandAnswer{Result: core.Result{Decision: core.Allow}, Err: errors.New("fixture")}
+	}
+	got, _ := callTool(t, tools, "execute-command", `{"cmdString":"ls"}`)
+	if got["error"] != "read authorization failed" || len(f.calls) != 0 {
+		t.Fatal(got, f.calls)
 	}
 }

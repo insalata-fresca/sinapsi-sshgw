@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 // A stateless MCP hop only knows its TCP peer. Never trust a forwarded
@@ -58,6 +60,7 @@ func auditCommand(command string) string {
 }
 
 type writeEvent struct {
+	start  time.Time
 	target string
 	data   object
 }
@@ -85,7 +88,7 @@ func (p *Publisher) beginWrite(ctx context.Context, e writeEvent) bool {
 	if p == nil || ctx.Err() != nil {
 		return false
 	}
-	intent := writeIntent{writeEvent: writeEvent{e.target, maps.Clone(e.data)}, ready: make(chan bool, 1)}
+	intent := writeIntent{writeEvent: writeEvent{e.start, e.target, maps.Clone(e.data)}, ready: make(chan bool, 1)}
 	intent.data["phase"] = "intent"
 	intent.data["decision"] = "allow"
 	p.enqueue(intent)
@@ -108,7 +111,14 @@ func (p *Publisher) beginWrite(ctx context.Context, e writeEvent) bool {
 	return true
 }
 
-func (p *Publisher) finishWrite(e writeEvent, reserved bool) {
+func (p *Publisher) finishWrite(e writeEvent, reserved bool, reason string) {
+	if reason != "" || !reserved {
+		e.data["decision"] = "deny"
+		e.data["bytes_out"] = 0
+		e.data["reason"] = reason
+	}
+	e.data["ts"] = time.Now().UTC().Format(time.RFC3339Nano)
+	e.data["duration_ms"] = time.Since(e.start).Milliseconds()
 	if e.journal() != nil {
 		log.Printf("WRITE_AUDIT_JOURNAL_FAILED id=%s", e.data["id"])
 	}
@@ -148,11 +158,11 @@ func (t *Tools) SetWritePublisher(p *Publisher) {
 	}
 }
 
-func (t *Tools) executeWrite(ctx context.Context, target target, args arguments, caller, command, reason string, admit func() error) (any, error) {
+func newWriteEvent(target target, args arguments, caller, command string) writeEvent {
 	start := time.Now()
 	raw := stringValue(firstValue(args.text["cmdString"], args.text["command"], args.text["cmd"]))
-	event := writeEvent{target.entry.Name, object{
-		"id": uuid(), "peer": caller, "cmd_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
+	event := writeEvent{start, target.entry.Name, object{
+		"rules_sha256": rules.Checksum, "id": uuid(), "peer": caller, "cmd_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
 		"ts": start.UTC().Format(time.RFC3339Nano), "caller": caller, "target": target.entry.Name,
 		"command": auditCommand(command),
 	}}
@@ -160,20 +170,14 @@ func (t *Tools) executeWrite(ctx context.Context, target target, args arguments,
 		event.data["caller_hint"] = args.callerHint
 		event.data["caller_hint_trust"] = "unverified"
 	}
+	return event
+}
+
+func (t *Tools) executeWrite(ctx context.Context, target target, args arguments, caller, correlation, command string, files []protocol.ChangedPath, admit func() error) (any, error) {
+	event := newWriteEvent(target, args, caller, command)
 	reserved := false
-	defer func() {
-		if reason != "" || !reserved {
-			event.data["decision"] = "deny"
-			event.data["bytes_out"] = 0
-			event.data["reason"] = reason
-		}
-		event.data["ts"] = time.Now().UTC().Format(time.RFC3339Nano)
-		event.data["duration_ms"] = time.Since(start).Milliseconds()
-		t.publisher.finishWrite(event, reserved)
-	}()
-	if reason != "" {
-		return failure(reason), nil
-	}
+	var reason string
+	defer func() { t.publisher.finishWrite(event, reserved, reason) }()
 	if err := admit(); err != nil {
 		reason = "command admission failed"
 		return nil, err
@@ -184,17 +188,21 @@ func (t *Tools) executeWrite(ctx context.Context, target target, args arguments,
 	}
 	reserved = true
 	policy := target.writePolicy()
-	files, ok := policy.MutationPaths(command)
-	if !ok {
-		reason = "file mutation policy unavailable"
-		return failure(reason), nil
-	}
 	for _, file := range files {
 		parent, err := t.ssh.ResolveWriteParent(ctx, target.entry, file.Path, file.AllowDirectory, args.number["timeout"])
-		if err != nil || !policy.VerifiedParent(file.Path, parent) {
-			reason = "file mutation parent verification failed"
-			return failure(reason), nil
+		if err == nil {
+			check := t.decider.Parent(ctx, file.Path, parent, policy)
+			if check.Err != nil {
+				reason = check.Err.Error()
+				t.emitCoreRefusal(target, command, correlation, reason)
+				return failure(reason), nil
+			}
+			if check.Allowed {
+				continue
+			}
 		}
+		reason = "file mutation parent verification failed"
+		return failure(reason), nil
 	}
 	event.data["phase"] = "completion"
 	event.data["bytes_out"] = 0

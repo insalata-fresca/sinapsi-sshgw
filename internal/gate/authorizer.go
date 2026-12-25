@@ -250,7 +250,7 @@ func (a *Authorizer) blockedRecursiveTarget(verb string, args []string, stageInd
 }
 
 func isNetworkURL(s string) bool {
-	for _, prefix := range []string{"http://", "https://", "docker://"} {
+	for _, prefix := range networkSchemes {
 		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
 			return true
 		}

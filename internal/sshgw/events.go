@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 const subjectBase = "sinapsi.security.authz.q2."
@@ -83,7 +84,7 @@ func (e DecisionEvent) data() object {
 		enforced = *e.Enforced
 	}
 	return object{
-		"layer": "q2", "question": "command-safety", "surface": "in-mcp-authorizer",
+		"rules_sha256": rules.Checksum, "layer": "q2", "question": "command-safety", "surface": "in-mcp-authorizer",
 		"tool": "sshgw.execute-command", "server": e.Server, "verb": verb, "verdict": e.Verdict,
 		"tier": tier, "reason": e.Reason, "command": command, "correlation_id": correlation,
 		"request_digest": fmt.Sprintf("%x", digest), "mode": modeLabel(e.Shadow), "enforced": enforced,

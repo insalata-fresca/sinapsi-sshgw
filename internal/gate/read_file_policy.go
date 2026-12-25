@@ -7,8 +7,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 type PolicyConfig struct {
@@ -20,23 +24,14 @@ type ReadFilePolicy struct {
 	allow, deny []*regexp.Regexp
 }
 
-var globalDeny = defaultGlobs(
-	"**/config.env", "**/*.env",
-	"**/nats-client/**", "**/*.seed", "**/*.nk", "**/*.creds",
-	"**/*.key", "**/*.pem", "**/*.pfx", "**/*.p12",
-	"**/id_*", "**/.ssh/**", "/root/.ssh/**",
-	"**/*.sqlite", "**/*.sqlite3", "**/*.db",
-	"**/secrets/**", "**/vaultwarden/**", "**/bitwarden/**", "**/infisical/**",
-	"**/*.jwk", "**/*.jwks", "**/jwt/**",
-	"**/mcp-gateway/**", "**/*.cred", "**/agent-keys/**", "**/agents/**",
-)
+var globalDenyList = rules.Names(rules.Default.GlobalDeny)
+var globalDeny = defaultGlobs(globalDenyList...)
 
-var globalAllowOverride = defaultGlobs("**/nginx/**/*.conf")
+var globalAllowOverrideList = rules.Names(rules.Default.GlobalAllowOverride)
+var globalAllowOverride = defaultGlobs(globalAllowOverrideList...)
 
 // Packages covered by the file and uci rules.
-var credentialPackages = words("network wireless rpcd uhttpd ddns openvpn ipsec swanctl travelmate acme snmpd " +
-	"mosquitto xl2tpd pptpd nut_monitor nut_server samba4 keepalived transmission aria2 frpc frps cloudflared " +
-	"etherwake dawn zerotier shadowsocks-libev chilli opennds")
+var credentialPackages = names(policy.CredentialPackages)
 
 // credentialPackagePaths builds the patterns for these packages.
 func credentialPackagePaths() []*regexp.Regexp {
@@ -45,7 +40,7 @@ func credentialPackagePaths() []*regexp.Regexp {
 		names[i] = regexp.QuoteMeta(name)
 	}
 	packages := strings.Join(names, "|")
-	generated := packages + "|httpd|nut"
+	generated := packages + "|" + literals(policy.GeneratedPackages)
 	return []*regexp.Regexp{
 		regexp.MustCompile(`^(.*/)?(etc/config|\.uci|var/state)/(` + packages + `)[^/]*\n?\z`),
 		regexp.MustCompile(`^(.*/)?(var|tmp)/etc/(` + generated + `)([^a-z].*)?\n?\z`),
@@ -54,35 +49,13 @@ func credentialPackagePaths() []*regexp.Regexp {
 }
 
 // Server allowlists cannot override these credential paths.
-var protectedPaths = append(credentialPackagePaths(), defaultGlobs(
-	"**/id_*", "**/.ssh", "**/.ssh/**",
-	"**/mcp-gateway", "**/mcp-gateway/**",
-	"**/etc/shadow*", "**/etc/gshadow*", "**/etc/master.passwd*",
-	"**/etc/security/opasswd*", "**/etc/samba/smbpasswd*",
-	"/var/backups/shadow*", "/var/backups/gshadow*",
-	"**/etc/wireguard", "**/etc/wireguard/**",
-	"**/etc/pve/priv", "**/etc/pve/priv/**",
-	"**/etc/ssl/private", "**/etc/ssl/private/**",
-	"**/hostapd*.conf", "**/wpa_supplicant*.conf", "**/tmp/wireguard", "**/tmp/wireguard/**",
-	"**/ssh_host_key*", "**/ssh_host_*_key*",
-	"**/dropbear_*_host_key*",
-	"/dev", "/dev/**",
-	"/proc/kcore", "/proc/kmem",
-	"/proc/kmsg", "**/trace_pipe",
-	"/proc/**/pagemap",
-	"/proc/**/root", "/proc/**/root/**",
-	"/proc/**/cwd", "/proc/**/cwd/**",
-	"/proc/**/fd", "/proc/**/fd/**",
-	"/proc/**/fdinfo", "/proc/**/fdinfo/**",
-	"/proc/**/environ",
-	"/proc/**/mem",
-	"/proc/**/map_files", "/proc/**/map_files/**",
-	"/proc/self", "/proc/self/**",
-	"/proc/thread-self", "/proc/thread-self/**",
-)...)
+var protectedPathsList = rules.Names(rules.Default.ProtectedPaths)
+var packagePaths = credentialPackagePaths()
+var protectedPaths = append(packagePaths, defaultGlobs(protectedPathsList...)...)
 
 // Narrow virtual-stream devices exempted from /dev/** protection.
-var safeDevPaths = set("/dev/null", "/dev/zero", "/dev/stdin", "/dev/stdout", "/dev/stderr")
+var safeDevPathsList = rules.Names(rules.Default.SafeDevPaths)
+var safeDevPaths = set(safeDevPathsList...)
 
 func isProtectedPath(key string) bool {
 	if safeDevPaths.has(key) {
@@ -115,14 +88,19 @@ func (p *ReadFilePolicy) Evaluate(remotePath string) (canonicalPath string, refu
 	if p == nil {
 		return "", "read_file policy unavailable"
 	}
+	canonical, v := p.evaluate(remotePath, protectedPaths, safeDevPaths, globalDeny, globalAllowOverride)
+	return canonical, PathReasons[v]
+}
+
+func Canonical(remotePath string) (string, protocol.PathVerdict) {
 	if !strings.HasPrefix(remotePath, "/") {
-		return "", "remotePath must be an absolute path"
+		return "", protocol.PathRelative
 	}
 	if !utf8.ValidString(remotePath) {
-		return "", "remotePath contains invalid UTF-8"
+		return "", protocol.PathInvalidUTF8
 	}
 	if strings.ContainsAny(remotePath, "*?[]") {
-		return "", "remotePath must not contain wildcard characters"
+		return "", protocol.PathWildcard
 	}
 	var stack []string
 	for _, segment := range strings.Split(remotePath, "/") {
@@ -130,7 +108,7 @@ func (p *ReadFilePolicy) Evaluate(remotePath string) (canonicalPath string, refu
 		case "", ".":
 		case "..":
 			if len(stack) == 0 {
-				return "", "remotePath escapes root or contains unresolved '..'"
+				return "", protocol.PathEscapesRoot
 			}
 			stack = stack[:len(stack)-1]
 		default:
@@ -138,24 +116,33 @@ func (p *ReadFilePolicy) Evaluate(remotePath string) (canonicalPath string, refu
 		}
 	}
 	path := "/" + strings.Join(stack, "/")
+	return path, protocol.PathAllow
+}
+
+func (p *ReadFilePolicy) evaluate(remotePath string, protected []*regexp.Regexp, safe stringSet, denied, overrides []*regexp.Regexp) (string, protocol.PathVerdict) {
+	path, reason := Canonical(remotePath)
+	if reason != protocol.PathAllow {
+		return "", reason
+	}
+	isProtectedPath := func(k string) bool { return !safe.has(k) && matchesAny(protected, k) }
 	key := globKey(path)
 	if isProtectedPath(key) || (remotePath != path && isProtectedPath(globKey(remotePath))) {
-		return path, "path blocked by read_file secret denylist"
+		return path, protocol.PathProtected
 	}
 	if len(p.allow) > 0 {
 		switch {
 		case !matchesAny(p.allow, key):
-			return path, "path not in read_file allowlist for this server"
+			return path, protocol.PathNotAllowlisted
 		case matchesAny(p.deny, key):
-			return path, "path blocked by read_file deny rule"
+			return path, protocol.PathDenyRule
 		default:
-			return path, ""
+			return path, protocol.PathAllow
 		}
 	}
-	if (matchesAny(globalDeny, key) || matchesAny(p.deny, key)) && !matchesAny(globalAllowOverride, key) {
-		return path, "path blocked by read_file secret denylist"
+	if (matchesAny(denied, key) || matchesAny(p.deny, key)) && !matchesAny(overrides, key) {
+		return path, protocol.PathDenylist
 	}
-	return path, ""
+	return path, protocol.PathAllow
 }
 
 // Relative command arguments have no known remote working directory here.
@@ -228,9 +215,24 @@ func defaultGlobs(globs ...string) []*regexp.Regexp {
 	return compiled
 }
 
+// Wire questions repeat the same globs. Bound retained compiled expressions.
+var globCache = struct {
+	sync.Mutex
+	entries map[string]*regexp.Regexp
+}{entries: make(map[string]*regexp.Regexp)}
+
 func compileGlobs(globs []string) ([]*regexp.Regexp, error) {
+	if len(globs) == 0 {
+		return nil, nil
+	}
+	globCache.Lock()
+	defer globCache.Unlock()
 	compiled := make([]*regexp.Regexp, 0, len(globs))
 	for _, glob := range globs {
+		if re := globCache.entries[glob]; re != nil {
+			compiled = append(compiled, re)
+			continue
+		}
 		if !utf8.ValidString(glob) {
 			return nil, errors.New("read_file glob contains invalid UTF-8")
 		}
@@ -260,6 +262,10 @@ func compileGlobs(globs []string) ([]*regexp.Regexp, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(globCache.entries) >= 4096 {
+			clear(globCache.entries)
+		}
+		globCache.entries[glob] = re
 		compiled = append(compiled, re)
 	}
 	return compiled, nil
@@ -280,4 +286,25 @@ func globKey(s string) string {
 		}
 	}
 	return key.String()
+}
+
+func Lists(cfg PolicyConfig) protocol.Lists {
+	return protocol.Lists{Protected: protectedPathsList, Safe: safeDevPathsList, GlobalDeny: globalDenyList, GlobalAllowOverride: globalAllowOverrideList, Allow: cfg.Allow, Deny: cfg.Deny}
+}
+
+func Names(path string, words []string) byte {
+	var mask byte
+	if SensitivePath(path) {
+		mask |= protocol.NameCredential
+	}
+	if matchesAny(packagePaths, globKey(path)) {
+		mask |= protocol.NamePackageFile
+	}
+	if RecordStore(path) {
+		mask |= protocol.NameRecordStore
+	}
+	if (WritePolicy{SiteDeniedWords: words}).Blocks(path) {
+		mask |= protocol.NameDeniedWord
+	}
+	return mask
 }

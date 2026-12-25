@@ -38,7 +38,7 @@ func TestCommandAuthorizerTests(t *testing.T) {
 			"journalctl -u nats-server --since \"2026-06-27 17:00\" --no-pager",
 			"podman ps -a --format \"{{.Names}} {{.Status}}\"",
 			"podman images --digests",
-			"podman inspect systemd-bridge-mcp --format '{{.Image}}'",
+			"podman inspect systemd-example-app --format '{{.Image}}'",
 			"docker ps --format '{{.Names}}'",
 			"ps axo pcpu,pmem,comm --sort=-pcpu",
 			"ls -la /opt/example-tools/forge-adapter",

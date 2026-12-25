@@ -96,7 +96,7 @@ func (p WritePolicy) permits(argv []string) bool {
 	return false
 }
 
-var systemBins = words("/bin /sbin /usr/bin /usr/sbin")
+var systemBins = names(policy.SystemBins)
 
 // Writable checks extra confidentiality rules even for legacy read grants.
 // Its second result is a fixed audit-safe refusal, never caller input.
@@ -183,9 +183,9 @@ func (a *Authorizer) blockedOperand(token, directory string) bool {
 var (
 	snapshotName     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9_.:-]+)*@[A-Za-z0-9_:.+-]+$`)
 	unitName         = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$`)
-	protectedUnits   = regexp.MustCompile(`(?i)^(systemd-|pve|proxmox|lxc|watchdog|ssh|network|ifup|ifdown|openvswitch|dbus|tailscale|wg|cron|getty|corosync$|nftables$|headscale$)|@|resolved|firewall`)
-	protectedTree    = regexp.MustCompile(`(?i)^/var/lib/(vz|pve[^/]*|lxc|lxcfs|dpkg|apt|systemd|docker/volumes|containers/storage/volumes|mysql|postgresql|ceph|tailscale|headscale|netbird|zerotier-one|cloud|polkit-1|rancher|kubelet|docker/containers|extrausers|ufw|iptables|libvirt)(/|$)|^/etc/(pve|cron[^/]*|systemd)(/|$)|/(snippets|hooks)(/|$)|/s?bin$`)
-	executableTarget = regexp.MustCompile(`(?i)/s?bin/|\.(sh|bash|zsh|py|pl|rb|js|service|timer|socket|path|pkla|rules)$|^/etc(/|$)|/(systemd|cron[^/]*|polkit[^/]*|sudoers[^/]*|ssh)(/|$)|/(override\.conf|(docker-)?compose[^/]*\.ya?ml)$`)
+	protectedUnits   = compileProtectedUnits()
+	protectedTree    = compileProtectedTree()
+	executableTarget = compileExecutableTarget()
 	vacuum           = regexp.MustCompile(`^--vacuum-(time|size|files)=[1-9][0-9]*[A-Za-z]*$`)
 	pruneFlags       = regexp.MustCompile(`^(-[af]+|--all|--force)$`)
 	days             = regexp.MustCompile(`^\+[1-9][0-9]*$`)
@@ -204,10 +204,10 @@ func (p WritePolicy) appFile(s string) bool {
 	if !uploadPath.MatchString(s) || path.Clean(s) != s || sensitiveOperand.MatchString(s) || executableTarget.MatchString(s) || protectedTree.MatchString(s) {
 		return false
 	}
-	for _, prefix := range []string{"/opt/", "/srv/", "/var/lib/", "/var/cache/", "/var/tmp/", "/tmp/"} {
+	for _, prefix := range writeRoots {
 		if rest, ok := strings.CutPrefix(s, prefix); ok {
 			// Never operate on an entire app or service state directory.
-			return strings.Contains(rest, "/") || prefix == "/tmp/" || prefix == "/var/tmp/"
+			return strings.Contains(rest, "/") || shallowWriteRoots.has(prefix)
 		}
 	}
 	return false
@@ -228,7 +228,7 @@ func (p WritePolicy) operationRefusal(argv []string) string {
 		}
 		return "protected or unsupported service operation"
 	case "docker", "podman":
-		if len(args) >= 2 && words("system image container builder").has(args[0]) && args[1] == "prune" {
+		if len(args) >= 2 && pruneKinds.has(args[0]) && args[1] == "prune" {
 			for _, flag := range args[2:] {
 				if !pruneFlags.MatchString(flag) {
 					return "unsupported prune option"
@@ -289,7 +289,7 @@ func (p WritePolicy) fileRefusal(verb string, args []string) string {
 			return "expected two app paths"
 		}
 	case "rm", "mkdir", "tee":
-		if len(args) > 0 && ((verb == "rm" && words("-r -f -rf -fr").has(args[0])) || (verb == "mkdir" && args[0] == "-p") || (verb == "tee" && args[0] == "-a")) {
+		if len(args) > 0 && ((verb == "rm" && removeFlags.has(args[0])) || (verb == "mkdir" && args[0] == "-p") || (verb == "tee" && args[0] == "-a")) {
 			args = args[1:]
 		}
 	}
@@ -399,4 +399,16 @@ func ContentSummary(command string) (string, bool) {
 		summary = append(summary, strings.Join(words, " "))
 	}
 	return strings.Join(summary, " | "), len(summary) > 0
+}
+
+func compileProtectedUnits() *regexp.Regexp {
+	return regexp.MustCompile("(?i)^(" + literals(policy.ProtectedUnitPrefixes) + ")|^(" + literals(policy.ProtectedUnitNames) + ")$|" + literals(policy.ProtectedUnitParts))
+}
+
+func compileProtectedTree() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^/var/lib/(pve[^/]*|` + literals(policy.ProtectedStateFolders) + `)(/|$)|^/etc/(pve|cron[^/]*|systemd)(/|$)|/(` + literals(policy.ProtectedComponents) + `)(/|$)|/s?bin$`)
+}
+
+func compileExecutableTarget() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)/s?bin/|\.(` + literals(policy.ExecutableEndings) + `)$|^/etc(/|$)|/(systemd|cron[^/]*|polkit[^/]*|sudoers[^/]*|ssh)(/|$)|/(override\.conf|(docker-)?compose[^/]*\.ya?ml)$`)
 }
