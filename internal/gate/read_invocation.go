@@ -7,31 +7,7 @@ type optionSpec struct {
 	values   stringSet
 }
 
-var globalReadOptions = map[string]optionSpec{
-	"ip":          {switches: words("-4 -6 -s -d -o -j -br -h -r -p")},
-	"git":         {switches: words("--no-pager --no-optional-locks --literal-pathspecs"), values: words("-C --git-dir --work-tree --namespace")},
-	"docker":      {values: words("--context --host -H")},
-	"podman":      {},
-	"ipmitool":    {},
-	"nats":        {},
-	"tailscale":   {},
-	"systemctl":   {switches: words("--no-pager --no-legend --plain --full --all -a --system --user --quiet -q --failed --reverse --recursive -r --value --no-ask-password -l"), values: words("-t --type --state -p --property -n --lines -o --output")},
-	"hostnamectl": {switches: words("--static --transient --pretty --no-ask-password --version --help"), values: words("--json")},
-	"uci":         {switches: words("-q -X -n -N")},
-	"wg":          {},
-	"mwan3":       {},
-	"opkg":        {},
-	"dnsmasq":     {},
-	"firewall":    {},
-	"network":     {},
-	"skopeo":      {},
-	"zfs":         {},
-	"zpool":       {},
-	"pvesm":       {},
-	"pct":         {},
-	"qm":          {},
-	"headscale":   {values: words("-o --output")},
-}
+var globalReadOptions = optionTable(policy.GlobalReadOptions)
 
 // globalOptionCount stops at the first positional argument. Unknown options
 // could consume a following word and change which subcommand actually runs.
@@ -59,50 +35,7 @@ func globalOptionCount(args []string, spec optionSpec) (int, bool) {
 }
 
 // These command families require an exact action within a namespace.
-var nestedReads = map[string]map[string]stringSet{
-	"docker": {
-		"compose":   words("ls version config"),
-		"container": words("ls list ps inspect logs port stats top diff"),
-		"image":     words("ls list inspect history"),
-		"network":   words("ls list inspect"),
-		"system":    words("df info"),
-		"volume":    words("ls list inspect"),
-	},
-	"podman": {
-		"container": words("ls list ps inspect logs port stats top diff exists"),
-		"image":     words("ls list inspect history exists tree"),
-		"manifest":  words("inspect exists"),
-		"network":   words("ls list inspect exists"),
-		"pod":       words("ls list ps inspect stats top exists"),
-		"system":    words("df info"),
-		"volume":    words("ls list inspect exists"),
-	},
-	"nats": {
-		"account":  words("info"),
-		"consumer": words("info list ls report"),
-		"context":  words("info list ls"),
-		"kv":       words("get history keys list ls status watch"),
-		"object":   words("info list ls status watch"),
-		"schema":   words("info list ls"),
-		"server":   words("check info list ls ping report"),
-		"stream":   words("info list ls report view"),
-	},
-	"ipmitool": {
-		"chassis": words("status"),
-		"fru":     words("print"),
-		"lan":     words("print"),
-		"mc":      words("info selftest"),
-		"sdr":     words("info list elist get type"),
-		"sel":     words("info list elist get time"),
-		"sensor":  words("list get"),
-		"user":    words("list summary"),
-	},
-	"tailscale": {
-		"dns":     words("status"),
-		"lock":    words("status"),
-		"metrics": words("print"),
-	},
-}
+var nestedReads = nested(policy.NestedReads)
 
 func allowsSubcommand(verb, command string, args []string, found, validOptions, bare bool) bool {
 	if !found {
@@ -172,18 +105,18 @@ func allowsSubcommand(verb, command string, args []string, found, validOptions, 
 	}
 }
 
-var dockerComposeConfigUnsafe = words("-o --output")
-var natsSubUnsafe = words("--dump --ack --queue")
-var wgShowUnsafe = words("private-key preshared-keys dump")
+var dockerComposeConfigUnsafe = names(policy.DockerComposeConfigUnsafe)
+var natsSubUnsafe = names(policy.NatsSubUnsafe)
+var wgShowUnsafe = names(policy.WgShowUnsafe)
 
-var gitConfigReadModes = words("--get --get-all --get-regexp --get-urlmatch --list -l")
-var gitConfigReadOptions = words("--global --local --system --worktree --show-origin --show-scope --name-only --null -z --includes --no-includes")
-var gitBranchUnsafe = words("-d -D -m -M -c -C -u -f --delete --move --copy --set-upstream-to --unset-upstream --edit-description --create-reflog --force")
-var gitBranchListFlags = words("-l --list --contains --no-contains --merged --no-merged --points-at")
-var gitTagUnsafe = words("-a -s -u -f -d -m -F --annotate --sign --local-user --force --delete --message --file --cleanup")
-var gitTagListFlags = words("-l --list -v --verify -n --contains --no-contains --merged --no-merged --points-at")
-var gitRemoteReadSubcommands = words("show get-url")
-var gitReflogReadSubcommands = words("show exists")
+var gitConfigReadModes = names(policy.GitConfigReadModes)
+var gitConfigReadOptions = names(policy.GitConfigReadOptions)
+var gitBranchUnsafe = names(policy.GitBranchUnsafe)
+var gitBranchListFlags = names(policy.GitBranchListFlags)
+var gitTagUnsafe = names(policy.GitTagUnsafe)
+var gitTagListFlags = names(policy.GitTagListFlags)
+var gitRemoteReadSubcommands = names(policy.GitRemoteReadSubcommands)
+var gitReflogReadSubcommands = names(policy.GitReflogReadSubcommands)
 
 func allowsGit(command string, args []string) bool {
 	switch command {
@@ -250,7 +183,7 @@ func allowsGit(command string, args []string) bool {
 	case "symbolic-ref":
 		positionals := 0
 		for _, arg := range args {
-			if matchingWriteFlag(arg, words("-d --delete")) != "" {
+			if matchingWriteFlag(arg, gitDeleteFlags) != "" {
 				return false
 			}
 			if !strings.HasPrefix(arg, "-") {
@@ -275,25 +208,19 @@ func allowsGit(command string, args []string) bool {
 	return true
 }
 
-var gitUnsafeOptions = words("--ext-diff --textconv --output")
+var gitUnsafeOptions = names(policy.GitUnsafeOptions)
 
-var hostnameReadOptions = words("-a -A -d -f -i -I -s -y --alias --all-fqdns --domain --fqdn --long --ip-address --all-ip-addresses --short --yp --nis --version --help")
-var netcatUnsafeOptions = words("-e -c -o -x -l --exec --sh-exec --lua-exec --output --hex-dump --listen --broker --chat")
-var rgUnsafeOptions = words("--pre --pre-glob")
-var fileUnsafeOptions = words("-f --files-from")
-var curlUnsafeOptions = words("--variable --expand-url --expand-header --expand-user --expand-cookie --expand-referer --expand-url-query --proto --proto-default --proto-redir")
-var systemdAnalyzeUnsafe = words("set-log-level set-log-target service-watchdogs")
-var dateValueOptions = words("-d --date -f --file -r --reference")
+var hostnameReadOptions = names(policy.HostnameReadOptions)
+var netcatUnsafeOptions = names(policy.NetcatUnsafeOptions)
+var rgUnsafeOptions = names(policy.RgUnsafeOptions)
+var fileUnsafeOptions = names(policy.FileUnsafeOptions)
+var curlUnsafeOptions = names(policy.CurlUnsafeOptions)
+var systemdAnalyzeUnsafe = names(policy.SystemdAnalyzeUnsafe)
+var dateValueOptions = names(policy.DateValueOptions)
 
-var uniqOptions = optionSpec{
-	switches: words("-c -d -D -i -u -z --count --repeated --all-repeated --ignore-case --unique --zero-terminated"),
-	values:   words("-f -s -w --skip-fields --skip-chars --check-chars"),
-}
+var uniqOptions = options(policy.UniqOptions)
 
-var xxdOptions = optionSpec{
-	switches: words("-a -b -C -E -e -g0 -i -p -u -v"),
-	values:   words("-c -g -l -o -s"),
-}
+var xxdOptions = options(policy.XxdOptions)
 
 func allowsLeafInvocation(verb string, args []string) bool {
 	switch verb {
@@ -469,27 +396,13 @@ func isURIScheme(s string) bool {
 // Only list flags that unconditionally require a mandatory non-path argument.
 // Optional-value flags (such as --color) and boolean flags must never consume
 // the following positional token.
-var grepValueLongOptions = words(
-	"--regexp --file --max-count --after-context --before-context --context " +
-		"--directories --devices --include --exclude --exclude-from --exclude-dir " +
-		"--label --binary-files",
-)
+var grepValueLongOptions = names(policy.GrepValueLongOptions)
 
-var rgValueLongOptions = words(
-	"--regexp --file --glob --iglob --type --type-not --type-add --type-clear " +
-		"--after-context --before-context --context --max-count --max-depth " +
-		"--max-filesize --max-columns --color --colors --encoding --engine " +
-		"--path-separator --threads --sort --sortr --replace " +
-		"--field-context-separator --field-match-separator --context-separator " +
-		"--hostname-bin --ignore-file --pre --pre-glob",
-)
+var rgValueLongOptions = names(policy.RgValueLongOptions)
 
-var lsValueLongOptions = words(
-	"--ignore --hide --tabsize --width --block-size --format --indicator-style " +
-		"--quoting-style --sort --time --time-style",
-)
+var lsValueLongOptions = names(policy.LsValueLongOptions)
 
-var treeValueOptions = words("-L -P -I -o -H -T --charset --filelimit --timefmt --sort --infofile")
+var treeValueOptions = names(policy.TreeValueOptions)
 
 func recursiveSearchTargets(verb string, args []string, stageIndex int) ([]string, bool, bool) {
 	switch verb {
@@ -869,8 +782,8 @@ func hasAtMostOneFile(args []string, spec optionSpec) bool {
 	return files <= 1
 }
 
-var wgetReadSwitches = words("--spider --quiet --no-verbose --server-response --no-config -q -nv -S")
-var wgetReadValues = words("-T --timeout --connect-timeout --read-timeout -t --tries")
+var wgetReadSwitches = names(policy.WgetReadSwitches)
+var wgetReadValues = names(policy.WgetReadValues)
 
 func readOnlyWget(args []string) bool {
 	safeMode, urls := false, 0

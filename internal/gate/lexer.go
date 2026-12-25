@@ -59,6 +59,60 @@ func lex(command string) ([]commandSegment, string) {
 const outputRedirect = "\x00>"
 
 func lexMode(command string, write bool) ([]commandSegment, string) {
+	segs, code, detail, other := split(command, write)
+	if other != "" {
+		return nil, other
+	}
+	return segs, LexReason(code, detail)
+}
+
+// LexReason returns the exact diagnostic for a Stage 1 lexer answer.
+// An empty diagnostic for a nonzero code indicates an invalid detail.
+func LexReason(code, detail byte) string {
+	if code != 2 && code != 8 && detail != 0 {
+		return ""
+	}
+	switch code {
+	case 1:
+		return "escaped double quotes are not allowed on a read surface"
+	case 2:
+		if detail != '$' && detail != '`' {
+			return ""
+		}
+		return fmt.Sprintf("command contains a shell expansion ('%c') inside double quotes, not allowed on a read surface", detail)
+	case 3:
+		return "command contains a shell control character ('&'), chaining and backgrounding are not allowed on a read surface; use a single read pipeline"
+	case 4:
+		return "command contains a shell control character (';'), chaining, redirection, subshell, and expansion are not allowed on a read surface; use a single read pipeline"
+	case 5:
+		return "pipeline has an empty stage (a leading or doubled '|')"
+	case 6:
+		return redirectionRefusal
+	case 7:
+		return "shell comments ('#') are not allowed on a read surface"
+	case 8:
+		if strings.IndexByte("<(){}`$\\\n\r", detail) < 0 {
+			return ""
+		}
+		metachar := string(detail)
+		switch detail {
+		case '\n':
+			metachar = "\\n"
+		case '\r':
+			metachar = "\\r"
+		}
+		return fmt.Sprintf("command contains a shell control character ('%s'), chaining, redirection, subshell, and expansion are not allowed on a read surface; use a single read pipeline", metachar)
+	case 9:
+		return "command has an unterminated quote"
+	case 10:
+		return "pipeline has an empty final stage (a trailing '|')"
+	case 11:
+		return shellPathExpansion
+	}
+	return ""
+}
+
+func split(command string, write bool) ([]commandSegment, byte, byte, string) {
 	var segments []commandSegment
 	stage := 0
 	var segment []string
@@ -81,7 +135,7 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 				switch command[i+1] {
 				case '"':
 					// An escaped quote cannot end a double-quoted word.
-					return nil, "escaped double quotes are not allowed on a read surface"
+					return nil, 1, 0, ""
 				case '\\':
 					i++
 				}
@@ -91,7 +145,7 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 				continue
 			}
 			if quote == '"' && (c == '$' || c == '`') {
-				return nil, fmt.Sprintf("command contains a shell expansion ('%c') inside double quotes, not allowed on a read surface", c)
+				return nil, 2, c, ""
 			}
 			token.WriteByte(c)
 			inToken = true
@@ -109,7 +163,7 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 			if write && list {
 				if c != ';' {
 					if i+1 == len(command) || command[i+1] != c {
-						return nil, "background jobs are not allowed"
+						return nil, 0, 0, "background jobs are not allowed"
 					}
 					i++
 				}
@@ -121,13 +175,13 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 						continue
 					}
 				}
-				return nil, "command contains a shell control character ('&'), chaining and backgrounding are not allowed on a read surface; use a single read pipeline"
+				return nil, 3, 0, ""
 			} else if c == ';' {
-				return nil, "command contains a shell control character (';'), chaining, redirection, subshell, and expansion are not allowed on a read surface; use a single read pipeline"
+				return nil, 4, 0, ""
 			}
 			endToken()
 			if len(segment) == 0 {
-				return nil, "pipeline has an empty stage (a leading or doubled '|')"
+				return nil, 5, 0, ""
 			}
 			segments = append(segments, commandSegment{segment, stage})
 			segment = nil
@@ -139,7 +193,7 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 		case '>':
 			if write {
 				if !quotedToken && inToken && strings.Trim(token.String(), "0123456789") == "" {
-					return nil, "explicit file descriptors are not allowed for writes"
+					return nil, 0, 0, "explicit file descriptors are not allowed for writes"
 				}
 				endToken()
 				segment = append(segment, outputRedirect)
@@ -149,29 +203,22 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 				continue
 			}
 			if quotedToken || strings.ContainsFunc(token.String(), func(r rune) bool { return r < '0' || r > '9' }) {
-				return nil, redirectionRefusal
+				return nil, 6, 0, ""
 			}
 			next, ok := consumeRedirection(command, i, true)
 			if !ok {
-				return nil, redirectionRefusal
+				return nil, 6, 0, ""
 			}
 			token.Reset()
 			inToken = false
 			i = next - 1
 		case '#':
 			if !inToken {
-				return nil, "shell comments ('#') are not allowed on a read surface"
+				return nil, 7, 0, ""
 			}
 			token.WriteByte(c)
 		case '<', '(', ')', '{', '}', '`', '$', '\\', '\n', '\r':
-			metachar := string(c)
-			switch c {
-			case '\n':
-				metachar = "\\n"
-			case '\r':
-				metachar = "\\r"
-			}
-			return nil, fmt.Sprintf("command contains a shell control character ('%s'), chaining, redirection, subshell, and expansion are not allowed on a read surface; use a single read pipeline", metachar)
+			return nil, 8, c, ""
 		default:
 			if strings.ContainsRune("*?[", rune(c)) || (c == '~' && (!inToken || command[i-1] == '=')) {
 				expandsPath = true
@@ -182,16 +229,16 @@ func lexMode(command string, write bool) ([]commandSegment, string) {
 	}
 
 	if quote != 0 {
-		return nil, "command has an unterminated quote"
+		return nil, 9, 0, ""
 	}
 	endToken()
 	if len(segment) > 0 {
 		segments = append(segments, commandSegment{segment, stage})
 	} else if len(segments) > 0 {
-		return nil, "pipeline has an empty final stage (a trailing '|')"
+		return nil, 10, 0, ""
 	}
 	if expandsPath {
-		return nil, shellPathExpansion
+		return nil, 11, 0, ""
 	}
-	return segments, ""
+	return segments, 0, 0, ""
 }

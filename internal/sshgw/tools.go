@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
@@ -28,11 +31,21 @@ type Transport interface {
 
 type target struct {
 	entry  registry.ServerEntry
-	policy *gate.ReadFilePolicy
+	policy *core.Policy
 }
 
-func (t target) writePolicy() gate.WritePolicy {
-	return gate.WritePolicy{Allow: t.entry.WriteAllow, DenyTokens: t.entry.WriteDenyTokens, SiteDeniedWords: t.entry.SiteDeniedWords, Units: t.entry.WriteUnits, Roots: t.entry.WriteRoots}
+// A token filter can refuse a read on the write path even on a read-only server.
+func (t target) auditsWrites() bool {
+	return t.entry.Writable || t.entry.WriteDenyTokens != nil
+}
+
+func (t target) writePolicy() core.WritePolicy {
+	return core.WritePolicy{Allow: t.entry.WriteAllow, DenyTokens: t.entry.WriteDenyTokens, SiteDeniedWords: t.entry.SiteDeniedWords, Units: t.entry.WriteUnits, Roots: t.entry.WriteRoots}
+}
+
+// CoreNames reports the selected engine for each operation.
+func (t *Tools) CoreNames() map[string]string {
+	return t.decider.CoreNames()
 }
 
 type Tools struct {
@@ -45,7 +58,8 @@ type Tools struct {
 	shadow    bool
 	opts      config.Options
 	slots     chan struct{}
-	authorize func(*gate.ReadFilePolicy, string) (gate.Result, error)
+	decider   *core.Decider
+	authorize func(context.Context, string, string, core.Policy) core.CommandAnswer
 }
 
 type serverInfo struct {
@@ -58,6 +72,16 @@ type serverInfo struct {
 }
 
 func NewTools(reg *registry.Registry, ssh Transport, opts config.Options, shadow bool, emit func(DecisionEvent)) (*Tools, error) {
+	return NewToolsWithDecider(reg, ssh, opts, shadow, emit, core.Builtin())
+}
+
+func NewToolsWithDecider(reg *registry.Registry, ssh Transport, opts config.Options, shadow bool, emit func(DecisionEvent), decider *core.Decider) (*Tools, error) {
+	if decider == nil {
+		return nil, errors.New("decision core required")
+	}
+	if client, ok := ssh.(*sshclient.Client); ok {
+		client.SetDecider(decider)
+	}
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
@@ -76,20 +100,18 @@ func NewTools(reg *registry.Registry, ssh Transport, opts config.Options, shadow
 	t := &Tools{
 		targets: make(map[string]target), servers: make([]serverInfo, 0), ssh: ssh, opts: opts,
 		shadow: shadow, emit: emit, slots: make(chan struct{}, opts.MaxConcurrentCommands),
-		authorize: func(policy *gate.ReadFilePolicy, cmd string) (gate.Result, error) {
-			return gate.NewAuthorizer(policy).Authorize(cmd), nil
-		},
+		decider: decider, authorize: decider.Command,
 	}
 	for _, entry := range entries {
-		var cfg *gate.PolicyConfig
-		if p := entry.ReadFilePolicy; p != nil {
-			cfg = &gate.PolicyConfig{Allow: p.Allow, Deny: p.Deny}
+		policy := &core.Policy{}
+		if cfg := entry.ReadFilePolicy; cfg != nil {
+			policy.Allow, policy.Deny = cfg.Allow, cfg.Deny
 		}
-		policy, err := gate.NewReadFilePolicy(cfg)
-		if err != nil {
-			return nil, fmt.Errorf("read_file policy for server %q: %w", entry.Name, err)
+		server := target{entry, policy}
+		if err := core.ValidatePolicy(*policy, server.writePolicy()); err != nil {
+			return nil, fmt.Errorf("policy for server %q: %w", entry.Name, err)
 		}
-		t.targets[entry.Name] = target{entry, policy}
+		t.targets[entry.Name] = server
 		t.servers = append(t.servers, serverInfo{entry.Name, entry.DisplayHost(), entry.Port, entry.DisplayUsername(), !shadow && !entry.Writable, modeLabel(shadow)})
 	}
 	return t, nil
@@ -134,6 +156,12 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	}
 	cmd := firstValue(args.text["cmdString"], args.text["command"], args.text["cmd"])
 	target, exists := t.targets[name]
+	auditRefusal := func(command, reason string) {
+		if target.auditsWrites() {
+			event := newWriteEvent(target, args, caller, command)
+			t.publisher.finishWrite(event, false, reason)
+		}
+	}
 	directory := args.text["directory"]
 	if cmd == nil {
 		refusal = "no command specified: pass cmdString (aliases: command, cmd)"
@@ -141,8 +169,10 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 		refusal = gate.ValidateDirectory(directory)
 	}
 	if refusal != "" {
+		const invalid = "invalid command or working directory"
 		if target.entry.Writable {
-			return t.executeWrite(ctx, target, args, caller, "[invalid command]", "invalid command or working directory", admit)
+			auditRefusal("[invalid command]", invalid)
+			return failure(invalid), nil
 		}
 		return failure(refusal), nil
 	}
@@ -152,36 +182,54 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	if target.policy == nil {
 		return nil, errors.New("read_file policy unavailable")
 	}
-	v, err := t.authorize(target.policy, *cmd)
-	v = gate.NewAuthorizer(target.policy).CheckDirectory(*cmd, stringValue(directory), v)
-	if target.entry.Writable || (target.entry.WriteDenyTokens != nil && v.Decision == gate.DecisionAllow) {
-		if err != nil {
-			return t.executeWrite(ctx, target, args, caller, *cmd, "read authorization failed", admit)
-		}
-		policy := target.writePolicy()
-		write, reason := gate.NewAuthorizer(target.policy).Writable(*cmd, stringValue(directory), v, policy)
-		if write {
-			return t.executeWrite(ctx, target, args, caller, *cmd, reason, admit)
-		}
+	coreRefusal := func(reason string) (any, error) {
+		t.emitCoreRefusal(target, *cmd, correlation, reason)
+		auditRefusal(*cmd, reason)
+		return failure(reason), nil
 	}
-	if err != nil {
-		return nil, err
+	v := t.authorize(ctx, *cmd, stringValue(directory), *target.policy)
+	if v.Err != nil {
+		if v.Err == core.ErrRefused || v.Err == core.ErrDisagree {
+			if v.Reason == "" {
+				v.Reason = v.Err.Error()
+			}
+			return coreRefusal(v.Reason)
+		}
+		const failed = "read authorization failed"
+		if target.entry.Writable || target.auditsWrites() && v.Decision == core.Allow {
+			auditRefusal(*cmd, failed)
+			return failure(failed), nil
+		}
+		return nil, v.Err
+	}
+	if target.auditsWrites() && (target.entry.Writable || v.Decision == core.Allow) {
+		w := t.decider.Writes(ctx, *cmd, stringValue(directory), v, *target.policy, target.writePolicy())
+		if w.Err != nil {
+			return coreRefusal(w.Refusal)
+		}
+		if w.Refusal != "" {
+			auditRefusal(*cmd, w.Refusal)
+			return failure(w.Refusal), nil
+		}
+		if w.IsWrite {
+			return t.executeWrite(ctx, target, args, caller, correlation, *cmd, w.Paths, admit)
+		}
 	}
 	var label string
 	switch v.Decision {
-	case gate.DecisionAllow:
+	case core.Allow:
 		label = "allow"
-	case gate.DecisionRequiresApproval:
+	case core.Approval:
 		label = "requiresApproval"
-	case gate.DecisionDeny:
-		if v.Deny != gate.DenySecretPath && v.Deny != gate.DenyClassification {
+	case core.Deny:
+		if v.Deny != core.Secret && v.Deny != core.Classification {
 			return nil, errors.New("unclassified denial")
 		}
 		label = "deny"
 	default:
 		return nil, errors.New("unknown authorization verdict")
 	}
-	block := v.Decision != gate.DecisionAllow && (!t.shadow || v.Deny == gate.DenySecretPath)
+	block := v.Decision != core.Allow && (!t.shadow || v.Deny == core.Secret)
 	if !block {
 		if err := admit(); err != nil {
 			return nil, err
@@ -194,10 +242,10 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 		} else if target.entry.Writable {
 			logged = auditCommand(logged)
 		}
-		t.emit(DecisionEvent{label, v.Reason, name, logged, correlation, gate.TierLabel(v.Tier), t.shadow, &block})
+		t.emit(DecisionEvent{label, v.Reason, name, logged, correlation, core.TierLabel(v.Result), t.shadow, &block})
 	}
 	if block {
-		if v.Decision == gate.DecisionRequiresApproval {
+		if v.Decision == core.Approval {
 			return approvalFailure{false, v.Reason, true}, nil
 		}
 		return failure(v.Reason), nil
@@ -207,7 +255,14 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	return target.commandResult(r, err)
 }
 
-func filterLines(text string, p gate.WritePolicy) string {
+func (t *Tools) emitCoreRefusal(target target, cmd, correlation, reason string) {
+	if t.emit != nil {
+		block := true
+		t.emit(DecisionEvent{"deny", reason, target.entry.Name, auditCommand(cmd), correlation, "unknown", t.shadow, &block})
+	}
+}
+
+func filterLines(text string, p core.WritePolicy) string {
 	var result strings.Builder
 	count := 0
 	for line := range strings.SplitAfterSeq(text, "\n") {
@@ -248,6 +303,9 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 		return failure(refusal), nil
 	}
 	path := args.text["remotePath"]
+	if path != nil && len(*path) > protocol.MaxStage1Path {
+		return failure(core.PathLimitReason), nil
+	}
 	if refusal := gate.ValidatePath(path, "remotePath"); refusal != "" {
 		return failure(refusal), nil
 	}
@@ -256,17 +314,18 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 		return unknownServer(name), nil
 	}
 	policy := target.writePolicy()
-	if gate.SensitivePath(*path) || gate.RecordStore(*path) {
-		return failure("path blocked by read_file secret denylist"), nil
+	var words []string
+	if target.entry.Writable || len(policy.DenyTokens) > 0 {
+		words = slices.Concat(policy.SiteDeniedWords, policy.DenyTokens)
 	}
-	if (target.entry.Writable || len(policy.DenyTokens) > 0) && policy.Blocks(*path) {
-		return failure("server denied file path"), nil
+	if target.policy == nil {
+		return failure("read_file policy unavailable"), nil
 	}
-	canonical, refusal := target.policy.Evaluate(*path)
-	if refusal != "" {
-		return failure(refusal), nil
+	answer := t.decider.ReadFile(ctx, *path, *target.policy, words, false)
+	if answer.Refusal != "" {
+		return failure(answer.Refusal), nil
 	}
-
+	canonical := answer.Canonical
 	if err := admit(); err != nil {
 		return nil, err
 	}
@@ -275,16 +334,11 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 		return transportFailure(err)
 	}
 	if resolved != "" && resolved != canonical {
-		if gate.SensitivePath(resolved) || gate.RecordStore(resolved) {
-			return failure("symlink target blocked: path blocked by read_file secret denylist"), nil
+		answer = t.decider.ReadFile(ctx, resolved, *target.policy, words, true)
+		if answer.Refusal != "" {
+			return failure(answer.Refusal), nil
 		}
-		if (target.entry.Writable || len(policy.DenyTokens) > 0) && policy.Blocks(resolved) {
-			return failure("server denied resolved file path"), nil
-		}
-		canonical, refusal = target.policy.Evaluate(resolved)
-		if refusal != "" {
-			return failure("symlink target blocked: " + refusal), nil
-		}
+		canonical = answer.Canonical
 	}
 	cap := t.opts.ReadFileDefaultMaxBytes
 	if size := args.number["max_bytes"]; size != nil {

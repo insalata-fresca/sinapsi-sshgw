@@ -12,24 +12,11 @@ var (
 	mappedIPv4     = regexp.MustCompile(`(?i)^\[?[:0]*:ffff:`)
 	hostAssignment = regexp.MustCompile(`(?i)^-*(host|addr|address|ip|url|connect|hostname|proxy)=`)
 	schemePrefix   = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:/+`)
-	networkClients = words("curl wget ping ping6 nc ncat ssh telnet dig host nslookup traceroute mtr nmap")
+	networkClients = names(policy.NetworkClients)
 )
 
 // Only options that consume a separate non-host value belong here.
-var clientValues = map[string]stringSet{
-	"ping":       words("-c -i -s -t -W -w"),
-	"ping6":      words("-c -i -s -t -W -w"),
-	"curl":       words("-m --max-time --connect-timeout --retry --retry-delay --max-redirs -H --header -A --user-agent"),
-	"wget":       wgetReadValues,
-	"nc":         words("-w -p -i"),
-	"ncat":       words("-w -p -i --wait --source-port"),
-	"ssh":        words("-p -l -i -F"),
-	"dig":        words("-p -t -c"),
-	"host":       words("-W -R -t"),
-	"traceroute": words("-m -q -w -p -f"),
-	"mtr":        words("-c -i -m -P"),
-	"nmap":       words("-p --max-retries"),
-}
+var clientValues = sets(policy.ClientValues)
 
 // Always inspect every word, including option values, regardless of the
 // executable. Client-specific parsing only adds checks for short hosts.

@@ -9,11 +9,11 @@ import (
 
 var (
 	uciField         = regexp.MustCompile(`^[a-zA-Z0-9_-]+\.(@[a-zA-Z0-9_-]+\[-?[0-9]+\]|[a-zA-Z0-9_-]+)(\.[a-zA-Z0-9_-]+)?$`)
-	uciSecret        = regexp.MustCompile(`(?i)key|psk|password|passwd|secret|private|token`)
+	uciSecret        = compileUciSecret()
 	gitVariable      = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-	gitDiffSummary   = words("--stat --name-only --name-status --numstat --shortstat --quiet --exit-code --summary")
-	gitPatchFlags    = words("--patch --cc --dd --remerge-diff --unified --function-context --inter-hunk-context --word-diff --color-words --ext-diff --textconv --full-diff --diff-merges --output")
-	sensitiveOperand = regexp.MustCompile(`(?i)secret|token|key|(^|/)\.env(\.|rc|$)|credentials|passw|netrc|pgpass|htpasswd|kube/config|k3s\.ya?ml|rclone\.conf|_history$|tailscaled\.state|docker/config\.json|\.aws/|^/proc/(.*/)?(cmdline|environ)$|\.env$|\.pem$|(^|/)\.git/config$|(^|/)\.git-credentials$|\.my\.cnf$|debian\.cnf$|\.env\.[^/]*$|\.histfile$`)
+	gitDiffSummary   = names(policy.GitDiffSummary)
+	gitPatchFlags    = names(policy.GitPatchFlags)
+	sensitiveOperand = compileSensitiveOperand()
 	inspectField     = regexp.MustCompile(`^\{\{ *\.(Id|ID|Name|Image|Created|RestartCount|State\.(Status|Running|Pid|ExitCode|Health\.Status)|Config\.Image|NetworkSettings\.IPAddress) *\}\}$`)
 )
 
@@ -99,7 +99,7 @@ func safeDisclosure(verb string, args []string) bool {
 		case "var":
 			return len(rest) == 1 && gitVariable.MatchString(rest[0])
 		case "cat-file":
-			return len(rest) == 2 && words("-t -s -e").has(rest[0]) && !strings.HasPrefix(rest[1], "-")
+			return len(rest) == 2 && gitObjectFlags.has(rest[0]) && !strings.HasPrefix(rest[1], "-")
 		case "diff":
 			summary := false
 			for _, arg := range rest {
@@ -200,4 +200,12 @@ func safeDisclosure(verb string, args []string) bool {
 		}
 	}
 	return true
+}
+
+func compileUciSecret() *regexp.Regexp {
+	return regexp.MustCompile("(?i)" + literals(policy.UciSecrets))
+}
+
+func compileSensitiveOperand() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)` + literals(policy.SecretParts) + `|(` + literals(policy.SecretEndings) + `)$|(^|/)\.env(\.|rc|$)|k3s\.ya?ml|^/proc/(.*/)?(cmdline|environ)$|(^|/)\.git/config$|(^|/)\.git-credentials$|\.env\.[^/]*$`)
 }

@@ -19,8 +19,11 @@ func (p *ReadFilePolicy) AllowsUpload(dest string) bool {
 		return false
 	}
 	key := globKey(dest)
+	for _, root := range protectedUploadRoots {
+		if key == root || strings.HasPrefix(key, root+"/") {
+			return false
+		}
+	}
 	return !matchesAny(globalDeny, key) && !matchesAny(p.deny, key) &&
-		!matchesAny(protectedPaths, key) &&
-		key != "/proc" && !strings.HasPrefix(key, "/proc/") &&
-		key != "/sys" && !strings.HasPrefix(key, "/sys/")
+		!matchesAny(protectedPaths, key)
 }
