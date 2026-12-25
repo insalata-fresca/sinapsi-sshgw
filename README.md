@@ -4,7 +4,7 @@ Sinapsi SSH Gateway exposes policy-checked SSH and SFTP operations through the M
 
 ## Status of the public copy
 
-The read rules are those of 25 December 2026. They protect more files than those of v0.2.0: [what changes](docs/upgrading.md#to-v030). The published Stage 1 benchmark keeps its original classifier.
+The read rules are those of 25 December 2026. They protect more files than those of v0.3.0: [what changes](docs/upgrading.md#to-v031). The published Stage 1 benchmark keeps its original classifier.
 
 Upgrading? Check [new settings, limits, monitoring changes and rollback](docs/upgrading.md) before replacing the gateway.
 
@@ -16,21 +16,21 @@ The rules are not complete. They protect known places, and an allowed command ca
 
 This pre-release was not tested against a real SSH server.
 
-## Try v0.3.0 on Linux x86-64
+## Try v0.3.1 on Linux x86-64
 
-The [v0.3.0 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.3.0) has two archives, each with a `.sha256` file:
+The [v0.3.1 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.3.1) has two archives, each with a `.sha256` file:
 
-- `sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz`: the gateway with its Go core.
-- `sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
+- `sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz`: the gateway with its Go core.
+- `sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
 
 Download one archive and its `.sha256` file into an empty folder and run the commands there. Stop if a checksum check fails. Choose another listener with `LISTEN_ADDR` if `127.0.0.1:9204` is busy.
 
 Go alone:
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz
-cd sinapsi-sshgw-v0.3.0-linux-amd64
+sha256sum -c sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz
+cd sinapsi-sshgw-v0.3.1-linux-amd64
 sha256sum -c SHA256SUMS
 ./sinapsi-sshgw version
 SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
@@ -39,9 +39,9 @@ SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSH
 Go and Rattle, compared with each other:
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz
-cd sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle
+sha256sum -c sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz
+cd sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle
 sha256sum -c SHA256SUMS
 export SSHGW_CORE=external SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
 export SSHGW_CORE_SHA256="$(sha256sum sshgw-core-rattle | cut -d ' ' -f 1)"
@@ -143,6 +143,6 @@ go build ./...
 go run ./cmd/rules-check rules/rules.json
 ```
 
-`VERSION=v0.3.0 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
+`VERSION=v0.3.1 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
 
 Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from the Unicode 15 character data, under the [Unicode License V3](UNICODE-LICENSE.txt).
