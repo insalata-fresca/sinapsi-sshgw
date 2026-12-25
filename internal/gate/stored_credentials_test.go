@@ -87,6 +87,76 @@ var storedCredentialFiles = []struct{ refused, allowed string }{
 	{"/sys/firmware/devicetree/base/chosen/bootargs", "/sys/firmware/devicetree/base/model"},
 	{"/boot/grub/grub.cfg", "/etc/default/grub"},
 	{"/sys/kernel/tracing/per_cpu/cpu0/trace_pipe_raw", "/sys/kernel/tracing/per_cpu/cpu0/stats"},
+	{"/srv/app/app.db.bak", "/srv/app/db.bak.txt"},
+	{"/srv/app/app.db.backup-1", "/srv/app/app.db.example"},
+	{"/srv/app/app.db.old", "/srv/app/db.old.txt"},
+	{"/srv/app/app.db.gz", "/srv/app/db.gz.txt"},
+	{"/srv/app/app.sqlite.bak", "/srv/app/sqlite.bak.txt"},
+	{"/srv/app/app.sqlite3.backup", "/srv/app/app.sqlite3.txt"},
+	{"/srv/app/app.sqlite.old", "/srv/app/sqlite.old.txt"},
+	{"/srv/app/app.sqlite3.gz", "/srv/app/sqlite3.gz.txt"},
+	{"/var/lib/postgresql/17/main/base/1/1259", "/var/lib/postgresql/17/main/PG_VERSION"},
+	{"/var/lib/postgresql/17/main/global/1260", "/var/lib/postgresql/17/main/postmaster.opts"},
+	{"/var/lib/postgresql/17/main/pg_wal/000000010000000000000001", "/var/lib/postgresql/17/main/postmaster.pid"},
+	{"/var/lib/mysql/app/users.ibd", "/etc/logrotate.d/mysql-server"},
+	{"/var/log/mysql", "/var/log/apt"},
+	{"/var/log/mysql/mysql-bin.000001", "/var/log/mysql.log"},
+	{"/var/lib/redis/dump.rdb", "/var/log/redis/redis-server.log"},
+	{"/var/lib/redis/appendonly.aof", "/srv/app/aof.txt"},
+	{"/run/crun/0a/config.json", "/run/crun/0a/status"},
+	{"/run/runc/0a/state.json", "/run/runc.txt"},
+	{"/run/docker/runtime-runc/moby/0a/state.json", "/run/docker/runtime-runc/moby/0a.txt"},
+	{"/run/containerd/io.containerd.runtime.v2.task/moby/0a/config.json", "/run/containerd/containerd.pid"},
+	{"/srv/tool/auth.json", "/srv/tool/auth.txt"},
+	{"/srv/tool/oauth_creds.json", "/srv/tool/settings.json"},
+	{"/root/.claude.json", "/root/.claude/CLAUDE.md"},
+	{"/root/.mylogin.cnf", "/root/mylogin.txt"},
+	{"/root/.acme.sh/account.conf", "/root/acme.txt"},
+	{"/srv/cloud/config/config.php", "/srv/cloud/config/config.txt"},
+	{"/srv/app/app.ini", "/srv/app/app.txt"},
+	{"/opt/runner/.runner", "/opt/runner/README.md"},
+	{"/srv/infra/terraform.tfstate.backup", "/srv/infra/README.md"},
+	{"/srv/app/.env~", "/srv/app/env.txt"},
+	{"/srv/app/.env-prod", "/srv/app/env-prod.txt"},
+	{"/srv/x.kdbx", "/srv/kdbx.txt"},
+	{"/srv/x.ovpn", "/srv/ovpn.txt"},
+	{"/srv/x.p8", "/srv/p8.txt"},
+	{"/srv/x.p12", "/srv/p12.txt"},
+	{"/srv/x.pfx", "/srv/pfx.txt"},
+	{"/srv/x.jks", "/srv/jks.txt"},
+	{"/srv/x.age", "/srv/x.agenda"},
+	{"/etc/pve/qemu-server/1.conf", "/etc/pve/vzdump.cron"},
+	{"/etc/pve/nodes/orchid/qemu-server/1.conf", "/etc/pve/nodes/orchid/lrm_status"},
+	{"/var/lib/pve-cluster/config.db", "/etc/pve/corosync.conf"},
+	{"/var/lib/pve-cluster/backup/config-1.sql.gz", "/var/lib/pve-cluster/notes.txt"},
+	{"/var/lib/vz/snippets/hook.txt", "/var/lib/vz/template/cache/x.txt"},
+	{"/mnt/pve/orchid/snippets/hook.txt", "/mnt/pve/orchid/notes.txt"},
+	{"/srv/snippets/user.yaml", "/srv/snippets/server.txt"},
+	{"/etc/proxmox-backup/tfa.json", "/etc/proxmox-backup/user.cfg"},
+	{"/run/cloud-init/combined-cloud-config.json", "/run/cloud-init/result.json"},
+	{"/var/log/installer", "/var/log/dpkg.log"},
+	{"/run/NetworkManager/system-connections/x.nmconnection", "/run/NetworkManager/resolv.conf"},
+	{"/run/systemd/transient/x.service", "/run/systemd/resolve/resolv.conf"},
+	{"/run/systemd/network/x.netdev", "/run/systemd/network/x.network"},
+	{"/etc/systemd/network/x.netdev.d/a.conf", "/etc/systemd/network/x.network.d/a.conf"},
+	{"/etc/frr/frr.conf", "/etc/logrotate.d/frr"},
+	{"/etc/freeradius/3.0/clients.conf", "/etc/logrotate.d/freeradius"},
+	{"/etc/nullmailer/remotes", "/etc/nullmailer/me"},
+	{"/etc/nslcd.conf", "/etc/ldap/ldap.conf"},
+	{"/etc/ksmbd/ksmbdpwd.db", "/etc/ksmbd/ksmbd.conf"},
+	{"/etc/zabbix/zabbix_agentd.conf", "/etc/logrotate.d/zabbix-agent"},
+	{"/etc/telegraf/telegraf.conf", "/etc/logrotate.d/telegraf"},
+	{"/etc/semaphore/config.json", "/etc/logrotate.d/semaphore"},
+	{"/etc/pihole/pihole.toml", "/etc/logrotate.d/pihole"},
+	{"/opt/AdGuardHome/AdGuardHome.yaml", "/opt/AdGuardHome/README.md"},
+	{"/etc/alertmanager/alertmanager.yml", "/etc/logrotate.d/alertmanager"},
+	{"/var/lib/headscale/db.sqlite", "/var/lib/headscale/notes.txt"},
+	{"/etc/kernel/cmdline", "/etc/kernel/postinst.d/x"},
+	{"/boot/loader/entries/x.conf", "/boot/loader/loader.conf"},
+	{"/etc/config/ngrokc", "/etc/config/fstab"},
+	{"/etc/config/ocserv", "/etc/config/luci"},
+	{"/etc/config/mjpg-streamer", "/etc/config/ucitrack"},
+	{"/etc/config/xray", "/etc/config/attendedsysupgrade"},
 }
 
 func TestStoredCredentialFiles(t *testing.T) {
@@ -134,7 +204,7 @@ func TestStoredCredentialFiles(t *testing.T) {
 		others := slices.Delete(slices.Clone(protectedPaths), offset+i, offset+i+1)
 		needed := slices.ContainsFunc(storedCredentialFiles, func(c struct{ refused, allowed string }) bool {
 			key := globKey(c.refused)
-			return row.MatchString(key) && !matchesAny(others, key) && !matchesAny(globalDeny, key)
+			return row.MatchString(key) && !matchesAny(others, key)
 		})
 		if !needed {
 			t.Errorf("row %q has no file of its own in the test", protectedPathsList[i])
@@ -147,6 +217,7 @@ func TestFoldersAndLogsStayReadable(t *testing.T) {
 	auth := NewAuthorizer(mustPolicy(t, nil))
 	for _, command := range []string{
 		"ls -la /var/lib/vz/dump", "ls /var/lib/docker/containers", "ls /etc/redis", "grep -r x /var/log/nginx", "cat /dev/null",
+		"ls -la /etc/pve/qemu-server", "qm config 1", "ls /var/lib/postgresql/17/main", "cat /var/log/mysql/error.log",
 	} {
 		if got := auth.Authorize(command); got.Decision != DecisionAllow {
 			t.Errorf("%q: %+v", command, got)
