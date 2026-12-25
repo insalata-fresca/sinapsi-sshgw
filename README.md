@@ -4,7 +4,7 @@ Sinapsi SSH Gateway exposes policy-checked SSH and SFTP operations through the M
 
 ## Status of the public copy
 
-The read rules are those of 24 December 2026. The published Stage 1 benchmark keeps its original classifier.
+The read rules are those of 25 December 2026. They protect more files than those of v0.2.0: [what changes](docs/upgrading.md#to-v030). The published Stage 1 benchmark keeps its original classifier.
 
 Upgrading? Check [new settings, limits, monitoring changes and rollback](docs/upgrading.md) before replacing the gateway.
 
@@ -12,25 +12,25 @@ Upgrading? Check [new settings, limits, monitoring changes and rollback](docs/up
 
 The gate judges the text of a command. It does not know links that already exist on a server.
 
-These rules have not had an independent search for dangerous reads that still pass.
+The rules are not complete. They protect known places, and an allowed command can still show a secret. Use accounts with few rights, and keep secrets out of files that an agent may read.
 
 This pre-release was not tested against a real SSH server.
 
-## Try v0.2.0 on Linux x86-64
+## Try v0.3.0 on Linux x86-64
 
-The [v0.2.0 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.2.0) has two archives, each with a `.sha256` file:
+The [v0.3.0 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.3.0) has two archives, each with a `.sha256` file:
 
-- `sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz`: the gateway with its Go core.
-- `sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
+- `sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz`: the gateway with its Go core.
+- `sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
 
 Download one archive and its `.sha256` file into an empty folder and run the commands there. Stop if a checksum check fails. Choose another listener with `LISTEN_ADDR` if `127.0.0.1:9204` is busy.
 
 Go alone:
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz
-cd sinapsi-sshgw-v0.2.0-linux-amd64
+sha256sum -c sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.3.0-linux-amd64.tar.gz
+cd sinapsi-sshgw-v0.3.0-linux-amd64
 sha256sum -c SHA256SUMS
 ./sinapsi-sshgw version
 SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
@@ -39,9 +39,9 @@ SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSH
 Go and Rattle, compared with each other:
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz
-cd sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle
+sha256sum -c sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle.tar.gz
+cd sinapsi-sshgw-v0.3.0-linux-amd64-go-rattle
 sha256sum -c SHA256SUMS
 export SSHGW_CORE=external SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
 export SSHGW_CORE_SHA256="$(sha256sum sshgw-core-rattle | cut -d ' ' -f 1)"
@@ -74,7 +74,16 @@ Earlier versions had `9001`, `denied-host` and `192.0.2.44` built in. `site.json
 
 By default the built-in Go core answers all eight operations. Run `sinapsi-sshgw version` to see the build and embedded rules digest. A successful `GET /healthz` reports the selected cores and rules digest.
 
-Decision events hide recognized assignments such as `password=...` in the command text. The same assignment can still appear in the event's verb and reason. A password inside a URL and other secrets typed into a command can still appear in events and logs. Keep secrets out of commands.
+Decision events repeat caller text in `command`, `verb` and `reason`. Write audits repeat it in `command` only, except when an external core that decides alone gives the `reason` for a refused write. The gateway reads the command without quotes and looks for the first place that can hold a credential:
+
+- after the `//` of an address, when an `@` follows anywhere
+- in an option that starts with `--`, after `pass`, `secret`, `token` or `api-key` in its name
+- after the `=` or `:` that follows a word with `pass`, `pwd`, `secret`, `token`, `key`, `cred`, `auth` or `bearer` in it
+- after the `-----BEGIN ` of a key block
+
+`command` ends at that place, `verb` is hidden if the place is in the first word, and `reason` loses the parts that it quotes. A command that writes content appears without the content, as known verbs, fixed flags and eligible target paths. If an external core decides alone, its whole reason is hidden whenever the write audit rules would shorten the command. The caller still gets the full reason, and digests still cover the same text as before.
+
+Other secrets can still appear in events and logs: a value after `-u` or `-p` on a server without write access, an address without `//`, a value without a telling name, and the target file of a write. Keep secrets out of commands.
 
 [The protocol](spec/protocol.md) describes the messages. [The rule guide](rules/README.md) describes how to change and validate [the embedded rules](rules/rules.json) before rebuilding. Invalid embedded rules stop startup.
 
@@ -82,7 +91,7 @@ The SSH tests use a loopback server.
 
 ## Choosing a core
 
-This section needs v0.2.0 or a [build from source](#develop). v0.1.0 ignores these settings and always uses the Go core.
+This section needs v0.2.0 or later, or a [build from source](#develop). v0.1.0 ignores these settings and always uses the Go core.
 
 - **Go** is the default. Leave the core settings unset.
 - **Compare** is the default for an external core on Linux. Set `SSHGW_CORE=external`, `SSHGW_CORE_PATH` (absolute path to a trusted ELF program) and `SSHGW_CORE_SHA256` (64 hex digits). Leave `SSHGW_CORE_COMPARE` unset or set it to `true`. A disagreement with Go refuses the request and records `question_sha256` in the log and event. To recompute it, hash the question body with SHA-256, including the operation byte and excluding the length prefix.
@@ -134,6 +143,6 @@ go build ./...
 go run ./cmd/rules-check rules/rules.json
 ```
 
-`VERSION=v0.2.0 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
+`VERSION=v0.3.0 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
 
 Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from the Unicode 15 character data, under the [Unicode License V3](UNICODE-LICENSE.txt).

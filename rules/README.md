@@ -18,6 +18,12 @@ endings are literal. The engine implements matching boundaries, command syntax,
 tool-specific interpretation and precedence. No rule supplies a Go regular
 expression.
 
+Each row of `protectedPaths`, `globalDeny` and `globalAllowOverride` takes one
+of the 256 slots that built-in and server lists share. A new row lowers
+[the limit for server lists](../docs/upgrading.md#to-v030) by one. It also needs
+a refused file and an ordinary neighbour in
+`internal/gate/stored_credentials_test.go`.
+
 Run `go run ./cmd/rules-check rules/rules.json` and `go test ./...` before
 rebuilding. Check the digest with `sinapsi-sshgw version` and `/healthz`.
 

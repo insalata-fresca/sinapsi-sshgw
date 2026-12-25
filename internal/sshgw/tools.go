@@ -211,7 +211,7 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 			return coreRefusal(w.Refusal, w.Err)
 		}
 		if w.Refusal != "" {
-			auditRefusal(*cmd, w.Refusal, nil)
+			auditRefusal(*cmd, t.eventReason(protocol.OpWrites, w.Refusal, *cmd), nil)
 			return failure(w.Refusal), nil
 		}
 		if w.IsWrite {
@@ -239,16 +239,18 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 		}
 	}
 	if t.emit != nil {
-		logged := *cmd
-		if summary, content := gate.ContentSummary(logged); content {
-			logged = summary
-		} else if target.entry.Writable {
-			logged = auditCommand(logged)
-		}
-		t.emit(DecisionEvent{
-			Verdict: label, Reason: v.Reason, Server: name, Command: logged, CorrelationID: correlation,
+		event := DecisionEvent{
+			Verdict: label, Reason: t.eventReason(protocol.OpCommands, v.Reason, *cmd), Server: name,
+			Command: *cmd, Original: *cmd, CorrelationID: correlation,
 			Tier: core.TierLabel(v.Result), Shadow: t.shadow, Enforced: &block,
-		})
+		}
+		if summary, content := gate.ContentSummary(*cmd); content {
+			// A summary leaves the content out: known verbs, fixed flags, eligible target paths.
+			event.Command, event.Original = summary, summary
+		} else if target.entry.Writable {
+			event.Command = auditCommand(*cmd)
+		}
+		t.emit(event)
 	}
 	if block {
 		if v.Decision == core.Approval {
@@ -261,20 +263,32 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	return target.commandResult(r, err)
 }
 
-func (t *Tools) coreRefusalCommand(command string) string {
-	if t.decider.Health() != nil {
-		return "[decision unavailable]"
+const decisionUnavailable = "[decision unavailable]"
+
+// eventReason returns the reason as an event may show it. Only a reason that Go
+// wrote or confirmed is known to quote the command. An external core that decides
+// alone can write any text, so its reason is hidden with any part of the command.
+func (t *Tools) eventReason(op protocol.Op, reason, command string) string {
+	if reason != "" && t.decider.Alone(op) && auditText(command) != command {
+		return hiddenText
 	}
-	return auditCommand(command)
+	return hideReason(reason, command)
 }
 
 func (t *Tools) emitCoreRefusal(target target, cmd, correlation, reason string, cause error) {
 	if t.emit != nil {
 		block := true
-		t.emit(DecisionEvent{
-			Verdict: "deny", Reason: reason, Server: target.entry.Name, Command: t.coreRefusalCommand(cmd),
+		event := DecisionEvent{
+			Verdict: "deny", Reason: reason, Server: target.entry.Name, Command: decisionUnavailable,
 			CorrelationID: correlation, Tier: "unknown", Shadow: t.shadow, Enforced: &block, QuestionSHA256: core.QuestionSHA256(cause),
-		})
+		}
+		if t.decider.Health() == nil {
+			event.Command = auditCommand(cmd)
+			if _, content := gate.ContentSummary(cmd); !content {
+				event.Original = cmd
+			}
+		}
+		t.emit(event)
 	}
 }
 
@@ -285,7 +299,7 @@ func (t *Tools) emitFileDisagreement(target target, tool, digest string) {
 	block := true
 	t.emit(DecisionEvent{
 		Tool: tool, Verdict: "deny", Reason: core.ErrDisagree.Error(), Server: target.entry.Name,
-		Command: "[decision unavailable]", Shadow: t.shadow, Enforced: &block, QuestionSHA256: digest,
+		Command: decisionUnavailable, Shadow: t.shadow, Enforced: &block, QuestionSHA256: digest,
 	})
 }
 

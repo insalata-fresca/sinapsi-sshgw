@@ -1,5 +1,33 @@
 # Upgrading
 
+## To v0.3.0
+
+More files that can hold a credential are protected. They are refused for reads, writes and uploads, also with an explicit allowlist. [The rules](../rules/rules.json) list them under `protectedPaths` and `credentialPackages`. No command needs another option.
+
+These kinds of files can't be read any more:
+
+- Login and settings files of command line tools, for example `.npmrc`, `.curlrc`, `.wgetrc`, `.pypirc` and `gh/hosts.yml`, and the histories `.viminfo` and `.lesshst`.
+- Settings of web applications, for example `wp-config.php`, the `config.php` of Nextcloud and `acme.json`.
+- State files of container engines that hold the environment of a container, and registry logins.
+- Files beside a database whose name continues with a dash, for example `app.db-wal`.
+- Backups, disks and swap files of whole machines, for example `vzdump-*.tar.zst`. The backup logs stay readable.
+- Settings of network and system services that can hold a login or key: OpenVPN, swanctl, keepalived, Mosquitto, Redis, Grafana, SSSD, SNMP, Netplan, NetworkManager connections, `.netdev` files, ddclient, iSCSI, NUT, ssmtp, msmtp and cloudflared logins, wireless keys in `.psk` files, and `.ini` files directly in `/etc/letsencrypt`. Also the private data of Samba in `/var/lib/samba/private` and `/var/lib/extrausers/shadow`.
+- Some settings of Proxmox VE and Proxmox Backup Server, `/etc/apt/auth.conf` with the folder `auth.conf.d`, `/etc/subscription` and `/etc/environment`.
+- What shows the kernel command line: `grub.cfg`, `/proc/bootconfig` and `bootargs` of the device tree. Also `trace_pipe_raw`, because a read takes the data away.
+- Data and logs of the first installation, for example `/var/log/installer`, `/var/log/cloud-init-output.log` and the debconf databases.
+- The OpenWrt packages `msmtp`, `tailscale` and `adguardhome`. `uci` treats them like the other packages in `credentialPackages`: `uci show` of a section is refused, `uci get` of an ordinary option still works.
+
+What to expect:
+
+- The rule looks at the name, not at the content, and some rules cover a whole folder. Ordinary files are refused too, for example `example.db-notes.txt`, `example.psk.txt`, `/etc/redis/notes.txt` or `/tmp/backup-meetings.gz`.
+- Listing such a file by its name is refused too, for example `ls -l /etc/redis/redis.conf`. `ls /etc/redis` still works. Folders inside a protected folder can't be listed.
+- The same names are protected below any other folder, for example in the root of a container.
+- `readFilePolicy.allow` and `readFilePolicy.deny` can hold 107 globs combined, down from 180. Built-in rules use 149 of 256 slots. If startup stops with a message that names 107 globs, check the size of each glob (at most 256 bytes) and remove duplicates within each list. Combine `deny` globs only if the whole folder should be denied. Keep `allow` entries as narrow as before.
+
+Events and write audits hide more of a command that can hold a credential. This leaves the answer to the caller, the fields of the event and the digests of a command as they were. The new file rules change `rules_sha256` in events, in `/healthz` and in the start line. Alert rules that match the text of `command`, `verb` or `reason` may need a change. See [what events show](../README.md#decisions-cores-and-rules).
+
+To go back, start the old program with your old settings.
+
 ## To v0.2.0
 
 Nothing to do if you run v0.1.0 and don't choose a core: the Go answers, the health response and the log lines stay the same.
@@ -37,7 +65,7 @@ Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits b
 ### Server policies
 
 - If startup stops with `policy for server`, check the named server's lists.
-- Keep `readFilePolicy.allow` and `readFilePolicy.deny` within 180 globs combined, each at most 256 bytes. Built-in rules use 76 of 256 slots.
+- Keep `readFilePolicy.allow` and `readFilePolicy.deny` within 180 globs combined ([107 from v0.3.0](#to-v030)), each at most 256 bytes. Built-in rules use 76 of 256 slots.
 - If an entire folder should be denied, merge individual deny globs under it into `/folder/**`.
 - Limit `writeAllow`, `writeUnits`, `writeRoots`, `writeDenyTokens` and site `deniedWords` to 1,024 entries per list and 4,096 bytes per entry.
 - Count `deniedWords` and `writeDenyTokens` together too. Their combined maximum is 1,024 entries.
@@ -57,7 +85,7 @@ Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits b
 - Count one refusal when a writable server or a server with `writeDenyTokens` sends both a decision event and a write audit event for a limit or failed core.
 - Collect stdout even without a broker. Each write audit produces a JSON line and, without a broker, a `WRITE_AUDIT_BACKFILL_REQUIRED` log entry.
 - Keep counting ordinary denials and approval requests on token-only servers as single decisions. A refusal by the token filter itself remains a write audit.
-- Keep secrets out of commands. Decision events hide recognized assignments such as `password=...` in `data.command` only. The same text can still appear in `data.verb` and `data.reason`, and a password inside a URL can stay visible.
+- Keep secrets out of commands. Decision events now hide recognized credentials, including a password inside a URL, in `data.command`, `data.verb` and `data.reason`. Earlier versions hid less. A secret without a recognized sign can still appear. See [what events show](../README.md#decisions-cores-and-rules).
 
 ### Large core messages
 

@@ -35,6 +35,9 @@ type DecisionEvent struct {
 	Verdict, Reason, Server, Command, CorrelationID, Tier string
 	Shadow                                                bool
 	Enforced                                              *bool
+	// Original is the command before any step shortened it, or empty when Command
+	// is that text. It decides what the event hides and is never published.
+	Original string
 }
 
 func (e DecisionEvent) subject() string {
@@ -46,7 +49,11 @@ func (e DecisionEvent) subject() string {
 }
 
 func (e DecisionEvent) data() object {
-	command := gate.Sanitize(e.Command)
+	original := e.Original
+	if original == "" {
+		original = e.Command
+	}
+	command := hideCommand(gate.Sanitize(e.Command), original)
 	chars := 0
 	for i, r := range command {
 		width := 1
@@ -71,6 +78,7 @@ func (e DecisionEvent) data() object {
 	if i := strings.LastIndexByte(verb, '/'); i >= 0 && i+1 < len(verb) {
 		verb = verb[i+1:]
 	}
+	verb = hideVerb(verb, original)
 	correlation := e.CorrelationID
 	if correlation == "" {
 		correlation = uuid()
