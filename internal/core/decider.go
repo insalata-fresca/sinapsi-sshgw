@@ -64,6 +64,12 @@ type CommandAnswer struct {
 }
 
 func refusal(err error) error {
+	if errors.Is(err, ErrBusy) {
+		return ErrBusy
+	}
+	if d, ok := err.(disagreement); ok {
+		return d
+	}
 	if errors.Is(err, ErrDisagree) {
 		return ErrDisagree
 	}
@@ -146,34 +152,45 @@ func verdictFits(command string, l p.Lexed, classes []p.Class, rawSecret bool, v
 }
 
 func (d *Decider) Command(ctx context.Context, command, directory string, cfg Policy) CommandAnswer {
-	ask := d.ask(ctx)
-	b, err := ask(p.WordsRequest(command))
+	var l p.Lexed
+	err := d.ask(ctx, func(b []byte) error {
+		var err error
+		l, err = p.DecodeWords(b)
+		if err == nil && !wordsFit(command, l.Stages) {
+			return p.ErrMalformed
+		}
+		return err
+	})(p.WordsRequest(command))
 	if err != nil {
-		return failed(err)
-	}
-	l, err := p.DecodeWords(b)
-	if err != nil || !wordsFit(command, l.Stages) {
 		return failed(err)
 	}
 	q := p.CommandsQuestion{Command: command, Directory: directory, Allow: cfg.Allow, Deny: cfg.Deny, Stages: l.Stages}
-	b, err = ask(q.Encode())
+	var a p.CommandsAnswer
+	err = d.ask(ctx, func(b []byte) error {
+		var err error
+		a, err = p.DecodeCommands(b, len(l.Stages))
+		if directory == "" && a.DirectorySecret {
+			return p.ErrMalformed
+		}
+		return err
+	})(q.Encode())
 	if err != nil {
-		return failed(err)
-	}
-	a, err := p.DecodeCommands(b, len(l.Stages))
-	if err != nil || directory == "" && a.DirectorySecret {
 		return failed(err)
 	}
 	classes := make([]p.Class, len(a.Stages))
 	for i, s := range a.Stages {
 		classes[i] = s.Class
 	}
-	b, err = ask(p.VerdictRequest(command, a.RawSecret, classes))
+	var v p.Verdict
+	err = d.ask(ctx, func(b []byte) error {
+		var err error
+		v, err = p.DecodeVerdict(b)
+		if err == nil && !verdictFits(command, l, classes, a.RawSecret, v) {
+			return p.ErrMalformed
+		}
+		return err
+	})(p.VerdictRequest(command, a.RawSecret, classes))
 	if err != nil {
-		return failed(err)
-	}
-	v, err := p.DecodeVerdict(b)
-	if err != nil || !verdictFits(command, l, classes, a.RawSecret, v) {
 		return failed(err)
 	}
 	r := Result{Decision: gate.Decision(v.Decision), Tier: gate.Tier(v.Tier), Deny: gate.DenyKind(v.DenyKind)}
@@ -207,6 +224,7 @@ var PathLimitReason = fmt.Sprintf("path exceeds a limit (%d bytes)", p.MaxStage1
 
 type PathAnswer struct {
 	Canonical, Refusal string
+	QuestionSHA256     string
 	Found              byte
 	Rules              [32]byte
 }
@@ -221,16 +239,18 @@ func (d *Decider) path(ctx context.Context, file string, cfg Policy, words []str
 	if len(file) > p.MaxStage1Path {
 		return PathAnswer{Refusal: PathLimitReason, Rules: rules.Digest}
 	}
-	fail := func(err error) PathAnswer { return PathAnswer{Refusal: refusal(err).Error(), Rules: rules.Digest} }
-	ask := d.ask(ctx)
+	fail := func(err error) PathAnswer {
+		return PathAnswer{Refusal: refusal(err).Error(), QuestionSHA256: QuestionSHA256(err), Rules: rules.Digest}
+	}
 	// Name refusals precede path syntax and glob checks in the tool.
 	out := PathAnswer{Rules: rules.Digest}
-	names := func(name string, words []string) (byte, error) {
-		b, err := ask(p.NamesRequest(name, words))
-		if err != nil {
-			return 0, err
-		}
-		return p.DecodeNames(b)
+	names := func(file string, words []string) (found byte, err error) {
+		err = d.ask(ctx, func(b []byte) error {
+			var e error
+			found, e = p.DecodeNames(b)
+			return e
+		})(p.NamesRequest(file, words))
+		return
 	}
 	if readFile {
 		found, err := names(file, words)
@@ -247,12 +267,17 @@ func (d *Decider) path(ctx context.Context, file string, cfg Policy, words []str
 			return out
 		}
 	}
-	b, err := ask(p.PathsRequest(file, gate.Lists(cfg)))
+	var v p.PathVerdict
+	var canonical string
+	err := d.ask(ctx, func(b []byte) error {
+		var err error
+		v, canonical, err = p.DecodePaths(b)
+		if canonical != "" && canonical != path.Clean(file) {
+			return p.ErrMalformed
+		}
+		return err
+	})(p.PathsRequest(file, gate.Lists(cfg)))
 	if err != nil {
-		return fail(err)
-	}
-	v, canonical, err := p.DecodePaths(b)
-	if err != nil || canonical != "" && canonical != path.Clean(file) {
 		return fail(err)
 	}
 	out.Canonical, out.Refusal = canonical, gate.PathReasons[v]
@@ -281,7 +306,7 @@ func (d *Decider) path(ctx context.Context, file string, cfg Policy, words []str
 // ReadFile adds the gateway disclosure and server word checks to Path.
 func (d *Decider) ReadFile(ctx context.Context, file string, cfg Policy, words []string, resolved bool) PathAnswer {
 	a := d.path(ctx, file, cfg, words, true)
-	if resolved && a.Refusal != "" {
+	if resolved && a.Refusal != "" && a.Refusal != ErrBusy.Error() {
 		if a.Found&p.NameDeniedWord != 0 && a.Found&(p.NameCredential|p.NameRecordStore) == 0 {
 			a.Refusal = "server denied resolved file path"
 		} else {
@@ -309,20 +334,27 @@ func (d *Decider) Writes(ctx context.Context, command, dir string, read CommandA
 		return fail(read.Err)
 	}
 	q := writeQuestion(command, dir, read.Decision, cfg, w)
-	b, err := d.ask(ctx)(q.Encode())
+	var a p.WritesAnswer
+	err := d.ask(ctx, func(b []byte) error {
+		var err error
+		a, err = p.DecodeWrites(b)
+		if err != nil {
+			return err
+		}
+		if a.Refusal == "" && (a.IsWrite != (read.Decision != Allow) || a.IsWrite && !a.PathsKnown) {
+			return p.ErrMalformed
+		}
+		if a.PathsKnown {
+			// An omitted path would skip its parent check on the server.
+			paths, known := w.MutationPaths(command)
+			if !known || !slices.EqualFunc(paths, a.Paths, func(x gate.MutationPath, y p.ChangedPath) bool { return p.ChangedPath(x) == y }) {
+				return p.ErrMalformed
+			}
+		}
+		return nil
+	})(q.Encode())
 	if err != nil {
 		return fail(err)
-	}
-	a, err := p.DecodeWrites(b)
-	if err != nil || a.Refusal == "" && (a.IsWrite != (read.Decision != Allow) || a.IsWrite && !a.PathsKnown) {
-		return fail(err)
-	}
-	if a.PathsKnown {
-		// Recompute this list because an omitted path would skip its parent check on the server.
-		paths, known := w.MutationPaths(command)
-		if !known || !slices.EqualFunc(paths, a.Paths, func(x gate.MutationPath, y p.ChangedPath) bool { return p.ChangedPath(x) == y }) {
-			return fail(nil)
-		}
 	}
 	return WriteAnswer{a, rules.Digest, nil}
 }
@@ -334,11 +366,12 @@ type FlagAnswer struct {
 }
 
 func (d *Decider) flag(ctx context.Context, b []byte, err error) FlagAnswer {
-	b, err = d.ask(ctx)(b, err)
-	if err != nil {
-		return FlagAnswer{Rules: rules.Digest, Err: refusal(err)}
-	}
-	ok, err := p.DecodeFlag(b)
+	var ok bool
+	err = d.ask(ctx, func(b []byte) error {
+		var e error
+		ok, e = p.DecodeFlag(b)
+		return e
+	})(b, err)
 	if err != nil {
 		return FlagAnswer{Rules: rules.Digest, Err: refusal(err)}
 	}

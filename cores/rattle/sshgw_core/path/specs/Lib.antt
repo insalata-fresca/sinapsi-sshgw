@@ -1,0 +1,100 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+use Rattle.gate_glob.specs as glob
+
+-- * ? [ ]
+abbrev pub has_wildcard : List ℕ → Bool
+has_wildcard [] = false
+has_wildcard (b ∷ rest) = eqb b 42 || eqb b 63 || eqb b 91 || eqb b 93 || has_wildcard rest
+
+-- The fields between slashes, of which `field` is the start of the first.
+abbrev pub split : (field : List ℕ) → List ℕ → List (List ℕ)
+split field [] = [ field ]
+split field (b ∷ rest) = cond (eqb b 47) (field ∷ split [] rest) (split (field ++ [ b ]) rest)
+
+-- "" and "."
+abbrev pub is_skipped : List ℕ → Bool
+is_skipped seg = eqb (length seg) 0 || (eqb (length seg) 1 && eqb (get_or seg 0 0) 46)
+
+-- ".."
+abbrev pub is_parent : List ℕ → Bool
+is_parent seg = eqb (length seg) 2 && eqb (get_or seg 0 0) 46 && eqb (get_or seg 1 0) 46
+
+abbrev pub resolve : (stack : List (List ℕ)) → (fields : List (List ℕ)) → Option (List (List ℕ))
+resolve stack [] = Some stack
+resolve stack (seg ∷ rest) =
+  cond (is_skipped seg) (resolve stack rest)
+  (cond (is_parent seg)
+    (cond (eqb (length stack) 0) None (resolve (take (length stack - 1) stack) rest))
+    (resolve (stack ++ [ seg ]) rest))
+
+abbrev pub join : List (List ℕ) → List ℕ
+join [] = []
+join (seg ∷ []) = seg
+join (seg ∷ next ∷ rest) = seg ++ 47 ∷ join (next ∷ rest)
+
+abbrev pub canonical : List (List ℕ) → List ℕ
+canonical stack = 47 ∷ join stack
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub is_safe : List (List ℕ) → (key : List ℕ) → Bool
+is_safe [] key = false
+is_safe (entry ∷ rest) key = same key entry || is_safe rest key
+
+abbrev pub prot : Policy → (key : List ℕ) → Bool
+prot policy key = not (is_safe policy.safe key) && glob.any policy.protected key
+
+-- Steps 6 to 9, on the keys of the raw and of the canonical path.
+abbrev pub decide : (raw c : List ℕ) → Policy → ℕ
+decide raw c policy =
+  cond (prot policy c || prot policy raw) 5
+  (cond (not (eqb (length policy.allow) 0))
+    (cond (not (glob.any policy.allow c)) 6 (cond (glob.any policy.deny c) 7 0))
+    (cond ((glob.any policy.global_deny c || glob.any policy.deny c) && not (glob.any policy.global_allow c)) 8 0))
+
+abbrev pub eval : List ℕ → Policy → ℕ × List ℕ
+eval p policy =
+  cond (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (1, [])
+  (cond (not (text.is_utf8 p)) (2, [])
+  (cond (has_wildcard p) (3, [])
+  (elim (resolve [] (split [] p)) [
+    | None ↦ (4, [])
+    | Some stack ↦ (decide (text.key p) (text.key (canonical stack)) policy, canonical stack)
+  ])))
+
+-- ---- Security invariants (section 8), about `eval` alone
+
+-- I1: what is allowed is not protected, as written or as canonicalized, whatever the other lists hold.
+abbrev pub Unprotected : (p : List ℕ) → Policy → (result : ℕ × List ℕ) → Type 0
+Unprotected p policy result = result.0 ≡ 0 →
+  (prot policy (text.key p) ≡ false) × (prot policy (text.key result.1) ≡ false)
+
+abbrev pub ProtectedDominance : Type 0
+ProtectedDominance = (p : List ℕ) (policy : Policy) → Unprotected p policy (eval p policy)
+
+abbrev pub restricted : Policy → (protected global_deny deny : List (List ℕ)) → Policy
+restricted policy protected global_deny deny = record {
+  protected = policy.protected ++ protected;
+  safe = policy.safe;
+  global_deny = policy.global_deny ++ global_deny;
+  global_allow = policy.global_allow;
+  allow = policy.allow;
+  deny = policy.deny ++ deny;
+}
+
+-- I2: more entries in `protected`, `globalDeny` or `deny` never allow more.
+abbrev pub DenyMonotonicity : Type 0
+DenyMonotonicity = (p : List ℕ) (policy : Policy) (protected global_deny deny : List (List ℕ)) →
+  (eval p (restricted policy protected global_deny deny)).0 ≡ 0 → (eval p policy).0 ≡ 0

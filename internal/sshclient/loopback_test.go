@@ -3,9 +3,7 @@ package sshclient
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -20,6 +18,7 @@ import (
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshtest"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -49,85 +48,7 @@ func loopbackServer(t *testing.T, handle func(*ssh.ServerConn, ssh.Channel, <-ch
 
 func loopbackServerWithRequests(t *testing.T, handleGlobal func(*ssh.Request), handle func(*ssh.ServerConn, ssh.Channel, <-chan *ssh.Request), hostSigners ...ssh.Signer) registry.ServerEntry {
 	t.Helper()
-	keyPath := filepath.Join(t.TempDir(), "client")
-	publicKey := writeIdentity(t, keyPath).PublicKey().Marshal()
-
-	if len(hostSigners) == 0 {
-		ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hostSigners = []ssh.Signer{testSigner(t, testEd25519Key(t)), testSigner(t, ecdsaKey)}
-	}
-	settings := &ssh.ServerConfig{
-		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if conn.User() != "fixture" || !bytes.Equal(publicKey, key.Marshal()) {
-				return nil, errors.New("unexpected test client identity")
-			}
-			return nil, nil
-		},
-	}
-	for _, signer := range hostSigners {
-		settings.AddHostKey(signer)
-	}
-
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	t.Cleanup(func() {
-		_ = listener.Close()
-		<-done
-	})
-	go func() {
-		defer close(done)
-		raw, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer raw.Close()
-		stop := context.AfterFunc(t.Context(), func() { _ = raw.Close() })
-		defer stop()
-		_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
-		conn, chans, reqs, err := ssh.NewServerConn(raw, settings)
-		if err != nil {
-			// Rejection tests cancel during the handshake.
-			return
-		}
-		defer conn.Close()
-		go func() {
-			if handleGlobal == nil {
-				ssh.DiscardRequests(reqs)
-				return
-			}
-			for req := range reqs {
-				handleGlobal(req)
-			}
-		}()
-		for request := range chans {
-			if request.ChannelType() != "session" {
-				_ = request.Reject(ssh.UnknownChannelType, "test fixture supports session channels")
-				continue
-			}
-			channel, requests, err := request.Accept()
-			if err == nil {
-				handle(conn, channel, requests)
-				_ = channel.Close()
-				// A normal SSH session channel close leaves the connection
-				// alive for global requests until the client disconnects.
-				_ = conn.Wait()
-			}
-			return
-		}
-	}()
-
-	entry := fixtureEntry(t, nil)
-	entry.Host = "127.0.0.1"
-	entry.Port = listener.Addr().(*net.TCPAddr).Port
-	entry.PrivateKey = keyPath
-	entry.HostKeyFingerprints = []string{ssh.FingerprintSHA256(hostSigners[0].PublicKey())}
-	return entry
+	return sshtest.Loopback(t, fixtureEntry(t, nil), 1, handleGlobal, handle, hostSigners...)
 }
 
 func testClient(t *testing.T, opts config.Options) *Client {

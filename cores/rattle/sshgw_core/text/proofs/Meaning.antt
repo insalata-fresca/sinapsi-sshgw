@@ -1,0 +1,315 @@
+-- The decoder accepts just what RFC 3629 encodes.
+from RattleGenerated.Prelude use ThisTarget
+mod Meaning ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+use Rattle.gate_text.specs as specs
+from Rattle.gate_text.specs use decode_from
+
+-- What is left of a finished scalar doesn't matter.
+settled : (out : List ℕ) (code low high code' low' high' : ℕ) (bytes : List ℕ) →
+  decode_from out 0 code low high bytes ≡ decode_from out 0 code' low' high' bytes
+settled out code low high code' low' high' [] = refl
+settled out code low high code' low' high' (b ∷ rest) =
+  rw (settled (out ++ [ b ]) code low high code' low' high' rest) refl
+
+one : (out rest : List ℕ) (c : ℕ) → c < 0x80 → decode_from out 0 0 0 0 (c ∷ rest) ≡ decode_from (out ++ [ c ]) 0 0 0 0 rest
+one out rest c small = grind_qf
+
+-- A continuation byte within its bounds.
+more : (out rest : List ℕ) (left code low high b : ℕ) → low ≤ b → b ≤ high →
+  decode_from out (suc (suc left)) code low high (b ∷ rest) ≡ decode_from out (suc left) (code * 64 + (b - 0x80)) 0x80 0xBF rest
+more out rest left code low high b above below = grind_qf
+
+last : (out rest : List ℕ) (code low high b : ℕ) → low ≤ b → b ≤ high →
+  decode_from out 1 code low high (b ∷ rest) ≡ decode_from (out ++ [ code * 64 + (b - 0x80) ]) 0 0 0 0 rest
+last out rest code low high b above below =
+  let same = settled (out ++ [ code * 64 + (b - 0x80) ]) (code * 64 + (b - 0x80)) 0x80 0xBF 0 0 0 rest in grind_qf
+
+lead_two : (out rest : List ℕ) (b : ℕ) → 0xC2 ≤ b → b < 0xE0 →
+  decode_from out 0 0 0 0 (b ∷ rest) ≡ decode_from out 1 (b - 0xC0) 0x80 0xBF rest
+lead_two out rest b lo hi = grind_qf
+
+lead_three : (out rest : List ℕ) (b : ℕ) → 0xE0 ≤ b → b < 0xF0 →
+  decode_from out 0 0 0 0 (b ∷ rest)
+    ≡ decode_from out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF) rest
+lead_three out rest b lo hi = grind_qf
+
+lead_four : (out rest : List ℕ) (b : ℕ) → 0xF0 ≤ b → b < 0xF5 →
+  decode_from out 0 0 0 0 (b ∷ rest)
+    ≡ decode_from out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF) rest
+lead_four out rest b lo hi = grind_qf
+
+pushed : (out rest : List ℕ) (a b : ℕ) → a ≡ b → decode_from (out ++ [ a ]) 0 0 0 0 rest ≡ decode_from (out ++ [ b ]) 0 0 0 0 rest
+pushed out rest a b is = ap (λ c. decode_from (out ++ [ c ]) 0 0 0 0 rest) is
+
+two : (out rest : List ℕ) (c : ℕ) → 0x80 ≤ c → c < 0x800 →
+  decode_from out 0 0 0 0 ((0xC0 + c / 64) ∷ (0x80 + c % 64) ∷ rest) ≡ decode_from (out ++ [ c ]) 0 0 0 0 rest
+two out rest c lo hi =
+  lead_two out ((0x80 + c % 64) ∷ rest) (0xC0 + c / 64) omega omega ∙ last out rest (0xC0 + c / 64 - 0xC0) 0x80 0xBF (0x80 + c % 64) omega omega
+  ∙ pushed out rest ((0xC0 + c / 64 - 0xC0) * 64 + (0x80 + c % 64 - 0x80)) c omega
+
+pick_low : (b k special other v : ℕ) → (b ≡ k → special ≤ v) → other ≤ v → cond (eqb b k) special other ≤ v
+pick_low b k special other v if_so if_not = grind
+
+pick_high : (b k special other v : ℕ) → (b ≡ k → v ≤ special) → v ≤ other → v ≤ cond (eqb b k) special other
+pick_high b k special other v if_so if_not = grind
+
+three : (out rest : List ℕ) (c : ℕ) → 0x800 ≤ c → c < 0x10000 → specs.Scalar c →
+  decode_from out 0 0 0 0 ((0xE0 + c / 4096) ∷ (0x80 + c / 64 % 64) ∷ (0x80 + c % 64) ∷ rest) ≡ decode_from (out ++ [ c ]) 0 0 0 0 rest
+three out rest c lo hi scalar =
+  let b = 0xE0 + c / 4096 in
+  let b1 = 0x80 + c / 64 % 64 in
+  let b2 = 0x80 + c % 64 in
+  let lo1 : cond (eqb b 0xE0) 0xA0 0x80 ≤ b1 = pick_low b 0xE0 0xA0 0x80 b1 (λ is. omega) omega in
+  let hi1 : b1 ≤ cond (eqb b 0xED) 0x9F 0xBF = pick_high b 0xED 0x9F 0xBF b1 (λ is. omega) omega in
+  lead_three out (b1 ∷ b2 ∷ rest) b omega omega
+  ∙ more out (b2 ∷ rest) 0 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF) b1 lo1 hi1
+  ∙ last out rest ((b - 0xE0) * 64 + (b1 - 0x80)) 0x80 0xBF b2 omega omega
+  ∙ pushed out rest (((b - 0xE0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) c omega
+
+four : (out rest : List ℕ) (c : ℕ) → 0x10000 ≤ c → c < 0x110000 →
+  decode_from out 0 0 0 0 ((0xF0 + c / 262144) ∷ (0x80 + c / 4096 % 64) ∷ (0x80 + c / 64 % 64) ∷ (0x80 + c % 64) ∷ rest)
+    ≡ decode_from (out ++ [ c ]) 0 0 0 0 rest
+four out rest c lo hi =
+  let b = 0xF0 + c / 262144 in
+  let b1 = 0x80 + c / 4096 % 64 in
+  let b2 = 0x80 + c / 64 % 64 in
+  let b3 = 0x80 + c % 64 in
+  let lo1 : cond (eqb b 0xF0) 0x90 0x80 ≤ b1 = pick_low b 0xF0 0x90 0x80 b1 (λ is. omega) omega in
+  let hi1 : b1 ≤ cond (eqb b 0xF4) 0x8F 0xBF = pick_high b 0xF4 0x8F 0xBF b1 (λ is. omega) omega in
+  lead_four out (b1 ∷ b2 ∷ b3 ∷ rest) b omega omega
+  ∙ more out (b2 ∷ b3 ∷ rest) 1 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF) b1 lo1 hi1
+  ∙ more out (b3 ∷ rest) 0 ((b - 0xF0) * 64 + (b1 - 0x80)) 0x80 0xBF b2 omega omega
+  ∙ last out rest (((b - 0xF0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) 0x80 0xBF b3 omega omega
+  ∙ pushed out rest ((((b - 0xF0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) * 64 + (b3 - 0x80)) c omega
+
+one_scalar : (out rest : List ℕ) (c : ℕ) → specs.Scalar c →
+  decode_from out 0 0 0 0 (specs.encode_one c ++ rest) ≡ decode_from (out ++ [ c ]) 0 0 0 0 rest
+one_scalar out rest c scalar =
+  let cases : (c < 0x80) ⊎ (0x80 ≤ c) = omega in
+  elim cases [
+    | inl a ↦ rw (test_true c 0x80 a) (one out rest c a)
+    | inr a ↦
+      let cases2 : (c < 0x800) ⊎ (0x800 ≤ c) = omega in
+      elim cases2 [
+        | inl b ↦ rw (test_false c 0x80 a, test_true c 0x800 b) (two out rest c a b)
+        | inr b ↦
+          let cases3 : (c < 0x10000) ⊎ (0x10000 ≤ c) = omega in
+          elim cases3 [
+            | inl d ↦ rw (test_false c 0x80 a, test_false c 0x800 b, test_true c 0x10000 d) (three out rest c b d scalar)
+            | inr d ↦ rw (test_false c 0x80 a, test_false c 0x800 b, test_false c 0x10000 d) (four out rest c d omega)
+          ]
+      ]
+  ]
+  where
+    test_true : (a b : ℕ) → a < b → ltb a b ≡ true
+    test_true a b lt = grind
+    test_false : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+    test_false a b ge = grind
+
+decodes : (out scalars : List ℕ) → specs.Scalars scalars → decode_from out 0 0 0 0 (specs.encode scalars) ≡ Some (out ++ scalars)
+decodes out [] _ = ap Some (sym (append-nil out))
+decodes out (c ∷ rest) all =
+  one_scalar out (specs.encode rest) c all.0 ∙ decodes (out ++ [ c ]) rest all.1 ∙ ap Some (append_assoc out [ c ] rest)
+
+-- ---- The converse
+
+nothing : {A : Type 0} (s : List ℕ) → ◌≡◌ {A = Option (List ℕ)} None (Some s) → A
+nothing s is = absurd grind_qf
+
+some_more : (left : ℕ) → eqb (suc left) 0 ≡ false
+some_more left = grind
+
+cont_more : (out bytes s : List ℕ) (left code low high : ℕ) → decode_from out (suc (suc left)) code low high bytes ≡ Some s →
+  (b : ℕ) × (rest : List ℕ) × (bytes ≡ b ∷ rest) × (low ≤ b) × (b ≤ high)
+    × (decode_from out (suc left) (code * 64 + (b - 0x80)) 0x80 0xBF rest ≡ Some s)
+cont_more out [] s left code low high is = nothing s (rw (some_more (suc left)) at is)
+cont_more out (b ∷ rest) s left code low high is =
+  let cases : (b < low) ⊎ ((high < b) ⊎ ((low ≤ b) × (b ≤ high))) = grind in
+  elim cases [
+    | inl under ↦ nothing s (sym (outside (inl under)) ∙ is)
+    | inr (inl over) ↦ nothing s (sym (outside (inr over)) ∙ is)
+    | inr (inr within) ↦ (b, rest, refl, within.0, within.1, sym (more out rest left code low high b within.0 within.1) ∙ is)
+  ]
+  where
+    outside : (b < low) ⊎ (high < b) → decode_from out (suc (suc left)) code low high (b ∷ rest) ≡ None
+    outside (inl under) = grind_qf
+    outside (inr over) = grind_qf
+
+cont_last : (out bytes s : List ℕ) (code low high : ℕ) → decode_from out 1 code low high bytes ≡ Some s →
+  (b : ℕ) × (rest : List ℕ) × (bytes ≡ b ∷ rest) × (low ≤ b) × (b ≤ high)
+    × (decode_from (out ++ [ code * 64 + (b - 0x80) ]) 0 0 0 0 rest ≡ Some s)
+cont_last out [] s code low high is = nothing s is
+cont_last out (b ∷ rest) s code low high is =
+  let cases : (b < low) ⊎ ((high < b) ⊎ ((low ≤ b) × (b ≤ high))) = grind in
+  elim cases [
+    | inl under ↦ nothing s (sym (outside (inl under)) ∙ is)
+    | inr (inl over) ↦ nothing s (sym (outside (inr over)) ∙ is)
+    | inr (inr within) ↦ (b, rest, refl, within.0, within.1, sym (last out rest code low high b within.0 within.1) ∙ is)
+  ]
+  where
+    outside : (b < low) ⊎ (high < b) → decode_from out 1 code low high (b ∷ rest) ≡ None
+    outside (inl under) = grind_qf
+    outside (inr over) = grind_qf
+
+unpick_low : (b k special other v : ℕ) → cond (eqb b k) special other ≤ v → (b ≡ k → special ≤ v) × (b ≢ k → other ≤ v)
+unpick_low b k special other v is = (λ same. grind, λ differs. grind)
+
+unpick_high : (b k special other v : ℕ) → v ≤ cond (eqb b k) special other → (b ≡ k → v ≤ special) × (b ≢ k → v ≤ other)
+unpick_high b k special other v is = (λ same. grind, λ differs. grind)
+
+below : (a b : ℕ) → a < b → ltb a b ≡ true
+below a b lt = grind
+
+above : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+above a b ge = grind
+
+cons : (a b : ℕ) (xs ys : List ℕ) → a ≡ b → xs ≡ ys → ◌≡◌ {A = List ℕ} (a ∷ xs) (b ∷ ys)
+cons a b xs ys p q = ap (λ x. x ∷ xs) p ∙ ap (λ l. b ∷ l) q
+
+encoded_two : (c a b : ℕ) → 0x80 ≤ c → c < 0x800 → 0xC0 + c / 64 ≡ a → 0x80 + c % 64 ≡ b → specs.encode_one c ≡ [ a, b ]
+encoded_two c a b lo hi p q = rw (above c 0x80 lo, below c 0x800 hi) (cons _ _ _ _ p (cons _ _ _ _ q refl))
+
+encoded_three : (c a b d : ℕ) → 0x800 ≤ c → c < 0x10000 → 0xE0 + c / 4096 ≡ a → 0x80 + c / 64 % 64 ≡ b → 0x80 + c % 64 ≡ d →
+  specs.encode_one c ≡ [ a, b, d ]
+encoded_three c a b d lo hi p q r =
+  rw (above c 0x80 omega, above c 0x800 lo, below c 0x10000 hi) (cons _ _ _ _ p (cons _ _ _ _ q (cons _ _ _ _ r refl)))
+
+encoded_four : (c a b d e : ℕ) → 0x10000 ≤ c → 0xF0 + c / 262144 ≡ a → 0x80 + c / 4096 % 64 ≡ b → 0x80 + c / 64 % 64 ≡ d →
+  0x80 + c % 64 ≡ e → specs.encode_one c ≡ [ a, b, d, e ]
+encoded_four c a b d e lo p q r t =
+  rw (above c 0x80 omega, above c 0x800 omega, above c 0x10000 lo)
+    (cons _ _ _ _ p (cons _ _ _ _ q (cons _ _ _ _ r (cons _ _ _ _ t refl))))
+
+abbrev Chunk : (out bytes s : List ℕ) → Type 0
+Chunk out bytes s = (c : ℕ) × (rest : List ℕ) × specs.Scalar c × (specs.encode_one c ++ rest ≡ bytes)
+  × (length rest < length bytes) × (decode_from (out ++ [ c ]) 0 0 0 0 rest ≡ Some s)
+
+chunk_two : (out bytes s : List ℕ) (b : ℕ) → 0xC2 ≤ b → b < 0xE0 →
+  decode_from out 1 (b - 0xC0) 0x80 0xBF bytes ≡ Some s → Chunk out (b ∷ bytes) s
+chunk_two out bytes s b lo hi is =
+  let it = cont_last out bytes s _ _ _ is in
+  let c = (b - 0xC0) * 64 + (it.0 - 0x80) in
+  let low = it.3 in let high = it.4 in
+  (c, it.1, inl omega,
+    ap (λ l. l ++ it.1) (encoded_two c b it.0 omega omega omega omega) ∙ ap (λ l. b ∷ l) (sym it.2),
+    omega (ap length it.2), it.5)
+
+long_three : (b b1 b2 : ℕ) → 0xE0 ≤ b → 0x80 ≤ b1 → (b ≡ 0xE0 → 0xA0 ≤ b1) →
+  0x800 ≤ ((b - 0xE0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)
+long_three b b1 b2 lo floor1 special =
+  let cases : (b ≡ 0xE0) ⊎ (0xE1 ≤ b) = omega in
+  elim cases [ inl same ↦ omega (special same) | inr later ↦ omega ]
+
+scalar_three : (b b1 b2 : ℕ) → 0xE0 ≤ b → b < 0xF0 → 0x80 ≤ b1 → b1 ≤ 0xBF → 0x80 ≤ b2 → b2 ≤ 0xBF → (b ≡ 0xED → b1 ≤ 0x9F) →
+  specs.Scalar (((b - 0xE0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80))
+scalar_three b b1 b2 lo hi floor1 ceil1 floor2 ceil2 special =
+  let cases : (b < 0xED) ⊎ ((b ≡ 0xED) ⊎ (0xEE ≤ b)) = omega in
+  elim cases [
+    | inl before ↦ inl omega
+    | inr (inl same) ↦ inl (omega (special same))
+    | inr (inr after) ↦ inr (omega, omega)
+  ]
+
+chunk_three : (out bytes s : List ℕ) (b : ℕ) → 0xE0 ≤ b → b < 0xF0 →
+  decode_from out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF) bytes ≡ Some s → Chunk out (b ∷ bytes) s
+chunk_three out bytes s b lo hi is =
+  let one = cont_more out bytes s 0 _ _ _ is in
+  let two = cont_last out one.1 s _ _ _ one.5 in
+  let b1 = one.0 in let b2 = two.0 in
+  let c = ((b - 0xE0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80) in
+  let low1 = unpick_low b 0xE0 0xA0 0x80 b1 one.3 in
+  let high1 = unpick_high b 0xED 0x9F 0xBF b1 one.4 in
+  let floor1 : 0x80 ≤ b1 = grind only (low1) in
+  let ceil1 : b1 ≤ 0xBF = grind only (high1) in
+  let low2 = two.3 in let high2 = two.4 in
+  let long : 0x800 ≤ c = long_three b b1 b2 lo floor1 low1.0 in
+  let scalar : specs.Scalar c = scalar_three b b1 b2 lo hi floor1 ceil1 low2 high2 high1.0 in
+  (c, two.1, scalar,
+    ap (λ l. l ++ two.1) (encoded_three c b b1 b2 long omega omega omega omega)
+      ∙ ap (λ l. b ∷ b1 ∷ l) (sym two.2) ∙ ap (λ l. b ∷ l) (sym one.2),
+    omega (ap length one.2, ap length two.2), two.5)
+
+long_four : (b b1 b2 b3 : ℕ) → 0xF0 ≤ b → 0x80 ≤ b1 → (b ≡ 0xF0 → 0x90 ≤ b1) →
+  0x10000 ≤ (((b - 0xF0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) * 64 + (b3 - 0x80)
+long_four b b1 b2 b3 lo floor1 special =
+  let cases : (b ≡ 0xF0) ⊎ (0xF1 ≤ b) = omega in
+  elim cases [ inl same ↦ omega (special same) | inr later ↦ omega ]
+
+short_four : (b b1 b2 b3 : ℕ) → 0xF0 ≤ b → b < 0xF5 → 0x80 ≤ b1 → b1 ≤ 0xBF → b2 ≤ 0xBF → b3 ≤ 0xBF → (b ≡ 0xF4 → b1 ≤ 0x8F) →
+  (((b - 0xF0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) * 64 + (b3 - 0x80) < 0x110000
+short_four b b1 b2 b3 lo hi floor1 ceil1 ceil2 ceil3 special =
+  let cases : (b ≡ 0xF4) ⊎ (b < 0xF4) = omega in
+  elim cases [ inl same ↦ omega (special same) | inr before ↦ omega ]
+
+chunk_four : (out bytes s : List ℕ) (b : ℕ) → 0xF0 ≤ b → b < 0xF5 →
+  decode_from out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF) bytes ≡ Some s → Chunk out (b ∷ bytes) s
+chunk_four out bytes s b lo hi is =
+  let one = cont_more out bytes s 1 _ _ _ is in
+  let two = cont_more out one.1 s 0 _ _ _ one.5 in
+  let three = cont_last out two.1 s _ _ _ two.5 in
+  let b1 = one.0 in let b2 = two.0 in let b3 = three.0 in
+  let c = (((b - 0xF0) * 64 + (b1 - 0x80)) * 64 + (b2 - 0x80)) * 64 + (b3 - 0x80) in
+  let low1 = unpick_low b 0xF0 0x90 0x80 b1 one.3 in
+  let high1 = unpick_high b 0xF4 0x8F 0xBF b1 one.4 in
+  let floor1 : 0x80 ≤ b1 = grind only (low1) in
+  let ceil1 : b1 ≤ 0xBF = grind only (high1) in
+  let low2 = two.3 in let high2 = two.4 in let low3 = three.3 in let high3 = three.4 in
+  let long : 0x10000 ≤ c = long_four b b1 b2 b3 lo floor1 low1.0 in
+  let short : c < 0x110000 = short_four b b1 b2 b3 lo hi floor1 ceil1 high2 high3 high1.0 in
+  (c, three.1, inr (omega only (long), short),
+    ap (λ l. l ++ three.1) (encoded_four c b b1 b2 b3 long omega omega omega omega)
+      ∙ ap (λ l. b ∷ b1 ∷ b2 ∷ l) (sym three.2) ∙ ap (λ l. b ∷ b1 ∷ l) (sym two.2) ∙ ap (λ l. b ∷ l) (sym one.2),
+    omega (ap length one.2, ap length two.2, ap length three.2), three.5)
+
+ascii : (b : ℕ) (bytes : List ℕ) → b < 0x80 → specs.encode_one b ++ bytes ≡ b ∷ bytes
+ascii b bytes a = rw (below b 0x80 a) refl
+
+refused : (out bytes : List ℕ) (b : ℕ) → ((0x80 ≤ b) × (b < 0xC2)) ⊎ (0xF5 ≤ b) → decode_from out 0 0 0 0 (b ∷ bytes) ≡ None
+refused out bytes b (inl it) = let a = it.0 in let c = it.1 in grind_qf
+refused out bytes b (inr it) = grind_qf
+
+chunk : (out bytes s : List ℕ) (b : ℕ) → decode_from out 0 0 0 0 (b ∷ bytes) ≡ Some s → Chunk out (b ∷ bytes) s
+chunk out bytes s b is =
+  let cases : (b < 0x80) ⊎ ((((0x80 ≤ b) × (b < 0xC2)) ⊎ (0xF5 ≤ b)) ⊎ (((0xC2 ≤ b) × (b < 0xE0)) ⊎ (((0xE0 ≤ b) × (b < 0xF0)) ⊎ ((0xF0 ≤ b) × (b < 0xF5))))) = grind in
+  elim cases [
+    | inl a ↦ (b, bytes, inl (omega only (a)), ascii b bytes a, omega, sym (one out bytes b a) ∙ is)
+    | inr (inl bad) ↦ nothing s (sym (refused out bytes b bad) ∙ is)
+    | inr (inr (inl r)) ↦ chunk_two out bytes s b r.0 r.1 (sym (lead_two out bytes b r.0 r.1) ∙ is)
+    | inr (inr (inr (inl r))) ↦ chunk_three out bytes s b r.0 r.1 (sym (lead_three out bytes b r.0 r.1) ∙ is)
+    | inr (inr (inr (inr r))) ↦ chunk_four out bytes s b r.0 r.1 (sym (lead_four out bytes b r.0 r.1) ∙ is)
+  ]
+
+abbrev Encodes : (out bytes s : List ℕ) → Type 0
+Encodes out bytes s = (mine : List ℕ) × (s ≡ out ++ mine) × specs.Scalars mine × (specs.encode mine ≡ bytes)
+
+encodes : (fuel : ℕ) (out bytes s : List ℕ) → length bytes ≤ fuel → decode_from out 0 0 0 0 bytes ≡ Some s → Encodes out bytes s
+encodes fuel out [] s few is = ([], sym (some_same s out is) ∙ sym (append-nil out), tt, refl)
+  where
+    some_same : (s out : List ℕ) → ◌≡◌ {A = Option (List ℕ)} (Some out) (Some s) → out ≡ s
+    some_same s out is = grind_qf
+encodes zero out (b ∷ bytes) s few is = absurd omega
+encodes (suc fuel) out (b ∷ bytes) s few is =
+  let it = chunk out bytes s b is in
+  let shorter = it.4 in
+  let rest = encodes fuel (out ++ [ it.0 ]) it.1 s omega it.5 in
+  (it.0 ∷ rest.0, rest.1 ∙ append_assoc out [ it.0 ] rest.0, (it.2, rest.2), ap (λ l. specs.encode_one it.0 ++ l) rest.3 ∙ it.3)
+
+pub decode_inverts_encode : specs.DecodeInvertsEncode
+decode_inverts_encode bytes scalars =
+  ((λ is. let it = encodes (length bytes) [] bytes scalars omega is in
+      (subst specs.Scalars (sym it.1) it.2, ap specs.encode it.1 ∙ it.3)),
+    (λ it. ap specs.decode (sym it.1) ∙ decodes [] scalars it.0))

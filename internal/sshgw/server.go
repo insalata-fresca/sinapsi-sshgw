@@ -31,7 +31,16 @@ func Handler(tools *Tools) http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, object{"status": "unavailable", "registry_loaded": false})
 			return
 		}
-		writeJSON(w, http.StatusOK, object{"status": "ok", "registry_loaded": true, "cores": tools.CoreNames(), "rules_sha256": rules.Checksum})
+		body := object{"status": "ok", "registry_loaded": true, "cores": tools.CoreNames(), "rules_sha256": rules.Checksum}
+		status := http.StatusOK
+		if h := tools.decider.Health(); h != nil {
+			body["external"] = h
+			if h.State == "backoff" || h.State == "recovering" || h.State == "closed" {
+				body["status"] = "unavailable"
+				status = http.StatusServiceUnavailable
+			}
+		}
+		writeJSON(w, status, body)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(r.Header.Values("Origin")) != 0 {

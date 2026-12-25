@@ -1,0 +1,269 @@
+-- The rows decide the concatenation of the tokens' languages.
+from RattleGenerated.Prelude use ThisTarget
+mod Meaning ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.gate_glob.types use DStar, Lit, QMark, Star, Tok
+use Rattle.gate_glob.specs as specs
+
+-- ---- A matcher that reads tokens and units from the left
+
+abbrev ends : List ℕ → Bool
+ends [] = true
+ends (x ∷ []) = eqb x 10
+ends (x ∷ y ∷ rest) = false
+
+-- Whether some first part of the units is a word of the token and `follows` holds of the rest.
+abbrev spread : Tok → (follows : List ℕ → Bool) → List ℕ → Bool
+spread tok follows [] = specs.repeats tok && follows []
+spread tok follows (x ∷ xs) =
+  cond (specs.repeats tok) (follows (x ∷ xs) || (specs.allows tok x && spread tok follows xs)) (specs.allows tok x && follows xs)
+
+abbrev left : List Tok → List ℕ → Bool
+left [] = ends
+left (tok ∷ toks) = spread tok (left toks)
+
+-- Whether `follows` holds of what is after some prefix that the row marks.
+abbrev total : (follows : List ℕ → Bool) → List ℕ → List Bool → Bool
+total follows key [] = false
+total follows [] (r ∷ row) = r && follows []
+total follows (x ∷ xs) (r ∷ row) = (r && follows (x ∷ xs)) || total follows xs row
+
+advance_once : (tok : Tok) (follows : List ℕ → Bool) (last : Bool) (key : List ℕ) (before : Bool) (old : List Bool) →
+  specs.repeats tok ≡ false → length old ≡ length key →
+  total follows key (last ∷ specs.advance_from tok last key (before ∷ old))
+    ≡ ((last && follows key) || total (spread tok follows) key (before ∷ old))
+advance_once tok follows last [] before old once same = grind_qf
+advance_once tok follows last (x ∷ xs) before [] once same = absurd omega
+advance_once tok follows last (x ∷ xs) before (here ∷ old) once same =
+  let next = specs.next tok last before here x in
+  let more : total follows xs (next ∷ specs.advance_from tok next xs (here ∷ old))
+      ≡ ((next && follows xs) || total (spread tok follows) xs (here ∷ old)) =
+    advance_once tok follows next xs here old once omega in
+  rw more (algebra (specs.repeats tok) last before here (specs.allows tok x) (follows (x ∷ xs)) (follows xs)
+    (spread tok follows xs) (total (spread tok follows) xs (here ∷ old)) once)
+  where
+    algebra : (many last before here fits now after again rest : Bool) → many ≡ false →
+      ((last && now) || ((cond many (here || (last && fits)) (before && fits) && after) || rest))
+        ≡ ((last && now) || ((before && cond many (now || (fits && again)) (fits && after)) || rest))
+    algebra true last before here fits now after again rest once = absurd grind_qf
+    algebra false last true here fits now after again rest once = refl
+    algebra false last false here fits now after again rest once = refl
+
+total_first : (follows : List ℕ → Bool) (xs : List ℕ) (here : Bool) (old : List Bool) → here ≡ true → follows xs ≡ true →
+  total follows xs (here ∷ old) ≡ true
+total_first follows [] here old a b = grind_qf
+total_first follows (x ∷ xs) here old a b = grind_qf
+
+advance_many : (tok : Tok) (follows : List ℕ → Bool) (last : Bool) (key : List ℕ) (before : Bool) (old : List Bool) →
+  specs.repeats tok ≡ true → length old ≡ length key → (before ≡ true → last ≡ true) →
+  total follows key (last ∷ specs.advance_from tok last key (before ∷ old))
+    ≡ ((last && spread tok follows key) || total (spread tok follows) key (before ∷ old))
+advance_many tok follows last [] before old many same kept = grind_qf
+advance_many tok follows last (x ∷ xs) before [] many same kept = absurd omega
+advance_many tok follows last (x ∷ xs) before (here ∷ old) many same kept =
+  let next = specs.next tok last before here x in
+  let more : total follows xs (next ∷ specs.advance_from tok next xs (here ∷ old))
+      ≡ ((next && spread tok follows xs) || total (spread tok follows) xs (here ∷ old)) =
+    advance_many tok follows next xs here old many omega (keeps (specs.repeats tok) last before here (specs.allows tok x) many) in
+  rw more (algebra (specs.repeats tok) last before here (specs.allows tok x) (follows (x ∷ xs)) (follows xs)
+    (spread tok follows xs) (total (spread tok follows) xs (here ∷ old)) many kept
+    (total_first (spread tok follows) xs here old))
+  where
+    keeps : (many last before here fits : Bool) → many ≡ true → here ≡ true →
+      cond many (here || (last && fits)) (before && fits) ≡ true
+    keeps many last before here fits is has = grind_qf
+    algebra : (many last before here fits now after again rest : Bool) → many ≡ true → (before ≡ true → last ≡ true) →
+      (here ≡ true → again ≡ true → rest ≡ true) →
+      ((last && now) || ((cond many (here || (last && fits)) (before && fits) && again) || rest))
+        ≡ ((last && cond many (now || (fits && again)) (fits && after))
+          || ((before && cond many (now || (fits && again)) (fits && after)) || rest))
+    algebra many last before here fits now after again rest is kept first = grind_qf
+
+advance_total : (tok : Tok) (follows : List ℕ → Bool) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
+  total follows key (specs.advance tok key row) ≡ total (spread tok follows) key row
+advance_total tok follows key [] same = absurd omega
+advance_total tok follows key (before ∷ old) same = go (specs.repeats tok) refl
+  where
+    absorbed : (follows : List ℕ → Bool) (key : List ℕ) (before : Bool) (old : List Bool) →
+      ((before && follows key) || total follows key (before ∷ old)) ≡ total follows key (before ∷ old)
+    absorbed follows [] before old = grind_qf
+    absorbed follows (x ∷ xs) before old = grind_qf
+    go : (many : Bool) → specs.repeats tok ≡ many →
+      total follows key (specs.advance tok key (before ∷ old)) ≡ total (spread tok follows) key (before ∷ old)
+    go true is = rw is (advance_many tok follows before key before old is omega (λ it. it) ∙ absorbed (spread tok follows) key before old)
+    go false is = rw is (advance_once tok follows false key before old is omega)
+
+length-advance_from : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool) →
+  length old ≡ length key + 1 → length (specs.advance_from tok last key old) ≡ length key
+length-advance_from tok last [] old same = refl
+length-advance_from tok last (x ∷ xs) [] same = absurd omega
+length-advance_from tok last (x ∷ xs) (before ∷ []) same = absurd omega
+length-advance_from tok last (x ∷ xs) (before ∷ here ∷ old) same =
+  let more = length-advance_from tok (specs.next tok last before here x) xs (here ∷ old) omega in omega
+
+rows_total : (toks : List Tok) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
+  total ends key (specs.rows toks key row) ≡ total (left toks) key row
+rows_total [] key row same = refl
+rows_total (tok ∷ toks) key row same =
+  let more = length-advance_from tok (specs.repeats tok && get_or row 0 false) key row same in
+  rows_total toks key (specs.advance tok key row) omega ∙ advance_total tok (left toks) key row same
+
+length-rows : (toks : List Tok) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
+  length (specs.rows toks key row) ≡ length key + 1
+length-rows [] key row same = same
+length-rows (tok ∷ toks) key row same =
+  let more = length-advance_from tok (specs.repeats tok && get_or row 0 false) key row same in
+  length-rows toks key (specs.advance tok key row) omega
+
+length-blank_row : (key : List ℕ) → length (specs.blank_row key) ≡ length key
+length-blank_row [] = refl
+length-blank_row (_ ∷ rest) = let more = length-blank_row rest in omega
+
+blank_total : (follows : List ℕ → Bool) (x : ℕ) (xs : List ℕ) → total follows xs (specs.blank_row (x ∷ xs)) ≡ false
+blank_total follows x [] = refl
+blank_total follows x (y ∷ ys) = blank_total follows y ys
+
+start_total : (follows : List ℕ → Bool) (key : List ℕ) → total follows key (specs.start key) ≡ follows key
+start_total follows [] = grind_qf
+start_total follows (x ∷ xs) = let none = blank_total follows x xs in grind_qf
+
+accepts_total : (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 → specs.accepts key row ≡ total ends key row
+accepts_total key [] same = absurd omega
+accepts_total [] (r ∷ []) same = grind_qf
+accepts_total [] (r ∷ s ∷ row) same = absurd omega
+accepts_total (x ∷ xs) (r ∷ []) same = absurd omega
+accepts_total (x ∷ []) (r ∷ s ∷ []) same = grind_qf
+accepts_total (x ∷ []) (r ∷ s ∷ t ∷ row) same = absurd omega
+accepts_total (x ∷ y ∷ xs) (r ∷ s ∷ []) same = absurd omega
+accepts_total (x ∷ y ∷ xs) (r ∷ s ∷ t ∷ row) same =
+  let more = accepts_total (y ∷ xs) (s ∷ t ∷ row) omega in
+  shift (length xs) (get_or (r ∷ s ∷ t ∷ row)) (λ i. get_or (s ∷ t ∷ row) i) (get_or (x ∷ y ∷ xs)) (λ i. get_or (y ∷ xs) i)
+    (λ i d. refl) (λ i d. refl) ∙ more ∙ sym (drop_false r (total ends (y ∷ xs) (s ∷ t ∷ row)))
+  where
+    drop_false : (r a : Bool) → ((r && false) || a) ≡ a
+    drop_false true a = refl
+    drop_false false a = refl
+    shift : (n : ℕ) (row row' : ℕ → Bool → Bool) (key key' : ℕ → ℕ → ℕ) → ((i : ℕ) (d : Bool) → row (suc i) d ≡ row' i d) →
+      ((i d : ℕ) → key (suc i) d ≡ key' i d) →
+      (row (suc (suc n)) false || (ltb 0 (suc (suc n)) && eqb (key (suc (suc n) - 1) 0) 10 && row (suc (suc n) - 1) false))
+        ≡ (row' (suc n) false || (ltb 0 (suc n) && eqb (key' (suc n - 1) 0) 10 && row' (suc n - 1) false))
+    shift n row row' key key' rows keys =
+      let one : suc (suc n) - 1 ≡ suc n = omega in
+      let two : suc n - 1 ≡ n = omega in
+      let some : ltb 0 (suc (suc n)) ≡ true = grind in
+      let some' : ltb 0 (suc n) ≡ true = grind in
+      rw (one, two, some, some', rows (suc n) false, rows n false, keys n 0) refl
+
+pub matches_left : (toks : List Tok) (key : List ℕ) → specs.matches toks key ≡ left toks key
+matches_left toks key =
+  let long : length (specs.start key) ≡ length key + 1 = omega (length-blank_row key) in
+  accepts_total key (specs.rows toks key (specs.start key)) (length-rows toks key (specs.start key) long)
+  ∙ rows_total toks key (specs.start key) long ∙ start_total (left toks) key
+
+-- ---- That matcher and the languages
+
+one_word : (tok : Tok) (x : ℕ) → specs.repeats tok ≡ false → specs.allows tok x ≡ true → specs.Token tok [ x ]
+one_word (Lit u) x _ fits = grind_qf
+one_word QMark x _ fits = (x, refl, grind_qf)
+one_word Star x once _ = absurd grind_qf
+one_word DStar x once _ = absurd grind_qf
+
+no_word : (tok : Tok) → specs.repeats tok ≡ true → specs.Token tok []
+no_word (Lit u) many = absurd grind_qf
+no_word QMark many = absurd grind_qf
+no_word Star many = tt
+no_word DStar many = tt
+
+longer_word : (tok : Tok) (x : ℕ) (word : List ℕ) → specs.repeats tok ≡ true → specs.allows tok x ≡ true →
+  specs.Token tok word → specs.Token tok (x ∷ word)
+longer_word (Lit u) x word many fits it = absurd grind_qf
+longer_word QMark x word many fits it = absurd grind_qf
+longer_word Star x word many fits it = (grind_qf, it)
+longer_word DStar x word many fits it = (grind_qf, it)
+
+abbrev Spreads : Tok → (List ℕ → Bool) → List ℕ → Type 0
+Spreads tok follows key = (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ key) × specs.Token tok first × (follows rest ≡ true)
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind_qf, grind_qf)
+
+either : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true b is = inl refl
+either false b is = inr is
+
+spread_sound : (tok : Tok) (follows : List ℕ → Bool) (key : List ℕ) → spread tok follows key ≡ true → Spreads tok follows key
+spread_sound tok follows [] is =
+  let it = both (specs.repeats tok) (follows []) is in ([], [], refl, no_word tok it.0, it.1)
+spread_sound tok follows (x ∷ xs) is = go (specs.repeats tok) refl (λ it. spread_sound tok follows xs it) is
+  where
+    go : (many : Bool) → specs.repeats tok ≡ many → (spread tok follows xs ≡ true → Spreads tok follows xs) →
+      cond many (follows (x ∷ xs) || (specs.allows tok x && spread tok follows xs)) (specs.allows tok x && follows xs) ≡ true →
+      (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ x ∷ xs) × specs.Token tok first × (follows rest ≡ true)
+    go false once _ is = let it = both (specs.allows tok x) (follows xs) is in ([ x ], xs, refl, one_word tok x once it.0, it.1)
+    go true many later_words is = elim (either (follows (x ∷ xs)) (specs.allows tok x && spread tok follows xs) is) [
+      | inl now ↦ ([], x ∷ xs, refl, no_word tok many, now)
+      | inr later ↦
+          let it = both (specs.allows tok x) (spread tok follows xs) later in
+          let more = later_words it.1 in
+          (x ∷ more.0, more.1, ap (λ l. x ∷ l) more.2, longer_word tok x more.0 many it.0 more.3, more.4)
+    ]
+
+spread_free : (tok : Tok) (follows : List ℕ → Bool) (stop : ℕ) (first rest : List ℕ) → specs.repeats tok ≡ true →
+  ((x : ℕ) → x ≢ stop → specs.allows tok x ≡ true) → specs.Free stop first → follows rest ≡ true →
+  spread tok follows (first ++ rest) ≡ true
+spread_free tok follows stop [] [] many fits free is = grind_qf
+spread_free tok follows stop [] (y ∷ ys) many fits free is = grind_qf
+spread_free tok follows stop (x ∷ xs) rest many fits free is =
+  let more = spread_free tok follows stop xs rest many fits free.1 is in
+  let one = fits x free.0 in grind_qf
+
+spread_complete : (tok : Tok) (follows : List ℕ → Bool) (first rest : List ℕ) → specs.Token tok first → follows rest ≡ true →
+  spread tok follows (first ++ rest) ≡ true
+spread_complete (Lit u) follows first rest it is = rw it grind_qf
+spread_complete QMark follows first rest it is = rw it.1 (let differs = it.2 in grind_qf)
+spread_complete Star follows first rest it is = spread_free Star follows 47 first rest refl (λ x differs. grind_qf) it is
+spread_complete DStar follows first rest it is = spread_free DStar follows 10 first rest refl (λ x differs. grind_qf) it is
+
+ends_sound : (key : List ℕ) → ends key ≡ true → (key ≡ []) ⊎ (key ≡ [ 10 ])
+ends_sound [] is = inl refl
+ends_sound (x ∷ []) is = inr grind_qf
+ends_sound (x ∷ y ∷ rest) is = absurd grind_qf
+
+left_sound : (toks : List Tok) (key : List ℕ) → left toks key ≡ true → specs.Match toks key
+left_sound [] key is = ([], key, refl, refl, ends_sound key is)
+left_sound (tok ∷ toks) key is =
+  let it = open_spreads (spread_sound tok (left toks) key is) in
+  let more = left_sound toks it.1 it.4 in
+  (it.0 ++ more.0, more.1, append_assoc it.0 more.0 more.1 ∙ ap (λ l. it.0 ++ l) more.2 ∙ it.2,
+    (it.0, more.0, refl, it.3, more.3), more.4)
+  where
+    open_spreads : Spreads tok (left toks) key →
+      (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ key) × specs.Token tok first × (left toks rest ≡ true)
+    open_spreads it = it
+
+left_complete : (toks : List Tok) (word more : List ℕ) → specs.Tokens toks word → (more ≡ []) ⊎ (more ≡ [ 10 ]) →
+  left toks (word ++ more) ≡ true
+left_complete [] word more it (inl none) = rw (it, none) refl
+left_complete [] word more it (inr one) = rw (it, one) refl
+left_complete (tok ∷ toks) word more it is =
+  let rest = left_complete toks it.1 more it.4 is in
+  ap (spread tok (left toks)) (ap (λ l. l ++ more) (sym it.2) ∙ append_assoc it.0 it.1 more)
+  ∙ spread_complete tok (left toks) it.0 (it.1 ++ more) it.3 rest
+
+pub matches_means_match : specs.MatchesMeansMatch
+matches_means_match toks key =
+  ((λ is. left_sound toks key (sym (matches_left toks key) ∙ is)),
+    (λ it. matches_left toks key ∙ ap (left toks) (sym it.2) ∙ left_complete toks it.0 it.1 it.3 it.4))

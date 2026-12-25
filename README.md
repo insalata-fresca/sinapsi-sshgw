@@ -6,7 +6,7 @@ Sinapsi SSH Gateway exposes policy-checked SSH and SFTP operations through the M
 
 The read rules are those of 24 December 2026. The published Stage 1 benchmark keeps its original classifier.
 
-Upgrading from `13cd5ad5`? Check [new limits, monitoring changes and rollback](docs/upgrading.md#to-v010) before replacing the gateway.
+Upgrading? Check [new settings, limits, monitoring changes and rollback](docs/upgrading.md) before replacing the gateway.
 
 ## Limits
 
@@ -14,20 +14,41 @@ The gate judges the text of a command. It does not know links that already exist
 
 These rules have not had an independent search for dangerous reads that still pass.
 
-## Try v0.1.0 on Linux x86-64
+This pre-release was not tested against a real SSH server.
 
-Download `sinapsi-sshgw-v0.1.0-linux-amd64.tar.gz` and `sinapsi-sshgw-v0.1.0-linux-amd64.tar.gz.sha256` from the [v0.1.0 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.1.0). Choose an unused listener with `LISTEN_ADDR` if `127.0.0.1:9204` is busy. Run these commands in the download directory. Stop if either checksum check fails.
+## Try v0.2.0 on Linux x86-64
+
+The [v0.2.0 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.2.0) has two archives, each with a `.sha256` file:
+
+- `sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz`: the gateway with its Go core.
+- `sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
+
+Download one archive and its `.sha256` file into an empty folder and run the commands there. Stop if a checksum check fails. Choose another listener with `LISTEN_ADDR` if `127.0.0.1:9204` is busy.
+
+Go alone:
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.1.0-linux-amd64.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.1.0-linux-amd64.tar.gz
-cd sinapsi-sshgw-v0.1.0-linux-amd64
+sha256sum -c sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.2.0-linux-amd64.tar.gz
+cd sinapsi-sshgw-v0.2.0-linux-amd64
 sha256sum -c SHA256SUMS
 ./sinapsi-sshgw version
 SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
 ```
 
-The example registry is empty. In another terminal in the extracted directory, run `./sinapsi-sshgw healthcheck` with the same listener settings. Exit code 0 means the gateway answered. Stop the example and restart with your own settings.
+Go and Rattle, compared with each other:
+
+```sh
+sha256sum -c sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz.sha256
+tar -xzf sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle.tar.gz
+cd sinapsi-sshgw-v0.2.0-linux-amd64-go-rattle
+sha256sum -c SHA256SUMS
+export SSHGW_CORE=external SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
+export SSHGW_CORE_SHA256="$(sha256sum sshgw-core-rattle | cut -d ' ' -f 1)"
+SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
+```
+
+The example registry is empty. In another terminal in the extracted directory, run `./sinapsi-sshgw healthcheck` with the same listener settings. Exit code 0 means the gateway answered. The line `listening on` names the core of each operation. Stop the example and restart with your own settings.
 
 ## Run from source
 
@@ -51,13 +72,33 @@ Earlier versions had `9001`, `denied-host` and `192.0.2.44` built in. `site.json
 
 ## Decisions, cores and rules
 
-The built-in Go core answers all eight operations. Run `sinapsi-sshgw version` to see the build and embedded rules digest. A successful `GET /healthz` reports the selected cores and rules digest.
+By default the built-in Go core answers all eight operations. Run `sinapsi-sshgw version` to see the build and embedded rules digest. A successful `GET /healthz` reports the selected cores and rules digest.
 
 Decision events hide recognized assignments such as `password=...` in the command text. The same assignment can still appear in the event's verb and reason. A password inside a URL and other secrets typed into a command can still appear in events and logs. Keep secrets out of commands.
 
 [The protocol](spec/protocol.md) describes the messages. [The rule guide](rules/README.md) describes how to change and validate [the embedded rules](rules/rules.json) before rebuilding. Invalid embedded rules stop startup.
 
-This pre-release was not tested against a real SSH server or an external core.
+The SSH tests use a loopback server.
+
+## Choosing a core
+
+This section needs v0.2.0 or a [build from source](#develop). v0.1.0 ignores these settings and always uses the Go core.
+
+- **Go** is the default. Leave the core settings unset.
+- **Compare** is the default for an external core on Linux. Set `SSHGW_CORE=external`, `SSHGW_CORE_PATH` (absolute path to a trusted ELF program) and `SSHGW_CORE_SHA256` (64 hex digits). Leave `SSHGW_CORE_COMPARE` unset or set it to `true`. A disagreement with Go refuses the request and records `question_sha256` in the log and event. To recompute it, hash the question body with SHA-256, including the operation byte and excluding the length prefix.
+- **External alone** requires `SSHGW_CORE_COMPARE=false`. The startup log lists the operations the chosen core decides alone. Go handles the rest.
+
+Comparing is safer because a wrong core can allow too much. The [exam cannot find every mistake](conformance/README.md).
+
+The gateway pins the program at startup and runs one process per question with gateway permissions. A child in its own process group or session can survive.
+
+`SSHGW_CORE_TIMEOUT_MS` limits each question (default 1000, range 10 to 5000). If the external core sends a malformed reply or misses its own deadline, the gateway refuses new questions for its operations and returns 503 from `/healthz` until recovery. `failures` also counts non-OK replies other than `LIMIT_EXCEEDED`, disagreements and caller cancellations after a question starts. A caller cancellation while waiting for a slot does not count. On their own, a valid non-OK reply, a disagreement between well-formed replies or a caller cancellation refuses only that question and does not trigger backoff. The gateway attempts at most five restarts per minute with growing pauses.
+
+`busy` counts only questions refused with `decision core busy` after waiting 10 seconds for a free slot. Caller cancellations and earlier deadlines do not count.
+
+With Rattle alone, a question took about 0.5 ms at the median and 1.2 ms at p99. Measured on a busy machine (load 20.9), so only an order of magnitude.
+
+See [how to check your own core](conformance/README.md) and the [Rattle core](cores/rattle/README.md).
 
 ## OpenSSH user certificates
 
@@ -93,6 +134,6 @@ go build ./...
 go run ./cmd/rules-check rules/rules.json
 ```
 
-`VERSION=v0.1.0 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
+`VERSION=v0.2.0 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
 
 Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from the Unicode 15 character data, under the [Unicode License V3](UNICODE-LICENSE.txt).

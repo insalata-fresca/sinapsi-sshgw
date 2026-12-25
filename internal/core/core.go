@@ -115,39 +115,45 @@ var ErrRefused = errors.New("decision core refused")
 var ErrDisagree = errors.New("cores disagree")
 
 type Decider struct {
-	route func(p.Op) Core
+	route    func(p.Op) Core
+	external *external
 }
 
 func NewDecider(route func(p.Op) Core) *Decider { return &Decider{route: route} }
 func Builtin() *Decider                         { return NewDecider(func(p.Op) Core { return GoCore{} }) }
 
-func (d *Decider) ask(ctx context.Context) func([]byte, error) ([]byte, error) {
-	return func(body []byte, err error) (reply []byte, result error) {
+// Validate the response before releasing its session. This includes checks
+// that depend on earlier answers to the same tool call.
+func (d *Decider) ask(ctx context.Context, check func([]byte) error) func([]byte, error) error {
+	return func(body []byte, err error) (result error) {
 		// A failing route or core must still reach the normal refusal audit.
 		defer func() {
 			if recover() != nil {
-				reply, result = nil, ErrRefused
+				result = ErrRefused
 			}
 		}()
 		if err == p.ErrLimit {
-			return nil, err
+			return err
 		}
 		if err != nil || len(body) == 0 || ctx.Err() != nil || d == nil || d.route == nil {
-			return nil, ErrRefused
+			return ErrRefused
 		}
 		op := p.Op(body[0])
 		c := d.route(op)
-		if c == nil {
-			return nil, ErrRefused
+		if e, ok := c.(*external); ok {
+			return e.ask(ctx, body, check)
+		}
+		if c == nil || ctx.Err() != nil {
+			return ErrRefused
 		}
 		answer, err := c.Exchange(ctx, body)
 		if errors.Is(err, ErrDisagree) {
-			return nil, ErrDisagree
+			return ErrDisagree
 		}
 		if err != nil || ctx.Err() != nil || len(answer) == 0 || len(answer) > p.FrameLimit(op) {
-			return nil, ErrRefused
+			return ErrRefused
 		}
-		return answer, nil
+		return check(answer)
 	}
 }
 

@@ -1,0 +1,270 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+use Rattle.gate_lex.specs as lexer
+use Rattle.gate_path.specs as path
+
+-- Section 7.1: integers, byte strings and lists at position `p` of a body, with the position after them.
+
+abbrev pub u16_at : List ℕ → (p : ℕ) → Option ℕ
+u16_at b p = cond (leb (p + 2) (length b)) (Some (get_or b p 0 * 256 + get_or b (p + 1) 0)) None
+
+abbrev pub bytes_at : List ℕ → (p : ℕ) → Option (List ℕ × ℕ)
+bytes_at b p = elim (u16_at b p) [
+  | None ↦ None
+  | Some n ↦ cond (leb (p + 2 + n) (length b)) (Some (take n (drop (p + 2) b), p + 2 + n)) None
+]
+
+abbrev pub items_at : List ℕ → (count : ℕ) → (items : List (List ℕ)) → (p : ℕ) → Option (List (List ℕ) × ℕ)
+items_at b zero items p = Some (items, p)
+items_at b (suc count) items p = elim (bytes_at b p) [
+  | None ↦ None
+  | Some item ↦ items_at b count (items ++ [ item.0 ]) item.1
+]
+
+abbrev pub list_at : List ℕ → (p : ℕ) → Option (List (List ℕ) × ℕ)
+list_at b p = elim (u16_at b p) [ None ↦ None | Some count ↦ items_at b count [] (p + 2) ]
+
+-- The six lists, up to the end of the body.
+abbrev pub policy_at : List ℕ → (p : ℕ) → Option Policy
+policy_at b p = elim (list_at b p) [ None ↦ None | Some protected ↦
+  elim (list_at b protected.1) [ None ↦ None | Some safe ↦
+  elim (list_at b safe.1) [ None ↦ None | Some global_deny ↦
+  elim (list_at b global_deny.1) [ None ↦ None | Some global_allow ↦
+  elim (list_at b global_allow.1) [ None ↦ None | Some allow ↦
+  elim (list_at b allow.1) [ None ↦ None | Some deny ↦
+  cond (eqb deny.1 (length b))
+    (Some (record {
+      protected = protected.0;
+      safe = safe.0;
+      global_deny = global_deny.0;
+      global_allow = global_allow.0;
+      allow = allow.0;
+      deny = deny.0;
+    }))
+    None ] ] ] ] ] ]
+
+-- Section 7.3.
+
+abbrev pub all_short : List (List ℕ) → Bool
+all_short [] = true
+all_short (item ∷ rest) = leb (length item) 256 && all_short rest
+
+abbrev pub within_caps : Policy → Bool
+within_caps policy =
+  leb (length policy.protected + length policy.global_deny + length policy.global_allow + length policy.allow
+    + length policy.deny) 256
+  && leb (length policy.safe) 32
+  && all_short policy.protected && all_short policy.safe && all_short policy.global_deny
+  && all_short policy.global_allow && all_short policy.allow && all_short policy.deny
+
+abbrev pub count_tokens : lexer.Segments → ℕ
+count_tokens [] = 0
+count_tokens (seg ∷ rest) = length seg + count_tokens rest
+
+abbrev pub within_output : lexer.Segments → Bool
+within_output segs = leb (length segs) 64 && leb (count_tokens segs) 512
+
+-- Section 5.1.
+
+abbrev pub all_utf8 : List (List ℕ) → Bool
+all_utf8 [] = true
+all_utf8 (item ∷ rest) = text.is_utf8 item && all_utf8 rest
+
+abbrev pub is_plain : List ℕ → Bool
+is_plain [] = true
+is_plain (b ∷ rest) = leb 0x20 b && leb b 0x7E && not (leb 65 b && leb b 90) && is_plain rest
+
+abbrev pub all_plain : List (List ℕ) → Bool
+all_plain [] = true
+all_plain (item ∷ rest) = is_plain item && all_plain rest
+
+abbrev pub is_good : Policy → Bool
+is_good policy =
+  all_utf8 policy.protected && all_utf8 policy.global_deny && all_utf8 policy.global_allow
+  && all_utf8 policy.allow && all_utf8 policy.deny && all_plain policy.safe
+
+-- Responses.
+
+abbrev pub u16be : ℕ → List ℕ
+u16be n = [ n / 256 % 256, n % 256 ]
+
+abbrev pub put_bytes : List ℕ → List ℕ
+put_bytes bytes = u16be (length bytes) ++ bytes
+
+abbrev pub put_items : List (List ℕ) → List ℕ
+put_items [] = []
+put_items (item ∷ rest) = put_bytes item ++ put_items rest
+
+abbrev pub put_lists : lexer.Segments → List ℕ
+put_lists [] = []
+put_lists (seg ∷ rest) = u16be (length seg) ++ put_items seg ++ put_lists rest
+
+abbrev pub put_segments : lexer.Segments → List ℕ
+put_segments segs = u16be (length segs) ++ put_lists segs
+
+-- Opcode 1.
+abbrev pub evaluate_path : List ℕ → List ℕ
+evaluate_path b = elim (bytes_at b 1) [ None ↦ [ 1 ] | Some item ↦
+  elim (policy_at b item.1) [ None ↦ [ 1 ] | Some policy ↦
+  cond (ltb 4096 (length item.0) || not (within_caps policy)) [ 3 ]
+  (cond (not (is_good policy)) [ 4 ]
+  (0 ∷ (path.eval item.0 policy).0 ∷ put_bytes (path.eval item.0 policy).1)) ] ]
+
+-- Opcode 2.
+abbrev pub lex_command : List ℕ → List ℕ
+lex_command b = elim (bytes_at b 1) [ None ↦ [ 1 ] | Some item ↦
+  cond (not (eqb item.1 (length b))) [ 1 ]
+  (cond (ltb 24576 (length item.0)) [ 3 ]
+  (elim (lexer.lex item.0) [
+    | Err error ↦ [ 0, error.0, error.1 ]
+    | Ok segs ↦ cond (within_output segs) (0 ∷ 0 ∷ 0 ∷ put_segments segs) [ 3 ]
+  ])) ]
+
+-- Section 6.4, steps 5 and 6, from segment `k` on: decision, tier, kind of denial, decisive segment.
+abbrev pub combine : (k decision tier kind decisive : ℕ) → List ℕ → ℕ × ℕ × ℕ × ℕ
+combine k decision tier kind decisive [] = (decision, tier, kind, decisive)
+combine k decision tier kind decisive (class ∷ rest) =
+  cond (eqb class 5) (0, 3, 1, k)
+  (cond (eqb class 3 || eqb class 4)
+    (cond (eqb decision 0) (combine (k + 1) decision tier kind decisive rest) (combine (k + 1) 0 3 2 k rest))
+  (cond (eqb class 1 || eqb class 2)
+    (cond (eqb decision 0) (combine (k + 1) decision tier kind decisive rest)
+      (combine (k + 1) 1 (cond (eqb tier 2) 2 class) 0 k rest))
+  (combine (k + 1) decision tier kind decisive rest)))
+
+abbrev pub Verdict : Type 0
+Verdict = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Section 6.4: decision, tier, kind of denial, cause, lexer code and decisive segment, or a status.
+abbrev pub aggregate : (command : List ℕ) → (raw_hit : Bool) → (classes : List ℕ) → Result Verdict ℕ
+aggregate command raw_hit classes = elim (text.decode command) [
+  | None ↦ Ok (0, 3, 2, 1, 0, 65535)
+  | Some scalars ↦ cond (text.is_blank scalars) (Ok (0, 3, 2, 2, 0, 65535))
+    (elim (lexer.lex command) [
+      | Err error ↦ cond (eqb error.0 11) (Ok (0, 3, 1, 3, 11, 65535))
+          (cond raw_hit (Ok (0, 3, 1, 3, error.0, 65535)) (Ok (0, 3, 2, 3, error.0, 65535)))
+      | Ok segs ↦ cond (eqb (length segs) 0) (Ok (0, 3, 2, 4, 0, 65535))
+          (cond (not (within_output segs)) (Err 3)
+          (cond (not (eqb (length classes) (length segs))) (Err 5)
+          (Ok ((combine 0 2 0 0 65535 classes).0, (combine 0 2 0 0 65535 classes).1, (combine 0 2 0 0 65535 classes).2,
+            0, 0, (combine 0 2 0 0 65535 classes).3))))
+    ])
+]
+
+abbrev pub all_classes : List ℕ → Bool
+all_classes [] = true
+all_classes (class ∷ rest) = leb class 5 && all_classes rest
+
+abbrev pub put_verdict : Result Verdict ℕ → List ℕ
+put_verdict (Err code) = [ code ]
+put_verdict (Ok it) = [ 0, it.0, it.1, it.2, it.3, it.4 ] ++ u16be it.5
+
+-- Opcode 3.
+abbrev pub aggregate_verdict : List ℕ → List ℕ
+aggregate_verdict b = elim (bytes_at b 1) [ None ↦ [ 1 ] | Some item ↦
+  cond (leb (length b) item.1 || ltb 1 (get_or b item.1 0)) [ 1 ]
+  (elim (bytes_at b (item.1 + 1)) [ None ↦ [ 1 ] | Some classes ↦
+    cond (not (eqb classes.1 (length b)) || not (all_classes classes.0)) [ 1 ]
+    (cond (ltb 24576 (length item.0) || ltb 64 (length classes.0)) [ 3 ]
+    (put_verdict (aggregate item.0 (eqb (get_or b item.1 0) 1) classes.0))) ]) ]
+
+-- Opcode 0x10 (spec/protocol.md): status, protocol 2, name "rattle", version "0.1.0", 32 zero bytes for "no rules of
+-- its own", the frame limit 65536 and the operations 1, 2 and 3. Without the opcode, the question has 34 bytes.
+-- The answer never depends on the protocol number or the rules in the question.
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+abbrev pub hello_answer : List ℕ
+hello_answer = 0 ∷ u16be 2 ++ put_bytes [ 114, 97, 116, 116, 108, 101 ] ++ put_bytes [ 48, 46, 49, 46, 48 ]
+  ++ zeros 32 ++ [ 0, 1, 0, 0 ] ++ put_bytes [ 1, 2, 3 ]
+
+abbrev pub hello : List ℕ → List ℕ
+hello b = cond (eqb (length b) 35) hello_answer [ 1 ]
+
+abbrev pub core : List ℕ → List ℕ
+core b =
+  cond (eqb (get_or b 0 0) 1) (evaluate_path b)
+  (cond (eqb (get_or b 0 0) 2) (lex_command b)
+  (cond (eqb (get_or b 0 0) 3) (aggregate_verdict b)
+  (cond (eqb (get_or b 0 0) 16) (hello b) [ 2 ])))
+
+-- ---- What `hello` says, field by field, for every question
+
+abbrev pub HelloAnswers : Type 0
+HelloAnswers = (question : List ℕ) → length question ≡ 34 →
+  core (16 ∷ question) ≡ [ 0 ] ++ [ 0, 2 ] ++ ([ 0, 6 ] ++ [ 114, 97, 116, 116, 108, 101 ])
+    ++ ([ 0, 5 ] ++ [ 48, 46, 49, 46, 48 ]) ++ zeros 32 ++ [ 0, 1, 0, 0 ] ++ ([ 0, 3 ] ++ [ 1, 2, 3 ])
+
+abbrev pub HelloRefuses : Type 0
+HelloRefuses = (question : List ℕ) → length question ≢ 34 → core (16 ∷ question) ≡ [ 1 ]
+
+-- ---- Security invariants (section 8), about `aggregate` alone
+
+abbrev pub all_read : List ℕ → Bool
+all_read [] = true
+all_read (class ∷ rest) = eqb class 0 && all_read rest
+
+abbrev pub has_secret : List ℕ → Bool
+has_secret [] = false
+has_secret (class ∷ rest) = eqb class 5 || has_secret rest
+
+-- Steps 1 to 4 of section 6.4 pass, with these segments.
+pub record Passes (command classes : List ℕ) (segs : lexer.Segments) : Type 0 where
+  pub scalars : List ℕ
+  pub is_utf8 : text.decode command ≡ Some scalars
+  pub not_blank : text.is_blank scalars ≡ false
+  pub lexed : lexer.lex command ≡ Ok segs
+  pub some_segment : 0 < length segs
+  pub in_caps : within_output segs ≡ true
+  pub same_count : length classes ≡ length segs
+
+-- I3, both ways: ALLOW exactly when the first four steps pass and every class is READ.
+abbrev pub AllowIsEarned : (command classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
+AllowIsEarned command classes result = all_classes classes ≡ true → (it : Verdict) → result ≡ Ok it → it.0 ≡ 2 →
+  (segs : lexer.Segments) × Passes command classes segs × (all_read classes ≡ true)
+
+abbrev pub FailClosed : Type 0
+FailClosed = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
+  AllowIsEarned command classes (aggregate command raw_hit classes)
+
+abbrev pub AllowsReads : Type 0
+AllowsReads = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) (segs : lexer.Segments) →
+  Passes command classes segs → all_read classes ≡ true →
+  aggregate command raw_hit classes ≡ Ok (2, 0, 0, 0, 0, 65535)
+
+-- I4
+abbrev pub SecretIsDenied : (command classes : List ℕ) → (result : Result Verdict ℕ) → Type 0
+SecretIsDenied command classes result = (segs : lexer.Segments) →
+  Passes command classes segs → has_secret classes ≡ true →
+  (it : Verdict) × (result ≡ Ok it) × (it.0 ≡ 0) × (it.2 ≡ 1)
+
+abbrev pub SecretDominance : Type 0
+SecretDominance = (command : List ℕ) (raw_hit : Bool) (classes : List ℕ) →
+  SecretIsDenied command classes (aggregate command raw_hit classes)
+
+-- ---- Section 7.1: every length fits its field, and every response its frame
+
+abbrev pub bytes_of : List (List ℕ) → ℕ
+bytes_of [] = 0
+bytes_of (item ∷ rest) = length item + bytes_of rest
+
+abbrev pub all_bytes : lexer.Segments → ℕ
+all_bytes [] = 0
+all_bytes (seg ∷ rest) = bytes_of seg + all_bytes rest
+
+abbrev pub PathFits : Type 0
+PathFits = (p : List ℕ) (policy : Policy) → length (path.eval p policy).1 ≤ length p + 1
+
+abbrev pub TokensFit : Type 0
+TokensFit = (command : List ℕ) (segs : lexer.Segments) → lexer.lex command ≡ Ok segs → all_bytes segs ≤ length command
+
+abbrev pub ResponseFits : Type 0
+ResponseFits = (b : List ℕ) → (1 ≤ length (core b)) × (length (core b) ≤ 65536)

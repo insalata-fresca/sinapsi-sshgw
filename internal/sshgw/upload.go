@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
@@ -139,7 +140,15 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 	}
 	file.Size = *size
 	policy := target.writePolicy()
-	if target.policy == nil || !file.Valid(u.opts.Limit) || !t.decider.Upload(r.Context(), file.Path, *target.policy, policy).Allowed || !slices.Contains(target.entry.UploadPaths, file.Path) {
+	if target.policy == nil || !file.Valid(u.opts.Limit) {
+		return failure("upload refused by policy")
+	}
+	answer := t.decider.Upload(r.Context(), file.Path, *target.policy, policy)
+	if !answer.Allowed || !slices.Contains(target.entry.UploadPaths, file.Path) {
+		t.emitFileDisagreement(target, "sshgw.upload", core.QuestionSHA256(answer.Err))
+		if errors.Is(answer.Err, core.ErrBusy) {
+			return failure(core.ErrBusy.Error())
+		}
 		return failure("upload refused by policy")
 	}
 	v := ticket{server: name, file: file}

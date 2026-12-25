@@ -156,9 +156,12 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	}
 	cmd := firstValue(args.text["cmdString"], args.text["command"], args.text["cmd"])
 	target, exists := t.targets[name]
-	auditRefusal := func(command, reason string) {
+	auditRefusal := func(command, reason string, cause error) {
 		if target.auditsWrites() {
 			event := newWriteEvent(target, args, caller, command)
+			if cause != nil {
+				t.markCoreRefusal(event, command, cause)
+			}
 			t.publisher.finishWrite(event, false, reason)
 		}
 	}
@@ -171,7 +174,7 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	if refusal != "" {
 		const invalid = "invalid command or working directory"
 		if target.entry.Writable {
-			auditRefusal("[invalid command]", invalid)
+			auditRefusal("[invalid command]", invalid, nil)
 			return failure(invalid), nil
 		}
 		return failure(refusal), nil
@@ -182,22 +185,22 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	if target.policy == nil {
 		return nil, errors.New("read_file policy unavailable")
 	}
-	coreRefusal := func(reason string) (any, error) {
-		t.emitCoreRefusal(target, *cmd, correlation, reason)
-		auditRefusal(*cmd, reason)
+	coreRefusal := func(reason string, cause error) (any, error) {
+		t.emitCoreRefusal(target, *cmd, correlation, reason, cause)
+		auditRefusal(*cmd, reason, cause)
 		return failure(reason), nil
 	}
 	v := t.authorize(ctx, *cmd, stringValue(directory), *target.policy)
 	if v.Err != nil {
-		if v.Err == core.ErrRefused || v.Err == core.ErrDisagree {
+		if v.Err == core.ErrRefused || v.Err == core.ErrBusy || errors.Is(v.Err, core.ErrDisagree) {
 			if v.Reason == "" {
 				v.Reason = v.Err.Error()
 			}
-			return coreRefusal(v.Reason)
+			return coreRefusal(v.Reason, v.Err)
 		}
 		const failed = "read authorization failed"
 		if target.entry.Writable || target.auditsWrites() && v.Decision == core.Allow {
-			auditRefusal(*cmd, failed)
+			auditRefusal(*cmd, failed, nil)
 			return failure(failed), nil
 		}
 		return nil, v.Err
@@ -205,10 +208,10 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	if target.auditsWrites() && (target.entry.Writable || v.Decision == core.Allow) {
 		w := t.decider.Writes(ctx, *cmd, stringValue(directory), v, *target.policy, target.writePolicy())
 		if w.Err != nil {
-			return coreRefusal(w.Refusal)
+			return coreRefusal(w.Refusal, w.Err)
 		}
 		if w.Refusal != "" {
-			auditRefusal(*cmd, w.Refusal)
+			auditRefusal(*cmd, w.Refusal, nil)
 			return failure(w.Refusal), nil
 		}
 		if w.IsWrite {
@@ -242,7 +245,10 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 		} else if target.entry.Writable {
 			logged = auditCommand(logged)
 		}
-		t.emit(DecisionEvent{label, v.Reason, name, logged, correlation, core.TierLabel(v.Result), t.shadow, &block})
+		t.emit(DecisionEvent{
+			Verdict: label, Reason: v.Reason, Server: name, Command: logged, CorrelationID: correlation,
+			Tier: core.TierLabel(v.Result), Shadow: t.shadow, Enforced: &block,
+		})
 	}
 	if block {
 		if v.Decision == core.Approval {
@@ -255,11 +261,32 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	return target.commandResult(r, err)
 }
 
-func (t *Tools) emitCoreRefusal(target target, cmd, correlation, reason string) {
+func (t *Tools) coreRefusalCommand(command string) string {
+	if t.decider.Health() != nil {
+		return "[decision unavailable]"
+	}
+	return auditCommand(command)
+}
+
+func (t *Tools) emitCoreRefusal(target target, cmd, correlation, reason string, cause error) {
 	if t.emit != nil {
 		block := true
-		t.emit(DecisionEvent{"deny", reason, target.entry.Name, auditCommand(cmd), correlation, "unknown", t.shadow, &block})
+		t.emit(DecisionEvent{
+			Verdict: "deny", Reason: reason, Server: target.entry.Name, Command: t.coreRefusalCommand(cmd),
+			CorrelationID: correlation, Tier: "unknown", Shadow: t.shadow, Enforced: &block, QuestionSHA256: core.QuestionSHA256(cause),
+		})
 	}
+}
+
+func (t *Tools) emitFileDisagreement(target target, tool, digest string) {
+	if t.emit == nil || digest == "" {
+		return
+	}
+	block := true
+	t.emit(DecisionEvent{
+		Tool: tool, Verdict: "deny", Reason: core.ErrDisagree.Error(), Server: target.entry.Name,
+		Command: "[decision unavailable]", Shadow: t.shadow, Enforced: &block, QuestionSHA256: digest,
+	})
 }
 
 func filterLines(text string, p core.WritePolicy) string {
@@ -323,6 +350,7 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 	}
 	answer := t.decider.ReadFile(ctx, *path, *target.policy, words, false)
 	if answer.Refusal != "" {
+		t.emitFileDisagreement(target, "sshgw.read_file", answer.QuestionSHA256)
 		return failure(answer.Refusal), nil
 	}
 	canonical := answer.Canonical
@@ -336,6 +364,7 @@ func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error
 	if resolved != "" && resolved != canonical {
 		answer = t.decider.ReadFile(ctx, resolved, *target.policy, words, true)
 		if answer.Refusal != "" {
+			t.emitFileDisagreement(target, "sshgw.read_file", answer.QuestionSHA256)
 			return failure(answer.Refusal), nil
 		}
 		canonical = answer.Canonical
