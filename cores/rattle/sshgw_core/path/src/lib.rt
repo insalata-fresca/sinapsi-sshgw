@@ -1,0 +1,212 @@
+//! Path policy (specification section 5).
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Drop)]
+pub struct Policy {
+    pub protected: Vec<Vec<u8>>,
+    pub safe: Vec<Vec<u8>>,
+    pub global_deny: Vec<Vec<u8>>,
+    pub global_allow: Vec<Vec<u8>>,
+    pub allow: Vec<Vec<u8>>,
+    pub deny: Vec<Vec<u8>>,
+}
+
+fn has_wildcard(p: &[u8]) -> bool
+    ensures { result ≡ specs.has_wildcard p.now }
+{
+    for &b in p {
+        if b == 42 {
+            return true;
+        }
+        if b == 63 {
+            return true;
+        }
+        if b == 91 {
+            return true;
+        }
+        if b == 93 {
+            return true;
+        }
+    }
+    false
+}
+
+fn split(p: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.split [] p.now }
+{
+    let mut fields = Vec::new();
+    let mut field = Vec::new();
+    for &b in p {
+        if b == 47 {
+            fields.push(field);
+            field = Vec::new();
+            continue;
+        }
+        field.push(b);
+    }
+    fields.push(field);
+    fields
+}
+
+fn is_skipped(seg: &[u8]) -> bool
+    ensures { result ≡ specs.is_skipped seg.now }
+{
+    if seg.len() == 0 {
+        return true;
+    }
+    if seg.len() != 1 {
+        return false;
+    }
+    seg[0] == 46
+}
+
+fn is_parent(seg: &[u8]) -> bool
+    ensures { result ≡ specs.is_parent seg.now }
+{
+    if seg.len() != 2 {
+        return false;
+    }
+    if seg[0] != 46 {
+        return false;
+    }
+    seg[1] == 46
+}
+
+fn resolve(fields: Vec<Vec<u8>>) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ specs.resolve [] fields }
+{
+    let mut stack: Vec<Vec<u8>> = Vec::new();
+    for seg in fields {
+        if is_skipped(&seg) {
+            continue;
+        }
+        if is_parent(&seg) {
+            let n = stack.len();
+            if n == 0 {
+                return None;
+            }
+            stack.truncate(n - 1);
+            continue;
+        }
+        stack.push(seg);
+    }
+    Some(stack)
+}
+
+fn canonical(stack: &[Vec<u8>]) -> Vec<u8>
+    ensures { result ≡ specs.canonical stack.now }
+{
+    let mut out = Vec::new();
+    if stack.len() == 0 {
+        out.push(47);
+        return out;
+    }
+    for seg in stack {
+        out.push(47);
+        for &b in seg {
+            out.push(b);
+        }
+    }
+    out
+}
+
+fn same(units: &[u16], entry: &[u8]) -> bool
+    ensures { result ≡ specs.same units.now entry.now }
+{
+    if units.len() != entry.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < units.len() {
+        if units[i] != entry[i] as u16 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn is_safe(safe: &[Vec<u8>], key: &[u16]) -> bool
+    ensures { result ≡ specs.is_safe safe.now key.now }
+{
+    for entry in safe {
+        if same(key, entry) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `PROT`, given the key.
+fn prot(policy: &Policy, key: &[u16]) -> bool
+    ensures { result ≡ specs.prot policy.now key.now }
+{
+    if is_safe(&policy.safe, key) {
+        return false;
+    }
+    gate_glob::any(&policy.protected, key)
+}
+
+fn decide(raw: &[u16], c: &[u16], policy: &Policy) -> u8
+    ensures { result ≡ specs.decide raw.now c.now policy.now }
+{
+    if prot(policy, c) {
+        return 5;
+    }
+    if prot(policy, raw) {
+        return 5;
+    }
+    if policy.allow.len() != 0 {
+        if !gate_glob::any(&policy.allow, c) {
+            return 6;
+        }
+        if gate_glob::any(&policy.deny, c) {
+            return 7;
+        }
+        return 0;
+    }
+    if gate_glob::any(&policy.global_allow, c) {
+        return 0;
+    }
+    if gate_glob::any(&policy.global_deny, c) {
+        return 8;
+    }
+    if gate_glob::any(&policy.deny, c) {
+        return 8;
+    }
+    0
+}
+
+/// `EVAL`. The second clause is invariant I1.
+pub fn eval(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+    ensures value { result ≡ specs.eval p.now policy.now }
+    ensures dominance { specs.Unprotected p.now policy.now result }
+{
+    staged(p, policy)
+}
+
+fn staged(p: &[u8], policy: &Policy) -> (u8, Vec<u8>)
+    ensures { result ≡ specs.eval p.now policy.now }
+{
+    if p.len() == 0 {
+        return (1, Vec::new());
+    }
+    if p[0] != 47 {
+        return (1, Vec::new());
+    }
+    if !gate_text::is_utf8(p) {
+        return (2, Vec::new());
+    }
+    if has_wildcard(p) {
+        return (3, Vec::new());
+    }
+    match resolve(split(p)) {
+        None => (4, Vec::new()),
+        Some(stack) => {
+            let c = canonical(&stack);
+            (decide(&gate_text::key(p), &gate_text::key(&c), policy), c)
+        }
+    }
+}

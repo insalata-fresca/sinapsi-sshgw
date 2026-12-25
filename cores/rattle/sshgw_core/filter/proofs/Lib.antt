@@ -1,0 +1,239 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod Events
+mod Guarantee
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+from RattleStatements.Proofs.OwnCalls use own_steps
+from Rattle.std.specs.Lemmas.Claims use only_own
+from native.List use length-drop
+use Rattle.gate_filter.specs as specs
+use Rattle.gate_wire.specs as wire
+from native.List use length-replicate, length-take_of_le, take_of_length-le
+use Rattle.gate_filter.crate.needs as needs
+from Rattle.gate_filter.crate.proofs.Events use
+    announced_append, due, empty_if_no_length, filled, fits_less, four_bytes, read_serves, same_number, was_read,
+    announces, fits_on, length-zeros, reads_on, whole, was_written, write_serves
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or)
+
+pub fill-read-count-always {𝓁} : needs.fill-read-count-always-goal {𝓁}
+fill-read-count-always known = own_steps λ _. read_serves _ _ _
+  (let it = known.loop-done.invariant.2 in
+    (it.0, it.1, subst (specs.Fits it.0)
+      (sym (ap length known.split_at_mut.ensures.rest ∙ length-drop known.loop-done.done known.loop-done.buffer)) it.2))
+
+pub fill-returns-then-count-eq0 {𝓁} : needs.fill-returns-then-count-eq0-goal {𝓁}
+fill-returns-then-count-eq0 known =
+  let old = known.loop-done.buffer in
+  let done = known.loop-done.done in
+  let after = known.read-count.io in
+  let ready = known.loop-done.invariant.2 in
+  elim (was_read _ _ known.read-count.result _ known.borrow-read.new ready.1.0 known.read-count.ensures.io) [
+    | inl (count, is, (few, clean, moves, ends)) ↦
+        let none : count ≡ 0 = cc in
+        let is_front = known.end-value.0 ∙ known.split_at_mut.ensures.front in
+        let is_new = known.split_at_mut.ensures.writes_back ∙ ap (λ l. known.split_at_mut.result.0.new ++ l) known.end-value.1.0 in
+        let same : known.args.buffer.new ≡ known.borrow-split_at_mut.new = known.end-buffer in
+        record {
+          plain = record { same_length = grind; at_most = λ n is_n. grind };
+          io = ((λ part start. (clean,
+              subst (λ l. specs.Reading after (part ++ l))
+                (ap (λ n. take n known.borrow-split_at_mut.new) (let sum : done + count ≡ done = omega in sum) ∙ ap (take done) (sym same))
+                (reads_on known.loop-done.io after part old known.borrow-split_at_mut.new known.split_at_mut.result.0.new known.borrow-read.new
+                  done count known.loop-done.invariant.0 is_front is_new moves (known.loop-done.invariant.3 part start).1))),
+            (λ _. ends none));
+        }
+    | inr (_, is, _) ↦ absurd cc
+  ]
+
+pub fill-loop-done-preserved {𝓁} : needs.fill-loop-done-preserved-goal {𝓁}
+fill-loop-done-preserved known =
+  let old = known.loop-done.buffer in
+  let done = known.loop-done.done in
+  let after = known.read-count.io in
+  let ready = known.loop-done.invariant.2 in
+  let room : length known.split_at_mut.result.1.old ≡ length old - done =
+    ap length known.split_at_mut.ensures.rest ∙ length-drop done old in
+  elim (was_read _ _ known.read-count.result _ known.borrow-read.new ready.1.0 known.read-count.ensures.io) [
+    | inl (count, is, (few, clean, moves, ends)) ↦
+        let same : known.in_ok-count.field-0 ≡ count = cc in
+        let next : known.done.result ≡ done + count = known.done.is ∙ ap (λ n. done + n) same in
+        let is_front = known.end-value.0 ∙ known.split_at_mut.ensures.front in
+        let is_new = known.split_at_mut.ensures.writes_back ∙ ap (λ l. known.split_at_mut.result.0.new ++ l) known.end-value.1.0 in
+        let long = known.borrow-split_at_mut.length in
+        let long_read = known.borrow-read.length in
+        let got : length (take count known.borrow-read.new) ≡ count = length-take_of_le count known.borrow-read.new (omega only (few, long_read)) in
+        (omega only (next, long, few, room, known.loop-done.invariant.0),
+          long ∙ known.loop-done.invariant.1,
+          (ready.0 ++ take count known.borrow-read.new, (clean, moves ready.0 ready.1.1),
+            subst (λ n. specs.Fits (ready.0 ++ take count known.borrow-read.new) (n - known.done.result)) (sym long)
+              (fits_on ready.0 (take count known.borrow-read.new) (length old) done count known.done.result ready.2 got
+                (omega only (few, room)) next)),
+          (λ part start. (clean,
+            subst (λ n. specs.Reading after (part ++ take n known.borrow-split_at_mut.new)) (sym next)
+              (reads_on known.loop-done.io after part old known.borrow-split_at_mut.new known.split_at_mut.result.0.new known.borrow-read.new
+                done count known.loop-done.invariant.0 is_front is_new moves (known.loop-done.invariant.3 part start).1))))
+    | inr (_, is, _) ↦ absurd cc
+  ]
+
+pub write_all-write-written-always {𝓁} : needs.write_all-write-written-always-goal {𝓁}
+write_all-write-written-always known = own_steps λ _. write_serves _ _ _ known.loop-bytes.invariant
+
+pub write_all-loop-bytes-preserved {𝓁} : needs.write_all-loop-bytes-preserved-goal {𝓁}
+write_all-loop-bytes-preserved known =
+  elim (was_written _ _ known.write-written.result known.loop-bytes.bytes.now known.loop-bytes.invariant known.write-written.ensures.io) [
+    | inl (count, is, it) ↦
+        let same : drop count known.loop-bytes.bytes.now ≡ known.split_at-bytes.result.1.now = cc in
+        subst (specs.Owing known.write-written.io) same it
+    | inr (_, is, _) ↦ absurd cc
+  ]
+
+pub serve-returns-then-got-eq0 {𝓁} : needs.serve-returns-then-got-eq0-goal {𝓁}
+serve-returns-then-got-eq0 known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let none = known.if-got-eq0.is in
+  record { plain = tt; io = inl (refl, subst (λ n. specs.Ready known.fill-got.io (take n head)) none ready,
+    filled_head.1 (omega only (none, length-zeros 4))) }
+
+pub serve-returns-then-got-lt4 {𝓁} : needs.serve-returns-then-got-lt4-goal {𝓁}
+serve-returns-then-got-lt4 known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let few = known.if-got-lt4.is in
+  let long : length (take got head) ≡ got = length-take_of_le got head (omega only (few, known.ranges-returned-head.head-length)) in
+  record { plain = tt; io = inr (inl (refl, (take got head, ready,
+    inl (omega only (long, known.if-got-eq0.is), omega only (long, few), filled_head.1 (omega only (few, length-zeros 4)))))) }
+
+pub serve-returns-then-len-eq0 {𝓁} : needs.serve-returns-then-len-eq0-goal {𝓁}
+serve-returns-then-len-eq0 known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let long = known.ranges-returned-head.head-length in
+  let all_of_it : specs.Ready known.fill-got.io head = whole known.fill-got.io head got long known.if-got-lt4.is ready in
+  let bytes_are = four_bytes head known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value long
+    known.element-head.is known.element-head-2.is known.element-head-3.is known.element-head-4.is in
+  let len_is : known.len.result ≡ specs.announced head = announces head known.element-head.value known.element-head-2.value
+    known.element-head-3.value known.element-head-4.value known.len.result bytes_are known.len.is in
+  record { plain = tt; io = inr (inl (refl, (head, all_of_it, inr (inl (long, inl (sym len_is ∙ known.if-len-eq0.is)))))) }
+
+pub serve-returns-then-len {𝓁} : needs.serve-returns-then-len-goal {𝓁}
+serve-returns-then-len known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let long = known.ranges-returned-head.head-length in
+  let all_of_it : specs.Ready known.fill-got.io head = whole known.fill-got.io head got long known.if-got-lt4.is ready in
+  let bytes_are = four_bytes head known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value long
+    known.element-head.is known.element-head-2.is known.element-head-3.is known.element-head-4.is in
+  let len_is : known.len.result ≡ specs.announced head = announces head known.element-head.value known.element-head-2.value
+    known.element-head-3.value known.element-head-4.value known.len.result bytes_are known.len.is in
+  record { plain = tt; io = inr (inl (refl, (head, all_of_it, inr (inl (long, inr (omega only (len_is, known.if-len.is))))))) }
+
+pub serve-fill-read-requires {𝓁} : needs.serve-fill-read-requires-goal {𝓁}
+serve-fill-read-requires known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let long = known.ranges-returned-head.head-length in
+  let all_of_it : specs.Ready known.fill-got.io head = whole known.fill-got.io head got long known.if-got-lt4.is ready in
+  let bytes_are = four_bytes head known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value long
+    known.element-head.is known.element-head-2.is known.element-head-3.is known.element-head-4.is in
+  let len_is : known.len.result ≡ specs.announced head = announces head known.element-head.value known.element-head-2.value
+    known.element-head-3.value known.element-head-4.value known.len.result bytes_are known.len.is in
+  let room : length known.deref_mut.result.old ≡ known.len.result =
+    ap length known.deref_mut.ensures.before ∙ known.vec!from_zero-body.ensures.len in
+  record { plain = tt; io = (head, all_of_it,
+    inr (omega only (long), omega only (len_is, known.if-len-eq0.is), omega only (len_is, known.if-len.is),
+      omega only (len_is, long, room))) }
+
+pub serve-returns-then-read-len {𝓁} : needs.serve-returns-then-read-len-goal {𝓁}
+serve-returns-then-read-len known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let long = known.ranges-returned-head.head-length in
+  let all_of_it : specs.Ready known.fill-got.io head = whole known.fill-got.io head got long known.if-got-lt4.is ready in
+  let bytes_are = four_bytes head known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value long
+    known.element-head.is known.element-head-2.is known.element-head-3.is known.element-head-4.is in
+  let len_is : known.len.result ≡ specs.announced head = announces head known.element-head.value known.element-head-2.value
+    known.element-head-3.value known.element-head-4.value known.len.result bytes_are known.len.is in
+  let room : length known.deref_mut.result.old ≡ known.len.result =
+    ap length known.deref_mut.ensures.before ∙ known.vec!from_zero-body.ensures.len in
+  let body = known.deref_mut.result.new in
+  let long_body : length body ≡ known.len.result = known.deref_mut.range-last_length ∙ room in
+  let read = known.in_ok-read.field-0 in
+  let filled_body = rw known.in_ok-read.is at known.fill-read.ensures.io in
+  let ready_body : specs.Ready known.fill-read.io (head ++ take read body) = filled_body.0 head all_of_it in
+  let few = known.if-read-len.is in
+  let part = head ++ take read body in
+  let long_part : length part ≡ 4 + read = length-append head (take read body)
+    ∙ omega only (long, length-take_of_le read body (omega only (few, long_body))) in
+  let same : specs.announced part ≡ specs.announced head = announced_append head (take read body) (omega only (long)) in
+  record { plain = tt; io = inr (inl (refl, (part, ready_body, inr (inr
+    (omega only (long_part), omega only (same, len_is, known.if-len-eq0.is), omega only (same, len_is, known.if-len.is),
+      omega only (long_part, same, len_is, few), filled_body.1 (omega only (few, room))))))) }
+
+pub serve-write_all-requires {𝓁} : needs.serve-write_all-requires-goal {𝓁}
+serve-write_all-requires known =
+  let head = known.borrow-fill.new in
+  let got = known.in_ok-got.field-0 in
+  let filled_head = rw known.in_ok-got.is at known.fill-got.ensures.io in
+  let ready : specs.Ready known.fill-got.io (take got head) = filled_head.0 [] known.frames.invariant in
+  let long = known.ranges-returned-head.head-length in
+  let all_of_it : specs.Ready known.fill-got.io head = whole known.fill-got.io head got long known.if-got-lt4.is ready in
+  let bytes_are = four_bytes head known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value long
+    known.element-head.is known.element-head-2.is known.element-head-3.is known.element-head-4.is in
+  let len_is : known.len.result ≡ specs.announced head = announces head known.element-head.value known.element-head-2.value
+    known.element-head-3.value known.element-head-4.value known.len.result bytes_are known.len.is in
+  let room : length known.deref_mut.result.old ≡ known.len.result =
+    ap length known.deref_mut.ensures.before ∙ known.vec!from_zero-body.ensures.len in
+  let body = known.deref_mut.result.new in
+  let long_body : length body ≡ known.len.result = known.deref_mut.range-last_length ∙ room in
+  let read = known.in_ok-read.field-0 in
+  let filled_body = rw known.in_ok-read.is at known.fill-read.ensures.io in
+  let ready_body : specs.Ready known.fill-read.io (head ++ take read body) = filled_body.0 head all_of_it in
+  let full : specs.Ready known.fill-read.io (head ++ body) =
+    subst (λ l. specs.Ready known.fill-read.io (head ++ l)) (take_of_length-le body (omega only (long_body, known.if-read-len.is))) ready_body in
+  let is_head : head ≡ specs.u32be (length body) = bytes_are
+    ∙ same_number known.element-head.value known.element-head-2.value known.element-head-3.value known.element-head-4.value
+      known.ranges-head.value known.ranges-head-2.value known.ranges-head-3.value known.ranges-head-4.value
+    ∙ ap specs.u32be (sym known.len.is ∙ sym long_body) in
+  let sent : specs.frame (wire.core body) ≡ known.deref-3.result.now =
+    ap (λ l. specs.frame (wire.core l)) (sym (known.deref.ensures.value ∙ sym known.deref_mut.ensures.after))
+    ∙ ap specs.frame (sym (known.deref-2.ensures.value ∙ known.core.ensures.value))
+    ∙ sym (known.deref-3.ensures.value ∙ known.framed-response.ensures.value) in
+  let owes = due known.fill-read.io head body is_head (omega only (long_body, known.if-len-eq0.is)) (omega only (long_body, known.if-len.is)) full in
+  record { plain = tt; io = subst (specs.Owing known.fill-read.io) sent owes }
+
+pub main-serve-requires {𝓁} : needs.main-serve-requires-goal {𝓁}
+main-serve-requires known = record { plain = tt; io = (refl, ([], [], specs.nothing, record { nothing_else = refl; reads = refl; writes = refl })) }
+
+pub main-returns {𝓁} : needs.main-returns-goal {𝓁}
+main-returns known _ ends = rw (only_own ends) (elim known.match-serve.branch [
+    | inl way ↦ record { plain = tt; io = subst (λ s. specs.Exits s _) (sym way.value-is) (rw way.in-Ok.is at known.serve.ensures.io) }
+    | inr way ↦ record { plain = tt; io = inr (inr (way.value-is, rw way.in-Err.is at known.serve.ensures.io)) }
+  ])

@@ -31,6 +31,7 @@ const subjectBase = "sinapsi.security.authz.q2."
 const queueCapacity = 128
 
 type DecisionEvent struct {
+	Tool, QuestionSHA256                                  string
 	Verdict, Reason, Server, Command, CorrelationID, Tier string
 	Shadow                                                bool
 	Enforced                                              *bool
@@ -74,7 +75,13 @@ func (e DecisionEvent) data() object {
 	if correlation == "" {
 		correlation = uuid()
 	}
-	digest := sha256.Sum256([]byte("sshgw.execute-command|" + e.Server + "|" + e.Command))
+	tool, question := e.Tool, "command-safety"
+	if tool == "" {
+		tool = "sshgw.execute-command"
+	} else if tool != "sshgw.execute-command" {
+		question = "core-comparison"
+	}
+	digest := sha256.Sum256([]byte(tool + "|" + e.Server + "|" + e.Command))
 	tier := e.Tier
 	if tier == "" {
 		tier = "unknown"
@@ -83,12 +90,16 @@ func (e DecisionEvent) data() object {
 	if e.Enforced != nil {
 		enforced = *e.Enforced
 	}
-	return object{
-		"rules_sha256": rules.Checksum, "layer": "q2", "question": "command-safety", "surface": "in-mcp-authorizer",
-		"tool": "sshgw.execute-command", "server": e.Server, "verb": verb, "verdict": e.Verdict,
+	data := object{
+		"rules_sha256": rules.Checksum, "layer": "q2", "question": question, "surface": "in-mcp-authorizer",
+		"tool": tool, "server": e.Server, "verb": verb, "verdict": e.Verdict,
 		"tier": tier, "reason": e.Reason, "command": command, "correlation_id": correlation,
 		"request_digest": fmt.Sprintf("%x", digest), "mode": modeLabel(e.Shadow), "enforced": enforced,
 	}
+	if e.QuestionSHA256 != "" {
+		data["question_sha256"] = e.QuestionSHA256
+	}
+	return data
 }
 
 func (e DecisionEvent) envelope(source, prefix string) object {

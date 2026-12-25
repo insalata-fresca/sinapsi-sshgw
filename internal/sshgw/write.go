@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
 	"github.com/insalata-fresca/sinapsi-sshgw/rules"
@@ -173,6 +174,13 @@ func newWriteEvent(target target, args arguments, caller, command string) writeE
 	return event
 }
 
+func (t *Tools) markCoreRefusal(e writeEvent, command string, cause error) {
+	e.data["command"] = t.coreRefusalCommand(command)
+	if digest := core.QuestionSHA256(cause); digest != "" {
+		e.data["question_sha256"] = digest
+	}
+}
+
 func (t *Tools) executeWrite(ctx context.Context, target target, args arguments, caller, correlation, command string, files []protocol.ChangedPath, admit func() error) (any, error) {
 	event := newWriteEvent(target, args, caller, command)
 	reserved := false
@@ -181,6 +189,12 @@ func (t *Tools) executeWrite(ctx context.Context, target target, args arguments,
 	if err := admit(); err != nil {
 		reason = "command admission failed"
 		return nil, err
+	}
+	audited := event.data["command"]
+	// Intent is published before parent verification. Keep the command
+	// private until all comparisons for this write have succeeded.
+	if len(files) != 0 && t.decider.Comparing(protocol.OpParents) {
+		event.data["command"] = "[decision pending]"
 	}
 	if !t.publisher.beginWrite(ctx, event) {
 		reason = "write audit unavailable"
@@ -194,7 +208,8 @@ func (t *Tools) executeWrite(ctx context.Context, target target, args arguments,
 			check := t.decider.Parent(ctx, file.Path, parent, policy)
 			if check.Err != nil {
 				reason = check.Err.Error()
-				t.emitCoreRefusal(target, command, correlation, reason)
+				t.markCoreRefusal(event, command, check.Err)
+				t.emitCoreRefusal(target, command, correlation, reason, check.Err)
 				return failure(reason), nil
 			}
 			if check.Allowed {
@@ -204,6 +219,7 @@ func (t *Tools) executeWrite(ctx context.Context, target target, args arguments,
 		reason = "file mutation parent verification failed"
 		return failure(reason), nil
 	}
+	event.data["command"] = audited
 	event.data["phase"] = "completion"
 	event.data["bytes_out"] = 0
 	event.data["decision"] = "allow"

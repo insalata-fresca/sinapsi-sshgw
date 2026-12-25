@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_path.crate.given use canonical-given, has_wildcard-given, is_safe-given, resolve-given, same-given, split-given
+use Rattle.gate_path.specs as specs
+
+abbrev pub has_wildcard {𝓁} : has_wildcard-given {𝓁, _}
+has_wildcard = record { loop-b = λ now. specs.has_wildcard now.b-iterator ≡ specs.has_wildcard now.p.now }
+
+abbrev pub split {𝓁} : split-given {𝓁, _}
+split = record { loop-b = λ now. now.fields ++ specs.split now.field now.b-iterator ≡ specs.split [] now.p.now }
+
+abbrev pub resolve {𝓁} : resolve-given {𝓁, _}
+resolve = record { loop-seg = λ now. specs.resolve now.stack now.seg-iterator ≡ specs.resolve [] now.args.fields }
+
+-- Each field with a slash before it.
+abbrev pub slashed : List (List ℕ) → List ℕ
+slashed [] = []
+slashed (seg ∷ rest) = 47 ∷ seg ++ slashed rest
+
+abbrev pub canonical {𝓁} : canonical-given {𝓁, _}
+canonical = record {
+  loop-seg = λ now. now.out ++ slashed now.seg-iterator ≡ slashed now.stack.now;
+  loop-b = λ now. now.out ++ now.b-iterator ++ slashed now.seg-iterator ≡ slashed now.stack.now;
+}
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  loop-i = λ now. (specs.same (drop now.i now.units.now) (drop now.i now.entry.now) ≡ specs.same now.units.now now.entry.now)
+    × (length now.units.now ≡ length now.entry.now);
+  loop-i-measure = λ now. length now.units - now.i;
+}
+
+abbrev pub is_safe {𝓁} : is_safe-given {𝓁, _}
+is_safe = record { loop-entry = λ now. specs.is_safe now.entry-iterator now.key.now ≡ specs.is_safe now.safe.now now.key.now }

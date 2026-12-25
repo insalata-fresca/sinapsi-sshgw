@@ -1,0 +1,145 @@
+//! UTF-8, UTF-16 units, case folding and blankness (specification section 3).
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod table;
+
+use table::LOWER;
+
+/// The scalars of a well-formed UTF-8 string, or `None`.
+pub fn decode(bytes: &[u8]) -> Option<Vec<u32>>
+    ensures { result ≡ specs.decode bytes.now }
+{
+    let mut out = Vec::new();
+    let mut left: u32 = 0;
+    let mut code: u32 = 0;
+    let mut low: u32 = 0;
+    let mut high: u32 = 0;
+    for &byte in bytes {
+        let b = byte as u32;
+        if left == 0 {
+            if b < 0x80 {
+                out.push(b);
+                continue;
+            }
+            if b < 0xC2 {
+                return None;
+            }
+            if b < 0xE0 {
+                left = 1;
+                code = b - 0xC0;
+                low = 0x80;
+                high = 0xBF;
+                continue;
+            }
+            if b < 0xF0 {
+                left = 2;
+                code = b - 0xE0;
+                low = if b == 0xE0 { 0xA0 } else { 0x80 };
+                high = if b == 0xED { 0x9F } else { 0xBF };
+                continue;
+            }
+            if b < 0xF5 {
+                left = 3;
+                code = b - 0xF0;
+                low = if b == 0xF0 { 0x90 } else { 0x80 };
+                high = if b == 0xF4 { 0x8F } else { 0xBF };
+                continue;
+            }
+            return None;
+        }
+        if b < low {
+            return None;
+        }
+        if high < b {
+            return None;
+        }
+        code = code * 64 + (b - 0x80);
+        low = 0x80;
+        high = 0xBF;
+        if left == 1 {
+            left = 0;
+            out.push(code);
+            continue;
+        }
+        left -= 1;
+    }
+    if left == 0 { Some(out) } else { None }
+}
+
+/// `LOWER` of one unit.
+pub fn lower(u: u16) -> u16
+    ensures { result ≡ specs.lower u }
+{
+    if u < 128 {
+        if 65 <= u && u <= 90 {
+            return u + 32;
+        }
+        return u;
+    }
+    if u == 0x130 {
+        return u;
+    }
+    if 0xD800 <= u && u <= 0xDFFF {
+        return u;
+    }
+    for &row in &LOWER {
+        if row / 65536 == u as u32 {
+            return (row % 65536) as u16;
+        }
+    }
+    u
+}
+
+/// `KEY` of a string, or the empty key if it isn't UTF-8.
+pub fn key(bytes: &[u8]) -> Vec<u16>
+    ensures { result ≡ specs.key bytes.now }
+{
+    let mut out = Vec::new();
+    if let Some(scalars) = decode(bytes) {
+        for &c in &scalars {
+            if c < 0x10000 {
+                out.push(lower(c as u16));
+            } else {
+                let d = c - 0x10000;
+                out.push(lower((0xD800 + d / 1024 % 1024) as u16));
+                out.push(lower((0xDC00 + d % 1024) as u16));
+            }
+        }
+    }
+    out
+}
+
+pub fn is_space(c: u32) -> bool
+    ensures { result ≡ specs.is_space c }
+{
+    (0x09 <= c && c <= 0x0D)
+        || c == 0x20
+        || c == 0x85
+        || c == 0xA0
+        || c == 0x1680
+        || (0x2000 <= c && c <= 0x200A)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202F
+        || c == 0x205F
+        || c == 0x3000
+}
+
+pub fn is_blank(scalars: &[u32]) -> bool
+    ensures { result ≡ specs.is_blank scalars.now }
+{
+    for &c in scalars {
+        if !is_space(c) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_utf8(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_utf8 bytes.now }
+{
+    decode(bytes).is_some()
+}

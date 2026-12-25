@@ -1,0 +1,96 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.gate_glob.types use DStar, Lit, QMark, Star, Tok
+use Rattle.gate_text.specs as text
+
+abbrev pub single : ℕ → Tok
+single u = cond (eqb u 42) Star (cond (eqb u 63) QMark (Lit u))
+
+abbrev pub tokenize : List ℕ → List Tok
+tokenize [] = []
+tokenize (u ∷ []) = [ single u ]
+tokenize (u ∷ v ∷ rest) =
+  cond (eqb u 42 && eqb v 42) (DStar ∷ tokenize rest) (single u ∷ tokenize (v ∷ rest))
+
+-- One unit that a token can take.
+abbrev pub allows : Tok → ℕ → Bool
+allows (Lit u) x = eqb x u
+allows QMark x = not (eqb x 47)
+allows Star x = not (eqb x 47)
+allows DStar x = not (eqb x 10)
+
+-- Whether it takes any number of them, and not just one.
+abbrev pub repeats : Tok → Bool
+repeats (Lit _) = false
+repeats QMark = false
+repeats Star = true
+repeats DStar = true
+
+-- Entry `j` of a row says whether the tokens so far match the key's first `j` units.
+abbrev pub next : Tok → (last before here : Bool) → ℕ → Bool
+next tok last before here x = cond (repeats tok) (here || (last && allows tok x)) (before && allows tok x)
+
+abbrev pub advance_from : Tok → (last : Bool) → (key : List ℕ) → (old : List Bool) → List Bool
+advance_from tok last [] old = []
+advance_from tok last (x ∷ xs) [] = []
+advance_from tok last (x ∷ xs) (before ∷ []) = []
+advance_from tok last (x ∷ xs) (before ∷ here ∷ old) =
+  next tok last before here x ∷ advance_from tok (next tok last before here x) xs (here ∷ old)
+
+abbrev pub advance : Tok → List ℕ → List Bool → List Bool
+advance tok key old =
+  (repeats tok && get_or old 0 false) ∷ advance_from tok (repeats tok && get_or old 0 false) key old
+
+abbrev pub blank_row : List ℕ → List Bool
+blank_row [] = []
+blank_row (_ ∷ rest) = false ∷ blank_row rest
+
+abbrev pub start : List ℕ → List Bool
+start key = true ∷ blank_row key
+
+abbrev pub rows : List Tok → List ℕ → List Bool → List Bool
+rows [] key row = row
+rows (tok ∷ toks) key row = rows toks key (advance tok key row)
+
+-- The whole key, or all but one final LF.
+abbrev pub accepts : List ℕ → List Bool → Bool
+accepts key row =
+  get_or row (length key) false
+  || (ltb 0 (length key) && eqb (get_or key (length key - 1) 0) 10 && get_or row (length key - 1) false)
+
+abbrev pub matches : List Tok → List ℕ → Bool
+matches toks key = accepts key (rows toks key (start key))
+
+abbrev pub any : List (List ℕ) → List ℕ → Bool
+any [] key = false
+any (glob ∷ globs) key = matches (tokenize (text.key glob)) key || any globs key
+
+-- ---- Section 4 as it is written: languages of tokens, and their concatenation
+
+-- No unit is `stop`.
+abbrev pub Free : (stop : ℕ) → List ℕ → Type 0
+Free stop [] = ⊤
+Free stop (x ∷ xs) = (x ≢ stop) × Free stop xs
+
+abbrev pub Token : Tok → List ℕ → Type 0
+Token (Lit u) word = word ≡ [ u ]
+Token QMark word = (x : ℕ) × (word ≡ [ x ]) × (x ≢ 47)
+Token Star word = Free 47 word
+Token DStar word = Free 10 word
+
+abbrev pub Tokens : List Tok → List ℕ → Type 0
+Tokens [] word = word ≡ []
+Tokens (tok ∷ toks) word = (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ word) × Token tok first × Tokens toks rest
+
+-- Rule 1, where nothing follows the word, or rule 2, where one LF does.
+abbrev pub Match : List Tok → (key : List ℕ) → Type 0
+Match toks key = (word : List ℕ) × (more : List ℕ) × (word ++ more ≡ key) × Tokens toks word × ((more ≡ []) ⊎ (more ≡ [ 10 ]))
+
+-- `matches` decides it.
+abbrev pub MatchesMeansMatch : Type 0
+MatchesMeansMatch = (toks : List Tok) (key : List ℕ) → (matches toks key ≡ true) ↔ Match toks key

@@ -16,6 +16,8 @@ import (
 	"unicode"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshgw"
@@ -53,6 +55,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	decider, err := core.FromEnvironment()
+	if err != nil {
+		return err
+	}
+	defer decider.Close()
 	reg, err := registry.Load(opts.ServerRegistryPath, os.Getenv("SSHGW_SITE_FILE"))
 	if err != nil {
 		return err
@@ -69,7 +76,7 @@ func run() error {
 	if publisher != nil {
 		emit = publisher.Emit
 	}
-	tools, err := sshgw.NewTools(reg, client, opts, sshgw.ShadowFromEnvironment(), emit)
+	tools, err := sshgw.NewToolsWithDecider(reg, client, opts, sshgw.ShadowFromEnvironment(), emit, decider)
 	if err != nil {
 		return err
 	}
@@ -126,7 +133,21 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	log.Printf("listening on %s rules_sha256=%s cores=%v", listener.Addr(), rules.Checksum, tools.CoreNames())
+	names := tools.CoreNames()
+	extra := ""
+	if health := decider.Health(); health != nil {
+		if !health.Compare {
+			var operations []string
+			for _, op := range protocol.Ops {
+				if names[op.String()] == "external:"+health.Name {
+					operations = append(operations, op.String())
+				}
+			}
+			log.Printf("decision core %s decides alone for %s", health.Name, strings.Join(operations, ", "))
+		}
+		extra = fmt.Sprintf(" external=%+v", *health)
+	}
+	log.Printf("listening on %s rules_sha256=%s cores=%v%s", listener.Addr(), rules.Checksum, names, extra)
 	servers := []*http.Server{server}
 	results := make(chan error, 2)
 	if data != nil {

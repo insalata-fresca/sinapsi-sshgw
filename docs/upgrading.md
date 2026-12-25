@@ -1,5 +1,18 @@
 # Upgrading
 
+## To v0.2.0
+
+Nothing to do if you run v0.1.0 and don't choose a core: the Go answers, the health response and the log lines stay the same.
+
+- The new settings are `SSHGW_CORE`, `SSHGW_CORE_PATH`, `SSHGW_CORE_SHA256`, `SSHGW_CORE_TIMEOUT_MS` and `SSHGW_CORE_COMPARE`. An unknown setting starting with `SSHGW_CORE` stops startup and names the setting.
+- External cores are compared with Go by default. A wrong core can allow too much and the [exam cannot find every mistake](../conformance/README.md). Only `SSHGW_CORE_COMPARE=false` turns comparison off. Either explicit value requires `SSHGW_CORE=external`.
+- Only an external core adds `external` to `GET /healthz` and `external=…` to the `listening on` line. The health object contains `name`, `version`, `compare`, `running`, `state`, `restarts`, `agreements`, `disagreements`, `busy` and `failures`. The `cores` map identifies the core or pair for each operation.
+- `SSHGW_CORE_TIMEOUT_MS` limits each question (default 1000, range 10 to 5000). If the external core sends a malformed reply or misses its own deadline, the gateway refuses new questions for its operations and returns 503 from `/healthz` until recovery. `failures` also counts non-OK replies other than `LIMIT_EXCEEDED`, disagreements and caller cancellations after a question starts. A caller cancellation while waiting for a slot does not count. On their own, a valid non-OK reply, a disagreement between well-formed replies or a caller cancellation refuses only that question and does not trigger backoff. The gateway attempts at most five restarts per minute with growing pauses.
+- `busy` counts only questions refused with `decision core busy` after waiting 10 seconds for a free slot. Caller cancellations and earlier deadlines do not count.
+- With comparison off, startup logs `decision core <name> decides alone for <operations>` and health reports `compare: false`.
+- External failures add `decision core op=… kind=…` log lines. On disagreement the log and event include `question_sha256`.
+- To go back to Go alone, unset all five settings and restart. To go back to v0.1.0, start the old program with your old settings. It ignores the settings that start with `SSHGW_CORE` and always uses Go.
+
 ## To v0.1.0
 
 Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits below, and your monitoring accepts new fields and extra audit records.
@@ -8,7 +21,7 @@ Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits b
 
 - Save the current binary or image, settings and alert rules for rollback.
 - Keep the executable name `sinapsi-sshgw`. Runtime settings and defaults are unchanged, including `SSHGW_CONFIG_FILE`, `SSHGW_SITE_FILE` and host key pinning.
-- On Linux x86-64, follow the [download and startup checks](../README.md#try-v010-on-linux-x86-64) for the pre-release. Verify the archive checksum and the extracted `SHA256SUMS`.
+- On Linux x86-64, follow the [download and startup checks](https://github.com/insalata-fresca/sinapsi-sshgw/blob/v0.1.0/README.md#try-v010-on-linux-x86-64) for the pre-release. Verify the archive checksum and the extracted `SHA256SUMS`.
 - Run `./sinapsi-sshgw version` to check the version, `commit=` and `rules_sha256=`.
 - If you parse usage errors, expect `usage: sinapsi-sshgw [healthcheck|version]`.
 - For container builds, set `VERSION` and `COMMIT` to override the build defaults `dev` and `unknown`.

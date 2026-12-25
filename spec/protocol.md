@@ -7,8 +7,8 @@ network while it answers. Same rules and same question give the same answer.
 Version 2 extends the [Stage 1 protocol](../docs/rattle-stage1-spec.md). Operations `0x01` to `0x03` keep the messages, limits and
 status codes of Stage 1.
 
-**State.** The gateway of this version uses its built-in Go core for every operation. The parts about separate programs and about comparing two
-cores say how the gateway will treat them.
+**State.** The built-in Go core answers all operations by default. On Linux a separate program can answer the operations it advertises,
+either alone or in comparison with Go. Go answers the remaining operations.
 
 **What this document is enough for.** Together with sections 3 to 7 of the Stage 1 specification it defines `0x01`, `0x02`, `0x03` and
 `hello` completely: a core for these can be written in any language. For `0x04` to `0x08` it defines the messages, not yet every rule
