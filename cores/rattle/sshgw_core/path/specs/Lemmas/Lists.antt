@@ -1,0 +1,42 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+use Rattle.gate_text.specs as text
+use Rattle.gate_glob.specs as glob
+from native.List use length-append
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_path.specs.Statements use In, Within
+
+pub both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind_qf, grind_qf)
+
+pub either : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true b is = inl refl
+either false b is = inr is
+
+pub in_front : (xs ys : List (List ℕ)) → Within xs (xs ++ ys)
+in_front [] ys x there = absurd there
+in_front (y ∷ rest) ys x (inl same) = inl same
+in_front (y ∷ rest) ys x (inr later) = inr (in_front rest ys x later)
+
+pub same_list : (xs : List (List ℕ)) → Within xs xs
+same_list xs x there = there
+
+pub any_at : (globs : List (List ℕ)) (key : List ℕ) (x : List ℕ) → In x globs →
+  glob.matches (glob.tokenize (text.key x)) key ≡ true → glob.any globs key ≡ true
+any_at [] key x there is = absurd there
+any_at (y ∷ rest) key x (inl same) is =
+  let here : glob.matches (glob.tokenize (text.key y)) key ≡ true = subst (λ y. glob.matches (glob.tokenize (text.key y)) key ≡ true) same is in
+  grind_qf
+any_at (y ∷ rest) key x (inr later) is = let more = any_at rest key x later is in grind_qf
+
+pub any_grows : (few many : List (List ℕ)) (key : List ℕ) → Within few many → glob.any few key ≡ true → glob.any many key ≡ true
+any_grows [] many key within is = absurd grind_qf
+any_grows (x ∷ rest) many key within is =
+  elim (either (glob.matches (glob.tokenize (text.key x)) key) (glob.any rest key) is) [
+    | inl here ↦ any_at many key x (within x (inl refl)) here
+    | inr later ↦ any_grows rest many key (λ y there. within y (inr there)) later
+  ]

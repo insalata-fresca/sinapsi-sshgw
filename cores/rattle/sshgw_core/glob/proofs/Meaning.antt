@@ -17,23 +17,13 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 from Rattle.gate_glob.types use DStar, Lit, QMark, Star, Tok
 use Rattle.gate_glob.specs as specs
+from Rattle.gate_glob.specs use ends, left_to, spread, stops
+use Rattle.gate_text.specs as text
 
 -- ---- A matcher that reads tokens and units from the left
 
-abbrev ends : List ℕ → Bool
-ends [] = true
-ends (x ∷ []) = eqb x 10
-ends (x ∷ y ∷ rest) = false
-
--- Whether some first part of the units is a word of the token and `follows` holds of the rest.
-abbrev spread : Tok → (follows : List ℕ → Bool) → List ℕ → Bool
-spread tok follows [] = specs.repeats tok && follows []
-spread tok follows (x ∷ xs) =
-  cond (specs.repeats tok) (follows (x ∷ xs) || (specs.allows tok x && spread tok follows xs)) (specs.allows tok x && follows xs)
-
-abbrev left : List Tok → List ℕ → Bool
-left [] = ends
-left (tok ∷ toks) = spread tok (left toks)
+abbrev pub left : List Tok → List ℕ → Bool
+left = left_to ends
 
 -- Whether `follows` holds of what is after some prefix that the row marks.
 abbrev total : (follows : List ℕ → Bool) → List ℕ → List Bool → Bool
@@ -114,12 +104,12 @@ length-advance_from tok last (x ∷ xs) (before ∷ []) same = absurd omega
 length-advance_from tok last (x ∷ xs) (before ∷ here ∷ old) same =
   let more = length-advance_from tok (specs.next tok last before here x) xs (here ∷ old) omega in omega
 
-rows_total : (toks : List Tok) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
-  total ends key (specs.rows toks key row) ≡ total (left toks) key row
-rows_total [] key row same = refl
-rows_total (tok ∷ toks) key row same =
+rows_total : (base : List ℕ → Bool) (toks : List Tok) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
+  total base key (specs.rows toks key row) ≡ total (left_to base toks) key row
+rows_total base [] key row same = refl
+rows_total base (tok ∷ toks) key row same =
   let more = length-advance_from tok (specs.repeats tok && get_or row 0 false) key row same in
-  rows_total toks key (specs.advance tok key row) omega ∙ advance_total tok (left toks) key row same
+  rows_total base toks key (specs.advance tok key row) omega ∙ advance_total tok (left_to base toks) key row same
 
 length-rows : (toks : List Tok) (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 →
   length (specs.rows toks key row) ≡ length key + 1
@@ -171,7 +161,7 @@ pub matches_left : (toks : List Tok) (key : List ℕ) → specs.matches toks key
 matches_left toks key =
   let long : length (specs.start key) ≡ length key + 1 = omega (length-blank_row key) in
   accepts_total key (specs.rows toks key (specs.start key)) (length-rows toks key (specs.start key) long)
-  ∙ rows_total toks key (specs.start key) long ∙ start_total (left toks) key
+  ∙ rows_total ends toks key (specs.start key) long ∙ start_total (left toks) key
 
 -- ---- That matcher and the languages
 
@@ -267,3 +257,40 @@ pub matches_means_match : specs.MatchesMeansMatch
 matches_means_match toks key =
   ((λ is. left_sound toks key (sym (matches_left toks key) ∙ is)),
     (λ it. matches_left toks key ∙ ap (left toks) (sym it.2) ∙ left_complete toks it.0 it.1 it.3 it.4))
+
+-- ---- The same without a free LF
+
+last_total : (key : List ℕ) (row : List Bool) → length row ≡ length key + 1 → get_or row (length key) false ≡ total stops key row
+last_total key [] same = absurd omega
+last_total [] (r ∷ row) same = grind_qf
+last_total (x ∷ xs) (r ∷ row) same = let more = last_total xs row omega in grind_qf
+
+pub covers_left : (toks : List Tok) (key : List ℕ) → specs.covers toks key ≡ left_to stops toks key
+covers_left toks key =
+  let long : length (specs.start key) ≡ length key + 1 = omega (length-blank_row key) in
+  last_total key (specs.rows toks key (specs.start key)) (length-rows toks key (specs.start key) long)
+  ∙ rows_total stops toks key (specs.start key) long ∙ start_total (left_to stops toks) key
+
+stops_sound : (key : List ℕ) → stops key ≡ true → key ≡ []
+stops_sound [] is = refl
+stops_sound (x ∷ rest) is = absurd grind_qf
+
+exact_sound : (toks : List Tok) (key : List ℕ) → left_to stops toks key ≡ true → specs.Tokens toks key
+exact_sound [] key is = stops_sound key is
+exact_sound (tok ∷ toks) key is =
+  let it : (first : List ℕ) × (rest : List ℕ) × (first ++ rest ≡ key) × specs.Token tok first × (left_to stops toks rest ≡ true)
+    = spread_sound tok (left_to stops toks) key is in
+  (it.0, it.1, it.2, it.3, exact_sound toks it.1 it.4)
+
+exact_complete : (toks : List Tok) (key : List ℕ) → specs.Tokens toks key → left_to stops toks key ≡ true
+exact_complete [] key it = rw it refl
+exact_complete (tok ∷ toks) key it =
+  ap (spread tok (left_to stops toks)) (sym it.2)
+  ∙ spread_complete tok (left_to stops toks) it.0 it.1 it.3 (exact_complete toks it.1 it.4)
+
+pub exact_means_tokens : specs.ExactMeansTokens
+exact_means_tokens glob v =
+  let toks = specs.tokenize (text.units_of glob) in
+  let key = text.units_of v in
+  ((λ is. exact_sound toks key (sym (covers_left toks key) ∙ is)),
+    (λ it. covers_left toks key ∙ exact_complete toks key it))

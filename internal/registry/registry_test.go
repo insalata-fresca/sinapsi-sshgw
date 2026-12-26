@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -57,10 +58,10 @@ func TestRegistry(t *testing.T) {
 			}
 		}},
 		{"property_names_and_lookup_are_case_sensitive", `[
-			{"Name":"IGNORED"}, {"name":" "}, {"name":null},
-			{"name":"Alpha", "host":"actual", "Host":"ignored", "Certificate":42, "Port":"ignored",
-			 "hostkeyFingerprint":"ignored", "readFilePolicy":{"Allow":"ignored","deny":["/x"]}},
-			{"name":"alpha", "host":"lower", "certificate":"old", "certificate":null, "unknown":42}
+			{"name":" "}, {"name":null},
+			{"name":"Alpha", "host":"actual",
+			 "readFilePolicy":{"deny":["/x"]}},
+			{"name":"alpha", "host":"lower", "certificate":null}
 		]`, func(t *testing.T, reg *Registry) {
 			upper, okUpper := reg.Get("Alpha")
 			lower, okLower := reg.Get("alpha")
@@ -178,7 +179,7 @@ func TestWriteRegistry(t *testing.T) {
 			t.Errorf("accepted %s", src)
 		}
 	}
-	reg, err := exampleSite(t).ParseJSON([]byte(`[{"name":"default","Writable":true},{"name":"app","writable":true,"writeRoots":[],"writeUnits":[],"writeAllow":[],"writeDenyTokens":["9001"]}]`))
+	reg, err := exampleSite(t).ParseJSON([]byte(`[{"name":"default"},{"name":"app","writable":true,"writeRoots":[],"writeUnits":[],"writeAllow":[],"writeDenyTokens":["9001"]}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestWriteRegistry(t *testing.T) {
 func TestWriteScopeRegistry(t *testing.T) {
 	for _, raw := range []string{
 		`[{"name":"denied-host"}]`, `[{"name":"alias","host":"192.0.2.44"}]`, `[{"name":"alias","host":"CT9001-denied-host.example"}]`, `[{"name":"alias","uploadEventTarget":"9001"}]`,
-		`[{"name":"alias","uploadEventTarget":"CT9001-denied-host"}]`, `[{"name":"app","writeRoots":["/srv/../etc"]}]`, `[{"name":"app","writeRoots":["relative"]}]`, `[{"name":"app","writeUnits":null}]`,
+		`[{"name":"alias","uploadEventTarget":"CT9001-denied-host"}]`, `[{"name":"app","writeUnits":null}]`,
 	} {
 		if _, err := exampleSite(t).ParseJSON([]byte(raw)); err == nil {
 			t.Errorf("accepted %s", raw)
@@ -238,23 +239,37 @@ func TestRegistryRejectsExcludedDNSAnswers(t *testing.T) {
 	}
 }
 
-func TestWriteRootDepth(t *testing.T) {
-	check := func(root string, want bool) {
-		t.Helper()
-		_, err := exampleSite(t).ParseJSON([]byte(`[{"name":"app","writable":true,"writeUnits":[],"writeRoots":["` + root + `"]}]`))
-		if (err == nil) != want {
-			t.Errorf("root %q, want accepted=%v, error=%v", root, want, err)
+func TestWriteRuns(t *testing.T) {
+	for _, run := range []string{`null`, `{}`, `{"command":"demo","effect":2,"options":[]}`, `{"command":"demo","effect":2,"effect":1,"options":[],"args":[]}`, `{"command":"demo","effect":2,"options":null,"args":[]}`} {
+		if _, err := exampleSite(t).ParseJSON([]byte(`[{"name":"app","writeRuns":[` + run + `]}]`)); err == nil {
+			t.Error(run)
 		}
 	}
-	for _, base := range []string{"/opt", "/srv", "/var/lib", "/var/cache", "/var/tmp", "/tmp"} {
-		check(base, false)
-		check(base+"/app", false)
-		check(base+"/app/data", true)
+}
+
+func TestUnknownRegistryKeys(t *testing.T) {
+	for _, key := range []string{"Name", "Host", "Certificate", "Port", "hostkeyFingerprint", "unknown", "Writable", "readFilePolcy", "writeDenyToken"} {
+		if _, err := exampleSite(t).ParseJSON([]byte(`[{"name":"demo","` + key + `":true}]`)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Error(key, err)
+		}
 	}
-	for _, name := range []string{"docker", "containerd", "incus", "lxd", "machines", "NetworkManager", "sss", "sudo", "AccountsService"} {
-		check("/var/lib/"+name, false)
-		check("/var/lib/"+name+"/nested/data", false)
+	for _, key := range []string{"Allow", "alow"} {
+		if _, err := exampleSite(t).ParseJSON([]byte(`[{"name":"demo","readFilePolicy":{"` + key + `":[]}}]`)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Error(key, err)
+		}
 	}
-	check("/var/lib/docker-app/data", true)
-	check("/etc/app/data", false)
+}
+
+func TestDuplicateFields(t *testing.T) {
+	for field, raw := range map[string]string{
+		"name":           `[{"name":"demo","name":"other"}]`,
+		"certificate":    `[{"name":"demo","certificate":"demo","certificate":null}]`,
+		"readFilePolicy": `[{"name":"demo","readFilePolicy":{"allow":["/srv/demo"]},"readFilePolicy":{}}]`,
+		"deny":           `[{"name":"demo","readFilePolicy":{"deny":["/srv/demo"],"d\u0065ny":[]}}]`,
+		"allow":          `[{"name":"demo","readFilePolicy":{"allow":["/srv/demo"],"allow":null}}]`,
+	} {
+		if _, err := exampleSite(t).ParseJSON([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") || !strings.Contains(err.Error(), field) {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
 }

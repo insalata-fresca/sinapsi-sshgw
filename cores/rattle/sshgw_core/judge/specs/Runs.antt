@@ -1,0 +1,35 @@
+-- An entry of `runs` covers an understood stage (section 8.1).
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, leb, length, min, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌∷◌
+from Rattle.core_checks.specs use effect
+from Rattle.core_judge.specs.Writes use leaf_path
+from Rattle.core_request.types use Run
+from Rattle.core_types.specs use all, any, listed, same, same_path
+from Rattle.core_types.types use Argument, Reading, Used
+from Rattle.gate_glob.specs use exact
+from native.List use get_or
+
+-- Point 3: the option is used on the last node, which is number `last`, and `names` has it.
+abbrev pub is_named : (last : ℕ) → (names : List (List ℕ)) → Used → Bool
+is_named last names u = eqb u.node last && listed u.name.now names
+
+-- Point 3: the option `name` is used.
+abbrev pub is_used : List Used → (name : List ℕ) → Bool
+is_used uses name = any (λ u. same u.name.now name) uses
+
+-- Point 4: EXACT(g[min(k, m-1)], v[k]) for each value from number `k` on
+abbrev pub each_fits : (globs : List (List ℕ)) → (k : ℕ) → List Argument → Bool
+each_fits globs k [] = true
+each_fits globs k (a ∷ rest) =
+    exact (get_or globs (min k (length globs - 1)) []) a.value.now && each_fits globs (k + 1) rest
+
+-- Point 4: there are at least as many values as globs, and without a glob there is no value.
+abbrev pub values_fit : (globs : List (List ℕ)) → List Argument → Bool
+values_fit globs arguments =
+    cond (eqb (length globs) 0) (eqb (length arguments) 0)
+      (leb (length globs) (length arguments) && each_fits globs 0 arguments)
+
+unfoldable pub covers : Run → Reading → Bool
+covers run reading =
+    same_path run.words (leaf_path reading.chain) && (leb (effect reading) run.effect
+    && ((all (is_named (length reading.chain) run.options) reading.uses && all (is_used reading.uses) run.options)
+    && values_fit run.args reading.arguments))

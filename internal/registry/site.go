@@ -43,9 +43,6 @@ func ParseSite(data []byte) (SitePolicy, error) {
 		default:
 			return fmt.Errorf("unknown key")
 		}
-		if seen[key] {
-			return fmt.Errorf("duplicate key")
-		}
 		seen[key] = true
 		values, err := parseStringList(raw)
 		if err != nil || values == nil {

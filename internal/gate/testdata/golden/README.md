@@ -12,6 +12,8 @@ encoded as JSON Lines sorted by vector, policy and kind. Each entry uses
 Go's JSON encoder and ends with a newline. The test rejects looser decisions
 before comparing the summary.
 
+The test stands in the tag v0.3.1. Later versions have other rules and keep the files only for the benchmark:
+
 ```sh
 go test -v ./internal/gate -run '^TestCSharpGolden$'
 ```

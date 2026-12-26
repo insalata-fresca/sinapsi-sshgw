@@ -1,0 +1,240 @@
+-- Q2: what stands behind an `ALLOW`
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, refl, true, ℕ, ◌&&◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_checks.specs.Checks use effect, read_stage
+from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_judge.specs.Approvals use COMMAND, approve, first_ticket, run_of, ticket_covers, unasked, with_ticket
+from Rattle.core_judge.specs.Combine use combine, from_stage, nothing_yet, understood, verdict_of, writers, writes
+from Rattle.core_judge.specs.Decide use judge_all
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, NOTHING, READ, RUNS_UNASKED, UNDERSTOOD, first_index
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.specs.Stages use class_of, judge_stage, units_of
+from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, reply
+from Rattle.core_promises.specs.Promises use ByEntry, ByTicket, OnlyWriter, Q2
+from Rattle.core_promises.specs.Lemmas.Decided use Decided, decided, each_in, from_stage_code, from_stage_keeps, reply_is
+from Rattle.core_promises.specs.Lemmas.Rows use effect_small
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, passes, refusal_class, stage_of
+from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged, no_writer, writers_are, writers_have
+from Rattle.core_promises.specs.Lemmas.Whole use Writes, only_writer
+from Rattle.core_request.specs.Limits use question_within, tickets_within
+from Rattle.core_request.types use Question, Run, Ticket
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Lemmas.Bytes use and_both
+from Rattle.core_types.types use Reading, Stop
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The first entry that passes a test
+
+pub record Found {A : Type 0} (test : A → Bool) (i : ℕ) (xs : List A) (n : ℕ) : Type 0 where
+  pub place : ℕ
+  pub is : n ≡ i + place
+  pub item : A
+  pub at : get_elem? xs place ≡ Some item
+  pub passes : test item ≡ true
+  pub first : (j : ℕ) (other : A) → j < place → get_elem? xs j ≡ Some other → test other ≡ false
+
+pub found_index : {A : Type 0} (test : A → Bool) (i : ℕ) (xs : List A) (n : ℕ) → first_index test i xs ≡ Some n → Found test i xs n
+found_index _ _ [] _ e = absurd (cc only e)
+found_index {A = A} test i (x ∷ rest) n e = go (test x) refl (found_index test (i + 1) rest n)
+  where
+    go : (here : Bool) → test x ≡ here → (first_index test (i + 1) rest ≡ Some n → Found test (i + 1) rest n) → Found test i (x ∷ rest) n
+    go true here _ =
+        let same : i ≡ n = grind_qf only (e, here) in
+        record {
+          place = 0;
+          is = omega only same;
+          item = x;
+          at = refl;
+          passes = here;
+          first = λ j other below _. absurd (omega only below);
+        }
+    go false here later =
+        let it = later (grind_qf only (e, here)) in
+        record {
+          place = suc it.place;
+          is = omega only it.is;
+          item = it.item;
+          at = it.at;
+          passes = it.passes;
+          first = before it;
+        }
+      where
+        before : (it : Found test (i + 1) rest n) (j : ℕ) (other : A)
+            → j < suc it.place → get_elem? (x ∷ rest) j ≡ Some other → test other ≡ false
+        before it zero other _ at = ap test (sym (cc only at)) ∙ here
+        before it (suc j) other below at = it.first j other (omega only below) at
+
+pub below_length : {A : Type 0} (xs : List A) (n : ℕ) (x : A) → get_elem? xs n ≡ Some x → n < length xs
+below_length [] _ _ at = absurd (cc only at)
+below_length (y ∷ rest) zero _ _ = omega
+below_length (y ∷ rest) (suc n) x at = omega only (below_length rest n x at)
+
+pub few_tickets : (question : Question) → question_within question ≡ true → length question.tickets ≤ 64
+unfolding question_within
+few_tickets question within =
+    let short : leb (length question.tickets) 64 ≡ true = grind_qf only within in grind only short
+
+-- ---- A stage in the list that isn't refused is one that was read.
+
+pub in_list : {A : Type 0} (xs : List A) (n : ℕ) (x : A) → get_elem? xs n ≡ Some x → In x xs
+in_list [] _ _ at = absurd (cc only at)
+in_list (y ∷ rest) zero x at = inl (sym (cc only at))
+in_list (y ∷ rest) (suc n) x at = inr (in_list rest n x at)
+
+pub is_reading : (question : Question) (stages : List Stage) → Decided question stages
+    → (r : Judged) → In r (judge_all question stages)
+    → (reading : Reading) × (r ≡ Ok reading) × ((stage : Stage)
+      × Passes question.table question.policy question.server question.directory (length stages) stage reading)
+is_reading question stages it r there = go r refl
+  where
+    go : (other : Judged) → r ≡ other → (reading : Reading) × (r ≡ Ok reading) × ((stage : Stage)
+        × Passes question.table question.policy question.server question.directory (length stages) stage reading)
+    go (Ok reading) is =
+        let (stage, _, is_judged) = stage_of question.table question.policy question.server question.directory (length stages) stages r there in
+        (reading, is, (stage, passes question.table question.policy question.server question.directory (length stages) stage reading
+          (sym is_judged ∙ is)))
+    go (Err p) is =
+        let (stage, _, is_judged) = stage_of question.table question.policy question.server question.directory (length stages) stages r there in
+        absurd (each_in (judge_all question stages) it.fine r there
+          (subst (λ r. IsRefusal (class_of r)) (sym is)
+            (refusal_class question.table question.policy question.server question.directory (length stages) stage p (sym is_judged ∙ is))))
+
+-- A class below 4 that is neither a write nor a refusal is `READ`.
+pub read_class : (class : ℕ) → class ≤ 3 → ¬ IsRefusal class → writes class ≡ false → class ≡ READ
+read_class class small fine silent =
+    let not_three : class ≢ 3 = λ is. fine (inl is) in
+    grind only (small, not_three, silent)
+
+pub each_from : {A : Type 0} {P : A → Type 0} (xs : List A) → ((x : A) → In x xs → P x) → Each P xs
+each_from [] _ = tt
+each_from (x ∷ rest) so = (so x (inl refl), each_from rest λ y there. so y (inr there))
+
+pub index_of : {A : Type 0} (xs : List A) (x : A) → In x xs → (n : ℕ) × (get_elem? xs n ≡ Some x)
+index_of [] _ there = absurd there
+index_of (y ∷ rest) x (inl is) = (0, ap Some (sym is))
+index_of (y ∷ rest) x (inr there) = let (n, at) = index_of rest x there in (suc n, at)
+
+-- ---- The three ways through section 9.3
+
+mod _ (answer : Answer) (question : Question) (judged : List Judged) where
+  abbrev ticket : Option ℕ
+  ticket = first_ticket COMMAND question.context question.directory question.command question.now question.tickets
+
+  no_approval : answer.decision ≢ APPROVAL → approve answer question judged ≡ answer
+  unfolding approve
+  no_approval other = let test : eqb answer.decision APPROVAL ≡ false = grind only other in grind_qf only test
+
+  by_ticket : (i : ℕ) → answer.decision ≡ APPROVAL → ticket ≡ Some i → approve answer question judged ≡ with_ticket answer i
+  unfolding approve
+  by_ticket i approval is = let test : eqb answer.decision APPROVAL ≡ true = grind only approval in grind_qf only (test, is)
+
+  by_entry : (i : ℕ) → answer.decision ≡ APPROVAL → ticket ≡ None → run_of question.server.runs judged answer.stage ≡ Some i
+      → approve answer question judged ≡ unasked answer i
+  unfolding approve
+  by_entry i approval none is = let test : eqb answer.decision APPROVAL ≡ true = grind only approval in grind_qf only (test, none, is)
+
+  by_nothing : answer.decision ≡ APPROVAL → ticket ≡ None → run_of question.server.runs judged answer.stage ≡ None
+      → approve answer question judged ≡ answer
+  unfolding approve
+  by_nothing approval none is = let test : eqb answer.decision APPROVAL ≡ true = grind only approval in grind_qf only (test, none, is)
+
+pub q2 : Q2
+q2 question accepted allow stages has = by_writers (writers 0 judged) refl
+  where
+    judged : List Judged
+    judged = judge_all question stages
+    possible : Possible question
+    possible denied = absurd (omega only (allow, denied))
+    it : Decided question stages
+    it = decided question possible stages has
+    v : Verdict
+    v = verdict_of nothing_yet 0 judged
+    Yes : Type 0
+    Yes = (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) judged)
+        ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+    is_reply : reply question ≡ approve (combine judged) question judged
+    is_reply = reply_is question stages it.is
+
+    -- No stage writes.
+    only_reads : writers 0 judged ≡ [] → (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) judged)
+        ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+    only_reads none =
+        let start : v ≡ nothing_yet = no_writer judged nothing_yet 0 it.fine none in
+        let (a, b, _, _) = from_stage_keeps v judged in
+        let decision : (combine judged).decision ≡ ALLOW =
+          ap (λ (a : Answer). a.decision) it.alive.is ∙ a ∙ ap (λ (v : Verdict). v.decision) start in
+        let same : reply question ≡ combine judged =
+          is_reply ∙ no_approval (combine judged) question judged (λ approval. absurd (omega only (decision, approval))) in
+        inl (ap (λ (a : Answer). a.class) (same ∙ it.alive.is) ∙ b ∙ ap (λ (v : Verdict). v.class) start,
+          each_from judged λ r there.
+            let (reading, is, (stage, passed)) = is_reading question stages it r there in
+            let units = units_of question.server question.policy in
+            let small : class_of r ≤ 3 = subst (λ r. class_of r ≤ 3) (sym is)
+                (effect_small question.table units stage.words stage.pos reading accepted.effects
+                  (kept question.table stage.words stage.pos units reading passed.is_read)) in
+            let (n, at) = index_of judged r there in
+            read_class (class_of r) small (each_in judged it.fine r there) (silent r n at (writes (class_of r)) refl))
+      where
+        silent : (r : Judged) (n : ℕ) → get_elem? judged n ≡ Some r → (test : Bool) → writes (class_of r) ≡ test → writes (class_of r) ≡ false
+        silent r n at false is = is
+        silent r n at true is = absurd (subst (In (0 + n)) none (writers_have judged 0 n r at is))
+
+    -- Stage `j` writes.
+    one_writes : (j : ℕ) (r : Judged) → get_elem? judged j ≡ Some r → writes (class_of r) ≡ true
+        → (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) judged)
+          ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+    one_writes j r at is =
+        let one = only_writer question stages it j r at is in
+        let (reading, is_ok, _) = is_reading question stages it r (in_list judged j r at) in
+        let here : get_elem? judged j ≡ Some (Ok reading) = at ∙ ap Some is_ok in
+        let at_stage : get_elem? judged v.stage ≡ Some (Ok reading) = ap (get_elem? judged) one.stage ∙ here in
+        let same : reply question ≡ approve (understood v) question judged =
+          is_reply ∙ ap (λ a. approve a question judged) (it.alive.is ∙ from_stage_code v judged reading at_stage) in
+        let only : OnlyWriter question stages j reading =
+          (here, subst (λ r. writes (class_of r) ≡ true) is_ok is,
+            λ k w at_k is_k. cc only ((only_writer question stages it k w at_k is_k).list, one.list)) in
+        by_tickets same one.approval at_stage only one.class
+          (first_ticket COMMAND question.context question.directory question.command question.now question.tickets) refl
+          (run_of question.server.runs judged v.stage) refl
+      where
+        by_tickets : {j : ℕ} {reading : Reading} → reply question ≡ approve (understood v) question judged → v.decision ≡ APPROVAL
+            → get_elem? judged v.stage ≡ Some (Ok reading) → OnlyWriter question stages j reading → writes v.class ≡ true
+            → (t : Option ℕ)
+            → first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ t
+            → (e : Option ℕ) → run_of question.server.runs judged v.stage ≡ e
+            → (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) judged)
+              ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+        by_tickets same approval _ _ class (Some i) t _ _ =
+            let all : reply question ≡ with_ticket (understood v) i = same ∙ by_ticket (understood v) question judged i approval t in
+            let found = found_index (ticket_covers COMMAND question.context question.directory question.command question.now) 0
+              question.tickets i t in
+            let is_i : (reply question).ticket ≡ found.place = ap (λ (a : Answer). a.ticket) all ∙ omega only found.is in
+            let below = below_length question.tickets found.place found.item found.at in
+            inr (ap (λ (a : Answer). writes a.class) all ∙ class,
+              inl (found.item, ap (get_elem? question.tickets) is_i ∙ found.at, found.passes,
+                λ none. absurd (omega only (none, is_i, below, few_tickets question accepted.within)),
+                ap (λ (a : Answer). a.code) all))
+        by_tickets {j} {reading} same approval at_stage only class None t (Some i) e =
+            let all : reply question ≡ unasked (understood v) i = same ∙ by_entry (understood v) question judged i approval t e in
+            let first : first_index (λ run. covers run reading) 0 question.server.runs ≡ Some i = grind_qf only (e, at_stage) in
+            let found = found_index (λ run. covers run reading) 0 question.server.runs i first in
+            let is_i : (reply question).detail ≡ found.place = ap (λ (a : Answer). a.detail) all ∙ omega only found.is in
+            inr (ap (λ (a : Answer). writes a.class) all ∙ class,
+              inr (ap (λ (a : Answer). a.ticket) all, ap (λ (a : Answer). a.code) all,
+                (j, reading, found.item, only, ap (get_elem? question.server.runs) is_i ∙ found.at, found.passes,
+                  λ i earlier before at. found.first i earlier (omega only (before, is_i)) at)))
+        by_tickets same approval _ _ _ None t None e =
+            let all : reply question ≡ understood v = same ∙ by_nothing (understood v) question judged approval t e in
+            absurd (omega only (allow, ap (λ (a : Answer). a.decision) all ∙ approval))
+
+    by_writers : (list : List ℕ) → writers 0 judged ≡ list
+        → (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) judged)
+          ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+    by_writers [] is = only_reads is
+    by_writers (d ∷ more) is =
+        let (j, r, _, at, w) = writers_are judged 0 d (subst (In d) (sym is) (inl refl)) in one_writes j r at w

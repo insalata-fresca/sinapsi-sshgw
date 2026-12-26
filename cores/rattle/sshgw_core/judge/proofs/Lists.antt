@@ -1,0 +1,57 @@
+-- Facts by induction over the lists of the specifications
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, inl, inr, length, min, refl, take, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core_judge.specs.Others use folder_of
+from Rattle.core_judge.specs.Runs use each_fits
+from Rattle.core_types.specs use contains
+from Rattle.core_judge.specs.Writes use leaf_path
+from Rattle.core_types.types use Argument, Link
+from Rattle.gate_glob.specs use exact
+from native.List use get_elem?, get_or
+from std.Path use ap, sym, ◌∙◌
+
+-- From the last glob on, every index stands for the last glob.
+pub fits_steady : (globs : List (List ℕ)) (k : ℕ) (rest : List Argument)
+    → length globs ≤ k + 1 → each_fits globs (k + 1) rest ≡ each_fits globs k rest
+fits_steady globs k [] _ = refl
+fits_steady globs k (a ∷ rest) far =
+    let same : min (k + 1) (length globs - 1) ≡ min k (length globs - 1) = grind only far in
+    let more = fits_steady globs (k + 1) rest (omega only far) in
+    ap (λ n. exact (get_or globs n []) a.value.now && each_fits globs (k + 1 + 1) rest) same
+    ∙ ap (λ b. exact (get_or globs (min k (length globs - 1)) []) a.value.now && b) more
+
+-- The last `/` is at `n`.
+pub folder_at : (file : List ℕ) (n : ℕ)
+    → get_elem? file n ≡ Some 47 → contains 47 (drop (n + 1) file) ≡ false → take n file ≡ folder_of file
+folder_at [] _ there _ = absurd (grind only there)
+folder_at (c ∷ rest) zero there none = grind
+folder_at (c ∷ rest) (suc n) there none =
+    let more = folder_at rest n (grind only there) (grind only none) in
+    let holds : contains 47 rest ≡ true = there_is rest n (grind only there) in
+    grind only (more, holds)
+  where
+    there_is : (rest : List ℕ) (n : ℕ) → get_elem? rest n ≡ Some 47 → contains 47 rest ≡ true
+    there_is [] _ there = absurd (grind only there)
+    there_is (c ∷ rest) zero there = grind
+    there_is (c ∷ rest) (suc n) there = let more = there_is rest n (grind only there) in grind
+
+pub no_slash_more : (file : List ℕ) (n c : ℕ)
+    → get_elem? file n ≡ Some c → eqb c 47 ≡ false → contains 47 (drop (n + 1) file) ≡ false
+    → contains 47 (drop n file) ≡ false
+no_slash_more file n c there other none =
+    ap (contains 47) (drop_next file n there) ∙ ap (λ b. b || contains 47 (drop (n + 1) file)) other ∙ none
+
+-- The last node of the chain
+leaf_at : (chain : List Link) (n : ℕ) (leaf : Link)
+    → get_elem? chain n ≡ Some leaf → suc n ≡ length chain → leaf_path chain ≡ leaf.path.now
+leaf_at [] _ _ there _ = absurd (cc only there)
+leaf_at (x ∷ []) zero leaf there _ = grind_qf only there
+leaf_at (x ∷ []) (suc _) _ _ size = absurd (omega only size)
+leaf_at (_ ∷ _ ∷ _) zero _ _ size = absurd (omega only size)
+leaf_at (_ ∷ y ∷ rest) (suc n) leaf there size = leaf_at (y ∷ rest) n leaf there (omega only size)
+
+pub last_leaf : (chain : List Link) (leaf : Link)
+    → 0 < length chain → get_elem? chain (length chain - 1) ≡ Some leaf → leaf_path chain ≡ leaf.path.now
+last_leaf chain leaf some there = leaf_at chain (length chain - 1) leaf there (omega only some)

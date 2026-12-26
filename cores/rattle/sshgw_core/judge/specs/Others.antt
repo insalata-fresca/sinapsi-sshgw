@@ -1,0 +1,62 @@
+-- The other questions (section 9.5). In each the first line that applies counts.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, not, ℕ, ◌∷◌
+from Rattle.core_judge.specs.Approvals use UPLOAD, first_ticket
+from Rattle.core_judge.specs.Names use
+    ALLOW, APPROVAL, CONTROL_CHARACTER, DENY, IRREVERSIBLE, NOTHING, PARENT_REFUSED, PATH_REFUSED, READ, RUNS_UNASKED, SECRET, SERVER_WORD,
+    UNDERSTOOD, UPLOAD_REFUSED, first_index
+from Rattle.core_judge.types use Answer
+from Rattle.core_request.types use File, Parent, Upload
+from Rattle.core_types.specs use FORBIDDEN, UNKNOWN, contains, same
+from Rattle.gate_glob.specs use exact
+from Rattle.gate_path.specs use app, denied, eval, up
+from Rattle.gate_split.specs use has_control
+from Rattle.gate_text.specs use decode, is_utf8
+
+abbrev pub plain : (decision class code detail : ℕ) → Answer
+plain decision class code detail = record {
+  decision = decision; class = class; code = code; detail = detail; stage = NOTHING; word = NOTHING; ticket = NOTHING;
+}
+
+-- Valid UTF-8 with a control character of section 3.1
+abbrev pub holds_control : (path : List ℕ) → Bool
+holds_control path = elim (decode path) [ None ↦ false | Some scalars ↦ has_control scalars ]
+
+-- `file`, with the canonical path
+unfoldable pub file_answer : File → Answer × List ℕ
+file_answer question =
+    let verdict = (eval question.path question.policy).0 in
+    cond (not (is_utf8 question.path)) (plain DENY SECRET PATH_REFUSED verdict, [])
+      (cond (holds_control question.path) (plain DENY UNKNOWN CONTROL_CHARACTER 0, [])
+        (cond (denied question.path question.server.words) (plain DENY FORBIDDEN SERVER_WORD 0, [])
+          (cond (not (eqb verdict 0)) (plain DENY SECRET PATH_REFUSED verdict, [])
+            (plain ALLOW READ UNDERSTOOD 0, (eval question.path question.policy).1))))
+
+-- The first glob of `uploads` that fits, if APP(path) holds
+abbrev pub first_upload : Upload → Option ℕ
+first_upload question =
+    cond (app question.path question.server.roots question.policy)
+      (first_index (λ g. exact g question.path) 0 question.server.uploads) None
+
+unfoldable pub upload_answer : Upload → Answer
+upload_answer question =
+    cond (not (up question.path question.policy)) (plain DENY FORBIDDEN UPLOAD_REFUSED 0)
+      (cond (denied question.path question.server.words) (plain DENY FORBIDDEN SERVER_WORD 0)
+        (elim (first_ticket UPLOAD question.context question.content question.path question.now question.tickets) [
+          | Some i ↦ record (plain ALLOW IRREVERSIBLE UNDERSTOOD 0) { ticket = i }
+          | None ↦ elim (first_upload question) [
+            | Some i ↦ plain ALLOW IRREVERSIBLE RUNS_UNASKED i
+            | None ↦ plain APPROVAL IRREVERSIBLE UNDERSTOOD 0
+            ]
+        ]))
+
+-- `file` without its last `/` and what follows it. APP(file) holds here, so it has one.
+abbrev pub folder_of : (file : List ℕ) → List ℕ
+folder_of [] = []
+folder_of (c ∷ rest) = cond (contains 47 rest) (c ∷ folder_of rest) []
+
+unfoldable pub parent_answer : Parent → Answer
+parent_answer question =
+    cond (not (app question.file question.server.roots question.policy)) (plain DENY FORBIDDEN PARENT_REFUSED 0)
+      (cond (denied question.file question.server.words) (plain DENY FORBIDDEN SERVER_WORD 0)
+        (cond (not (same question.parent (folder_of question.file))) (plain DENY FORBIDDEN PARENT_REFUSED 0)
+          (plain ALLOW READ UNDERSTOOD 0)))

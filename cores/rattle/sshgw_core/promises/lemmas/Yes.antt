@@ -1,0 +1,270 @@
+-- The lists `runs` and `uploads`: Q5 about them, and Q2 for `upload`
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, not, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_checks.specs.Checks use effect, read_stage, recurses
+from Rattle.core_judge.specs.Approvals use COMMAND, UPLOAD, approve, first_ticket, run_of, ticket_covers
+from Rattle.core_judge.specs.Combine use combine
+from Rattle.core_judge.specs.Decide use checks_of, decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, IRREVERSIBLE, NOTHING, RUNS_UNASKED, UNDERSTOOD, first_index
+from Rattle.core_judge.specs.Others use first_upload, upload_answer
+from Rattle.core_judge.specs.Paths use is_judged, path_problem, paths_problem, place_problem
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.specs.Stages use class_of, judge_stage, judge_stages, units_of
+from Rattle.core_judge.specs.Writes use write_problem
+from Rattle.core_judge.types use Answer
+from Rattle.core_promises.specs.Asked use HasStages, Possible, reply
+from Rattle.core_promises.specs.Others use Q2Upload, Q5Uploads
+from Rattle.core_promises.specs.Promises use FewerRuns, Q5Runs
+from Rattle.core_promises.specs.Lemmas.Allowed use below_length, found_index
+from Rattle.core_promises.specs.Lemmas.Decided use decide_with, decided, has_stages, over_stages, reply_is
+from Rattle.core_promises.specs.Lemmas.Verdict use Judged
+from Rattle.core_request.specs.Limits use tickets_within, upload_within
+from Rattle.core_request.types use Question, Run, Server, Ticket, Upload
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.types use Argument, Reading, Stop, Table
+from Rattle.gate_glob.specs use exact
+from Rattle.gate_path.specs.Names use denied
+from Rattle.gate_path.specs.Places use app, up
+from Rattle.gate_path.specs.Statements use Within
+from Rattle.gate_net.specs.Net use net
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub with_runs : Server → List Run → Server
+with_runs server runs = record server { runs = runs }
+
+-- ---- Nothing but section 9.3 looks at `runs`.
+
+mod _ (server : Server) (runs : List Run) where
+  path_runs : (a : Argument) (walks : Bool) (directory : List ℕ) (policy : Policy)
+      → path_problem a walks directory (with_runs server runs) policy ≡ path_problem a walks directory server policy
+  unfolding path_problem place_problem
+  path_runs a walks directory policy = refl
+
+  paths_runs : (arguments : List Argument) (walks : Bool) (directory : List ℕ) (policy : Policy)
+      → paths_problem arguments walks directory (with_runs server runs) policy ≡ paths_problem arguments walks directory server policy
+  paths_runs [] _ _ _ = refl
+  paths_runs (a ∷ rest) walks directory policy =
+      grind_qf only (path_runs a walks directory policy, paths_runs rest walks directory policy)
+
+  write_runs : (reading : Reading) (count : ℕ) (directory : List ℕ)
+      → write_problem reading count directory (with_runs server runs) ≡ write_problem reading count directory server
+  unfolding write_problem
+  write_runs reading count directory = refl
+
+  directory_runs : (directory : List ℕ) (policy : Policy)
+      → directory_problem directory (with_runs server runs) policy ≡ directory_problem directory server policy
+  unfolding directory_problem
+  directory_runs directory policy = refl
+
+  stage_runs : (table : Table) (policy : Policy) (directory : List ℕ) (count : ℕ) (stage : Stage)
+      → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
+  unfolding judge_stage
+  stage_runs table policy directory count stage =
+      by_word (first_index (λ w. denied w server.words) 0 stage.words) refl
+    where
+      Same : Type 0
+      Same = judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
+      by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
+          → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result
+          → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
+      by_read a b (Err _) c = grind_qf only (a, b, c)
+      by_read a b (Ok reading) c =
+          let paths = paths_runs reading.arguments (recurses reading) directory policy in
+          let written = write_runs reading count directory in
+          grind_qf only (a, b, c, paths, written)
+      by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
+          → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found
+          → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
+      by_net a (Some _) b = grind_qf only (a, b)
+      by_net a None b = by_read a b _ refl
+      by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found
+          → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
+      by_word (Some _) a = grind_qf only a
+      by_word None a = by_net a _ refl
+
+  stages_runs : (table : Table) (policy : Policy) (directory : List ℕ) (count : ℕ) (stages : List Stage)
+      → judge_stages table policy (with_runs server runs) directory count stages ≡ judge_stages table policy server directory count stages
+  stages_runs _ _ _ _ [] = refl
+  stages_runs table policy directory count (stage ∷ rest) =
+      ap (λ r. r ∷ judge_stages table policy (with_runs server runs) directory count rest) (stage_runs table policy directory count stage)
+      ∙ ap (λ list. judge_stage table policy server directory count stage ∷ list) (stages_runs table policy directory count rest)
+
+-- ---- An entry that was taken away covers nothing more.
+
+none_index : {A : Type 0} (test : A → Bool) (i : ℕ) (xs : List A) → first_index test i xs ≡ None → (x : A) → In x xs → test x ≡ false
+none_index _ _ [] _ _ there = absurd there
+none_index {A = A} test i (y ∷ rest) none x there = go (none_index test (i + 1) rest) (test y) refl there
+  where
+    go : (first_index test (i + 1) rest ≡ None → (x : A) → In x rest → test x ≡ false)
+        → (here : Bool) → test y ≡ here → In x (y ∷ rest) → test x ≡ false
+    go _ true here _ = absurd (cc only (none, ap (λ b. cond b (Some i) (first_index test (i + 1) rest)) here))
+    go _ false here (inl is) = ap test is ∙ here
+    go later false here (inr there) =
+        later (sym (ap (λ b. cond b (Some i) (first_index test (i + 1) rest)) here) ∙ none) x there
+
+all_none : {A : Type 0} (test : A → Bool) (i : ℕ) (xs : List A) → ((x : A) → In x xs → test x ≡ false) → first_index test i xs ≡ None
+all_none _ _ [] _ = refl
+all_none test i (x ∷ rest) so =
+    ap (λ b. cond b (Some i) (first_index test (i + 1) rest)) (so x (inl refl)) ∙ all_none test (i + 1) rest λ y there. so y (inr there)
+
+covers_more : (run other : Run) (reading : Reading) → other.words ≡ run.words → run.effect ≤ other.effect
+    → other.options ≡ run.options → other.args ≡ run.args → covers run reading ≡ true → covers other reading ≡ true
+unfolding covers
+covers_more run other reading words effects options args is =
+    let below : leb (effect reading) run.effect ≡ true = grind_qf only is in
+    let below' : leb (effect reading) other.effect ≡ true = grind only (below, effects) in
+    grind_qf only (is, words, options, args, below')
+
+fewer_run_of : (old new : List Run) → FewerRuns old new → (judged : List Judged) (d : ℕ) → run_of old judged d ≡ None → run_of new judged d ≡ None
+fewer_run_of old new fewer judged d none = go (get_elem? judged d) refl
+  where
+    go : (found : Option Judged) → get_elem? judged d ≡ found → run_of new judged d ≡ None
+    go None found = grind_qf only found
+    go (Some (Err _)) found = grind_qf only found
+    go (Some (Ok reading)) found =
+        let old_none : first_index (λ run. covers run reading) 0 old ≡ None = grind_qf only (none, found) in
+        let new_none : first_index (λ run. covers run reading) 0 new ≡ None = all_none (λ run. covers run reading) 0 new λ run there.
+          let (other, in_old, words, effects, options, args) = fewer run there in
+          by run other words effects options args (none_index (λ run. covers run reading) 0 old old_none other in_old) (covers run reading) refl in
+        grind_qf only (new_none, found)
+      where
+        by : (run other : Run) → other.words ≡ run.words → run.effect ≤ other.effect → other.options ≡ run.options → other.args ≡ run.args
+            → covers other reading ≡ false → (test : Bool) → covers run reading ≡ test → covers run reading ≡ false
+        by _ _ _ _ _ _ _ false is = is
+        by run other words effects options args none true is =
+            absurd (cc only (covers_more run other reading words effects options args is, none))
+
+-- An answer that stays `APPROVAL` has neither a ticket nor an entry.
+approval_parts : (answer : Answer) (question : Question) (judged : List Judged) → (approve answer question judged).decision ≡ APPROVAL
+    → (answer.decision ≡ APPROVAL)
+      × (first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ None)
+      × (run_of question.server.runs judged answer.stage ≡ None)
+unfolding approve
+approval_parts answer question judged is =
+    go (eqb answer.decision APPROVAL) refl
+      (first_ticket COMMAND question.context question.directory question.command question.now question.tickets) refl
+      (run_of question.server.runs judged answer.stage) refl
+  where
+    go : (test : Bool) → eqb answer.decision APPROVAL ≡ test
+        → (t : Option ℕ)
+        → first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ t
+        → (r : Option ℕ) → run_of question.server.runs judged answer.stage ≡ r
+        → (answer.decision ≡ APPROVAL)
+          × (first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ None)
+          × (run_of question.server.runs judged answer.stage ≡ None)
+    go false same _ _ _ _ =
+        let kept : answer.decision ≡ APPROVAL = grind_qf only (is, same) in absurd (grind only (same, kept))
+    go true same (Some _) t _ _ = absurd (grind_qf only (is, same, t))
+    go true same None t (Some _) r = absurd (grind_qf only (is, same, t, r))
+    go true same None t None r = (grind only same, t, r)
+
+stays_approval : (answer : Answer) (question : Question) (judged : List Judged)
+    → answer.decision ≡ APPROVAL
+    → first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ None
+    → run_of question.server.runs judged answer.stage ≡ None → (approve answer question judged).decision ≡ APPROVAL
+unfolding approve
+stays_approval answer question judged is t r =
+    let test : eqb answer.decision APPROVAL ≡ true = grind only is in grind_qf only (is, test, t, r)
+
+pub q5_runs : Q5Runs
+q5_runs question runs fewer approval =
+    let possible : Possible question = λ denied. absurd (omega only (approval, denied)) in
+    let (stages, staged) = has_stages question possible in
+    let it = decided question possible stages staged in
+    let judged = judge_all question stages in
+    let (waits, no_ticket, no_run) = approval_parts (combine judged) question judged
+      (ap (λ (a : Answer). a.decision) (sym (reply_is question stages it.is)) ∙ approval) in
+    let same : judge_all new stages ≡ judged =
+      stages_runs question.server runs question.table question.policy question.directory (length stages) stages in
+    let is_new = decide_with new stages staged
+      (directory_runs question.server runs question.directory question.policy ∙ it.no_directory) in
+    ap (λ (a : Answer). a.decision) (reply_is new stages is_new)
+    ∙ ap (λ j. (approve (combine j) new j).decision) same
+    ∙ stays_approval (combine judged) new judged waits no_ticket (fewer_run_of question.server.runs runs fewer judged (combine judged).stage no_run)
+  where
+    new : Question
+    new = record question { server = with_runs question.server runs }
+
+-- ---- `upload`
+
+no_upload_more : (question : Upload) (uploads : List (List ℕ)) → Within uploads question.server.uploads
+    → first_upload question ≡ None → first_upload (record question { server = record question.server { uploads = uploads } }) ≡ None
+no_upload_more question uploads fewer none = go (app question.path question.server.roots question.policy) refl
+  where
+    go : (test : Bool) → app question.path question.server.roots question.policy ≡ test
+        → first_upload (record question { server = record question.server { uploads = uploads } }) ≡ None
+    go false is = grind_qf only is
+    go true is =
+        let old : first_index (λ g. exact g question.path) 0 question.server.uploads ≡ None = grind_qf only (none, is) in
+        let new : first_index (λ g. exact g question.path) 0 uploads ≡ None = all_none (λ g. exact g question.path) 0 uploads λ g there.
+          none_index (λ g. exact g question.path) 0 question.server.uploads old g (fewer g there) in
+        grind_qf only (is, new)
+
+pub q5_uploads : Q5Uploads
+unfolding upload_answer
+q5_uploads question uploads fewer approval =
+    go (up question.path question.policy) refl (denied question.path question.server.words) refl
+      (first_ticket UPLOAD question.context question.content question.path question.now question.tickets) refl
+      (first_upload question) refl
+  where
+    go : (a : Bool) → up question.path question.policy ≡ a → (b : Bool) → denied question.path question.server.words ≡ b
+        → (t : Option ℕ) → first_ticket UPLOAD question.context question.content question.path question.now question.tickets ≡ t
+        → (g : Option ℕ) → first_upload question ≡ g
+        → (upload_answer (record question { server = record question.server { uploads = uploads } })).decision ≡ APPROVAL
+    go false a _ _ _ _ _ _ = absurd (grind_qf only (approval, a))
+    go true a true b _ _ _ _ = absurd (grind_qf only (approval, a, b))
+    go true a false b (Some _) t _ _ = absurd (grind_qf only (approval, a, b, t))
+    go true a false b None t (Some _) g = absurd (grind_qf only (approval, a, b, t, g))
+    go true a false b None t None g = let more = no_upload_more question uploads fewer g in grind_qf only (a, b, t, more)
+
+few_tickets : (question : Upload) → upload_within question ≡ true → length question.tickets ≤ 64
+unfolding upload_within
+few_tickets question within =
+    let short : leb (length question.tickets) 64 ≡ true = grind_qf only within in grind only short
+
+pub q2_upload : Q2Upload
+unfolding upload_answer
+q2_upload question within allow =
+    go (up question.path question.policy) refl (denied question.path question.server.words) refl
+      (first_ticket UPLOAD question.context question.content question.path question.now question.tickets) refl
+      (app question.path question.server.roots question.policy) refl
+      (first_index (λ g. exact g question.path) 0 question.server.uploads) refl
+  where
+    Yes : Type 0
+    Yes = ((upload_answer question).class ≡ IRREVERSIBLE)
+      × (((t : Ticket) × (get_elem? question.tickets (upload_answer question).ticket ≡ Some t)
+          × (ticket_covers UPLOAD question.context question.content question.path question.now t ≡ true)
+          × ((upload_answer question).ticket ≢ NOTHING) × ((upload_answer question).code ≡ UNDERSTOOD))
+        ⊎ (((upload_answer question).ticket ≡ NOTHING) × ((upload_answer question).code ≡ RUNS_UNASKED)
+          × (app question.path question.server.roots question.policy ≡ true)
+          × ((g : List ℕ) × (get_elem? question.server.uploads (upload_answer question).detail ≡ Some g) × (exact g question.path ≡ true)
+            × ((i : ℕ) (earlier : List ℕ) → i < (upload_answer question).detail → get_elem? question.server.uploads i ≡ Some earlier
+              → exact earlier question.path ≡ false))))
+    go : (a : Bool) → up question.path question.policy ≡ a → (b : Bool) → denied question.path question.server.words ≡ b
+        → (t : Option ℕ) → first_ticket UPLOAD question.context question.content question.path question.now question.tickets ≡ t
+        → (c : Bool) → app question.path question.server.roots question.policy ≡ c
+        → (g : Option ℕ) → first_index (λ g. exact g question.path) 0 question.server.uploads ≡ g → Yes
+    go false a _ _ _ _ _ _ _ _ = absurd (grind_qf only (allow, a))
+    go true a true b _ _ _ _ _ _ = absurd (grind_qf only (allow, a, b))
+    go true a false b (Some i) t _ _ _ _ =
+        let found = found_index (ticket_covers UPLOAD question.context question.content question.path question.now) 0 question.tickets i t in
+        let is_i : (upload_answer question).ticket ≡ i = grind_qf only (a, b, t) in
+        let place : (upload_answer question).ticket ≡ found.place = is_i ∙ omega only found.is in
+        let below = below_length question.tickets found.place found.item found.at in
+        (grind_qf only (a, b, t), inl (found.item, ap (get_elem? question.tickets) place ∙ found.at, found.passes,
+          λ none. absurd (omega only (none, place, below, few_tickets question within)), grind_qf only (a, b, t)))
+    go true a false b None t false c _ _ = absurd (grind_qf only (allow, a, b, t, c))
+    go true a false b None t true c None g = absurd (grind_qf only (allow, a, b, t, c, g))
+    go true a false b None t true c (Some i) g =
+        let found = found_index (λ g. exact g question.path) 0 question.server.uploads i g in
+        let is_i : (upload_answer question).detail ≡ i = grind_qf only (a, b, t, c, g) in
+        let place : (upload_answer question).detail ≡ found.place = is_i ∙ omega only found.is in
+        (grind_qf only (a, b, t, c, g), inr (grind_qf only (a, b, t, c, g), grind_qf only (a, b, t, c, g), c,
+          (found.item, ap (get_elem? question.server.uploads) place ∙ found.at, found.passes,
+            λ i earlier before at. found.first i earlier (omega only (before, place)) at)))

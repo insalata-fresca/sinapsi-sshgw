@@ -1,0 +1,144 @@
+//! Patterns (section 6.2).
+//!
+//! A set of positions is a list of marks. Position `k` is the one with `k` bytes behind it, so a set grows by one
+//! mark for each byte while the value is read from its end.
+
+use core_types::bytes::{between, contains, has};
+use core_types::{DIGIT, LOWER, Part, Repeat, UPPER};
+
+const LONGEST: usize = 1024;
+
+fn is_single(part: &Part, c: u8) -> bool
+    ensures { result ≡ specs.is_single part.now c }
+{
+    has(part.class, LOWER) && between(b'a', c, b'z')
+        || has(part.class, UPPER) && between(b'A', c, b'Z')
+        || has(part.class, DIGIT) && between(b'0', c, b'9')
+        || contains(c, &part.bytes)
+}
+
+/// What follows `prefix` in `s`.
+pub fn strip<'a>(prefix: &[u8], s: &'a [u8]) -> Option<&'a [u8]>
+    ensures { result ≡ specs.strip prefix.now s.now }
+{
+    let mut rest = s;
+    for &p in prefix {
+        let Some((&c, more)) = rest.split_first() else {
+            return None;
+        };
+        if c != p {
+            return None;
+        }
+        rest = more;
+    }
+    Some(rest)
+}
+
+/// Position `k` is in the set.
+fn read(set: &[bool], k: usize) -> bool
+    ensures { result ≡ specs.read set.now k }
+{
+    k < set.len() && set[k]
+}
+
+fn skips(repeat: &Repeat) -> bool
+    ensures { result ≡ specs.skips repeat.now }
+{
+    match repeat {
+        Repeat::Once => false,
+        Repeat::Maybe => true,
+        Repeat::AnyNumber => true,
+        Repeat::OneOrMore => false,
+    }
+}
+
+fn loops(repeat: &Repeat) -> bool
+    ensures { result ≡ specs.loops repeat.now }
+{
+    match repeat {
+        Repeat::Once => false,
+        Repeat::Maybe => false,
+        Repeat::AnyNumber => true,
+        Repeat::OneOrMore => true,
+    }
+}
+
+/// An item may end at position `k`: the next parts fit from there, or this one goes on.
+fn reaches(again: bool, next: &[bool], mine: &[bool], k: usize) -> bool
+    ensures { result ≡ specs.reaches again next.now mine.now k }
+{
+    read(next, k) || again && read(mine, k)
+}
+
+fn word_leads(words: &[Vec<u8>], again: bool, next: &[bool], mine: &[bool], rest: &[u8]) -> bool
+    ensures { result ≡ specs.word_leads words.now again next.now mine.now rest.now }
+{
+    for w in words {
+        if let Some(after) = strip(w, rest) {
+            if reaches(again, next, mine, after.len()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn single_leads(part: &Part, again: bool, next: &[bool], mine: &[bool], rest: &[u8]) -> bool
+    ensures { result ≡ specs.single_leads part.now again next.now mine.now rest.now }
+{
+    match rest.split_first() {
+        None => false,
+        Some((&c, after)) => is_single(part, c) && reaches(again, next, mine, after.len()),
+    }
+}
+
+fn item_leads(part: &Part, again: bool, next: &[bool], mine: &[bool], s: &[u8]) -> bool
+    ensures { result ≡ specs.item_leads part.now again next.now mine.now s.now }
+{
+    match strip(&part.lead, s) {
+        None => false,
+        Some(rest) => {
+            word_leads(&part.words, again, next, mine, rest) || single_leads(part, again, next, mine, rest)
+        }
+    }
+}
+
+/// `part` and all after it fit the end `s` of the value. `mine` has the answers for the shorter ends.
+fn cell(part: &Part, next: &[bool], mine: &[bool], s: &[u8]) -> bool
+    ensures { result ≡ specs.cell part.now next.now mine.now s.now }
+{
+    skips(&part.repeat) && read(next, s.len()) || item_leads(part, loops(&part.repeat), next, mine, s)
+}
+
+/// The positions from which `part` and all after it fit. `next` has those of the parts after it.
+fn row(part: &Part, next: &[bool], v: &[u8]) -> Vec<bool>
+    ensures { result ≡ specs.row part.now next.now v.now }
+{
+    let mut mine = Vec::new();
+    let mut at = v.len();
+    'ends: loop {
+        let mark = cell(part, next, &mine, &v[at..]);
+        mine.push(mark);
+        if at == 0 {
+            return mine;
+        }
+        at -= 1;
+    }
+}
+
+/// `v` is in the language of `parts`, and not too long.
+pub fn fits_pattern(parts: &[Part], v: &[u8]) -> bool
+    ensures value { result ≡ specs.fits_pattern parts.now v.now }
+    ensures exact { result ≡ true ↔ specs.IsPattern parts.now v.now }
+{
+    if v.len() > LONGEST {
+        return false;
+    }
+    let mut set = vec![true];
+    let mut at = parts.len();
+    while at > 0 {
+        at -= 1;
+        set = row(&parts[at], &set, v);
+    }
+    read(&set, v.len())
+}

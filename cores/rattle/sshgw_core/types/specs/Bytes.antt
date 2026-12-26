@@ -1,0 +1,72 @@
+-- Byte strings, and the classes of bytes that the text names.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌, bit_and
+
+abbrev pub all : {A : Type 0} → (A → Bool) → List A → Bool
+all _ [] = true
+all test (x ∷ rest) = test x && all test rest
+
+abbrev pub any : {A : Type 0} → (A → Bool) → List A → Bool
+any _ [] = false
+any test (x ∷ rest) = test x || any test rest
+
+abbrev pub sum : {A : Type 0} → (A → ℕ) → List A → ℕ
+sum _ [] = 0
+sum size (x ∷ rest) = size x + sum size rest
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+-- `w` is one of the strings.
+abbrev pub listed : List ℕ → List (List ℕ) → Bool
+listed _ [] = false
+listed w (x ∷ rest) = same x w || listed w rest
+
+abbrev pub contains : ℕ → List ℕ → Bool
+contains _ [] = false
+contains c (x ∷ rest) = eqb x c || contains c rest
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- Word for word
+abbrev pub same_path : List (List ℕ) → List (List ℕ) → Bool
+same_path [] [] = true
+same_path [] (_ ∷ _) = false
+same_path (_ ∷ _) [] = false
+same_path (x ∷ xs) (y ∷ ys) = same x y && same_path xs ys
+
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with _ [] = false
+starts_with c (first ∷ _) = eqb first c
+
+abbrev pub after_first : List ℕ → List ℕ
+after_first [] = []
+after_first (_ ∷ rest) = rest
+
+-- Bit `bit` (1, 2, 4, ..) is set in `flags`.
+abbrev pub has : ℕ → ℕ → Bool
+has flags bit = not (eqb (bit_and flags bit) 0)
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low c high = leb low c && leb c high
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = between 48 c 57
+
+abbrev pub is_upper : ℕ → Bool
+is_upper c = between 65 c 90
+
+abbrev pub is_alnum : ℕ → Bool
+is_alnum c = is_digit c || (is_upper c || between 97 c 122)
+
+abbrev pub is_visible : ℕ → Bool
+is_visible c = between 33 c 126
+
+-- `A-Z a-z 0-9 . _ -`
+abbrev pub is_name_byte : ℕ → Bool
+is_name_byte c = is_alnum c || (eqb c 46 || (eqb c 95 || eqb c 45))

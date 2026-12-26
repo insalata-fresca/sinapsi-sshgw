@@ -1,0 +1,35 @@
+-- The directory (section 8.2)
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, length, not, true, ℕ, ◌||◌, ◌∷◌
+from Rattle.core_judge.specs.Names use BAD_DIRECTORY, DIRECTORY_REFUSED, NOTHING, SECRET, SERVER_WORD, stop
+from Rattle.core_request.types use Server
+from Rattle.core_types.specs use FORBIDDEN, UNKNOWN, any, contains, same, starts_with
+from Rattle.core_types.types use Stop
+from Rattle.gate_path.specs use clean, denied, hidden
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.specs use has_control
+use Rattle.gate_text.specs as text
+
+-- space ; & | $ ` " ' < > ( ) { } [ ] * ? ~ \ ! #
+abbrev pub is_shell_byte : ℕ → Bool
+is_shell_byte b =
+    contains b [
+      0x20, 0x3B, 0x26, 0x7C, 0x24, 0x60, 0x22, 0x27, 0x3C, 0x3E, 0x28, 0x29, 0x7B, 0x7D, 0x5B, 0x5D, 0x2A, 0x3F, 0x7E,
+      0x5C, 0x21, 0x23 ]
+
+-- It isn't valid UTF-8, or it holds a control character of section 3.1.
+abbrev pub is_unclean_text : List ℕ → Bool
+is_unclean_text s = elim (text.decode s) [ None ↦ true | Some scalars ↦ has_control scalars ]
+
+-- Rule 1
+unfoldable pub is_bad_directory : List ℕ → Bool
+is_bad_directory directory =
+    not (starts_with 47 directory) || (is_unclean_text directory || (not (same (clean directory) directory)
+    || any is_shell_byte directory))
+
+-- The first of the three rules that applies. An empty directory has no problem.
+unfoldable pub directory_problem : (directory : List ℕ) → Server → Policy → Option Stop
+directory_problem directory server policy =
+    cond (eqb (length directory) 0) None
+      (cond (is_bad_directory directory) (Some (stop UNKNOWN BAD_DIRECTORY 0 NOTHING))
+        (cond (denied directory server.words) (Some (stop FORBIDDEN SERVER_WORD 0 NOTHING))
+          (cond (hidden directory policy) (Some (stop SECRET DIRECTORY_REFUSED 0 NOTHING)) None)))

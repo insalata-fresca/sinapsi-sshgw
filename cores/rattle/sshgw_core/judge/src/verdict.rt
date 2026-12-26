@@ -1,0 +1,238 @@
+//! All stages together (section 9.2), the approvals (section 9.3), and `decide`.
+
+use crate::runs::first_run;
+use crate::server::directory_problem;
+use crate::stages::{class_of, does_send, judge_stages};
+use crate::tickets::first_ticket;
+use crate::*;
+use core_request::{Question, Run, Ticket};
+use core_types::bytes::has;
+use core_types::{FOLDER, Reading, WRITE};
+use gate_split::read_command;
+
+const COMMAND: u8 = 1;
+
+/// `v` and `d` of section 9.2
+#[derive(Drop, Clone, Copy)]
+pub struct Verdict {
+    pub decision: u8,
+    pub class: u8,
+    pub stage: usize,
+}
+
+fn writes(class: u8) -> bool
+    ensures { result ≡ specs.writes class }
+{
+    class == REVERSIBLE || class == IRREVERSIBLE
+}
+
+/// One turn of the loop, for a stage `k` whose class isn't `SECRET`
+fn one_more(v: Verdict, k: usize, class: u8) -> Verdict
+    ensures { result ≡ specs.one_more v k class }
+{
+    if v.decision == DENY {
+        return v;
+    }
+    if class == FORBIDDEN || class == UNKNOWN {
+        return Verdict { decision: DENY, class, stage: k };
+    }
+    if writes(class) {
+        let highest = if class == IRREVERSIBLE || v.class == IRREVERSIBLE { IRREVERSIBLE } else { REVERSIBLE };
+        return Verdict { decision: APPROVAL, class: highest, stage: k };
+    }
+    v
+}
+
+/// The loop
+fn verdict_of(judged: &[Result<Reading<'_>, Stop>]) -> Verdict
+    ensures { result ≡ specs.verdict_of specs.nothing_yet 0 judged.now }
+{
+    let mut v = Verdict { decision: ALLOW, class: READ, stage: NOTHING };
+    let mut k: usize = 0;
+    for stage in judged {
+        let class = class_of(stage);
+        if class == SECRET {
+            return Verdict { decision: DENY, class: SECRET, stage: k };
+        }
+        v = one_more(v, k, class);
+        k += 1;
+    }
+    v
+}
+
+/// The second stage that writes
+fn second_write(judged: &[Result<Reading<'_>, Stop>]) -> Option<usize>
+    ensures { result ≡ specs.second (specs.writers 0 judged.now) }
+{
+    let mut found = false;
+    let mut k: usize = 0;
+    for stage in judged {
+        if writes(class_of(stage)) {
+            if found {
+                return Some(k);
+            }
+            found = true;
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The first stage before `d` that sends
+fn first_sender(judged: &[Result<Reading<'_>, Stop>], d: usize) -> Option<usize>
+    ensures { result ≡ specs.first_sender 0 d judged.now }
+{
+    let mut k: usize = 0;
+    for stage in judged {
+        if k >= d {
+            return None;
+        }
+        if does_send(stage) {
+            return Some(k);
+        }
+        k += 1;
+    }
+    None
+}
+
+fn refusal(class: u8, code: u8, stage: usize) -> Answer
+    ensures { result ≡ specs.refusal class code stage }
+{
+    Answer { decision: DENY, class, code, detail: 0, stage, word: NOTHING, ticket: NOTHING }
+}
+
+/// The answer with the code, the detail and the word of stage `d`
+fn from_stage(v: Verdict, judged: &[Result<Reading<'_>, Stop>]) -> Answer
+    ensures { result ≡ specs.from_stage v judged.now }
+{
+    if v.stage < judged.len() {
+        if let Err(problem) = &judged[v.stage] {
+            return Answer {
+                decision: v.decision,
+                class: v.class,
+                code: problem.code,
+                detail: problem.detail,
+                stage: v.stage,
+                word: problem.word,
+                ticket: NOTHING,
+            };
+        }
+    }
+    Answer {
+        decision: v.decision,
+        class: v.class,
+        code: UNDERSTOOD,
+        detail: 0,
+        stage: v.stage,
+        word: NOTHING,
+        ticket: NOTHING,
+    }
+}
+
+/// All of section 9.2
+fn combine(judged: &[Result<Reading<'_>, Stop>]) -> Answer
+    ensures { result ≡ specs.combine judged.now }
+{
+    let v = verdict_of(judged);
+    if v.decision == APPROVAL {
+        if let Some(d) = second_write(judged) {
+            return refusal(FORBIDDEN, SEVERAL_WRITES, d);
+        }
+        if let Some(j) = first_sender(judged, v.stage) {
+            return refusal(FORBIDDEN, SENDS_BEFORE_WRITE, j);
+        }
+    }
+    from_stage(v, judged)
+}
+
+// ---- 9.3
+
+fn run_of(runs: &[Run], judged: &[Result<Reading<'_>, Stop>], d: usize) -> Option<usize>
+    ensures { result ≡ specs.run_of runs.now judged.now d }
+    ensures bound { (i : ℕ) → result ≡ Some i → i < length runs.now }
+{
+    if d < judged.len() {
+        if let Ok(reading) = &judged[d] {
+            return first_run(runs, reading);
+        }
+    }
+    None
+}
+
+fn with_ticket(answer: Answer, ticket: usize) -> Answer
+    ensures { result ≡ specs.with_ticket answer ticket }
+{
+    Answer { decision: ALLOW, ticket, ..answer }
+}
+
+/// `entry` is below 64, so it fits `detail`.
+fn unasked(answer: Answer, entry: u8) -> Answer
+    ensures { result ≡ specs.unasked answer entry }
+{
+    Answer { decision: ALLOW, code: RUNS_UNASKED, detail: entry, ..answer }
+}
+
+/// The approvals that exist, for an answer of section 9.2
+fn approve(answer: Answer, question: &Question, judged: &[Result<Reading<'_>, Stop>]) -> Answer
+    requires { length question.now.server.runs ≤ 64 }
+    ensures { result ≡ specs.approve answer question.now judged.now }
+{
+    if answer.decision != APPROVAL {
+        return answer;
+    }
+    let ticket = first_ticket(
+        &question.tickets,
+        COMMAND,
+        &question.context,
+        &question.directory,
+        &question.command,
+        question.now,
+    );
+    if let Some(i) = ticket {
+        return with_ticket(answer, i);
+    }
+    match run_of(&question.server.runs, judged, answer.stage) {
+        Some(i) => unasked(answer, i as u8),
+        None => answer,
+    }
+}
+
+// ---- 8.4: `checks`
+
+fn checks_of(judged: &[Result<Reading<'_>, Stop>]) -> Vec<Check>
+    ensures { result ≡ specs.checks_of judged.now }
+{
+    let mut checks = Vec::new();
+    for stage in judged {
+        if let Ok(reading) = stage {
+            for a in &reading.arguments {
+                if has(a.flags, WRITE) {
+                    checks.push(Check { path: a.value.to_vec(), folder: has(a.flags, FOLDER) });
+                }
+            }
+        }
+    }
+    checks
+}
+
+/// The answer to `decide` (section 2), with `checks`
+pub fn decide(question: &Question) -> (Answer, Vec<Check>)
+    requires { length question.now.server.runs ≤ 64 }
+    ensures { result ≡ specs.decide question.now }
+{
+    if let Some(problem) = directory_problem(&question.directory, &question.server, &question.policy) {
+        return (refusal(problem.class, problem.code, NOTHING), Vec::new());
+    }
+    match read_command(&question.command, &question.directory) {
+        Err((code, detail)) => {
+            (Answer { detail, ..refusal(UNKNOWN, code, NOTHING) }, Vec::new())
+        }
+        Ok(stages) => {
+            let judged =
+                judge_stages(&question.table, &question.policy, &question.server, &question.directory, &stages);
+            let answer = approve(combine(&judged), question, &judged);
+            let checks = if answer.decision == DENY { Vec::new() } else { checks_of(&judged) };
+            (answer, checks)
+        }
+    }
+}

@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_split.types use Stage
+from Rattle.gate_split.crate.given use
+    add_part-given, add_stage-given, cut-cut-given, has_control-given, has_long_word-given, has_more_words-given,
+    has_much_text-given, is_long-given, read_parts-given
+use Rattle.gate_split.specs as specs
+
+-- What was cut before, then the rest
+abbrev pub glued : (parts : List (List ℕ)) → (part : List ℕ) → (odd : ℕ) → specs.Cut → List (List ℕ) × ℕ
+glued parts part odd it = (parts ++ (part ++ it.first) ∷ it.later, specs.first_odd odd it.odd)
+
+abbrev pub cut-cut {𝓁} : cut-cut-given {𝓁, _}
+cut-cut = record {
+  loop-i = λ now.
+    (glued now.parts now.part now.odd (specs.cut_from specs.read now.quote now.two now.one (drop now.i now.c.now)) ≡ specs.cut now.c.now)
+    × (now.i ≤ length now.c.now);
+  loop-i-measure = λ now. length now.c - now.i;
+}
+
+abbrev pub has_control {𝓁} : has_control-given {𝓁, _}
+has_control = record { loop-c = λ now. specs.has_control now.c-iterator ≡ specs.has_control now.scalars.now }
+
+abbrev pub add_part {𝓁} : add_part-given {𝓁, _}
+add_part = record {
+  loop-words = λ now.
+    (now.stages ++ specs.numbered now.pos now.words-iterator ≡ now.args.stages ++ specs.numbered 0 now.args.segments)
+    × (now.pos + length now.words-iterator ≡ length now.args.segments);
+}
+
+abbrev pub read_parts {𝓁} : read_parts-given {𝓁, _}
+read_parts = record {
+  loop-part = λ now. specs.followed_by now.stages (specs.read_parts now.part-iterator) ≡ specs.read_parts now.parts.now;
+}
+
+abbrev pub has_more_words {𝓁} : has_more_words-given {𝓁, _}
+has_more_words = record {
+  loop-stage = λ now. (now.count + specs.word_count now.stage-iterator ≡ specs.word_count now.stages.now) × (now.count ≤ 256);
+}
+
+abbrev pub is_long {𝓁} : is_long-given {𝓁, _}
+is_long = record { loop-w = λ now. specs.is_long now.w-iterator ≡ specs.is_long now.words.now }
+
+abbrev pub has_long_word {𝓁} : has_long_word-given {𝓁, _}
+has_long_word = record { loop-stage = λ now. specs.has_long_word now.stage-iterator ≡ specs.has_long_word now.stages.now }
+
+abbrev pub add_stage {𝓁} : add_stage-given {𝓁, _}
+add_stage = record {
+  loop-i = λ now.
+    (now.total + specs.words_load (drop now.i now.words.now) now.directory.now
+      ≡ now.before + specs.words_load (drop 1 now.words.now) now.directory.now)
+    × (now.total ≤ 32768);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub has_much_text {𝓁} : has_much_text-given {𝓁, _}
+has_much_text = record {
+  loop-stage = λ now.
+    (now.total + specs.load now.stage-iterator now.directory.now ≡ specs.load now.stages.now now.directory.now) × (now.total ≤ 32768);
+}

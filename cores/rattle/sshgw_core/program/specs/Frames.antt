@@ -1,0 +1,39 @@
+-- The frames of section 11.1, and what the whole program has to put out for them
+from RattleGenerated.Prelude use List, [], length, take, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core_answer.specs use answer
+
+abbrev pub longest : ℕ
+longest = 262144
+
+-- Four bytes as a number, and back. Every answer is shorter than 2^32 bytes.
+abbrev pub number_of : List ℕ → ℕ
+number_of [ a, b, c, d ] = a * 16777216 + b * 65536 + c * 256 + d
+number_of _ = 0
+
+abbrev pub frame : List ℕ → List ℕ
+frame body =
+    let n = length body in
+    n / 16777216 % 256 ∷ n / 65536 % 256 ∷ n / 256 % 256 ∷ n % 256 ∷ body
+
+-- `input` is these complete frames one after the other, and `output` has one answer for each, in the same order.
+-- `head` is the length of a frame.
+pub data Serves : (input output : List ℕ) → Type 0 where
+  nothing : Serves [] []
+  one_more : {input output : List ℕ} (head body : List ℕ)
+      → length head ≡ 4
+      → number_of head ≡ length body
+      → 0 < length body
+      → length body ≤ longest
+      → Serves input output
+      → Serves (head ++ (body ++ input)) (frame (answer body) ++ output)
+
+-- `tail` is the start of a frame, or nothing: fewer than four bytes, or a good length and too few bytes after it.
+abbrev pub Unfinished : (tail : List ℕ) → Type 0
+Unfinished tail =
+    (length tail < 4)
+    ⊎ ((4 ≤ length tail) × (0 < number_of (take 4 tail)) × (number_of (take 4 tail) ≤ longest)
+      × (length tail < 4 + number_of (take 4 tail)))
+
+-- A length of 0 or above 262,144
+abbrev pub WrongLength : (tail : List ℕ) → Type 0
+WrongLength tail = (length tail ≡ 4) × ((number_of tail ≡ 0) ⊎ (longest < number_of tail))

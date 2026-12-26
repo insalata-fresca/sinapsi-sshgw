@@ -1,0 +1,482 @@
+-- The places that the program keeps give the answer of the matcher from the left, and a missing pair rules a match out.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use map
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use
+    drop-append_of_le, drop-drop, length-take_of_le, drop-take, drop_left, drop_of_length-le, elements, get_or-drop, get_elem?-eq-get_or, get_elem?-eq-none, get_or-replicate,
+    get_or-set-ne, get_or-set_same, length-append, length-drop, length-replicate, length-set, lengths, replicate, set, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_glob.types use DStar, Lit, QMark, Star, Tok
+use Rattle.gate_glob.specs as specs
+from Rattle.gate_glob.specs use
+    all_within, any_at, ends, fits, has_pairs, is_marked, lead_of, left_to, mark_of, pairs_from, pairs_in, reach, run_length, scan,
+    spread, stop_of, stops, widen
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind_qf, grind_qf)
+
+-- ---- Runs of tokens that take one unit each
+
+abbrev pub all_single : List Tok → Bool
+all_single [] = true
+all_single (tok ∷ run) = not (specs.repeats tok) && all_single run
+
+-- The start of the list up to `run_length`
+pub run_single : (toks : List Tok) → all_single (take (run_length toks) toks) ≡ true
+run_single [] = refl
+run_single (tok ∷ toks) = go (specs.repeats tok) refl (run_single toks)
+  where
+    go : (many : Bool) → specs.repeats tok ≡ many → all_single (take (run_length toks) toks) ≡ true →
+      all_single (take (cond many 0 (suc (run_length toks))) (tok ∷ toks)) ≡ true
+    go true is more = refl
+    go false is more = rw is more
+
+pub run_short : (toks : List Tok) → run_length toks ≤ length toks
+run_short [] = omega
+run_short (tok ∷ toks) = let more = run_short toks in grind
+
+pub run_over : (toks : List Tok) → run_length (drop (run_length toks) toks) ≡ 0
+run_over [] = refl
+run_over (tok ∷ toks) = go (specs.repeats tok) refl (run_over toks)
+  where
+    go : (many : Bool) → specs.repeats tok ≡ many → run_length (drop (run_length toks) toks) ≡ 0 →
+      run_length (drop (cond many 0 (suc (run_length toks))) (tok ∷ toks)) ≡ 0
+    go true is more = rw is refl
+    go false is more = more
+
+pub fits_left : (base : List ℕ → Bool) (run rest : List Tok) (key : List ℕ) → all_single run ≡ true →
+  left_to base (run ++ rest) key ≡ (fits run key && left_to base rest (drop (length run) key))
+fits_left base [] rest key one = refl
+fits_left base (tok ∷ run) rest [] one = let it = both (not (specs.repeats tok)) (all_single run) one in grind_qf
+fits_left base (tok ∷ run) rest (x ∷ xs) one =
+  let it = both (not (specs.repeats tok)) (all_single run) one in
+  let more = fits_left base run rest xs it.1 in
+  let single : specs.repeats tok ≡ false = grind_qf only (it.0) in
+  rw (single, more) (three (specs.allows tok x) (fits run xs) (left_to base rest (drop (length run) xs)))
+  where
+    three : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+    three a b c = grind_qf
+
+-- Each token of a run that fits takes its own unit.
+pub fits_each : (run : List Tok) (s : List ℕ) (m : ℕ) (tok : Tok) → fits run s ≡ true → get_elem? run m ≡ Some tok →
+  specs.allows tok (get_or s m 0) ≡ true
+fits_each [] s m tok is at = absurd grind_qf
+fits_each (t ∷ run) [] m tok is at = absurd grind_qf
+fits_each (t ∷ run) (x ∷ xs) zero tok is at =
+  let same : t ≡ tok = grind_qf only (at) in
+  ap (λ t. specs.allows t x) (sym same) ∙ (both (specs.allows t x) (fits run xs) is).0
+fits_each (t ∷ run) (x ∷ xs) (suc m) tok is at = fits_each run xs m tok (both (specs.allows t x) (fits run xs) is).1 at
+
+pub misfit_at : (run : List Tok) (key : List ℕ) (i m x : ℕ) (tok : Tok) → get_elem? run m ≡ Some tok → get_elem? key (i + m) ≡ Some x →
+  specs.allows tok x ≡ false → fits run (drop i key) ≡ false
+misfit_at run key i m x tok here there misses = go (fits run (drop i key)) refl
+  where
+    unit : get_or (drop i key) m 0 ≡ x
+    unit = get_or-drop i key m 0 ∙ some_same (sym (get_elem?-eq-get_or key 0 (at_bound key (i + m) there)) ∙ there)
+      where
+        some_same : {a b : ℕ} → ◌≡◌ {A = Option ℕ} (Some a) (Some b) → a ≡ b
+        some_same is = grind_qf
+    clash : (a : Bool) → a ≡ false → a ≡ true → ⊥
+    clash a one two = grind_qf
+    go : (test : Bool) → fits run (drop i key) ≡ test → test ≡ false
+    go false is = refl
+    go true is = absurd (clash (specs.allows tok x) misses (ap (specs.allows tok) (sym unit) ∙ fits_each run (drop i key) m tok is here))
+
+pub too_short : (run : List Tok) (s : List ℕ) → length s < length run → fits run s ≡ false
+too_short [] s less = absurd omega
+too_short (t ∷ run) [] less = refl
+too_short (t ∷ run) (x ∷ xs) less = let rest = too_short run xs omega in rw rest (and_false (specs.allows t x))
+  where
+    and_false : (a : Bool) → (a && false) ≡ false
+    and_false a = grind_qf
+
+-- A unit that isn't the lead rules the run out.
+pub lead_differs : (run : List Tok) (x : ℕ) (xs : List ℕ) → lead_of run ≢ x → lead_of run ≢ 0x10000 → fits run (x ∷ xs) ≡ false
+lead_differs [] x xs differ fixed = absurd (fixed refl)
+lead_differs (Lit u ∷ run) x xs differ fixed = grind
+lead_differs (QMark ∷ run) x xs differ fixed = absurd (fixed refl)
+lead_differs (Star ∷ run) x xs differ fixed = absurd (fixed refl)
+lead_differs (DStar ∷ run) x xs differ fixed = absurd (fixed refl)
+
+-- ---- Places
+
+pub any_append : (follows : List ℕ → Bool) (key at more : List ℕ) →
+  any_at follows key (at ++ more) ≡ (any_at follows key at || any_at follows key more)
+any_append follows key [] more = refl
+any_append follows key (p ∷ at) more = let rest = any_append follows key at more in grind_qf
+
+pub within_append : (n : ℕ) (at more : List ℕ) → all_within n at ≡ true → all_within n more ≡ true → all_within n (at ++ more) ≡ true
+within_append n [] more one two = two
+within_append n (p ∷ at) more one two =
+  let it = both (leb p n) (all_within n at) one in
+  let rest = within_append n at more it.1 two in grind_qf
+
+allowed : (tok : Tok) (x : ℕ) → specs.repeats tok ≡ true → specs.allows tok x ≡ not (eqb x (stop_of tok))
+allowed (Lit u) x many = absurd grind_qf
+allowed QMark x many = absurd grind_qf
+allowed Star x many = refl
+allowed DStar x many = refl
+
+next_drop : (key : List ℕ) (p x : ℕ) (xs : List ℕ) → drop p key ≡ x ∷ xs → drop (p + 1) key ≡ xs
+next_drop key p x xs is = sym (drop-drop 1 p key) ∙ ap (drop 1) is
+
+here_means : (base : List ℕ → Bool) (run rest : List Tok) (key : List ℕ) (p : ℕ) (s : List ℕ) → all_single run ≡ true → drop p key ≡ s →
+  any_at (left_to base rest) key (cond (fits run s) [ p + length run ] []) ≡ left_to base (run ++ rest) s
+here_means base run rest key p s one is =
+  let behind : drop (p + length run) key ≡ drop (length run) s = sym (drop-drop (length run) p key) ∙ ap (drop (length run)) is in
+  go (fits run s) (ap (left_to base rest) behind) ∙ sym (fits_left base run rest s one)
+  where
+    go : (test : Bool) → left_to base rest (drop (p + length run) key) ≡ left_to base rest (drop (length run) s) →
+      any_at (left_to base rest) key (cond test [ p + length run ] []) ≡ (test && left_to base rest (drop (length run) s))
+    go true same = rw same (or_false (left_to base rest (drop (length run) s)))
+      where
+        or_false : (a : Bool) → (a || false) ≡ a
+        or_false a = grind_qf
+    go false same = refl
+
+pub scan_means : (base : List ℕ → Bool) (tok : Tok) (run rest : List Tok) (key : List ℕ) (p : ℕ) (s : List ℕ) →
+  specs.repeats tok ≡ true → all_single run ≡ true → drop p key ≡ s →
+  any_at (left_to base rest) key (scan (stop_of tok) run p s) ≡ spread tok (left_to base (run ++ rest)) s
+scan_means base tok run rest key p [] many one is =
+  here_means base run rest key p [] one is ∙ sym (ap (λ test. test && left_to base (run ++ rest) []) many)
+scan_means base tok run rest key p (x ∷ xs) many one is =
+  let here = here_means base run rest key p (x ∷ xs) one is in
+  let more = scan_means base tok run rest key (p + 1) xs many one (next_drop key p x xs is) in
+  any_append (left_to base rest) key (cond (fits run (x ∷ xs)) [ p + length run ] []) (cond (eqb x (stop_of tok)) [] (scan (stop_of tok) run (p + 1) xs))
+  ∙ join (any_at (left_to base rest) key (cond (fits run (x ∷ xs)) [ p + length run ] [])) (left_to base (run ++ rest) (x ∷ xs))
+      (eqb x (stop_of tok)) (specs.allows tok x) (specs.repeats tok) here (allowed tok x many) many more
+  where
+    join : (a b stop fit many : Bool) → a ≡ b → fit ≡ not stop → many ≡ true →
+      any_at (left_to base rest) key (scan (stop_of tok) run (p + 1) xs) ≡ spread tok (left_to base (run ++ rest)) xs →
+      (a || any_at (left_to base rest) key (cond stop [] (scan (stop_of tok) run (p + 1) xs)))
+        ≡ cond many (b || (fit && spread tok (left_to base (run ++ rest)) xs)) (fit && left_to base (run ++ rest) xs)
+    join a b true fit many same not_it is more = rw (same, not_it, is) refl
+    join a b false fit many same not_it is more = rw (same, not_it, is, more) refl
+
+-- What holds from a place in the part that was read holds from the start of that part.
+pub spread_back : (tok : Tok) (follows : List ℕ → Bool) (k : ℕ) (s : List ℕ) → specs.repeats tok ≡ true → k ≤ reach (stop_of tok) s →
+  spread tok follows (drop k s) ≡ true → spread tok follows s ≡ true
+spread_back tok follows zero s many near is = is
+spread_back tok follows (suc k) [] many near is = absurd omega
+spread_back tok follows (suc k) (x ∷ xs) many near is =
+  go (eqb x (stop_of tok)) refl near (λ less. spread_back tok follows k xs many less is)
+  where
+    go : (stop : Bool) → eqb x (stop_of tok) ≡ stop → suc k ≤ cond stop 0 (suc (reach (stop_of tok) xs)) →
+      (k ≤ reach (stop_of tok) xs → spread tok follows xs ≡ true) → spread tok follows (x ∷ xs) ≡ true
+    go true at_stop near more = absurd omega
+    go false at_stop near more =
+      let rest = more omega in
+      let fit : specs.allows tok x ≡ true = allowed tok x many ∙ ap not at_stop in
+      rw (many, fit, rest) (or_true (follows (x ∷ xs)))
+      where
+        or_true : (a : Bool) → (a || true) ≡ true
+        or_true a = grind_qf
+
+rejoin : (a b : ℕ) → a ≤ b → a + (b - a) ≡ b
+rejoin a b less = omega
+
+-- A place between `from` and `end` adds nothing to what `from` gave.
+inside_adds_nothing : (tok : Tok) (follows : List ℕ → Bool) (key : List ℕ) (from end p : ℕ) → specs.repeats tok ≡ true →
+  (from ≤ end → end ≡ from + reach (stop_of tok) (drop from key)) → from ≤ p → p ≤ end →
+  spread tok follows (drop p key) ≡ true → (leb from end && spread tok follows (drop from key)) ≡ true
+inside_adds_nothing tok follows key from end p many same low high is =
+  let reached : leb from end ≡ true = grind only (low, high) in
+  let part : drop (p - from) (drop from key) ≡ drop p key = drop-drop (p - from) from key ∙ ap (λ n. drop n key) (rejoin from p low) in
+  let near : p - from ≤ reach (stop_of tok) (drop from key) = omega (same omega) in
+  let whole = spread_back tok follows (p - from) (drop from key) many near (ap (spread tok follows) part ∙ is) in
+  rw (reached, whole) refl
+
+old_place : (seen this old new : Bool) → (this ≡ true → seen ≡ true) → (seen || old) ≡ (seen || new) → (seen || old) ≡ (seen || (this || new))
+old_place true this old new back more = refl
+old_place false true old new back more = absurd (clash (back refl))
+  where
+    clash : false ≡ true → ⊥
+    clash is = grind_qf
+old_place false false old new back more = more
+
+new_place : (seen this start old new : Bool) → start ≡ this → (this || old) ≡ (this || new) → (seen || (start || old)) ≡ (seen || (this || new))
+new_place seen this start old new same more = rw (same, more) refl
+
+widen_all : (base : List ℕ → Bool) (tok : Tok) (run rest : List Tok) (key : List ℕ) (from end : ℕ) (at : List ℕ) →
+  specs.repeats tok ≡ true → all_single run ≡ true → (from ≤ end → end ≡ from + reach (stop_of tok) (drop from key)) →
+  ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) || any_at (left_to base rest) key (widen (stop_of tok) run key from end at))
+    ≡ ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) || any_at (spread tok (left_to base (run ++ rest))) key at)
+widen_all base tok run rest key from end [] many one same = refl
+widen_all base tok run rest key from end (p ∷ at) many one same =
+  go (leb from p && leb p end) refl (widen_all base tok run rest key from end at many one same)
+    (widen_all base tok run rest key p (p + reach (stop_of tok) (drop p key)) at many one (λ _. refl))
+  where
+    go : (test : Bool) → (leb from p && leb p end) ≡ test →
+      ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) || any_at (left_to base rest) key (widen (stop_of tok) run key from end at))
+        ≡ ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) || any_at (spread tok (left_to base (run ++ rest))) key at) →
+      ((leb p (p + reach (stop_of tok) (drop p key)) && spread tok (left_to base (run ++ rest)) (drop p key))
+          || any_at (left_to base rest) key (widen (stop_of tok) run key p (p + reach (stop_of tok) (drop p key)) at))
+        ≡ ((leb p (p + reach (stop_of tok) (drop p key)) && spread tok (left_to base (run ++ rest)) (drop p key))
+          || any_at (spread tok (left_to base (run ++ rest))) key at) →
+      ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key))
+          || any_at (left_to base rest) key (cond test (widen (stop_of tok) run key from end at)
+            (scan (stop_of tok) run p (drop p key) ++ widen (stop_of tok) run key p (p + reach (stop_of tok) (drop p key)) at)))
+        ≡ ((leb from end && spread tok (left_to base (run ++ rest)) (drop from key))
+          || (spread tok (left_to base (run ++ rest)) (drop p key) || any_at (spread tok (left_to base (run ++ rest))) key at))
+    go true inside stay move =
+      let it = both (leb from p) (leb p end) inside in
+      let low : from ≤ p = grind only (it.0) in
+      let high : p ≤ end = grind only (it.1) in
+      old_place (leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) (spread tok (left_to base (run ++ rest)) (drop p key))
+        (any_at (left_to base rest) key (widen (stop_of tok) run key from end at)) (any_at (spread tok (left_to base (run ++ rest))) key at)
+        (inside_adds_nothing tok (left_to base (run ++ rest)) key from end p many same low high) stay
+    go false outside stay move =
+      let start = scan_means base tok run rest key p (drop p key) many one refl in
+      let reached : leb p (p + reach (stop_of tok) (drop p key)) ≡ true = grind only in
+      let next = subst (λ (test : Bool).
+          ((test && spread tok (left_to base (run ++ rest)) (drop p key))
+              || any_at (left_to base rest) key (widen (stop_of tok) run key p (p + reach (stop_of tok) (drop p key)) at))
+            ≡ ((test && spread tok (left_to base (run ++ rest)) (drop p key)) || any_at (spread tok (left_to base (run ++ rest))) key at)) reached move in
+      ap (λ (a : Bool). (leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) || a)
+        (any_append (left_to base rest) key (scan (stop_of tok) run p (drop p key)) (widen (stop_of tok) run key p (p + reach (stop_of tok) (drop p key)) at))
+      ∙ new_place (leb from end && spread tok (left_to base (run ++ rest)) (drop from key)) (spread tok (left_to base (run ++ rest)) (drop p key))
+          (any_at (left_to base rest) key (scan (stop_of tok) run p (drop p key)))
+          (any_at (left_to base rest) key (widen (stop_of tok) run key p (p + reach (stop_of tok) (drop p key)) at))
+          (any_at (spread tok (left_to base (run ++ rest))) key at) start next
+
+pub widen_means : (base : List ℕ → Bool) (tok : Tok) (run rest : List Tok) (key at : List ℕ) → specs.repeats tok ≡ true → all_single run ≡ true →
+  any_at (left_to base rest) key (widen (stop_of tok) run key 1 0 at) ≡ any_at (left_to base (tok ∷ run ++ rest)) key at
+widen_means base tok run rest key at many one = widen_all base tok run rest key 1 0 at many one (λ less. absurd omega)
+
+-- ---- The places stay inside of the key
+
+pub fits_short : (run : List Tok) (s : List ℕ) → fits run s ≡ true → length run ≤ length s
+fits_short [] s is = omega
+fits_short (tok ∷ run) [] is = absurd grind_qf
+fits_short (tok ∷ run) (x ∷ xs) is = let more = fits_short run xs (both (specs.allows tok x) (fits run xs) is).1 in omega
+
+here_within : (run : List Tok) (n p : ℕ) (s : List ℕ) → p + length s ≤ n → all_within n (cond (fits run s) [ p + length run ] []) ≡ true
+here_within run n p s room = go (fits run s) refl
+  where
+    go : (test : Bool) → fits run s ≡ test → all_within n (cond test [ p + length run ] []) ≡ true
+    go true is = let short = fits_short run s is in let less : leb (p + length run) n ≡ true = grind in rw less refl
+    go false is = refl
+
+pub scan_within : (stop : ℕ) (run : List Tok) (n p : ℕ) (s : List ℕ) → p + length s ≤ n → all_within n (scan stop run p s) ≡ true
+scan_within stop run n p [] room = here_within run n p [] room
+scan_within stop run n p (x ∷ xs) room =
+  within_append n (cond (fits run (x ∷ xs)) [ p + length run ] []) (cond (eqb x stop) [] (scan stop run (p + 1) xs))
+    (here_within run n p (x ∷ xs) room) (go (eqb x stop) (scan_within stop run n (p + 1) xs omega))
+  where
+    go : (test : Bool) → all_within n (scan stop run (p + 1) xs) ≡ true → all_within n (cond test [] (scan stop run (p + 1) xs)) ≡ true
+    go true more = refl
+    go false more = more
+
+pub widen_within : (stop : ℕ) (run : List Tok) (key : List ℕ) (from end : ℕ) (at : List ℕ) → all_within (length key) at ≡ true →
+  all_within (length key) (widen stop run key from end at) ≡ true
+widen_within stop run key from end [] room = refl
+widen_within stop run key from end (p ∷ at) room =
+  let it = both (leb p (length key)) (all_within (length key) at) room in
+  let less : p ≤ length key = grind only (it.0) in
+  let part : p + length (drop p key) ≤ length key = omega (length-drop p key, less) in
+  go (leb from p && leb p end) (widen_within stop run key from end at it.1)
+    (within_append (length key) (scan stop run p (drop p key)) (widen stop run key p (p + reach stop (drop p key)) at)
+      (scan_within stop run (length key) p (drop p key) part) (widen_within stop run key p (p + reach stop (drop p key)) at it.1))
+  where
+    go : (test : Bool) → all_within (length key) (widen stop run key from end at) ≡ true →
+      all_within (length key) (scan stop run p (drop p key) ++ widen stop run key p (p + reach stop (drop p key)) at) ≡ true →
+      all_within (length key) (cond test (widen stop run key from end at)
+        (scan stop run p (drop p key) ++ widen stop run key p (p + reach stop (drop p key)) at)) ≡ true
+    go true one two = one
+    go false one two = two
+
+-- ---- The turns of the loop over the runs
+
+pub fits_ran_out : (run : List Tok) (key : List ℕ) (i j : ℕ) → j < length run → length key ≤ i + j → fits (drop j run) (drop (i + j) key) ≡ false
+fits_ran_out run key i j some none =
+  let (tok, at) = has_some run j some in
+  rw (drop_next run j at, drop_of_length-le key none) refl
+
+pub inside_no_end : (key : List ℕ) (p : ℕ) → p ≤ length key → p ≢ length key → stops (drop p key) ≡ false
+inside_no_end key p less differ =
+  let (x, at) = has_some key p (omega (less, differ)) in rw (drop_next key p at) refl
+
+pub other_unit : (key : List ℕ) (p x : ℕ) → get_elem? key p ≡ Some x → x ≢ 10 → ends (drop p key) ≡ false
+other_unit key p x at differ = ap ends (drop_next key p at) ∙ go (drop (p + 1) key)
+  where
+    go : (rest : List ℕ) → ends (x ∷ rest) ≡ false
+    go [] = grind
+    go (y ∷ rest) = refl
+
+pub more_units : (key : List ℕ) (p : ℕ) → p ≤ length key → p ≢ length key → length key - p ≢ 1 → ends (drop p key) ≡ false
+more_units key p less differ long = go (drop p key) (omega (length-drop p key, less, differ, long))
+  where
+    go : (rest : List ℕ) → 2 ≤ length rest → ends rest ≡ false
+    go [] many = absurd omega
+    go (x ∷ []) many = absurd omega
+    go (x ∷ y ∷ rest) many = refl
+
+or_false : (a : Bool) → (a || false) ≡ a
+or_false a = grind_qf
+
+first_run : (base : List ℕ → Bool) (toks : List Tok) (key : List ℕ) →
+  left_to base toks key ≡ (fits (take (run_length toks) toks) key
+    && left_to base (drop (run_length toks) toks) (drop (length (take (run_length toks) toks)) key))
+first_run base toks key =
+  ap (λ l. left_to base l key) (sym (take-append-drop (run_length toks) toks))
+  ∙ fits_left base (take (run_length toks) toks) (drop (run_length toks) toks) key (run_single toks)
+
+pub no_start : (base : List ℕ → Bool) (toks : List Tok) (key : List ℕ) (m : ℕ) → m ≡ run_length toks → fits (take m toks) key ≡ false →
+  left_to base toks key ≡ false
+no_start base toks key m is misses = first_run base toks key ∙ rw (sym is, misses) refl
+
+pub start_place : (base : List ℕ → Bool) (toks : List Tok) (key : List ℕ) (m : ℕ) → m ≡ run_length toks → fits (take m toks) key ≡ true →
+  any_at (left_to base (drop m toks)) key [ m ] ≡ left_to base toks key
+start_place base toks key m is there =
+  let long : length (take (run_length toks) toks) ≡ run_length toks = length-take_of_le (run_length toks) toks (run_short toks) in
+  let whole = first_run base toks key in
+  or_false (left_to base (drop m toks) (drop m key))
+  ∙ ap (λ n. left_to base (drop n toks) (drop n key)) is
+  ∙ ap (λ n. left_to base (drop (run_length toks) toks) (drop n key)) (sym long)
+  ∙ sym (whole ∙ ap (λ test. test && left_to base (drop (run_length toks) toks) (drop (length (take (run_length toks) toks)) key))
+      (ap (λ n. fits (take n toks) key) (sym is) ∙ there))
+
+pub start_within : (toks : List Tok) (key : List ℕ) (m : ℕ) → m ≡ run_length toks → fits (take m toks) key ≡ true → all_within (length key) [ m ] ≡ true
+start_within toks key m is there =
+  let long = length-take_of_le m toks (omega (is, run_short toks)) in
+  let short = fits_short (take m toks) key there in
+  let less : leb m (length key) ≡ true = grind only (long, short) in rw less refl
+
+pub next_repeats : (toks : List Tok) (m : ℕ) (tok : Tok) → get_elem? toks m ≡ Some tok → run_length (drop m toks) ≡ 0 → specs.repeats tok ≡ true
+next_repeats toks m tok at none = go (specs.repeats tok) (ap run_length (sym (drop_next toks m at)) ∙ none)
+  where
+    go : (many : Bool) → cond many 0 (suc (run_length (drop (m + 1) toks))) ≡ 0 → many ≡ true
+    go true is = refl
+    go false is = absurd omega
+
+-- The run behind token `m`, as the program cuts it out
+run_cut : (toks : List Tok) (k e : ℕ) → e ≡ k + run_length (drop k toks) → drop k (take e toks) ≡ take (run_length (drop k toks)) (drop k toks)
+run_cut toks k e is = drop-take k e toks ∙ ap (λ n. take n (drop k toks)) (omega_is k e (run_length (drop k toks)) is)
+  where
+    omega_is : (k e r : ℕ) → e ≡ k + r → e - k ≡ r
+    omega_is k e r is = omega
+
+rest_cut : (toks : List Tok) (k e : ℕ) → e ≡ k + run_length (drop k toks) → drop e toks ≡ drop (run_length (drop k toks)) (drop k toks)
+rest_cut toks k e is = ap (λ n. drop n toks) is ∙ sym (drop-drop (run_length (drop k toks)) k toks)
+
+pub rest_over : (toks : List Tok) (k e : ℕ) → e ≡ k + run_length (drop k toks) → run_length (drop e toks) ≡ 0
+rest_over toks k e is = ap run_length (rest_cut toks k e is) ∙ run_over (drop k toks)
+
+pub turn : (base : List ℕ → Bool) (toks : List Tok) (key at : List ℕ) (m k e : ℕ) (tok : Tok) → get_elem? toks m ≡ Some tok →
+  run_length (drop m toks) ≡ 0 → k ≡ m + 1 → e ≡ k + run_length (drop k toks) →
+  any_at (left_to base (drop e toks)) key (widen (stop_of tok) (drop k (take e toks)) key 1 0 at) ≡ any_at (left_to base (drop m toks)) key at
+turn base toks key at m k e tok here none next is =
+  let run = drop k (take e toks) in
+  let rest = drop e toks in
+  let single : all_single run ≡ true = ap all_single (run_cut toks k e is) ∙ run_single (drop k toks) in
+  let joined : run ++ rest ≡ drop k toks =
+    ap (λ l. l ++ rest) (run_cut toks k e is) ∙ ap (λ l. take (run_length (drop k toks)) (drop k toks) ++ l) (rest_cut toks k e is)
+    ∙ take-append-drop (run_length (drop k toks)) (drop k toks) in
+  let all : tok ∷ run ++ rest ≡ drop m toks = ap (λ l. tok ∷ l) (joined ∙ ap (λ n. drop n toks) next) ∙ sym (drop_next toks m here) in
+  widen_means base tok run rest key at (next_repeats toks m tok here none) single ∙ ap (λ l. any_at (left_to base l) key at) all
+
+-- ---- Pairs
+
+-- Each two units side by side have their mark.
+abbrev Marked : (seen : List Bool) → (last : ℕ) → List ℕ → Type 0
+Marked seen last [] = ⊤
+Marked seen last (x ∷ xs) = (get_or seen (mark_of last x) false ≡ true) × Marked seen x xs
+
+abbrev MarkedAfter : (seen : List Bool) → (last : Option ℕ) → List ℕ → Type 0
+MarkedAfter seen None [] = ⊤
+MarkedAfter seen None (x ∷ xs) = Marked seen x xs
+MarkedAfter seen (Some a) key = Marked seen a key
+
+abbrev Kept : (old new : List Bool) → Type 0
+Kept old new = (i : ℕ) → get_or old i false ≡ true → get_or new i false ≡ true
+
+set_keeps : (seen : List Bool) (m : ℕ) → m < length seen → Kept seen (set seen m true)
+set_keeps seen m less i is =
+  let cases : (m ≡ i) ⊎ (m ≢ i) = grind_qf in
+  elim cases [
+    | inl same ↦ ap (λ n. get_or (set seen m true) n false) (sym same) ∙ get_or-set_same seen m true false less
+    | inr differ ↦ get_or-set-ne seen m i true false differ ∙ is
+  ]
+
+small_mark : (a b : ℕ) → mark_of a b < 4096
+small_mark a b = omega
+
+from_marks : (seen : List Bool) (last : ℕ) (key : List ℕ) → length seen ≡ 4096 →
+  Kept seen (pairs_from seen last key) × Marked (pairs_from seen last key) last key
+from_marks seen last [] size = ((λ i is. is), tt)
+from_marks seen last (x ∷ xs) size =
+  let m = mark_of last x in
+  let less : m < length seen = omega (small_mark last x, size) in
+  let more = from_marks (set seen m true) x xs (length-set seen m true ∙ size) in
+  ((λ i is. more.0 i (set_keeps seen m less i is)), (more.0 m (get_or-set_same seen m true false less), more.1))
+
+marked : (key : List ℕ) → MarkedAfter (pairs_in key) None key
+marked [] = tt
+marked (x ∷ xs) = (from_marks (replicate 4096 false) 0 (x ∷ xs) (length-replicate 4096 false)).1.1
+
+later_marked : (seen : List Bool) (last : Option ℕ) (x : ℕ) (xs : List ℕ) → MarkedAfter seen last (x ∷ xs) → Marked seen x xs
+later_marked seen None x xs it = it
+later_marked seen (Some a) x xs it = it.1
+
+forget : (seen : List Bool) (last : Option ℕ) (key : List ℕ) → MarkedAfter seen last key → MarkedAfter seen None key
+forget seen None key it = it
+forget seen (Some a) [] it = tt
+forget seen (Some a) (x ∷ xs) it = it.1
+
+this_marked : (seen : List Bool) (last : Option ℕ) (x : ℕ) (xs : List ℕ) → MarkedAfter seen last (x ∷ xs) → is_marked seen last x ≡ true
+this_marked seen None x xs it = refl
+this_marked seen (Some a) x xs it = it.0
+
+-- What holds of `follows` at each later place holds if the spread does.
+spread_somewhere : (seen : List Bool) (tok : Tok) (follows : List ℕ → Bool) (claim : Bool) (key : List ℕ) → specs.repeats tok ≡ true →
+  ((s : List ℕ) → MarkedAfter seen None s → follows s ≡ true → claim ≡ true) →
+  MarkedAfter seen None key → spread tok follows key ≡ true → claim ≡ true
+spread_somewhere seen tok follows claim [] many each it is = each [] it (both (specs.repeats tok) (follows []) is).1
+spread_somewhere seen tok follows claim (x ∷ xs) many each it is =
+  now_or_later (follows (x ∷ xs)) (each (x ∷ xs) it) (λ later. spread_somewhere seen tok follows claim xs many each (forget seen (Some x) xs it) later)
+    (split (specs.repeats tok) (follows (x ∷ xs)) (specs.allows tok x) (spread tok follows xs) (follows xs) many is)
+  where
+    split : (many now fit later once : Bool) → many ≡ true → cond many (now || (fit && later)) (fit && once) ≡ true → now ≡ false → later ≡ true
+    split many now fit later once one two three = grind_qf
+    now_or_later : (now : Bool) → (now ≡ true → claim ≡ true) → (spread tok follows xs ≡ true → claim ≡ true) →
+      (now ≡ false → spread tok follows xs ≡ true) → claim ≡ true
+    now_or_later true here later rest = here refl
+    now_or_later false here later rest = later (rest refl)
+
+left_pairs : (seen : List Bool) (base : List ℕ → Bool) (last : Option ℕ) (toks : List Tok) (key : List ℕ) → MarkedAfter seen last key →
+  left_to base toks key ≡ true → has_pairs seen last toks ≡ true
+left_pairs seen base last [] key it is = refl
+left_pairs seen base last (Lit u ∷ toks) [] it is = absurd grind_qf
+left_pairs seen base last (Lit u ∷ toks) (x ∷ xs) it is =
+  let parts = both (eqb x u) (left_to base toks xs) is in
+  let same : x ≡ u = grind only (parts.0) in
+  let rest = left_pairs seen base (Some x) toks xs (later_marked seen last x xs it) parts.1 in
+  subst (λ v. (is_marked seen last v && has_pairs seen (Some v) toks) ≡ true) same (rw (this_marked seen last x xs it, rest) refl)
+left_pairs seen base last (QMark ∷ toks) [] it is = absurd grind_qf
+left_pairs seen base last (QMark ∷ toks) (x ∷ xs) it is =
+  left_pairs seen base None toks xs (forget seen (Some x) xs (later_marked seen last x xs it))
+    (both (specs.allows QMark x) (left_to base toks xs) is).1
+left_pairs seen base last (Star ∷ toks) key it is =
+  spread_somewhere seen Star (left_to base toks) (has_pairs seen None toks) key refl
+    (λ s marks here. left_pairs seen base None toks s marks here) (forget seen last key it) is
+left_pairs seen base last (DStar ∷ toks) key it is =
+  spread_somewhere seen DStar (left_to base toks) (has_pairs seen None toks) key refl
+    (λ s marks here. left_pairs seen base None toks s marks here) (forget seen last key it) is
+
+pub no_pair_no_match : (base : List ℕ → Bool) (toks : List Tok) (key : List ℕ) → has_pairs (pairs_in key) None toks ≡ false →
+  left_to base toks key ≡ false
+no_pair_no_match base toks key missing = go (left_to base toks key) refl
+  where
+    go : (test : Bool) → left_to base toks key ≡ test → test ≡ false
+    go false is = refl
+    go true is = absurd (clash (has_pairs (pairs_in key) None toks) missing (left_pairs (pairs_in key) base None toks key (marked key) is))
+      where
+        clash : (a : Bool) → a ≡ false → a ≡ true → ⊥
+        clash a one two = grind_qf

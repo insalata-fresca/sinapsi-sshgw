@@ -1,0 +1,63 @@
+-- What a walk through the words of a stage has found so far, and how a reading stops (section 7).
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, [], false, length, true, ℕ, ◌++◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_types.specs use UNKNOWN
+from Rattle.core_types.types use Arg, Link, Node, Opt, Stop, Used
+
+abbrev pub Word : Type 0
+Word = RefValue (List ℕ)
+
+-- "Without a word"
+abbrev pub no_word : ℕ
+no_word = 0xFFFF
+
+-- A stop in sections 7.1 to 7.5 has the class `UNKNOWN`, which is 4.
+abbrev pub unknown : (code detail word : ℕ) → Stop
+unknown code detail word = record { class = UNKNOWN; code = code; detail = detail; word = word }
+
+-- The first problem ends the reading.
+abbrev pub and_then : {A B : Type 0} → Result A Stop → (A → Result B Stop) → Result B Stop
+and_then (Err stop) _ = Err stop
+and_then (Ok value) next = next value
+
+-- A node of the chain, spelled in word `word`
+abbrev pub link : (word : ℕ) → RefValue Node → Link
+link word node = record {
+  word = word;
+  path = record { now = node.now.path };
+  kind = node.now.kind;
+  effect = node.now.effect;
+  flags = node.now.flags;
+}
+
+abbrev pub start : RefValue Node → Walk
+start node = record {
+  node = node;
+  ended = false;
+  has_operand = false;
+  chain = [ link 0 node ];
+  uses = [];
+  values = [];
+}
+
+-- `o`, spelled in word `i`, is used on the last node of the chain, whose number is the length of the chain.
+abbrev pub add_use : Walk → (i : ℕ) → RefValue Opt → (value : Option Word) → Walk
+add_use walk i o value = record walk {
+  uses = walk.uses ++ [
+      record {
+        node = length walk.chain;
+        word = i;
+        name = record { now = o.now.name };
+        effect = o.now.effect;
+        flags = o.now.flags;
+        needs = record { now = o.now.needs };
+        plain = record { now = o.now.plain };
+        value = value;
+      },
+    ];
+}
+
+-- A walk and whether it took a separate value, so that the next index is `i+2` and not `i+1`
+abbrev pub one : Walk → Taken
+one walk = record { walk = walk; two = false }

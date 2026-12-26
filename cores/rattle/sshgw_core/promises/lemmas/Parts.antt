@@ -1,0 +1,411 @@
+-- Each part of a command that CUT accepts is a command of one part (section 3.2), and is valid UTF-8 without control characters
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌*◌,
+    ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.gate_lex.specs use is_digit, peek
+from Rattle.gate_path.specs.Statements use In
+from Rattle.gate_split.specs.Statements use IsSeparator, Stand
+from Rattle.gate_split.specs.Words use has_control, is_control
+from Rattle.gate_split.specs.Cutting use
+    Cut, Next, cut, cut_from, ends_part, first_odd, keep, leave, odd_at, with_byte, with_odd
+from Rattle.gate_split.specs.Cutting use read as reads
+from Rattle.gate_split.specs.Lemmas.Parts use parts_stand
+from Rattle.gate_text.specs use decode, decode_from, is_blank, is_space
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- CUT looks at the two bytes before only in these ways.
+pub record Like (two one two' one' : ℕ) : Type 0 where
+  pub both : (is_digit one && is_digit two) ≡ (is_digit one' && is_digit two')
+  pub digit : is_digit one ≡ is_digit one'
+  pub colon : eqb one 58 ≡ eqb one' 58
+
+next_like : {two one two' one' : ℕ} (b : ℕ) → Like two one two' one' → Like one b one' b
+next_like b it = record { both = ap (is_digit b &&◌) it.digit; digit = refl; colon = refl }
+
+odd_like : (two one two' one' b next : ℕ) → Like two one two' one' → odd_at two one b next ≡ odd_at two' one' b next
+odd_like two one two' one' b next it = grind_qf only (it.both, it.digit, it.colon)
+
+cut_like : (rest : List ℕ) (next : Next) (quote two one two' one' : ℕ) → Like two one two' one'
+    → cut_from next quote two one rest ≡ cut_from next quote two' one' rest
+cut_like [] _ _ _ _ _ _ _ = refl
+cut_like (b ∷ rest) keep quote two one two' one' it = ap (with_byte b) (cut_like rest reads quote one b one' b (next_like b it))
+cut_like (b ∷ rest) leave quote two one two' one' it = cut_like rest reads quote one b one' b (next_like b it)
+cut_like (b ∷ rest) reads quote two one two' one' it =
+    let like = next_like b it in
+    grind_qf only (cut_like rest keep quote one b one' b like, cut_like rest reads (cond (eqb b quote) 0 quote) one b one' b like,
+      cut_like rest reads b one b one' b like, cut_like rest reads 0 one b one' b like, cut_like rest leave 0 one b one' b like,
+      odd_like two one two' one' b (peek rest) it)
+
+-- ---- The first part alone
+
+abbrev Alone : Next → (quote two one : ℕ) → List ℕ → Type 0
+Alone next quote two one part = cut_from next quote two one part ≡ record { first = part; later = []; odd = 0 }
+
+abbrev Stays : Next → Type 0
+Stays reads = ⊤
+Stays keep = ⊤
+Stays leave = ⊥
+
+zero_parts : (o later : ℕ) → first_odd o later ≡ 0 → (o ≡ 0) × (later ≡ 0)
+zero_parts o later is = go (eqb o 0) refl
+  where
+    go : (test : Bool) → eqb o 0 ≡ test → (o ≡ 0) × (later ≡ 0)
+    go true test = (grind only test, grind_qf only (is, test))
+    go false test = absurd (let same : o ≡ 0 = grind_qf only (is, test) in grind only (same, test))
+
+-- The first byte of a part is that of the text, or the part is empty.
+first_peek : (rest : List ℕ) (quote two one : ℕ)
+    → ((cut_from reads quote two one rest).first ≡ []) ⊎ (peek (cut_from reads quote two one rest).first ≡ peek rest)
+first_peek [] _ _ _ = inl refl
+first_peek (b ∷ rest) quote two one =
+    go (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) (not (eqb quote 0)) (eqb b 39 || eqb b 34) (eqb b 59)
+      (eqb b 38 && eqb (peek rest) 38) refl refl refl refl refl
+  where
+    go : (t1 t2 t3 t4 t5 : Bool) → (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ t1 → not (eqb quote 0) ≡ t2
+        → (eqb b 39 || eqb b 34) ≡ t3 → eqb b 59 ≡ t4 → (eqb b 38 && eqb (peek rest) 38) ≡ t5
+        → ((cut_from reads quote two one (b ∷ rest)).first ≡ []) ⊎ (peek (cut_from reads quote two one (b ∷ rest)).first ≡ b)
+    go true _ _ _ _ a _ _ _ _ = inr (grind_qf only a)
+    go false true _ _ _ a b' _ _ _ = inr (grind_qf only (a, b'))
+    go false false true _ _ a b' c _ _ = inr (grind_qf only (a, b', c))
+    go false false false true _ a b' c d _ = inl (grind_qf only (a, b', c, d))
+    go false false false false true a b' c d e = inl (grind_qf only (a, b', c, d, e))
+    go false false false false false a b' c d e = inr (grind_qf only (a, b', c, d, e))
+
+odd_nothing : (two one b next : ℕ) → odd_at two one b next ≡ 0 → odd_at two one b 0 ≡ 0
+odd_nothing two one b next none = grind_qf only none
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ e = (refl, e)
+both false _ e = absurd (cc only e)
+
+-- A "\" that was at the end of the text is at the end of the part, too.
+no_slash : (one b : ℕ) (double : Bool) (rest : List ℕ) (quote : ℕ) → (double && not (eqb (length rest) 0)) ≡ false
+    → (double && not (eqb (length (cut_from reads quote one b rest).first) 0)) ≡ false
+no_slash _ _ false _ _ _ = refl
+no_slash _ _ true [] _ _ = refl
+no_slash _ _ true (x ∷ rest) _ none = absurd (let some : eqb (length (x ∷ rest)) 0 ≡ false = grind in grind_qf only (none, some))
+
+first_alone : (rest : List ℕ) (next : Next) (quote two one : ℕ) → Stays next → (cut_from next quote two one rest).odd ≡ 0
+    → Alone next quote two one (cut_from next quote two one rest).first
+first_alone [] _ _ _ _ _ _ = refl
+first_alone (b ∷ rest) keep quote two one _ even = ap (with_byte b) (first_alone rest reads quote one b tt even)
+first_alone (b ∷ rest) leave quote two one stays _ = absurd stays
+first_alone (b ∷ rest) reads quote two one _ even =
+    go (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) (not (eqb quote 0)) (eqb b 39 || eqb b 34) (eqb b 59)
+      (eqb b 38 && eqb (peek rest) 38) refl refl refl refl refl
+      (first_alone rest keep quote one b tt) (first_alone rest reads (cond (eqb b quote) 0 quote) one b tt)
+      (first_alone rest reads b one b tt) (first_alone rest reads 0 one b tt)
+  where
+    whole : Cut
+    whole = cut_from reads quote two one (b ∷ rest)
+    kept_some : (rest : List ℕ) → not (eqb (length rest) 0) ≡ true → not (eqb (length (cut_from keep quote one b rest).first) 0) ≡ true
+    kept_some [] none = absurd (grind only none)
+    kept_some (x ∷ more) _ = let some : 0 < length (cut_from keep quote one b (x ∷ more)).first = omega in grind only some
+    go : (t1 t2 t3 t4 t5 : Bool) → (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ t1 → not (eqb quote 0) ≡ t2
+        → (eqb b 39 || eqb b 34) ≡ t3 → eqb b 59 ≡ t4 → (eqb b 38 && eqb (peek rest) 38) ≡ t5
+        → ((cut_from keep quote one b rest).odd ≡ 0 → Alone keep quote one b (cut_from keep quote one b rest).first)
+        → ((cut_from reads (cond (eqb b quote) 0 quote) one b rest).odd ≡ 0
+          → Alone reads (cond (eqb b quote) 0 quote) one b (cut_from reads (cond (eqb b quote) 0 quote) one b rest).first)
+        → ((cut_from reads b one b rest).odd ≡ 0 → Alone reads b one b (cut_from reads b one b rest).first)
+        → ((cut_from reads 0 one b rest).odd ≡ 0 → Alone reads 0 one b (cut_from reads 0 one b rest).first)
+        → Alone reads quote two one (cut_from reads quote two one (b ∷ rest)).first
+    go true _ _ _ _ a _ _ _ _ by_keep _ _ _ =
+        let is : whole ≡ with_byte b (cut_from keep quote one b rest) = grind_qf only a in
+        let more = by_keep (ap (λ (c : Cut). c.odd) (sym is) ∙ even) in
+        let (double, some) = both (eqb quote 34 && eqb b 92) (not (eqb (length rest) 0)) a in
+        let some' = kept_some rest some in
+        let test : (eqb quote 34 && eqb b 92 && not (eqb (length (cut_from keep quote one b rest).first) 0)) ≡ true = grind_qf only (double, some') in
+        let alone : Alone reads quote two one (b ∷ (cut_from keep quote one b rest).first) = grind_qf only (test, more) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) alone
+    go false true _ _ _ a t _ _ _ _ by_quote _ _ =
+        let is : whole ≡ with_byte b (cut_from reads (cond (eqb b quote) 0 quote) one b rest) = grind_qf only (a, t) in
+        let more = by_quote (ap (λ (c : Cut). c.odd) (sym is) ∙ even) in
+        let test = no_slash one b (eqb quote 34 && eqb b 92) rest (cond (eqb b quote) 0 quote) a in
+        let alone : Alone reads quote two one (b ∷ (cut_from reads (cond (eqb b quote) 0 quote) one b rest).first) = grind_qf only (test, t, more) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) alone
+    go false false true _ _ a t c _ _ _ _ by_open _ =
+        let is : whole ≡ with_byte b (cut_from reads b one b rest) = grind_qf only (a, t, c) in
+        let more = by_open (ap (λ (c : Cut). c.odd) (sym is) ∙ even) in
+        let test = no_slash one b (eqb quote 34 && eqb b 92) rest b a in
+        let alone : Alone reads quote two one (b ∷ (cut_from reads b one b rest).first) = grind_qf only (test, t, c, more) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) alone
+    go false false false true _ a t c d _ _ _ _ _ =
+        let is : whole ≡ ends_part (cut_from reads 0 one b rest) = grind_qf only (a, t, c, d) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) refl
+    go false false false false true a t c d e _ _ _ _ =
+        let is : whole ≡ ends_part (cut_from leave 0 one b rest) = grind_qf only (a, t, c, d, e) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) refl
+    go false false false false false a t c d e _ _ _ by_plain =
+        let inner = cut_from reads 0 one b rest in
+        let is : whole ≡ with_odd (odd_at two one b (peek rest)) (with_byte b inner) = grind_qf only (a, t, c, d, e) in
+        let (here, later) = zero_parts (odd_at two one b (peek rest)) inner.odd (ap (λ (c : Cut). c.odd) (sym is) ∙ even) in
+        let more = by_plain later in
+        let test = no_slash one b (eqb quote 34 && eqb b 92) rest 0 a in
+        let (odd', amp') = same_ends inner.first (first_peek rest 0 one b) here in
+        let alone : Alone reads quote two one (b ∷ inner.first) = grind_qf only (test, t, c, d, amp', odd', more) in
+        subst (λ (c : Cut). Alone reads quote two one c.first) (sym is) alone
+      where
+        same_ends : (first : List ℕ) → (first ≡ []) ⊎ (peek first ≡ peek rest) → odd_at two one b (peek rest) ≡ 0
+            → (odd_at two one b (peek first) ≡ 0) × ((eqb b 38 && eqb (peek first) 38) ≡ false)
+        same_ends first (inl none) here =
+            (ap (λ f. odd_at two one b (peek f)) none ∙ odd_nothing two one b (peek rest) here,
+              ap (λ f. eqb b 38 && eqb (peek f) 38) none ∙ nothing_after (eqb b 38))
+          where
+            nothing_after : (x : Bool) → (x && eqb 0 38) ≡ false
+            nothing_after true = refl
+            nothing_after false = refl
+        same_ends first (inr same) here = (ap (odd_at two one b) same ∙ here, ap (λ n. eqb b 38 && eqb n 38) same ∙ e)
+
+-- ---- The later parts
+
+-- After a separator no byte before counts: the last one is ";" or "&", which is neither a digit nor a ":".
+settled_like : (two one : ℕ) → (one ≡ 59) ⊎ (one ≡ 38) → Like two one 0 0
+settled_like two one (inl is) = record { both = ap (λ n. is_digit n && is_digit two) is; digit = ap is_digit is; colon = ap (λ n. eqb n 58) is }
+settled_like two one (inr is) = record { both = ap (λ n. is_digit n && is_digit two) is; digit = ap is_digit is; colon = ap (λ n. eqb n 58) is }
+
+abbrev pub OnePartAlone : List ℕ → Type 0
+OnePartAlone part = cut part ≡ ([ part ], 0)
+
+alone_is : (part : List ℕ) (two one : ℕ) → (one ≡ 59) ⊎ (one ≡ 38) → Alone reads 0 two one part → OnePartAlone part
+alone_is part two one before alone =
+    ap (λ (c : Cut). (c.first ∷ c.later, c.odd)) (sym (cut_like part reads 0 two one 0 0 (settled_like two one before)) ∙ alone)
+
+later_alone : (rest : List ℕ) (next : Next) (quote two one : ℕ) → (cut_from next quote two one rest).odd ≡ 0
+    → (part : List ℕ) → In part (cut_from next quote two one rest).later → OnePartAlone part
+later_alone [] _ _ _ _ _ _ there = absurd there
+later_alone (b ∷ rest) keep quote two one even part there = later_alone rest reads quote one b even part there
+later_alone (b ∷ rest) leave quote two one even part there = later_alone rest reads quote one b even part there
+later_alone (b ∷ rest) reads quote two one even part there =
+    go (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) (not (eqb quote 0)) (eqb b 39 || eqb b 34) (eqb b 59)
+      (eqb b 38 && eqb (peek rest) 38) refl refl refl refl refl
+      (λ next quote even there. later_alone rest next quote one b even part there)
+  where
+    whole : Cut
+    whole = cut_from reads quote two one (b ∷ rest)
+    Later : Type 0
+    Later = (next : Next) (quote : ℕ) → (cut_from next quote one b rest).odd ≡ 0 → In part (cut_from next quote one b rest).later → OnePartAlone part
+    -- The byte only goes into the part.
+    puts : (next : Next) (quote' : ℕ) → Later → whole ≡ with_byte b (cut_from next quote' one b rest) → OnePartAlone part
+    puts next quote' later is =
+        later next quote' (ap (λ (c : Cut). c.odd) (sym is) ∙ even) (subst (In part) (ap (λ (c : Cut). c.later) is) there)
+    go : (t1 t2 t3 t4 t5 : Bool) → (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ t1 → not (eqb quote 0) ≡ t2
+        → (eqb b 39 || eqb b 34) ≡ t3 → eqb b 59 ≡ t4 → (eqb b 38 && eqb (peek rest) 38) ≡ t5 → Later → OnePartAlone part
+    go true _ _ _ _ a _ _ _ _ later = puts keep quote later (grind_qf only a)
+    go false true _ _ _ a t _ _ _ later = puts reads (cond (eqb b quote) 0 quote) later (grind_qf only (a, t))
+    go false false true _ _ a t c _ _ later = puts reads b later (grind_qf only (a, t, c))
+    go false false false true _ a t c d _ later =
+        let is : whole ≡ ends_part (cut_from reads 0 one b rest) = grind_qf only (a, t, c, d) in
+        let even' = ap (λ (c : Cut). c.odd) (sym is) ∙ even in
+        elim (subst (In part) (ap (λ (c : Cut). c.later) is) there) [
+        | inl first ↦
+            subst OnePartAlone (sym first)
+              (alone_is (cut_from reads 0 one b rest).first one b (inl (grind only d)) (first_alone rest reads 0 one b tt even'))
+        | inr more ↦ later reads 0 even' more
+        ]
+    go false false false false true a t c d e later =
+        let is : whole ≡ ends_part (cut_from leave 0 one b rest) = grind_qf only (a, t, c, d, e) in
+        let even' = ap (λ (c : Cut). c.odd) (sym is) ∙ even in
+        elim (subst (In part) (ap (λ (c : Cut). c.later) is) there) [
+        | inl first ↦ subst OnePartAlone (sym first) (after_amp rest (both (eqb b 38) (eqb (peek rest) 38) e).1 even')
+        | inr more ↦ later leave 0 even' more
+        ]
+      where
+        after_amp : (rest : List ℕ) → eqb (peek rest) 38 ≡ true → (cut_from leave 0 one b rest).odd ≡ 0
+            → OnePartAlone (cut_from leave 0 one b rest).first
+        after_amp [] none _ = absurd (grind only none)
+        after_amp (x ∷ more) is even = alone_is _ b x (inr (grind only is)) (first_alone more reads 0 b x tt even)
+    go false false false false false a t c d e later =
+        let inner = cut_from reads 0 one b rest in
+        let is : whole ≡ with_odd (odd_at two one b (peek rest)) (with_byte b inner) = grind_qf only (a, t, c, d, e) in
+        let (_, even') = zero_parts (odd_at two one b (peek rest)) inner.odd (ap (λ (c : Cut). c.odd) (sym is) ∙ even) in
+        later reads 0 even' (subst (In part) (ap (λ (c : Cut). c.later) is) there)
+
+-- With `odd` 0 each part alone is one part, with `odd` 0.
+pub parts_alone : (command : List ℕ) → (cut command).1 ≡ 0 → (part : List ℕ) → In part (cut command).0 → OnePartAlone part
+parts_alone command even part (inl is) =
+    subst OnePartAlone (sym is) (ap (λ (c : Cut). (c.first ∷ c.later, c.odd)) (first_alone command reads 0 0 0 tt even))
+parts_alone command even part (inr there) = later_alone command reads 0 0 0 even part there
+
+-- ---- UTF-8
+
+-- Between two scalars nothing of the state counts.
+fresh : (bytes out : List ℕ) (code low high : ℕ) → decode_from out 0 code low high bytes ≡ decode_from out 0 0 0 0 bytes
+fresh [] _ _ _ _ = refl
+fresh (b ∷ rest) out code low high = grind_qf only (fresh rest (out ++ [ b ]) code low high)
+
+abbrev behind : List ℕ → Option (List ℕ) → Option (List ℕ)
+behind front None = None
+behind front (Some scalars) = Some (front ++ scalars)
+
+-- What was read before only stands in front.
+in_front_of : (bytes front out : List ℕ) (left code low high : ℕ)
+    → decode_from (front ++ out) left code low high bytes ≡ behind front (decode_from out left code low high bytes)
+in_front_of [] front out left code low high = go (eqb left 0) refl
+  where
+    go : (test : Bool) → eqb left 0 ≡ test
+        → decode_from (front ++ out) left code low high [] ≡ behind front (decode_from out left code low high [])
+    go true is = grind_qf only is
+    go false is = grind_qf only is
+in_front_of (b ∷ rest) front out left code low high =
+    let one : decode_from (front ++ out ++ [ b ]) left code low high rest ≡ behind front (decode_from (out ++ [ b ]) left code low high rest) =
+      ap (λ o. decode_from o left code low high rest) (append_assoc front out [ b ]) ∙ in_front_of rest front (out ++ [ b ]) left code low high in
+    let last : decode_from (front ++ out ++ [ code * 64 + (b - 0x80) ]) (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF rest
+        ≡ behind front (decode_from (out ++ [ code * 64 + (b - 0x80) ]) (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF rest) =
+      ap (λ o. decode_from o (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF rest) (append_assoc front out [ code * 64 + (b - 0x80) ])
+      ∙ in_front_of rest front (out ++ [ code * 64 + (b - 0x80) ]) (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF in
+    grind_qf only (one, last, in_front_of rest front out 1 (b - 0xC0) 0x80 0xBF,
+      in_front_of rest front out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF),
+      in_front_of rest front out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF),
+      in_front_of rest front out (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF)
+
+record Decoded (out : List ℕ) (left code low high : ℕ) (xs : List ℕ) (c : ℕ) (ys all : List ℕ) : Type 0 where
+  before : List ℕ
+  after : List ℕ
+  first : decode_from out left code low high xs ≡ Some before
+  second : decode ys ≡ Some after
+  is : all ≡ before ++ c ∷ after
+
+-- An ASCII byte belongs to no longer scalar, so UTF-8 can be cut there.
+split_at : (xs : List ℕ) (out : List ℕ) (left code low high c : ℕ) (ys all : List ℕ) → c < 128 → (left ≡ 0) ⊎ (128 ≤ low)
+    → decode_from out left code low high (xs ++ c ∷ ys) ≡ Some all → Decoded out left code low high xs c ys all
+split_at [] out left code low high c ys all small bounds is = go (eqb left 0) refl
+  where
+    go : (test : Bool) → eqb left 0 ≡ test → Decoded out left code low high [] c ys all
+    go false test =
+        let low_first : ltb c low ≡ true = elim bounds [ inl none ↦ absurd (grind only (none, test)) | inr least ↦ grind only (small, least) ] in
+        absurd (grind_qf only (is, test, low_first))
+    go true test =
+        let ascii : ltb c 0x80 ≡ true = grind only small in
+        let zero_ : left ≡ 0 = grind only test in
+        let later : decode_from (out ++ [ c ]) left code low high ys ≡ Some all = grind_qf only (is, test, ascii) in
+        let clean : behind (out ++ [ c ]) (decode ys) ≡ Some all =
+          sym (in_front_of ys (out ++ [ c ]) [] 0 0 0 0) ∙ ap (λ o. decode_from o 0 0 0 0 ys) (append-nil (out ++ [ c ]))
+          ∙ sym (fresh ys (out ++ [ c ]) code low high) ∙ ap (λ l. decode_from (out ++ [ c ]) l code low high ys) (sym zero_) ∙ later in
+        by_rest (decode ys) refl clean test
+      where
+        by_rest : (rest : Option (List ℕ)) → decode ys ≡ rest → behind (out ++ [ c ]) (decode ys) ≡ Some all → eqb left 0 ≡ true
+            → Decoded out left code low high [] c ys all
+        by_rest None none clean _ = absurd (cc only (clean, ap (behind (out ++ [ c ])) none))
+        by_rest (Some after) some clean test =
+            let joined : out ++ [ c ] ++ after ≡ all = cc only (clean, ap (behind (out ++ [ c ])) some) in
+            record { before = out; after = after; first = grind_qf only test; second = some; is = sym joined ∙ append_assoc out [ c ] after }
+split_at (b ∷ xs) out left code low high c ys all small bounds is =
+    go (λ out left code low high bounds is. split_at xs out left code low high c ys all small bounds is) (eqb left 0) refl
+  where
+    Later : Type 0
+    Later = (out : List ℕ) (left code low high : ℕ) → (left ≡ 0) ⊎ (128 ≤ low) → decode_from out left code low high (xs ++ c ∷ ys) ≡ Some all
+        → Decoded out left code low high xs c ys all
+    carry : (out' : List ℕ) (left' code' low' high' : ℕ) → Decoded out' left' code' low' high' xs c ys all
+        → decode_from out left code low high (b ∷ xs) ≡ decode_from out' left' code' low' high' xs
+        → Decoded out left code low high (b ∷ xs) c ys all
+    carry _ _ _ _ _ it same = record { before = it.before; after = it.after; first = same ∙ it.first; second = it.second; is = it.is }
+
+    from_two : (test : Bool) → (n : ℕ) → 128 ≤ n → 128 ≤ cond test n 0x80
+    from_two true n least = least
+    from_two false _ _ = omega
+
+    lead : Later → (t1 t2 t3 t4 t5 : Bool) → eqb left 0 ≡ true → ltb b 0x80 ≡ t1 → ltb b 0xC2 ≡ t2 → ltb b 0xE0 ≡ t3 → ltb b 0xF0 ≡ t4 → ltb b 0xF5 ≡ t5
+        → Decoded out left code low high (b ∷ xs) c ys all
+    lead more true _ _ _ _ z a _ _ _ _ =
+        carry (out ++ [ b ]) left code low high
+          (more (out ++ [ b ]) left code low high bounds (grind_qf only (is, z, a))) (grind_qf only (z, a))
+    lead more false true _ _ _ z a b' _ _ _ = absurd (grind_qf only (is, z, a, b'))
+    lead more false false true _ _ z a b' d _ _ =
+        carry out 1 (b - 0xC0) 0x80 0xBF
+          (more out 1 (b - 0xC0) 0x80 0xBF (inr omega) (grind_qf only (is, z, a, b', d))) (grind_qf only (z, a, b', d))
+    lead more false false false true _ z a b' d e _ =
+        carry out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF)
+          (more out 2 (b - 0xE0) (cond (eqb b 0xE0) 0xA0 0x80) (cond (eqb b 0xED) 0x9F 0xBF)
+            (inr (from_two (eqb b 0xE0) 0xA0 omega)) (grind_qf only (is, z, a, b', d, e))) (grind_qf only (z, a, b', d, e))
+    lead more false false false false true z a b' d e f =
+        carry out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF)
+          (more out 3 (b - 0xF0) (cond (eqb b 0xF0) 0x90 0x80) (cond (eqb b 0xF4) 0x8F 0xBF)
+            (inr (from_two (eqb b 0xF0) 0x90 omega)) (grind_qf only (is, z, a, b', d, e, f))) (grind_qf only (z, a, b', d, e, f))
+    lead more false false false false false z a b' d e f = absurd (grind_qf only (is, z, a, b', d, e, f))
+
+    follow : Later → (t1 : Bool) → eqb left 0 ≡ false → (ltb b low || ltb high b) ≡ t1 → Decoded out left code low high (b ∷ xs) c ys all
+    follow more true z a = absurd (grind_qf only (is, z, a))
+    follow more false z a =
+        let out' = cond (eqb left 1) (out ++ [ code * 64 + (b - 0x80) ]) out in
+        carry out' (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF
+          (more out' (left - 1) (code * 64 + (b - 0x80)) 0x80 0xBF (inr omega) (grind_qf only (is, z, a)))
+          (grind_qf only (z, a))
+
+    go : Later → (test : Bool) → eqb left 0 ≡ test → Decoded out left code low high (b ∷ xs) c ys all
+    go more true z = lead more (ltb b 0x80) (ltb b 0xC2) (ltb b 0xE0) (ltb b 0xF0) (ltb b 0xF5) z refl refl refl refl refl
+    go more false z = follow more (ltb b low || ltb high b) z refl
+
+-- ---- Each part of a text without control characters
+
+no_control_in : (one two : List ℕ) → has_control (one ++ two) ≡ false → (has_control one ≡ false) × (has_control two ≡ false)
+no_control_in [] two e = (refl, e)
+no_control_in (c ∷ one) two e = go (is_control c) refl (no_control_in one two)
+  where
+    go : (test : Bool) → is_control c ≡ test → (has_control (one ++ two) ≡ false → (has_control one ≡ false) × (has_control two ≡ false))
+        → (has_control (c ∷ one) ≡ false) × (has_control two ≡ false)
+    go true is _ = absurd (grind_qf only (e, is))
+    go false is later = let (a, b) = later (grind_qf only (e, is)) in (grind_qf only (is, a), b)
+
+-- Valid UTF-8 without a control character
+abbrev pub IsClean : List ℕ → Type 0
+IsClean text = (scalars : List ℕ) × (decode text ≡ Some scalars) × (has_control scalars ≡ false)
+
+clean_cut : (before after : List ℕ) (c : ℕ) → c < 128 → IsClean (before ++ c ∷ after) → IsClean before × IsClean after
+clean_cut before after c small (scalars, is, quiet) =
+    let it = split_at before [] 0 0 0 0 c after scalars small (inl refl) is in
+    let (one, two) = no_control_in it.before (c ∷ it.after) (ap has_control (sym it.is) ∙ quiet) in
+    let (_, three) = no_control_in [ c ] it.after two in
+    ((it.before, it.first, one), (it.after, it.second, three))
+
+pub parts_clean : (parts : List (List ℕ)) (before rest : List ℕ) → Stand before parts rest → IsClean rest
+    → (part : List ℕ) → In part parts → IsClean part
+parts_clean [] _ _ stands _ _ _ = absurd stands
+parts_clean (first ∷ []) before rest stands clean part (inl is) = subst IsClean (sym (is ∙ stands.0)) clean
+parts_clean (first ∷ []) before rest stands clean part (inr none) = absurd none
+parts_clean (first ∷ next ∷ later) before rest (sep, after, sort, whole, _, _, _, more) clean part there =
+    let (one, two) = go sort in
+    elim there [
+    | inl is ↦ subst IsClean (sym is) one
+    | inr in_later ↦ parts_clean (next ∷ later) (before ++ first ++ sep) after more two part in_later
+    ]
+  where
+    go : IsSeparator sep → IsClean first × IsClean after
+    go (inl semi) =
+        clean_cut first after 59 omega
+          (subst IsClean (sym whole ∙ ap (λ sep. first ++ sep ++ after) semi ∙ append_assoc first [ 59 ] after) clean)
+    go (inr amps) =
+        let (one, two) = clean_cut first (38 ∷ after) 38 omega
+          (subst IsClean (sym whole ∙ ap (λ sep. first ++ sep ++ after) amps ∙ append_assoc first [ 38, 38 ] after) clean) in
+        (one, (clean_cut [] after 38 omega two).1)
+
+-- ---- A byte that isn't blank
+
+in_two : (b : ℕ) (xs : List ℕ) → In b xs → (before : List ℕ) × (after : List ℕ) × (xs ≡ before ++ b ∷ after)
+in_two _ [] there = absurd there
+in_two b (x ∷ rest) (inl is) = ([], rest, ap (◌∷ rest) (sym is))
+in_two b (x ∷ rest) (inr there) = let (before, after, is) = in_two b rest there in (x ∷ before, after, ap (x ∷◌) is)
+
+not_blank : (scalars : List ℕ) (b : ℕ) → In b scalars → is_space b ≡ false → is_blank scalars ≡ false
+not_blank [] _ there _ = absurd there
+not_blank (x ∷ rest) b (inl is) visible = let here : is_space x ≡ false = ap is_space (sym is) ∙ visible in grind_qf only here
+not_blank (x ∷ rest) b (inr there) visible = let later = not_blank rest b there visible in go (is_space x) later
+  where
+    go : (test : Bool) → is_blank rest ≡ false → (test && is_blank rest) ≡ false
+    go true later = later
+    go false _ = refl
+
+-- A text with a byte from "!" to "~" isn't blank.
+pub visible_not_blank : (text scalars : List ℕ) (b : ℕ) → decode text ≡ Some scalars → In b text → 33 ≤ b → b ≤ 126 → is_blank scalars ≡ false
+visible_not_blank text scalars b is there low high =
+    let (before, after, cut_) = in_two b text there in
+    let it = split_at before [] 0 0 0 0 b after scalars (omega only high) (inl refl) (ap decode (sym cut_) ∙ is) in
+    let inside : In b scalars = subst (In b) (sym it.is) (in_middle it.before it.after) in
+    not_blank scalars b inside (is_visible b low high)
+  where
+    in_middle : (one two : List ℕ) → In b (one ++ b ∷ two)
+    in_middle [] _ = inl refl
+    in_middle (_ ∷ one) two = inr (in_middle one two)
+    is_visible : (b : ℕ) → 33 ≤ b → b ≤ 126 → is_space b ≡ false
+    is_visible b low high = grind only (low, high)

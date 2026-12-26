@@ -20,13 +20,19 @@ GOOS=linux GOARCH=amd64 "${GO:-go}" build -trimpath -buildvcs=false \
   -o "dist/$name/sinapsi-sshgw" ./cmd/sinapsi-sshgw
 files="LICENSE THIRD_PARTY_NOTICES UNICODE-LICENSE.txt config.env.example servers.json.example site.json.example"
 # shellcheck disable=SC2086
-cp $files rules/rules.json "dist/$name/"
+cp $files "dist/$name/"
+mkdir "dist/$name/rules"
+tables="00-policy.txt 10-text.txt 20-system.txt 30-services.txt"
+for file in $tables; do
+  cp "rules/table/$file" "dist/$name/rules/$file"
+  files="$files rules/$file"
+done
 cd "dist/$name"
 # shellcheck disable=SC2086
-sha256sum $files rules.json sinapsi-sshgw > SHA256SUMS
+sha256sum $files sinapsi-sshgw > SHA256SUMS
 cd ..
-chmod 755 "$name" "$name/sinapsi-sshgw"
-(cd "$name" && chmod 644 $files rules.json SHA256SUMS)
+chmod 755 "$name" "$name/rules" "$name/sinapsi-sshgw"
+(cd "$name" && chmod 644 $files SHA256SUMS)
 # Fixed order, owner and time, so that the same commit gives the same archive.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git show -s --format=%ct HEAD)" -cf - "$name" | gzip -n -9 > "$name.tar.gz"
 sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"

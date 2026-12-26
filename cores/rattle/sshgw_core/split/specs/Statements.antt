@@ -1,0 +1,60 @@
+-- What the split promises, beside its exact definition
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_split.types use Stage
+from Rattle.gate_lex.specs use EndsOutside, Segments, is_digit, lex
+from Rattle.gate_path.specs use In
+from Rattle.gate_split.specs.Cutting use cut
+from Rattle.gate_split.specs.Words use read_command
+
+-- ";" or "&&"
+abbrev pub IsSeparator : List ℕ → Type 0
+IsSeparator sep = (sep ≡ [ 59 ]) ⊎ (sep ≡ [ 38, 38 ])
+
+-- None of them stands outside of quotes, where the first byte does.
+abbrev pub HoldsNoSeparator : List ℕ → Type 0
+HoldsNoSeparator part =
+  (before sep after : List ℕ) → IsSeparator sep → before ++ sep ++ after ≡ part → EndsOutside before → ⊥
+
+-- These parts make up `rest`, with one separator between two of them, where `before` stands before `rest`. Each part
+-- begins outside of quotes and holds no separator there. Each separator stands outside of quotes, and so does the end of
+-- the last part, if LEX accepts it.
+abbrev pub Stand : (before : List ℕ) → (parts : List (List ℕ)) → (rest : List ℕ) → Type 0
+Stand before [] rest = ⊥
+Stand before (part ∷ []) rest =
+  (part ≡ rest) × EndsOutside before × HoldsNoSeparator part
+  × ((segments : Segments) → lex part ≡ Ok segments → EndsOutside (before ++ part))
+Stand before (part ∷ next ∷ later) rest =
+  (sep : List ℕ) × (after : List ℕ) × IsSeparator sep × (part ++ sep ++ after ≡ rest)
+  × EndsOutside before × HoldsNoSeparator part × EndsOutside (before ++ part)
+  × Stand (before ++ part ++ sep) (next ∷ later) after
+
+-- Statements 1 and 2
+abbrev pub PartsStand : Type 0
+PartsStand = (command : List ℕ) → Stand [] (cut command).0 command
+
+-- Statement 1: without a separator outside of quotes there is one part, the command.
+abbrev pub OnePart : Type 0
+OnePart = (command : List ℕ) → HoldsNoSeparator command → (cut command).0 ≡ [ command ]
+
+-- Statement 3: no stage list comes out of a command with two digits directly before a ">" outside of quotes.
+abbrev pub DigitsRefused : Type 0
+DigitsRefused = (before after : List ℕ) (two one : ℕ) (directory : List ℕ) (stages : List Stage) →
+  is_digit two ≡ true → is_digit one ≡ true → EndsOutside (before ++ [ two, one ]) →
+  read_command (before ++ [ two, one, 62 ] ++ after) directory ≢ Ok stages
+
+-- Statement 3: nor out of one with a ":" directly before a "~" outside of quotes.
+abbrev pub TildeRefused : Type 0
+TildeRefused = (before after : List ℕ) (directory : List ℕ) (stages : List Stage) → EndsOutside (before ++ [ 58 ]) →
+  read_command (before ++ [ 58, 126 ] ++ after) directory ≢ Ok stages
+
+-- Statement 3: nor out of one with a part that holds "&>" outside of quotes. In "a &&>/dev/null b" the second "&" belongs
+-- to the separator, so no part holds "&>" there, and that command does have stages.
+abbrev pub AmpersandRefused : Type 0
+AmpersandRefused = (command part before after : List ℕ) (directory : List ℕ) (stages : List Stage) →
+  In part (cut command).0 → before ++ [ 38, 62 ] ++ after ≡ part → EndsOutside before →
+  read_command command directory ≢ Ok stages

@@ -1,0 +1,104 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use drop, length, true, [], ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+use Rattle.core_kinds.specs as specs
+use Rattle.core_kinds.crate.given as given
+
+abbrev pub pattern-strip {𝓁} : given.pattern-strip-given {𝓁, _}
+pattern-strip = record { loop-p = λ now. specs.strip now.p-iterator now.rest.now ≡ specs.strip now.prefix.now now.s.now }
+
+abbrev pub pattern-word_leads {𝓁} : given.pattern-word_leads-given {𝓁, _}
+pattern-word_leads = record {
+  loop-w = λ now.
+      specs.word_leads now.w-iterator now.again now.next.now now.mine.now now.rest.now
+      ≡ specs.word_leads now.words.now now.again now.next.now now.mine.now now.rest.now;
+}
+
+abbrev pub pattern-row {𝓁} : given.pattern-row-given {𝓁, _}
+pattern-row = record {
+  ends = λ now.
+      (now.mine ≡ specs.earlier now.part.now now.next.now (drop now.at now.v.now)) × (now.at ≤ length now.v.now);
+  ends-measure = λ now. now.at;
+}
+
+abbrev pub pattern-fits_pattern {𝓁} : given.pattern-fits_pattern-given {𝓁, _}
+pattern-fits_pattern = record {
+  loop-at = λ now. (now.set ≡ specs.sets (drop now.at now.parts.now) now.v.now) × (now.at ≤ length now.parts.now);
+  loop-at-measure = λ now. now.at;
+}
+
+-- ---- `HOSTNAME`
+
+abbrev pub hostname-all_hex {𝓁} : given.hostname-all_hex-given {𝓁, _}
+hostname-all_hex = record { loop-c! = λ now. specs.all specs.is_hex now.c!-iterator ≡ specs.all specs.is_hex now.bytes!.now }
+
+abbrev pub hostname-all_host_bytes {𝓁} : given.hostname-all_host_bytes-given {𝓁, _}
+hostname-all_host_bytes = record { loop-c! = λ now. specs.all specs.is_host_byte now.c!-iterator ≡ specs.all specs.is_host_byte now.bytes!.now }
+
+abbrev pub hostname-count {𝓁} : given.hostname-count-given {𝓁, _}
+hostname-count = record {
+  loop-x = λ now. (now.n + specs.count now.c now.x-iterator ≡ specs.count now.c now.bytes.now) × (now.n + length now.x-iterator ≤ length now.bytes.now);
+}
+
+abbrev pub hostname-is_mapped {𝓁} : given.hostname-is_mapped-given {𝓁, _}
+hostname-is_mapped = record {
+  zeros = λ now. specs.after_zeros now.rest.now ≡ specs.after_zeros now.h.now;
+  zeros-measure = λ now. length now.rest;
+}
+
+abbrev pub hostname-before_colon {𝓁} : given.hostname-before_colon-given {𝓁, _}
+hostname-before_colon = record { loop-c = λ now. now.out ++ specs.before_colon now.c-iterator ≡ specs.before_colon now.h.now }
+
+abbrev pub hostname-without_dot {𝓁} : given.hostname-without_dot-given {𝓁, _}
+hostname-without_dot = record {
+  bytes = λ now. now.out ++ specs.without_dot now.rest.now ≡ specs.without_dot now.v.now;
+  bytes-measure = λ now. length now.rest;
+}
+
+abbrev pub hostname-split_dots {𝓁} : given.hostname-split_dots-given {𝓁, _}
+hostname-split_dots = record { loop-c = λ now. now.parts ++ specs.split_dots now.part now.c-iterator ≡ specs.split_dots [] now.v.now }
+
+abbrev pub hostname-number {𝓁} : given.hostname-number-given {𝓁, _}
+hostname-number = record {
+  loop-c = λ now.
+      (specs.number now.n now.c-iterator ≡ specs.number 0 now.p.now)
+      × (specs.all specs.is_digit now.c-iterator ≡ true)
+      × (length now.c-iterator ≤ 3)
+      × (now.n ≤ 999)
+      × (1 ≤ length now.c-iterator → now.n ≤ 99)
+      × (2 ≤ length now.c-iterator → now.n ≤ 9)
+      × (3 ≤ length now.c-iterator → now.n ≤ 0);
+}
+
+abbrev pub hostname-all_numeric {𝓁} : given.hostname-all_numeric-given {𝓁, _}
+hostname-all_numeric = record { loop-p = λ now. specs.all specs.is_numeric now.p-iterator ≡ specs.all specs.is_numeric now.parts.now }
+
+abbrev pub hostname-all_octets {𝓁} : given.hostname-all_octets-given {𝓁, _}
+hostname-all_octets = record { loop-p = λ now. specs.all specs.is_octet now.p-iterator ≡ specs.all specs.is_octet now.parts.now }
+
+abbrev pub hostname-any_empty {𝓁} : given.hostname-any_empty-given {𝓁, _}
+hostname-any_empty = record { loop-p = λ now. specs.any specs.is_empty now.p-iterator ≡ specs.any specs.is_empty now.parts.now }
+
+-- ---- The other kinds
+
+abbrev pub kinds-is_host {𝓁} : given.kinds-is_host-given {𝓁, _}
+kinds-is_host = record { loop-b = λ now. specs.any (specs.host_after now.v.now) now.b-iterator ≡ specs.any (specs.host_after now.v.now) now.words.now }
+
+abbrev pub kinds-lower {𝓁} : given.kinds-lower-given {𝓁, _}
+kinds-lower = record { loop-c = λ now. now.lowered ++ specs.lower now.c-iterator ≡ specs.lower now.bytes.now }
+
+abbrev pub kinds-cut_scheme {𝓁} : given.kinds-cut_scheme-given {𝓁, _}
+kinds-cut_scheme = record {
+  bytes = λ now. specs.cut_scheme now.before now.rest.now ≡ specs.cut_scheme [] now.v.now;
+  bytes-measure = λ now. length now.rest;
+}
+
+abbrev pub kinds-all_url_bytes {𝓁} : given.kinds-all_url_bytes-given {𝓁, _}
+kinds-all_url_bytes = record { loop-c = λ now. specs.all specs.is_url_byte now.c-iterator ≡ specs.all specs.is_url_byte now.bytes.now }
+
+abbrev pub kinds-authority {𝓁} : given.kinds-authority-given {𝓁, _}
+kinds-authority = record { loop-c = λ now. now.out ++ specs.authority now.c-iterator ≡ specs.authority now.r.now }
+
+abbrev pub kinds-all_unit_bytes {𝓁} : given.kinds-all_unit_bytes-given {𝓁, _}
+kinds-all_unit_bytes = record { loop-c = λ now. specs.all specs.is_unit_byte now.c-iterator ≡ specs.all specs.is_unit_byte now.bytes.now }

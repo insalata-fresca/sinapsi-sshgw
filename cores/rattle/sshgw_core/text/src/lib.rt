@@ -3,7 +3,10 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod folded;
 mod table;
+
+pub use folded::{Place, fold, join_keys, key_from, next_place};
 
 use table::LOWER;
 
@@ -84,27 +87,44 @@ pub fn lower(u: u16) -> u16
     if 0xD800 <= u && u <= 0xDFFF {
         return u;
     }
-    for &row in &LOWER {
-        if row / 65536 == u as u32 {
-            return (row % 65536) as u16;
+    // The rows are in the order of their first halves, so half of those that are left can go each time.
+    let mut low: usize = 0;
+    let mut high: usize = 1172;
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if LOWER[middle] / 65536 <= u as u32 {
+            low = middle;
+        } else {
+            high = middle;
         }
     }
-    u
+    let row = LOWER[low];
+    if row / 65536 == u as u32 { (row % 65536) as u16 } else { u }
 }
 
 /// `KEY` of a string, or the empty key if it isn't UTF-8.
 pub fn key(bytes: &[u8]) -> Vec<u16>
     ensures { result ≡ specs.key bytes.now }
 {
+    match decode(bytes) {
+        None => Vec::new(),
+        Some(scalars) => fold(&scalars),
+    }
+}
+
+/// `UNITS` of a string, or none if it isn't UTF-8.
+pub fn units(bytes: &[u8]) -> Vec<u16>
+    ensures { result ≡ specs.units_of bytes.now }
+{
     let mut out = Vec::new();
     if let Some(scalars) = decode(bytes) {
         for &c in &scalars {
             if c < 0x10000 {
-                out.push(lower(c as u16));
+                out.push(c as u16);
             } else {
                 let d = c - 0x10000;
-                out.push(lower((0xD800 + d / 1024 % 1024) as u16));
-                out.push(lower((0xDC00 + d % 1024) as u16));
+                out.push((0xD800 + d / 1024 % 1024) as u16);
+                out.push((0xDC00 + d % 1024) as u16);
             }
         }
     }

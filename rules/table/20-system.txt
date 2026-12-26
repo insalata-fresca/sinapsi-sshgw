@@ -1,0 +1,671 @@
+# Debian 13/12. Each trial ran in a container without network, traced with strace.
+words journal-lines short short-full short-iso short-iso-precise short-precise short-monotonic short-delta short-unix with-unit cat
+words journal-fields MESSAGE MESSAGE_ID PRIORITY SYSLOG_IDENTIFIER SYSLOG_PID _PID _COMM _EXE _UID _GID _SYSTEMD_UNIT _SYSTEMD_USER_UNIT _BOOT_ID _HOSTNAME __REALTIME_TIMESTAMP __MONOTONIC_TIMESTAMP __CURSOR UNIT JOB_RESULT EXIT_STATUS
+
+tool journalctl
+  source journalctl(1), systemd 257/252, Debian 13/12
+  trial Debian 13, empty journal. No live unit or log data.
+  row journalctl : leaf 0-8 interleave
+    # Only messages with this value in the field.
+    slot pattern(once(_PID= _UID= _GID= _COMM= _EXE= _SYSTEMD_UNIT= _SYSTEMD_USER_UNIT= _TRANSPORT= _HOSTNAME= _BOOT_ID= SYSLOG_IDENTIFIER= PRIORITY= MESSAGE_ID= UNIT= CONTAINER_NAME= CONTAINER_ID=) some(a-z A-Z 0-9 chars("._@:/-")))
+    opt --no-pager --utc -q -k --list-boots --disk-usage none
+    opt -b --boot optional number
+    opt -n --lines either pattern(some(0-9))
+    opt -u --unit --user-unit either pattern(some(a-z A-Z 0-9 chars("._@*-"))) repeat
+    opt --since --until either text dash # Parses a timestamp or relative time.
+    opt -g --grep either text # Matches the message with a regular expression.
+    opt --case-sensitive optional word(yes no true false 1 0)
+    opt -t either text repeat # Compares the syslog identifier.
+    opt -p either word(0 1 2 3 4 5 6 7 emerg alert crit err warning notice info debug)
+    opt --output-fields either list("," @journal-fields)
+    opt -o --output either word(@journal-lines json json-pretty json-sse json-seq) needs(--output-fields) plain(@journal-lines)
+    # Removes old archives. The one use of this tool that writes.
+    opt --vacuum-time attached pattern(once(chars("123456789")) any(0-9) maybe(s min h d)) effect=2
+    opt --vacuum-size attached pattern(once(chars("123456789")) any(0-9) maybe(K M G T)) effect=2
+    opt --vacuum-files attached pattern(once(chars("123456789")) any(0-9)) effect=2
+    pass journalctl --no-pager -u demo.service --since -1h --until now -n 1 -o json --output-fields=MESSAGE,_PID -g demo --case-sensitive=yes --utc -q
+    pass journalctl -b-1 -n1 -udemo.service -oshort -gdemo -p4 -tdemo
+    pass journalctl --list-boots --no-pager
+    pass journalctl _COMM=demo --since -1h -n 5 --no-pager
+    pass journalctl --disk-usage
+    pass journalctl -b -k -p warning -t demo --lines=1 --output=short
+    pass journalctl --user-unit=demo.service --grep=demo --since=-1h --until=now
+    pass journalctl --vacuum-time=7d
+    refuse journalctl --output=unknown
+    refuse journalctl --vacuum-files=0
+
+words unit-properties Id Names LoadState ActiveState SubState UnitFileState FragmentPath DropInPaths Result Type MainPID ControlPID ExecMainPID ExecMainCode ExecMainStatus NRestarts Restart RestartUSec
+words unit-properties LastTriggerUSec NextElapseUSecMonotonic NextElapseUSecRealtime TimersCalendar TimersMonotonic Persistent Unit Triggers TriggeredBy Job NeedDaemonReload
+words unit-properties WorkingDirectory NoNewPrivileges DynamicUser ProtectSystem ProtectHome PrivateTmp PrivateNetwork ReadWritePaths ReadOnlyPaths CapabilityBoundingSet AmbientCapabilities
+words unit-properties StartLimitIntervalUSec StartLimitBurst StartLimitAction RestartUSecNext TimeoutStartUSec TimeoutStopUSec RuntimeMaxUSec WatchdogUSec OOMPolicy OOMScoreAdjust KillMode
+words unit-properties After Before Requires Requisite Wants WantedBy RequiredBy BindsTo PartOf Conflicts Slice StatusText StatusErrno SourcePath Following Listen Accept NConnections
+words unit-properties LimitNOFILE LimitNPROC CPUQuotaPerSecUSec CPUWeight CPUAccounting IOWeight ConditionResult AssertResult ConditionTimestamp StandardOutput StandardError SyslogIdentifier
+words unit-properties ActiveEnterTimestamp ActiveExitTimestamp InactiveEnterTimestamp InactiveExitTimestamp ExecMainStartTimestamp ExecMainExitTimestamp StateChangeTimestamp ActiveEnterTimestampMonotonic MemoryCurrent MemoryPeak MemoryMax MemoryHigh MemoryLow MemorySwapMax MemorySwapCurrent CPUUsageNSec TasksCurrent TasksMax ControlGroup InvocationID User Group
+block unit-display
+  opt --no-pager --all --plain --no-legend --failed none
+  opt --type either list("," service timer socket target mount path slice scope device automount swap)
+  opt --state either list("," loaded active inactive failed running exited dead enabled disabled masked static waiting activating deactivating)
+end
+
+tool systemctl
+  source systemctl(1), systemd 257/252, Debian 13/12. --no-legend checked with the binary.
+  trial Debian 13/12, no system manager. Bus queries fail. get-default reads local unit files.
+  # Without a subcommand it lists units, with their descriptions: the exception at list-units holds here too.
+  # These options don't change what a restart does.
+  row systemctl : bare
+    use unit-display
+    pass systemctl --failed --no-pager
+    pass systemctl --no-pager is-active demo.service
+    refuse systemctl --user
+  row systemctl show : leaf 0-64 interleave needs-selector
+    use unit-display
+    opt --user none
+    slot pattern(some(a-z A-Z 0-9 chars("._@-")))
+    opt -p --property either list("," @unit-properties) repeat selector
+    opt --value none
+    pass systemctl show -pMainPID demo.service
+    pass systemctl show demo.service -p MainPID --property=ActiveState,SubState --value
+    refuse systemctl show demo.service
+  # Shows the command lines of the processes of the named services, and their last lines in the journal.
+  # Not for a slice, a scope
+  # or a name with @: the service manager of a user can show the processes of many units of this user.
+  row systemctl status : leaf 1-8 interleave
+    use unit-display
+    opt -l --full --user none
+    opt -n --lines either pattern(some(0-9))
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("_-")) maybe(.service .socket .timer .mount .automount .path .target .device .swap))
+    pass systemctl status demo.service --no-pager
+    pass systemctl status demo -n 20
+    refuse systemctl status user@1000.service
+    refuse systemctl status
+    refuse systemctl status system.slice
+  row systemctl is-active : leaf 1-64 interleave
+    also systemctl is-enabled
+    also systemctl is-failed
+    use unit-display
+    opt --user none
+    slot pattern(some(a-z A-Z 0-9 chars("._@-")))
+    pass systemctl is-enabled demo.service
+    pass systemctl is-failed demo.service
+    refuse systemctl is-active
+  # Exception from rule 6: the column with the description can't be left out. A unit that systemd-run started
+  # without a description carries its command line there.
+  row systemctl list-units : leaf 0-64 interleave
+    also systemctl list-timers
+    also systemctl list-unit-files
+    use unit-display
+    opt --user none
+    slot pattern(some(a-z A-Z 0-9 chars("._@*-")))
+    pass systemctl list-units --type=service --state=running --all --plain --no-legend
+    pass systemctl list-timers --user --no-pager
+    pass systemctl list-unit-files --failed
+    refuse systemctl list-units --type=unknown
+
+  row systemctl list-sockets : leaf 0-0
+    also systemctl list-jobs
+    also systemctl is-system-running
+    also systemctl get-default
+    use unit-display
+    pass systemctl list-sockets --no-pager --no-legend
+    pass systemctl list-jobs
+    pass systemctl is-system-running
+    pass systemctl get-default
+    refuse systemctl get-default demo
+  row systemctl list-dependencies : leaf 0-1
+    slot pattern(some(a-z A-Z 0-9 chars("._@-")))
+    pass systemctl list-dependencies demo.service
+    refuse systemctl list-dependencies demo.service other.service
+
+  row systemctl restart : leaf 1-1 effect=2
+    also systemctl reload
+    slot listed(units)
+    pass systemctl restart demo.service
+    pass systemctl reload demo.service
+    refuse systemctl restart
+    refuse systemctl restart other.service
+
+tool systemd-analyze
+  source systemd-analyze(1), Debian 13/12
+  trial Debian 13, traced.
+  row systemd-analyze : leaf 0-0 needs-selector
+    opt --version none selector
+    pass systemd-analyze --version
+    refuse systemd-analyze --unknown
+
+tool systemd-cgtop
+  source systemd-cgtop(1), Debian 13/12
+  trial Debian 13, reads cgroup counters.
+  row systemd-cgtop : leaf 0-0 needs-selector
+    # Without a number it runs until somebody stops it, if it has a terminal.
+    opt -b none selector needs(-n)
+    opt -n either word(1 2 3 4 5)
+    pass systemd-cgtop -b -n1
+    refuse systemd-cgtop -b
+    refuse systemd-cgtop -n1
+
+tool hostnamectl
+  source hostnamectl(1), Debian 13/12
+  trial Debian 13, no system bus. Asks the bus, which can start the hostname service.
+  row hostnamectl : leaf 1-1
+    slot word(status)
+    pass hostnamectl status
+    refuse hostnamectl unknown
+
+tool dmesg
+  source dmesg(1), Debian 13/12
+  trial Debian 13, kernel log unavailable.
+  # Exception: the records of the start can hold the command line of the kernel, whose file is refused. The same lines can
+  # come out of journalctl. Keep no credential there.
+  row dmesg : leaf 0-0
+    opt -T none
+    pass dmesg -T
+    refuse dmesg --unknown
+
+tool logread
+  source OpenWrt ubox master, log/logread.c, getopt and lines, 2026-12-25
+  trial none: OpenWrt ubox absent.
+  row logread : leaf 0-0
+    opt -l either pattern(some(0-9))
+    pass logread
+    pass logread -l 5
+    refuse logread --unknown
+
+tool last
+  source last(1), util-linux 2.38.1, Debian 12
+  trial Debian 12, reads empty /var/log/wtmp and local time settings. Absent in Debian 13.
+  row last : leaf 0-0
+    pass last
+    refuse last --unknown
+
+tool who
+  source who(1), Debian 13/12
+  trial Debian 13, checks login records.
+  row who : leaf 0-0
+    opt -b -u none
+    pass who
+    pass who -b
+    pass who -u
+    refuse who --unknown
+
+tool whoami
+  source whoami(1), Debian 13/12
+  trial Debian 13, traced.
+  row whoami : leaf 0-0
+    pass whoami
+    refuse whoami --unknown
+
+tool id
+  source id(1), Debian 13/12
+  trial Debian 13, traced.
+  row id : leaf 0-1
+    opt -u none
+    opt -n none needs(-u)
+    slot pattern(some(a-z A-Z 0-9 chars("_.-")))
+    pass id
+    pass id -u
+    pass id -un root
+    refuse id -n
+
+tool getent
+  source getent(1), Debian 13/12
+  trial Debian 13/12, NSS files, local cache socket and resolver attempts. Missing keys return 2.
+  row getent : group sends
+    pass getent hosts demo.invalid
+    refuse getent unknown demo.invalid
+  row getent hosts : leaf 1-63
+    also getent ahosts
+    also getent ahostsv4
+    also getent ahostsv6
+    slot host
+    pass getent hosts demo.invalid
+    pass getent ahostsv4 192.0.2.1
+    refuse getent hosts
+  row getent aliases : leaf 1-1
+    also getent ethers
+    also getent group
+    also getent initgroups
+    also getent netgroup
+    also getent networks
+    also getent protocols
+    also getent rpc
+    also getent services
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass getent aliases demo
+    pass getent ethers demo
+    pass getent group 0
+    pass getent initgroups demo
+    pass getent netgroup demo
+    pass getent networks demo
+    pass getent protocols 6
+    pass getent rpc 100000
+    pass getent services 80
+    refuse getent services
+    refuse getent group demo other
+
+tool uptime
+  source uptime(1), Debian 13/12
+  trial Debian 13, reads uptime and login records.
+  row uptime : leaf 0-0
+    opt -s -p none
+    pass uptime
+    pass uptime -s
+    pass uptime -p
+    refuse uptime --unknown
+
+tool uname
+  source uname(1), Debian 13/12
+  trial Debian 13, traced.
+  row uname : leaf 0-0
+    opt -r -s -a -m none
+    pass uname
+    pass uname -r
+    pass uname -s
+    pass uname -am
+    refuse uname --unknown
+
+tool hostname
+  source hostname(1), Debian 13/12
+  trial Debian 13, traced.
+  row hostname : leaf 0-0
+    opt -s -I none
+    pass hostname
+    pass hostname -s
+    pass hostname -I
+    refuse hostname demo
+
+tool free
+  source free(1), Debian 13/12
+  trial Debian 13, reads memory counters.
+  row free : leaf 0-0
+    opt -h -m none
+    pass free
+    pass free -h
+    pass free -m
+    refuse free --unknown
+
+tool nproc
+  source nproc(1), Debian 13/12
+  trial Debian 13, traced.
+  row nproc : leaf 0-0
+    opt --all none
+    pass nproc
+    pass nproc --all
+    refuse nproc --unknown
+
+tool lscpu
+  source lscpu(1), Debian 13/12
+  trial Debian 13, reads CPU topology.
+  row lscpu : leaf 0-0
+    opt -J none
+    pass lscpu
+    pass lscpu -J
+    refuse lscpu --unknown
+
+tool lsblk
+  source lsblk(8), Debian 13/12
+  trial Debian 13/12, reads block device metadata.
+  row lsblk : leaf 0-0
+    opt -J -b -n -p -d none
+    opt -e either pattern(some(0-9))
+    opt -o either list("," NAME KNAME PATH MAJ:MIN SIZE START TYPE FSTYPE FSVER FSAVAIL FSUSE% FSSIZE FSUSED LABEL UUID PARTTYPE PARTTYPENAME PARTLABEL PARTUUID PTTYPE PTUUID WWN HCTL VENDOR REV STATE OWNER GROUP MODE ALIGNMENT MIN-IO OPT-IO PHY-SEC LOG-SEC SCHED RQ-SIZE DISC-GRAN DISC-MAX HOTPLUG SUBSYSTEMS ZONED MOUNTPOINT MOUNTPOINTS MODEL SERIAL ROTA RO RM TRAN PKNAME)
+    pass lsblk -e 7 -o NAME,SIZE,TYPE
+    pass lsblk -e7 -oNAME,ROTA
+    pass lsblk -Jbpd -o NAME,SIZE
+    pass lsblk -n -o NAME,TYPE
+    refuse lsblk -o UNKNOWN
+
+tool vmstat
+  source vmstat(8), Debian 13/12
+  trial Debian 13, reads process and memory statistics.
+  row vmstat : leaf 2-2
+    slot word(1 2 3 4 5 10)
+    slot word(1 2 3 4 5 10)
+    pass vmstat 1 2
+    refuse vmstat 1
+
+tool iostat
+  source iostat(1), Debian 13/12
+  trial Debian 13, reads CPU and disk statistics.
+  row iostat : leaf 0-0
+    opt -c -x none
+    pass iostat
+    pass iostat -c
+    pass iostat -x
+    refuse iostat --unknown
+
+tool mpstat
+  source mpstat(1), Debian 13/12
+  trial Debian 13, reads CPU statistics.
+  row mpstat : leaf 0-0
+    opt -V none
+    pass mpstat
+    pass mpstat -V
+    refuse mpstat --unknown
+
+tool sensors
+  source sensors(1), Debian 13/12
+  trial Debian 13, reads hardware monitor entries.
+  row sensors : leaf 0-0
+    opt -v -u none
+    pass sensors
+    pass sensors -v
+    pass sensors -u
+    refuse sensors --unknown
+
+tool ipmitool
+  source ipmitool(1), Debian 13/12
+  trial Debian 13, device open for read and write failed. Status query only.
+  row ipmitool : leaf 2-2
+    slot word(chassis)
+    slot word(status)
+    pass ipmitool chassis status
+    refuse ipmitool chassis
+
+tool ps
+  source ps(1), Debian 13/12
+  trial Debian 13, reads process data.
+  # Always with named columns: some versions show command lines without them.
+  row ps : leaf 0-0 needs-selector
+    # Both mean every process.
+    opt -e -A none
+    opt -w none repeat
+    opt -p either pattern(some(0-9 chars(",")))
+    opt --ppid either pattern(some(0-9))
+    opt -o either list("," pid ppid pgid sid uid gid ruser group comm user stat state rss etime etimes lstart start pcpu pmem vsz sz time cputime tty tt pri ni nlwp lwp psr wchan cgroup unit cls) selector
+    pass ps -e -o pid,user,comm
+    pass ps -A -o pid,comm
+    pass ps -p 1 -o pid,comm -ww
+    pass ps --ppid=1 -opid
+    pass ps --ppid 1 -o ppid,stat
+    pass ps -p1 -opid,rss
+    pass ps -p 1,2 -o pid,lstart,cgroup
+    refuse ps -o unknown
+    refuse ps -e
+    refuse ps -A
+
+tool pgrep
+  source pgrep(1), Debian 13/12
+  trial Debian 13, reads process names.
+  row pgrep : leaf 1-1
+    opt -x -l none
+    slot pattern(some(a-z A-Z 0-9 chars("._-")))
+    pass pgrep -x demo
+    pass pgrep -lx demo
+    refuse pgrep -x
+
+tool pidof
+  source pidof(8), Debian 13/12
+  trial Debian 13, reads process names and command lines for matching.
+  row pidof : leaf 1-1
+    opt -s none
+    slot pattern(some(a-z A-Z 0-9 chars("._-")))
+    pass pidof demo
+    pass pidof -s demo
+    refuse pidof -s
+
+tool lsof
+  source lsof(8), Debian 13/12
+  trial Debian 13, traced.
+  row lsof : leaf 0-0 needs-selector
+    opt -v none selector
+    pass lsof -v
+    refuse lsof --unknown
+
+tool ss
+  source ss(8), Debian 13/12
+  trial Debian 13, reads socket and process details including file descriptors.
+  # The words are a filter of the tool: states, ports, addresses. Exception from rule 9: the address stands
+  # inside the pattern, and a name in it is looked up in the DNS. So the row sends, like host.
+  row ss : leaf 0-16 interleave sends
+    opt -H -l -t -u -n -p -x -a -4 -6 -e -m -o -s none
+    slot pattern(some(a-z A-Z 0-9 chars(" .:/=!<>()*[]-")))
+    pass ss -ltn
+    pass ss -Hltunp sport = :80
+    refuse ss -tin
+    pass ss -tn state established '( sport = :443 or dst 192.0.2.1 )'
+    pass ss -ltnx
+    refuse ss --unknown
+
+tool netstat
+  source netstat(8), Debian 13/12
+  trial Debian 13, reads sockets and process data including command lines.
+  # Always with numbers: names would be looked up in the network.
+  row netstat : leaf 0-0 needs-selector
+    opt -l -t -p -u none
+    opt -n none selector
+    pass netstat -lntp
+    pass netstat -tulnp
+    refuse netstat --unknown
+    refuse netstat -t
+
+tool ip
+  source ip(8), ip-route(8), ip-address(8), ip-link(8), ip-neighbour(8), ip-rule(8), ip-maddress(8), ip-tunnel(8), ip-netns(8), Debian 13/12
+  trial Debian 13/12, netlink, multicast counters and the namespace directory. No route to documentation address.
+  row ip : group wordstyle
+    opt -4 -6 -br -d -j -s none
+    pass ip -4 route
+    refuse ip
+  row ip route : bare
+    pass ip route
+    refuse ip route unknown
+  # Kernel lookup only. The table requires sends for every host argument.
+  row ip route get : leaf 1-3 sends
+    slot host
+    slot word(mark from iif oif uid)
+    slot pattern(some(a-z A-Z 0-9 chars("._:-")))
+    pass ip route get 192.0.2.1
+    pass ip route get 192.0.2.1 mark 51820
+    refuse ip route get
+  # After show stand names of devices and words that choose what is shown. Nothing here changes a setting.
+  row ip route show : leaf 0-8
+    also ip route list
+    also ip rule show
+    also ip rule list
+    also ip addr show
+    also ip addr list
+    also ip address show
+    also ip address list
+    also ip link show
+    also ip link list
+    also ip neigh show
+    also ip neigh list
+    also ip neighbour show
+    also ip neighbour list
+    also ip maddr show
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._:/@-")))
+    pass ip -6 route show table main
+    pass ip route show default
+    pass ip route list table 255
+    pass ip rule show
+    pass ip -s addr show scope global
+    pass ip address show dev lo
+    pass ip -d -j link show lo
+    pass ip link show up type bridge
+    pass ip neigh show dev lo
+    pass ip neighbour show
+    pass ip maddr show
+    refuse ip route show --other
+  row ip addr : bare
+    also ip address
+    also ip link
+    also ip neigh
+    also ip neighbour
+    also ip maddr
+    also ip rule
+    pass ip -br addr
+    pass ip rule
+    refuse ip addr unknown
+  row ip tunnel : leaf 0-1
+    slot word(show)
+    pass ip tunnel
+    pass ip tunnel show
+    refuse ip tunnel unknown
+  row ip netns : leaf 1-1
+    slot word(list)
+    pass ip netns list
+    refuse ip netns
+
+tool arp
+  source arp(8), Debian 13/12
+  trial Debian 13, reads ARP entries.
+  # Always with numbers: names would be looked up in the network.
+  row arp : leaf 0-0 needs-selector
+    opt -a none
+    opt -n none selector
+    pass arp -an
+    refuse arp --unknown
+    refuse arp -a
+
+tool ifstat
+  source iproute2 main, misc/ifstat.c, version exit, 2026-12-25
+  trial none: iproute2 ifstat absent.
+  row ifstat : leaf 0-0 needs-selector
+    opt -V none selector
+    pass ifstat -V
+    refuse ifstat --unknown
+
+tool mtr
+  source mtr(8), Debian 13/12
+  trial Debian 13, traced.
+  row mtr : leaf 0-0 needs-selector sends
+    opt --version none selector
+    pass mtr --version
+    refuse mtr --unknown
+
+tool ping
+  source ping(8), iputils, Debian 13/12
+  trial Debian 13, isolated socket attempt.
+  row ping : leaf 1-1 sends needs-selector
+    opt -c either word(1 2 3 4 5 10) selector
+    opt -W either word(1 2 3 4 5 10)
+    opt -n none
+    slot host
+    pass ping -c 1 -W 1 192.0.2.1
+    pass ping -nc1 -W1 192.0.2.1
+    refuse ping 192.0.2.1
+
+tool ping6
+  source ping(8), iputils, Debian 13/12
+  trial Debian 13, isolated socket attempt.
+  row ping6 : leaf 1-1 sends needs-selector
+    opt -c either word(1 2 3 4 5 10) selector
+    opt -W either word(1 2 3 4 5 10)
+    opt -n none
+    slot host
+    pass ping6 -c 1 -W 1 2001:db8::1
+    pass ping6 -nc1 -W1 2001:db8::1
+    refuse ping6 2001:db8::1
+
+tool traceroute
+  source traceroute(1), Debian 13/12
+  trial Debian 13, isolated socket attempt.
+  row traceroute : leaf 1-1 sends wordstyle
+    opt -n none
+    opt -m -q separate word(1 2 3)
+    slot host
+    pass traceroute -n -m 1 -q 1 192.0.2.1
+    refuse traceroute -n
+
+tool nc
+  source nc_openbsd(1), Debian 13/12
+  trial Debian 13, isolated socket attempt.
+  row nc : leaf 2-2 sends needs-selector
+    opt -z none selector
+    opt -v -d none
+    opt -w either word(1 2 3 4 5 10)
+    slot host
+    slot pattern(some(0-9))
+    pass nc -vz -w 1 192.0.2.1 80
+    pass nc -zw1 192.0.2.1 80
+    pass nc -dz -w 1 192.0.2.1 80
+    refuse nc -w 3 192.0.2.1 80
+    refuse nc -z demo.invalid
+    refuse nc 192.0.2.1 80
+
+tool ncat
+  source ncat(1), Debian 13/12
+  trial Debian 13, isolated socket attempt.
+  row ncat : leaf 2-2 sends needs-selector
+    opt -z none selector
+    opt -v none
+    opt -w either word(1 2 3 4 5 10)
+    slot host
+    slot pattern(some(0-9))
+    pass ncat -vz -w 1 192.0.2.1 80
+    pass ncat -zw1 192.0.2.1 80
+    refuse ncat -z demo.invalid
+
+tool dig
+  source dig(1), Debian 13/12
+  trial Debian 13/12, isolated resolver attempts. Debian 12 also opens its own thread names read/write.
+  # In any order: @server, names, one type, and words that begin with +sh, +no, +ans or +tc. They choose the
+  # output, the transport, or how the resolver is asked. The servers are always the named one or those of the machine.
+  row dig : leaf 1-6 sends
+    slot host(@ +sh +no +ans +tc)
+    pass dig @192.0.2.1 demo.invalid A +short
+    pass dig +short demo.invalid
+    pass dig demo.invalid
+    refuse dig +trace demo.invalid
+    refuse dig +nssearch demo.invalid
+    pass dig +noall +answer +tcp demo.invalid
+
+tool host
+  source host(1), Debian 13/12
+  trial Debian 13, isolated resolver attempt.
+  row host : leaf 1-2 sends
+    slot host
+    pass host demo.invalid 192.0.2.1
+    refuse host --unknown
+
+tool nslookup
+  source nslookup(1), Debian 13/12
+  trial Debian 13, isolated resolver attempt.
+  row nslookup : leaf 1-2 sends
+    slot host
+    pass nslookup demo.invalid 192.0.2.1
+    refuse nslookup --unknown
+
+tool curl
+  source curl(1), Debian 13/12
+  trial Debian 13/12, checks curl configuration and attempts an isolated connection.
+  # It reads ~/.curlrc of the account. That is the owner's file: what stands there goes to every address.
+  # A stalled server is ended by the time limit of the gateway.
+  row curl : leaf 0-1 interleave sends
+    opt --version -f --fail -s --silent -S --show-error -I --head -i none
+    opt -m either pattern(some(0-9))
+    opt --max-time --connect-timeout separate pattern(some(0-9))
+    # The tool itself takes only an address in four plain numbers here.
+    opt --resolve separate pattern(some(a-z A-Z 0-9 chars(".-")) once(":") some(0-9) once(":") some(0-9 chars("."))) repeat
+    opt --noproxy separate word("*")
+    opt -H either pattern(once("Accept: " "Host: ") some(a-z A-Z 0-9 chars("/.+*,;=: -"))) repeat
+    opt --header separate pattern(once("Accept: " "Host: ") some(a-z A-Z 0-9 chars("/.+*,;=: -"))) repeat
+    slot url(http https)
+    pass curl --version
+    pass curl -fsS --max-time 2 https://demo.invalid/
+    pass curl -sSI -m1 --connect-timeout 1 -H "Accept: application/json" http://192.0.2.1/
+    pass curl --silent --show-error --fail --head --header "Accept: text/plain" -m 2 --noproxy "*" https://demo.invalid/
+    pass curl "-HAccept: text/plain" -m1 https://demo.invalid/
+    pass curl -i -sf --max-time 1 http://192.0.2.1/
+    pass curl --resolve demo.invalid:80:192.0.2.1 -m 1 http://demo.invalid/
+    refuse curl --resolve demo.invalid:80:other.invalid http://demo.invalid/
+    pass curl -s -H "Host: demo.invalid" http://192.0.2.1/
+    refuse curl demo.invalid
+    refuse curl -H "Other: demo" http://192.0.2.1/
+
+tool wget
+  source wget(1), Debian 13/12
+  trial Debian 13, isolated HTTP and resolver attempts.
+  # Exception: when the server asks for a login, it sends the one that ~/.netrc holds for this host.
+  # Seen in a trial. The option against it can't be used, because the net refuses its name.
+  # By default it also reads ~/.wgetrc of the account. That is the owner's file: a header that stands there goes to every address.
+  row wget : leaf 1-1 sends needs-selector
+    # Only the named address, no other one that a server points to.
+    opt --spider none selector needs(--max-redirect)
+    opt --max-redirect either word(0) needs(--no-hsts)
+    opt --no-hsts -S none
+    opt --timeout --tries either word(1 2 3 4 5 10)
+    slot url(http https)
+    pass wget --no-hsts --max-redirect=0 --spider --timeout=1 --tries=1 -S https://demo.invalid/
+    pass wget --spider --no-hsts --max-redirect 0 --timeout 1 --tries 1 http://192.0.2.1/
+    refuse wget --spider --no-hsts https://demo.invalid/
+    refuse wget --spider

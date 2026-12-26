@@ -1,0 +1,175 @@
+//! The table of section 6, what a reading holds (section 7), and the helpers over byte strings.
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod bytes;
+
+use gate_glob::Globs;
+
+// Kinds of a node
+pub const LEAF: u8 = 0;
+pub const GROUP: u8 = 1;
+
+// Flags of a node
+pub const DASHDASH: u16 = 1;
+pub const INTERLEAVE: u16 = 2;
+pub const WORD_STYLE: u16 = 4;
+pub const STDIN: u16 = 8;
+pub const NODE_SENDS: u16 = 16;
+pub const NODE_RECURSES: u16 = 32;
+pub const NEEDS_SELECTOR: u16 = 64;
+pub const PIPE_STDIN: u16 = 128;
+pub const BARE: u16 = 256;
+pub const LITERAL: u16 = 512;
+
+// Modes of an option
+pub const NONE: u8 = 0;
+pub const ATTACHED: u8 = 1;
+pub const SEPARATE: u8 = 2;
+pub const EITHER: u8 = 3;
+pub const OPTIONAL: u8 = 4;
+
+// Flags of an option
+pub const REPEATABLE: u16 = 1;
+pub const SENDS: u16 = 2;
+pub const RECURSES: u16 = 4;
+pub const FOLLOWS: u16 = 8;
+pub const SELECTOR: u16 = 16;
+pub const FILLS_FIRST: u16 = 32;
+
+// Kinds of an argument
+pub const PATH: u8 = 1;
+pub const NUMBER: u8 = 2;
+pub const WORD: u8 = 3;
+pub const HOST: u8 = 4;
+pub const URL: u8 = 5;
+pub const TEXT: u8 = 6;
+pub const PATTERN: u8 = 7;
+pub const LISTED: u8 = 8;
+
+// Flags of an argument
+pub const TARGET: u16 = 1;
+pub const WRITE: u16 = 2;
+pub const FOLDER: u16 = 4;
+pub const DASH: u16 = 8;
+
+// Classes of bytes in a part
+pub const LOWER: u16 = 1;
+pub const UPPER: u16 = 2;
+pub const DIGIT: u16 = 4;
+
+/// `ONCE`, `MAYBE`, `ANY` and `SOME`
+#[derive(Drop, Clone, Copy)]
+pub enum Repeat {
+    Once,
+    Maybe,
+    AnyNumber,
+    OneOrMore,
+}
+
+#[derive(Drop)]
+pub struct Part {
+    pub repeat: Repeat,
+    pub lead: Vec<u8>,
+    pub words: Vec<Vec<u8>>,
+    pub class: u16,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Arg {
+    pub kind: u8,
+    pub flags: u16,
+    pub words: Vec<Vec<u8>>,
+    pub parts: Vec<Part>,
+}
+
+#[derive(Drop)]
+pub struct Opt {
+    pub name: Vec<u8>,
+    pub mode: u8,
+    pub effect: u8,
+    pub flags: u16,
+    pub needs: Vec<u8>,
+    pub plain: Vec<Vec<u8>>,
+    /// Of the kind 0, which nothing fits, when the mode is `NONE`.
+    pub arg: Arg,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub path: Vec<Vec<u8>>,
+    pub kind: u8,
+    pub effect: u8,
+    pub flags: u16,
+    pub min: usize,
+    pub max: usize,
+    pub slots: Vec<Arg>,
+    pub options: Vec<Opt>,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    pub dirs: Vec<Vec<u8>>,
+    pub nodes: Vec<Node>,
+}
+
+/// What `LISTED` needs of the question: `server.units` and `policy.unitDeny`.
+#[derive(Drop, Clone, Copy)]
+pub struct Units<'a> {
+    pub names: &'a [Vec<u8>],
+    pub deny: &'a Globs,
+}
+
+// ---- A reading
+
+/// A node of the chain, with the word that spells it.
+#[derive(Drop)]
+pub struct Link<'a> {
+    pub word: usize,
+    pub path: &'a [Vec<u8>],
+    pub kind: u8,
+    pub effect: u8,
+    pub flags: u16,
+}
+
+/// A use of an option: `node` counts the nodes of the chain up to its own (1 is the verb), `word` spells it, and
+/// `value` is its value if it has one.
+#[derive(Drop)]
+pub struct Used<'a> {
+    pub node: usize,
+    pub word: usize,
+    pub name: &'a [u8],
+    pub effect: u8,
+    pub flags: u16,
+    pub needs: &'a [u8],
+    pub plain: &'a [Vec<u8>],
+    pub value: Option<&'a [u8]>,
+}
+
+/// An argument: the end of word `word` from byte `start` on, with the kind and the flags of its `Arg`.
+#[derive(Drop)]
+pub struct Argument<'a> {
+    pub word: usize,
+    pub start: usize,
+    pub value: &'a [u8],
+    pub kind: u8,
+    pub flags: u16,
+}
+
+/// The chain of nodes, the options used and the arguments, each in word order.
+#[derive(Drop)]
+pub struct Reading<'a> {
+    pub chain: Vec<Link<'a>>,
+    pub uses: Vec<Used<'a>>,
+    pub arguments: Vec<Argument<'a>>,
+}
+
+/// Why a stage isn't understood. `word` is 0xFFFF when no word is named.
+#[derive(Drop)]
+pub struct Stop {
+    pub class: u8,
+    pub code: u8,
+    pub detail: u8,
+    pub word: usize,
+}

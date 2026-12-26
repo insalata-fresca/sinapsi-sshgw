@@ -7,7 +7,11 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from std.List use map
-from Rattle.gate_path.crate.given use canonical-given, has_wildcard-given, is_safe-given, resolve-given, same-given, split-given
+from Rattle.gate_path.crate.given use
+    canonical-given, has_wildcard-given, is_safe-given, names-all_digits-given, names-contains-given, names-denied_read-given, names-impl-Names-new-given,
+    names-has_high-given, names-has_number-given, names-starts_at-given, names-without_zeros-given, places-all_plain-given,
+    places-clean_parts-given, places-is_below-given, places-join_path-given, places-same_bytes-given, places-starts_with-given,
+    resolve-given, same-given, split-given
 use Rattle.gate_path.specs as specs
 
 abbrev pub has_wildcard {𝓁} : has_wildcard-given {𝓁, _}
@@ -39,3 +43,71 @@ same = record {
 
 abbrev pub is_safe {𝓁} : is_safe-given {𝓁, _}
 is_safe = record { loop-entry = λ now. specs.is_safe now.entry-iterator now.key.now ≡ specs.is_safe now.safe.now now.key.now }
+
+abbrev pub places-clean_parts {𝓁} : places-clean_parts-given {𝓁, _}
+places-clean_parts = record { loop-part = λ now. specs.clean_parts now.before now.part-iterator ≡ specs.clean_parts [] now.args.parts }
+
+abbrev pub places-join_path {𝓁} : places-join_path-given {𝓁, _}
+places-join_path = record {
+  loop-b = λ now. now.out ++ now.b-iterator ≡ now.d.now;
+  loop-c = λ now. now.out ++ now.c-iterator ≡ specs.join_path now.d.now now.p.now;
+}
+
+abbrev pub places-starts_with {𝓁} : places-starts_with-given {𝓁, _}
+places-starts_with = record {
+  loop-i = λ now. (specs.starts_with (drop now.i now.first.now) (drop now.i now.s.now) ≡ specs.starts_with now.first.now now.s.now)
+    × (now.i ≤ length now.s.now);
+  loop-i-measure = λ now. length now.first - now.i;
+}
+
+abbrev pub places-same_bytes {𝓁} : places-same_bytes-given {𝓁, _}
+places-same_bytes = record {
+  loop-i = λ now. (specs.same_bytes (drop now.i now.x.now) (drop now.i now.y.now) ≡ specs.same_bytes now.x.now now.y.now)
+    × (length now.x.now ≡ length now.y.now);
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub places-all_plain {𝓁} : places-all_plain-given {𝓁, _}
+places-all_plain = record { loop-b = λ now. specs.all_plain now.b-iterator ≡ specs.all_plain now.p.now }
+
+abbrev pub places-is_below {𝓁} : places-is_below-given {𝓁, _}
+places-is_below = record { loop-r = λ now. specs.is_below now.r-iterator now.p.now ≡ specs.is_below now.roots.now now.p.now }
+
+abbrev pub names-all_digits {𝓁} : names-all_digits-given {𝓁, _}
+names-all_digits = record { loop-b = λ now. specs.all_digits now.b-iterator ≡ specs.all_digits now.d.now }
+
+abbrev pub names-has_high {𝓁} : names-has_high-given {𝓁, _}
+names-has_high = record { loop-b = λ now. specs.has_high now.b-iterator ≡ specs.has_high now.v.now }
+
+-- Once a byte is kept, all later ones are.
+abbrev pub kept : (out rest : List ℕ) → List ℕ
+kept out rest = cond (eqb (length out) 0) (specs.without_zeros rest) (out ++ rest)
+
+abbrev pub names-without_zeros {𝓁} : names-without_zeros-given {𝓁, _}
+names-without_zeros = record { loop-b = λ now. kept now.out now.b-iterator ≡ specs.without_zeros now.d.now }
+
+abbrev pub names-has_number {𝓁} : names-has_number-given {𝓁, _}
+names-has_number = record {
+  loop-b = λ now. (specs.has_trimmed now.number.now (specs.runs now.run now.b-iterator) ≡ specs.has_trimmed now.number.now (specs.runs [] now.v.now));
+}
+
+abbrev pub names-starts_at {𝓁} : names-starts_at-given {𝓁, _}
+names-starts_at = record {
+  loop-j = λ now. (specs.starts_with (drop now.j now.part.now) (drop (now.i + now.j) now.s.now)
+      ≡ specs.starts_with now.part.now (drop now.i now.s.now))
+    × (now.i + now.j ≤ length now.s.now);
+  loop-j-measure = λ now. length now.part - now.j;
+}
+
+abbrev pub names-contains {𝓁} : names-contains-given {𝓁, _}
+names-contains = record {
+  loop-i = λ now. (specs.contains now.part.now (drop now.i now.s.now) ≡ specs.contains now.part.now now.s.now)
+    × (now.i ≤ length now.s.now);
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub names-denied_read {𝓁} : names-denied_read-given {𝓁, _}
+names-denied_read = record { loop-d = λ now. specs.denied_read now.v.now now.d-iterator ≡ specs.denied_read now.v.now now.names.now }
+
+abbrev pub names-impl-Names-new {𝓁} : names-impl-Names-new-given {𝓁, _}
+names-impl-Names-new = record { loop-d = λ now. now.read ++ specs.read_names now.d-iterator ≡ specs.read_names now.written }

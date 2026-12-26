@@ -1,0 +1,231 @@
+-- DENIED means what its text says: runs of digits, and contiguous parts.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_path.specs.Lemmas.Lists use both, either
+from Rattle.gate_path.specs.Names use
+    ContainsMeansPart, Digits, IsRun, NoDigitAtEnd, NoDigitAtStart, RunsAreRuns, contains, has_number, is_digit, runs, without_zeros
+from Rattle.gate_path.specs.Places use same_bytes, starts_with
+from Rattle.gate_path.specs.Statements use In
+
+-- ---- Contiguous parts
+
+starts_sound : (part s : List ℕ) → starts_with part s ≡ true → (after : List ℕ) × (part ++ after ≡ s)
+starts_sound [] s is = (s, refl)
+starts_sound (x ∷ part) [] is = absurd grind_qf
+starts_sound (x ∷ part) (y ∷ s) is =
+  let parts = both (eqb y x) (starts_with part s) is in
+  let (after, more) = starts_sound part s parts.1 in
+  (after, ap (λ x. x ∷ part ++ after) (byte y x parts.0) ∙ ap (λ l. y ∷ l) more)
+  where
+    byte : (y x : ℕ) → eqb y x ≡ true → x ≡ y
+    byte y x is = grind
+
+starts_complete : (part after : List ℕ) → starts_with part (part ++ after) ≡ true
+starts_complete [] after = refl
+starts_complete (x ∷ part) after = let more = starts_complete part after in let one = same x in grind_qf
+  where
+    same : (x : ℕ) → eqb x x ≡ true
+    same x = grind
+
+contains_sound : (part s : List ℕ) → contains part s ≡ true → (before : List ℕ) × (after : List ℕ) × (before ++ part ++ after ≡ s)
+contains_sound part [] is = let (after, whole) = starts_sound part [] is in ([], after, whole)
+contains_sound part (x ∷ s) is = elim (either (starts_with part (x ∷ s)) (contains part s) is) [
+    | inl here ↦ let (after, whole) = starts_sound part (x ∷ s) here in ([], after, whole)
+    | inr later ↦ let (before, after, whole) = contains_sound part s later in (x ∷ before, after, ap (λ l. x ∷ l) whole)
+  ]
+
+at_start : (part s : List ℕ) → starts_with part s ≡ true → contains part s ≡ true
+at_start part [] is = is
+at_start part (x ∷ s) is = grind_qf
+
+contains_complete : (before part after : List ℕ) → contains part (before ++ part ++ after) ≡ true
+contains_complete [] part after = at_start part (part ++ after) (starts_complete part after)
+contains_complete (x ∷ before) part after = let more = contains_complete before part after in grind_qf
+
+pub contains_means_part : ContainsMeansPart
+contains_means_part part s =
+  ((λ is. contains_sound part s is), (λ it. ap (contains part) (sym it.2) ∙ contains_complete it.0 part it.1))
+
+-- ---- Runs of digits
+
+pub same_sound : (a b : List ℕ) → same_bytes a b ≡ true → a ≡ b
+same_sound [] [] is = refl
+same_sound [] (y ∷ b) is = absurd grind_qf
+same_sound (x ∷ a) [] is = absurd grind_qf
+same_sound (x ∷ a) (y ∷ b) is =
+  let parts = both (eqb x y) (same_bytes a b) is in
+  ap (λ x. x ∷ a) (byte x y parts.0) ∙ ap (λ l. y ∷ l) (same_sound a b parts.1)
+  where
+    byte : (x y : ℕ) → eqb x y ≡ true → x ≡ y
+    byte x y is = grind
+
+pub same_itself : (a : List ℕ) → same_bytes a a ≡ true
+same_itself [] = refl
+same_itself (x ∷ a) = let more = same_itself a in let one = same x in grind_qf
+  where
+    same : (x : ℕ) → eqb x x ≡ true
+    same x = grind
+
+has_sound : (d : List ℕ) (list : List (List ℕ)) → has_number d list ≡ true →
+  (run : List ℕ) × In run list × (without_zeros run ≡ without_zeros d)
+has_sound d [] is = absurd grind_qf
+has_sound d (run ∷ rest) is = elim (either (same_bytes (without_zeros run) (without_zeros d)) (has_number d rest) is) [
+    | inl here ↦ (run, inl refl, same_sound (without_zeros run) (without_zeros d) here)
+    | inr later ↦ let (other, there, equal) = has_sound d rest later in (other, inr there, equal)
+  ]
+
+has_complete : (d run : List ℕ) (list : List (List ℕ)) → In run list → without_zeros run ≡ without_zeros d → has_number d list ≡ true
+has_complete d run [] there equal = absurd there
+has_complete d run (x ∷ rest) (inl same) equal =
+  let here : same_bytes (without_zeros x) (without_zeros d) ≡ true =
+    ap (λ l. same_bytes l (without_zeros d)) (ap without_zeros (sym same) ∙ equal) ∙ same_itself (without_zeros d) in
+  grind_qf
+has_complete d run (x ∷ rest) (inr later) equal = let more = has_complete d run rest later equal in grind_qf
+
+digit_yes : (b : ℕ) → is_digit b ≡ true → (48 ≤ b) × (b ≤ 57)
+digit_yes b is = (grind, grind)
+
+digit_no : (b : ℕ) → is_digit b ≡ false → (b < 48) ⊎ (57 < b)
+digit_no b is = grind
+
+is_yes : (b : ℕ) → 48 ≤ b → b ≤ 57 → is_digit b ≡ true
+is_yes b lo hi = grind
+
+is_no : (b : ℕ) → (b < 48) ⊎ (57 < b) → is_digit b ≡ false
+is_no b (inl lo) = grind
+is_no b (inr hi) = grind
+
+digits_more : (run : List ℕ) (b : ℕ) → Digits run → is_digit b ≡ true → Digits (run ++ [ b ])
+digits_more [] b digits is = let (lo, hi) = digit_yes b is in (lo, hi, tt)
+digits_more (x ∷ run) b digits is = (digits.0, digits.1, digits_more run b digits.2 is)
+
+last_of : ℕ → List ℕ → ℕ
+last_of d [] = d
+last_of d (x ∷ l) = last_of x l
+
+last_is : (d : ℕ) (front : List ℕ) (b : ℕ) → last_of d (front ++ [ b ]) ≡ b
+unfolding last_of
+last_is d [] b = refl
+last_is d (x ∷ front) b = last_is x front b
+
+after_other : (front : List ℕ) (b : ℕ) → is_digit b ≡ false → NoDigitAtEnd (front ++ [ b ])
+after_other front b is front' b' same =
+  let equal : b' ≡ b = sym (last_is 0 front' b') ∙ ap (last_of 0) (sym same) ∙ last_is 0 front b in
+  subst (λ b. (b < 48) ⊎ (57 < b)) (sym equal) (digit_no b is)
+
+some_byte : (run : List ℕ) → eqb (length run) 0 ≡ false → run ≢ []
+some_byte run is none = absurd (let zero_one : eqb (length run) 0 ≡ true = ap (λ (l : List ℕ). eqb (length l) 0) none in grind_qf only (is, zero_one))
+
+no_byte : (run : List ℕ) → eqb (length run) 0 ≡ true → run ≡ []
+no_byte [] is = refl
+no_byte (x ∷ run) is = absurd grind
+
+runs_sound : (rest run before v r : List ℕ) → before ++ run ++ rest ≡ v → Digits run → NoDigitAtEnd before →
+  In r (runs run rest) → IsRun r v
+runs_sound [] run before v r whole digits clean there = go (eqb (length run) 0) refl there
+  where
+    go : (test : Bool) → eqb (length run) 0 ≡ test → In r (cond test [] [ run ]) → IsRun r v
+    go true is there = absurd there
+    go false is (inl same) =
+      subst (λ r. IsRun r v) (sym same) (before, [], whole, some_byte run is, digits, clean, tt)
+    go false is (inr later) = absurd later
+runs_sound (b ∷ rest) run before v r whole digits clean there =
+  let moved : before ++ (run ++ [ b ]) ++ rest ≡ v =
+    ap (λ l. l ++ rest) (sym (append_assoc before run [ b ])) ∙ append_assoc (before ++ run) [ b ] rest ∙ whole in
+  let past : before ++ run ++ [ b ] ++ [] ++ rest ≡ v =
+    ap (λ l. l ++ rest) (append-nil (before ++ run ++ [ b ])) ∙ append_assoc (before ++ run) [ b ] rest ∙ whole in
+  go (is_digit b) refl (eqb (length run) 0) refl
+    (λ is there. runs_sound rest (run ++ [ b ]) before v r moved (digits_more run b digits is) clean there)
+    (λ is there. runs_sound rest [] (before ++ run ++ [ b ]) v r past tt (after_other (before ++ run) b is) there) there
+  where
+    go : (test : Bool) → is_digit b ≡ test → (empty : Bool) → eqb (length run) 0 ≡ empty →
+      (is_digit b ≡ true → In r (runs (run ++ [ b ]) rest) → IsRun r v) →
+      (is_digit b ≡ false → In r (runs [] rest) → IsRun r v) →
+      In r (cond test (runs (run ++ [ b ]) rest) (cond empty (runs [] rest) (run ∷ runs [] rest))) → IsRun r v
+    go true is empty none longer next there = longer is there
+    go false is true none longer next there = next is there
+    go false is false some longer next (inl same) =
+      subst (λ r. IsRun r v) (sym same) (before, b ∷ rest, whole, some_byte run some, digits, clean, digit_no b is)
+    go false is false some longer next (inr later) = next is later
+
+-- A run that is read to its end is in the list.
+eats : (run more after : List ℕ) → Digits more → runs run (more ++ after) ≡ runs (run ++ more) after
+eats run [] after digits = ap (λ l. runs l after) (sym (append-nil run))
+eats run (b ∷ more) after digits =
+  let here = is_yes b digits.0 digits.1 in
+  open_test (is_digit b) here ∙ eats (run ++ [ b ]) more after digits.2 ∙ ap (λ l. runs l after) (append_assoc run [ b ] more)
+  where
+    open_test : (test : Bool) → test ≡ true →
+      cond test (runs (run ++ [ b ]) (more ++ after)) (cond (eqb (length run) 0) (runs [] (more ++ after)) (run ∷ runs [] (more ++ after)))
+        ≡ runs (run ++ [ b ]) (more ++ after)
+    open_test true is = refl
+    open_test false is = absurd grind_qf
+
+ends_here : (run after : List ℕ) → run ≢ [] → NoDigitAtStart after → In run (runs run after)
+ends_here [] after some clean = absurd (some refl)
+ends_here (x ∷ run) [] some clean = go (eqb (length (x ∷ run)) 0) (grind)
+  where
+    go : (test : Bool) → test ≡ false → In (x ∷ run) (cond test [] [ x ∷ run ])
+    go true is = absurd grind_qf
+    go false is = inl refl
+ends_here (x ∷ run) (b ∷ after) some clean = go (is_digit b) (is_no b clean) (eqb (length (x ∷ run)) 0) (grind)
+  where
+    go : (test : Bool) → test ≡ false → (empty : Bool) → empty ≡ false →
+      In (x ∷ run) (cond test (runs ((x ∷ run) ++ [ b ]) after) (cond empty (runs [] after) ((x ∷ run) ∷ runs [] after)))
+    go true is empty none = absurd grind_qf
+    go false is true none = absurd grind_qf
+    go false is false none = inl refl
+
+first_run : (r after : List ℕ) → r ≢ [] → Digits r → NoDigitAtStart after → In r (runs [] (r ++ after))
+first_run r after some digits clean = subst (In r) (sym (eats [] r after digits)) (ends_here r after some clean)
+
+runs_complete : (before run r after : List ℕ) → (before ≡ [] → run ≡ []) → r ≢ [] → Digits r → NoDigitAtEnd before →
+  NoDigitAtStart after → In r (runs run (before ++ (r ++ after)))
+runs_complete [] run r after start some digits clean clean' =
+  subst (λ run. In r (runs run (r ++ after))) (sym (start refl)) (first_run r after some digits clean')
+runs_complete (b ∷ []) run r after start some digits clean clean' =
+  go (is_digit b) (is_no b (clean [] b refl)) (eqb (length run) 0) (first_run r after some digits clean')
+  where
+    go : (test : Bool) → test ≡ false → (empty : Bool) → In r (runs [] (r ++ after)) →
+      In r (cond test (runs (run ++ [ b ]) (r ++ after)) (cond empty (runs [] (r ++ after)) (run ∷ runs [] (r ++ after))))
+    go true is empty there = absurd grind_qf
+    go false is true there = there
+    go false is false there = inr there
+runs_complete (b ∷ c ∷ before) run r after start some digits clean clean' =
+  go (is_digit b) (eqb (length run) 0)
+    (λ run. runs_complete (c ∷ before) run r after (λ is. absurd (never is)) some digits
+      (λ front x is. clean (b ∷ front) x (ap (λ l. b ∷ l) is)) clean')
+  where
+    never : c ∷ before ≡ [] → ⊥
+    never is = let count = ap length is in omega
+    text : List ℕ
+    text = (c ∷ before) ++ (r ++ after)
+    go : (test empty : Bool) → ((run : List ℕ) → In r (runs run text)) →
+      In r (cond test (runs (run ++ [ b ]) text) (cond empty (runs [] text) (run ∷ runs [] text)))
+    go true empty more = more (run ++ [ b ])
+    go false true more = more []
+    go false false more = inr (more [])
+
+pub runs_are_runs : RunsAreRuns
+runs_are_runs d v =
+  ((λ is.
+      let (run, there, equal) = has_sound d (runs [] v) is in
+      (run, runs_sound v [] [] v run refl tt no_end there, equal)),
+    (λ it.
+      let (before, after, whole, some, digits, clean, clean') = it.1 in
+      has_complete d it.0 (runs [] v)
+        (subst (λ v. In it.0 (runs [] v)) (sym (append_assoc before it.0 after) ∙ whole)
+          (runs_complete before [] it.0 after (λ is. refl) some digits clean clean'))
+        it.2))
+  where
+    no_end : NoDigitAtEnd []
+    no_end front b is = absurd (let count = ap length is in omega (length-front front b))
+      where
+        length-front : (front : List ℕ) (b : ℕ) → 0 < length (front ++ [ b ])
+        length-front [] b = omega
+        length-front (x ∷ front) b = omega

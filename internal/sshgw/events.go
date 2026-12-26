@@ -23,14 +23,15 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
+	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
 const subjectBase = "sinapsi.security.authz.q2."
 const queueCapacity = 128
 
 type DecisionEvent struct {
+	Answer                                                v.Answer
+	Core, TableID                                         string
 	Tool, QuestionSHA256                                  string
 	Verdict, Reason, Server, Command, CorrelationID, Tier string
 	Shadow                                                bool
@@ -53,7 +54,7 @@ func (e DecisionEvent) data() object {
 	if original == "" {
 		original = e.Command
 	}
-	command := hideCommand(gate.Sanitize(e.Command), original)
+	command := hideCommand(Sanitize(e.Command), original)
 	chars := 0
 	for i, r := range command {
 		width := 1
@@ -86,8 +87,14 @@ func (e DecisionEvent) data() object {
 	tool, question := e.Tool, "command-safety"
 	if tool == "" {
 		tool = "sshgw.execute-command"
-	} else if tool != "sshgw.execute-command" {
+	}
+	switch {
+	case e.QuestionSHA256 != "":
 		question = "core-comparison"
+	case tool == "sshgw.read_file":
+		question = "file-safety"
+	case tool == "sshgw.upload":
+		question = "upload-safety"
 	}
 	digest := sha256.Sum256([]byte(tool + "|" + e.Server + "|" + e.Command))
 	tier := e.Tier
@@ -99,15 +106,25 @@ func (e DecisionEvent) data() object {
 		enforced = *e.Enforced
 	}
 	data := object{
-		"rules_sha256": rules.Checksum, "layer": "q2", "question": question, "surface": "in-mcp-authorizer",
+		"rules_sha256": e.TableID, "layer": "q2", "question": question, "surface": "in-mcp-authorizer",
 		"tool": tool, "server": e.Server, "verb": verb, "verdict": e.Verdict,
 		"tier": tier, "reason": e.Reason, "command": command, "correlation_id": correlation,
 		"request_digest": fmt.Sprintf("%x", digest), "mode": modeLabel(e.Shadow), "enforced": enforced,
 	}
+	e.fields(data)
+	return data
+}
+
+func (e DecisionEvent) fields(data object) {
+	a := e.Answer
+	data["class"], data["code"], data["detail"] = a.Class, v.CodeName(a.Code), a.Detail
+	data["stage"], data["word"], data["core"], data["tableId"] = a.Stage, a.Word, e.Core, e.TableID
+	if e.Command == decisionUnavailable {
+		data["code"] = "GATEWAY_REFUSED"
+	}
 	if e.QuestionSHA256 != "" {
 		data["question_sha256"] = e.QuestionSHA256
 	}
-	return data
 }
 
 func (e DecisionEvent) envelope(source, prefix string) object {
@@ -134,6 +151,7 @@ type brokerEvent interface {
 type uploadEvent struct {
 	target, id string
 	success    bool
+	details    object
 }
 
 func (e uploadEvent) subject() string {
@@ -143,9 +161,13 @@ func (e uploadEvent) subject() string {
 	return "sinapsi.config." + e.target + ".file.upload"
 }
 func (e uploadEvent) envelope(source, prefix string) object {
+	data := object{"tool": "sshgw.upload", "target": e.target, "success": e.success}
+	for k, val := range e.details {
+		data[k] = val
+	}
 	return object{"specversion": "1.0", "type": prefix + e.subject(), "source": source, "id": e.id,
 		"time": time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"), "datacontenttype": "application/json",
-		"data": object{"tool": "sshgw.upload", "target": e.target, "success": e.success}}
+		"data": data}
 }
 
 func dropped(event brokerEvent) {

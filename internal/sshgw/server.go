@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 const latestProtocol = "2025-11-25"
@@ -31,7 +29,7 @@ func Handler(tools *Tools) http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, object{"status": "unavailable", "registry_loaded": false})
 			return
 		}
-		body := object{"status": "ok", "registry_loaded": true, "cores": tools.CoreNames(), "rules_sha256": rules.Checksum}
+		body := object{"status": "ok", "registry_loaded": true, "cores": tools.CoreNames(), "rules_sha256": tools.rules.ID(), "tableId": tools.rules.ID()}
 		status := http.StatusOK
 		if h := tools.decider.Health(); h != nil {
 			body["external"] = h

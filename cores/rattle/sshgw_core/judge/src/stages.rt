@@ -1,0 +1,86 @@
+//! The class of a stage (section 9.1).
+
+use crate::server::server_problem;
+use crate::*;
+use core_checks::{effect, read_stage, sends};
+use core_request::Server;
+use core_types::{Reading, Table, Units};
+use gate_net::net;
+use gate_path::{Names, Policy, denied};
+use gate_split::Stage;
+
+/// The index of the first word of the stage that the server denies
+fn first_denied(words: &[Vec<u8>], names: &Names) -> Option<usize>
+    ensures { result ≡ specs.first_index (λ w. specs.denied w names.now) 0 words.now }
+{
+    let mut i: usize = 0;
+    while i < words.len() {
+        if denied(&words[i], names) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The reading of a stage that is understood and fits the server, or what refuses it
+pub fn judge_stage<'a>(
+    table: &'a Table,
+    policy: &Policy,
+    server: &Server,
+    directory: &[u8],
+    count: usize,
+    stage: &'a Stage,
+) -> Result<Reading<'a>, Stop>
+    ensures { result ≡ specs.judge_stage table.now policy.now server.now directory.now count stage.now }
+{
+    if let Some(word) = first_denied(&stage.words, &server.words) {
+        return Err(stop(FORBIDDEN, SERVER_WORD, 0, word));
+    }
+    if let Some((code, word)) = net(&stage.words, directory, policy) {
+        return Err(stop(SECRET, code, 0, word));
+    }
+    let units = Units { names: &server.units, deny: &policy.unit_deny };
+    match read_stage(table, &stage.words, stage.pos, units) {
+        Err(problem) => Err(problem),
+        Ok(reading) => match server_problem(&reading, count, directory, server, policy) {
+            Some(problem) => Err(problem),
+            None => Ok(reading),
+        },
+    }
+}
+
+/// All stages, in order
+pub fn judge_stages<'a>(
+    table: &'a Table,
+    policy: &Policy,
+    server: &Server,
+    directory: &[u8],
+    stages: &'a [Stage],
+) -> Vec<Result<Reading<'a>, Stop>>
+    ensures { result ≡ specs.judge_stages table.now policy.now server.now directory.now (length stages.now) stages.now }
+{
+    let mut judged = Vec::new();
+    for stage in stages {
+        judged.push(judge_stage(table, policy, server, directory, stages.len(), stage));
+    }
+    judged
+}
+
+pub fn class_of(stage: &Result<Reading<'_>, Stop>) -> u8
+    ensures { result ≡ specs.class_of stage.now }
+{
+    match stage {
+        Ok(reading) => effect(reading),
+        Err(problem) => problem.class,
+    }
+}
+
+pub fn does_send(stage: &Result<Reading<'_>, Stop>) -> bool
+    ensures { result ≡ specs.does_send stage.now }
+{
+    match stage {
+        Ok(reading) => sends(reading),
+        Err(_) => false,
+    }
+}

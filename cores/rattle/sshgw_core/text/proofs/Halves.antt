@@ -1,0 +1,98 @@
+-- The rows of the table are in the order of their first halves, so a search by halves finds what `lookup` finds.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, sym, ◌∙◌
+from Rattle.gate_text.types use table-LOWER
+from Rattle.gate_text.specs use lookup
+
+-- Row `n`, and its first half
+pub row : ℕ → ℕ
+row n = get_or table-LOWER n 0
+
+pub first : ℕ → ℕ
+first n = row n / 65536
+
+pub size : length table-LOWER ≡ 1172
+size = refl
+
+pub row_at : (n v : ℕ) → get_elem? table-LOWER n ≡ Some v → row n ≡ v
+unfolding row
+row_at n v is = some_same (get_or table-LOWER n 0) v (sym (get_elem?-eq-get_or table-LOWER 0 (at_bound table-LOWER n is)) ∙ is)
+  where
+    some_same : (a b : ℕ) → ◌≡◌ {A = Option ℕ} (Some a) (Some b) → a ≡ b
+    some_same a b is = grind_qf
+
+pub first_at : (n v : ℕ) → get_elem? table-LOWER n ≡ Some v → first n ≡ v / 65536
+unfolding first
+first_at n v is = ap (λ r. r / 65536) (row_at n v is)
+
+abbrev rising : (floor : ℕ) → List ℕ → Bool
+rising floor [] = true
+rising floor (x ∷ rest) = ltb floor (x / 65536) && rising (x / 65536) rest
+
+all_rising : rising 0 table-LOWER ≡ true
+all_rising = refl
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind_qf, grind_qf)
+
+above : (floor : ℕ) (list : List ℕ) (n : ℕ) → rising floor list ≡ true → n < length list → floor < get_or list n 0 / 65536
+above floor [] n up some = absurd omega
+above floor (x ∷ rest) zero up some = let it = both (ltb floor (x / 65536)) (rising (x / 65536) rest) up in grind only (it.0)
+above floor (x ∷ rest) (suc n) up some =
+  let it = both (ltb floor (x / 65536)) (rising (x / 65536) rest) up in
+  let one : floor < x / 65536 = grind only (it.0) in
+  let more = above (x / 65536) rest n it.1 omega in omega
+
+none_there : (floor : ℕ) (list : List ℕ) (u : ℕ) → rising floor list ≡ true → u ≤ floor → lookup list u ≡ u
+none_there floor [] u up low = refl
+none_there floor (x ∷ rest) u up low =
+  let it = both (ltb floor (x / 65536)) (rising (x / 65536) rest) up in
+  let one : floor < x / 65536 = grind only (it.0) in
+  let more = none_there (x / 65536) rest u it.1 omega in
+  let differ : eqb (x / 65536) u ≡ false = grind in
+  rw (differ, more) refl
+
+after_suc : (n : ℕ) → suc n + 1 ≡ suc (n + 1)
+after_suc n = omega
+
+found_from : (floor : ℕ) (list : List ℕ) (n u : ℕ) → rising floor list ≡ true → n < length list →
+  (n ≡ 0) ⊎ (get_or list n 0 / 65536 ≤ u) → (length list ≤ n + 1) ⊎ (u < get_or list (n + 1) 0 / 65536) →
+  lookup list u ≡ cond (eqb (get_or list n 0 / 65536) u) (get_or list n 0 % 65536) u
+found_from floor [] n u up some low high = absurd omega
+found_from floor (x ∷ rest) zero u up some low high =
+  let it = both (ltb floor (x / 65536)) (rising (x / 65536) rest) up in
+  ap (λ (other : ℕ). cond (eqb (x / 65536) u) (x % 65536) other) (behind rest it.1 high)
+  where
+    behind : (rest : List ℕ) → rising (x / 65536) rest ≡ true →
+      (length (x ∷ rest) ≤ 0 + 1) ⊎ (u < get_or (x ∷ rest) (0 + 1) 0 / 65536) → lookup rest u ≡ u
+    behind [] up high = refl
+    behind (y ∷ rest) up (inl none) = absurd omega
+    behind (y ∷ rest) up (inr more) = here
+      where
+        it : (ltb (x / 65536) (y / 65536) ≡ true) × (rising (y / 65536) rest ≡ true)
+        it = both (ltb (x / 65536) (y / 65536)) (rising (y / 65536) rest) up
+        less : u < y / 65536
+        less = more
+        here : lookup (y ∷ rest) u ≡ u
+        here = let differ : eqb (y / 65536) u ≡ false = grind in rw (differ, none_there (y / 65536) rest u it.1 omega) refl
+found_from floor (x ∷ rest) (suc n) u up some low high =
+  let it = both (ltb floor (x / 65536)) (rising (x / 65536) rest) up in
+  let far = above (x / 65536) rest n it.1 omega in
+  let here : get_or rest n 0 / 65536 ≤ u = elim low [ inl none ↦ absurd omega | inr is ↦ is ] in
+  let differ : eqb (x / 65536) u ≡ false = grind only (far, here) in
+  let next : get_or (x ∷ rest) (suc n + 1) 0 ≡ get_or rest (n + 1) 0 =
+    ap (λ k. get_or (x ∷ rest) k 0) (after_suc n) in
+  let after : (length rest ≤ n + 1) ⊎ (u < get_or rest (n + 1) 0 / 65536) =
+    elim high [ inl none ↦ inl omega | inr is ↦ inr (omega (is, next)) ] in
+  rw differ (found_from (x / 65536) rest n u it.1 omega (inr here) after)
+
+pub found : (n u : ℕ) → n < 1172 → (n ≡ 0) ⊎ (first n ≤ u) → (n + 1 ≡ 1172) ⊎ (u < first (n + 1)) →
+  lookup table-LOWER u ≡ cond (eqb (first n) u) (row n % 65536) u
+unfolding first row
+found n u some low high =
+  found_from 0 table-LOWER n u all_rising (omega size) low (elim high [ inl last ↦ inl (omega size) | inr is ↦ inr is ])

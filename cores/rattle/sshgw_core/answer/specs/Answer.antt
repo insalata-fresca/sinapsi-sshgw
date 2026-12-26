@@ -1,0 +1,104 @@
+-- `answer`: the body of the response to the body of a request (sections 11.2 and 11.3). E1 is the contract of the
+-- function `answer` of the program: its result equals this one for every body.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_answer.specs.Encode use answer_bytes, checks_bytes, string, u16, u32
+from Rattle.core_bad.specs use is_bad
+from Rattle.core_decode.specs use Reader, Rest, whole
+from Rattle.core_judge.specs use decide, file_answer, parent_answer, upload_answer
+from Rattle.core_request.specs use
+    file, file_within, hello, is_bad_policy, is_bad_server, parent, parent_within, question, question_within, rows, rows_within,
+    upload, upload_within
+from Rattle.core_request.types use File, Hello, Parent, Question, Rows, Upload
+from native.List use replicate
+from text.TextBytes use bytes
+
+-- ---- Status
+
+abbrev pub OK : ℕ
+OK = 0x00
+abbrev pub MALFORMED : ℕ
+MALFORMED = 0x01
+abbrev pub UNKNOWN_OPCODE : ℕ
+UNKNOWN_OPCODE = 0x02
+abbrev pub LIMIT_EXCEEDED : ℕ
+LIMIT_EXCEEDED = 0x03
+abbrev pub BAD_TABLE : ℕ
+BAD_TABLE = 0x04
+abbrev pub BAD_POLICY : ℕ
+BAD_POLICY = 0x05
+abbrev pub BAD_SERVER : ℕ
+BAD_SERVER = 0x06
+
+-- The first status that applies counts, each checked over the whole payload. Every status except `OK` is one byte.
+-- `then` gives what follows the byte `OK`.
+abbrev pub respond : {A : Type 0}
+    → Reader A → (within bad_table bad_policy bad_server : A → Bool) → (then : A → List ℕ) → (payload : Rest) → List ℕ
+respond reader within bad_table bad_policy bad_server then payload = elim (whole reader payload) [
+  | None ↦ [ MALFORMED ]
+  | Some asked ↦
+      cond (not (within asked)) [ LIMIT_EXCEEDED ]
+        (cond (bad_table asked) [ BAD_TABLE ]
+          (cond (bad_policy asked) [ BAD_POLICY ]
+            (cond (bad_server asked) [ BAD_SERVER ] (OK ∷ then asked))))
+  ]
+
+-- `hello` has no limit of its own.
+abbrev pub no_limit : {A : Type 0} → A → Bool
+no_limit _ = true
+
+-- For an operation without a table, a policy or a server
+abbrev pub has_none : {A : Type 0} → A → Bool
+has_none _ = false
+
+-- ---- The operations. `id` is `tableId`.
+
+-- The two constants of the program itself
+abbrev pub name : List ℕ
+name = bytes "core-rattle"
+abbrev pub version : List ℕ
+version = bytes "3.0.0"
+
+-- Protocol 3, whatever the request says, 32 zero bytes, `maxFrame`, and the operations `20 21 22 23 24`
+unfoldable pub answer_hello : (payload : Rest) → List ℕ
+answer_hello = respond hello no_limit has_none has_none has_none λ _.
+    u16 3 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144
+    ++ u16 5 ++ [ 0x20, 0x21, 0x22, 0x23, 0x24 ]
+
+unfoldable pub answer_table : (payload : Rest) → List ℕ
+answer_table = respond rows rows_within (λ asked. is_bad asked.table) has_none has_none λ asked.
+    asked.id ++ u16 (length asked.table.nodes)
+
+unfoldable pub answer_decide : (payload : Rest) → List ℕ
+answer_decide = respond question question_within
+    (λ asked. is_bad asked.table) (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server) λ asked.
+    asked.id ++ answer_bytes (decide asked).0 ++ checks_bytes (decide asked).1
+
+unfoldable pub answer_file : (payload : Rest) → List ℕ
+answer_file = respond file file_within
+    has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server) λ asked.
+    asked.id ++ answer_bytes (file_answer asked).0 ++ string (file_answer asked).1
+
+unfoldable pub answer_upload : (payload : Rest) → List ℕ
+answer_upload = respond upload upload_within
+    has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server) λ asked.
+    asked.id ++ answer_bytes (upload_answer asked)
+
+unfoldable pub answer_parent : (payload : Rest) → List ℕ
+answer_parent = respond parent parent_within
+    has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server) λ asked.
+    asked.id ++ answer_bytes (parent_answer asked)
+
+-- The operations of section 11.2. For any other one the rest of the body is ignored. A body without a byte is no frame.
+abbrev pub operation : (op : ℕ) → (payload : Rest) → List ℕ
+operation op payload =
+    cond (eqb op 0x10) (answer_hello payload)
+      (cond (eqb op 0x20) (answer_table payload)
+        (cond (eqb op 0x21) (answer_decide payload)
+          (cond (eqb op 0x22) (answer_file payload)
+            (cond (eqb op 0x23) (answer_upload payload)
+              (cond (eqb op 0x24) (answer_parent payload) [ UNKNOWN_OPCODE ])))))
+
+abbrev pub answer : (body : List ℕ) → List ℕ
+answer [] = [ UNKNOWN_OPCODE ]
+answer (op ∷ payload) = operation op (record { now = payload })

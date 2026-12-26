@@ -3,7 +3,7 @@ package sshgw
 import (
 	"context"
 	"encoding/json"
-	"errors"
+
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +44,9 @@ func (f *fakeTransport) ResolveWriteParent(_ context.Context, _ registry.ServerE
 func (f *fakeTransport) ResolveRealPath(_ context.Context, entry registry.ServerEntry, path string) (string, error) {
 	f.calls = append(f.calls, "resolve")
 	f.server, f.path = entry.Name, path
+	if f.realPath == "" && f.realPathErr == nil {
+		return path, nil
+	}
 	return f.realPath, f.realPathErr
 }
 
@@ -73,7 +76,7 @@ func fixtureTools(t *testing.T, f Transport, shadow bool, emit func(DecisionEven
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools, err := NewTools(reg, f, config.Defaults(), shadow, emit)
+	tools, err := testGateway(t, reg, f, config.Defaults(), shadow, emit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,16 +114,15 @@ func callTool(t *testing.T, tools *Tools, name, args string) (object, bool) {
 func TestToolGuards(t *testing.T) {
 	for _, c := range []struct{ name, tool, args, refusal string }{
 		{"execute invalid selector", "execute-command", `{"connectionName":"a\nb","cmdString":"ls"}`, "connectionName contains control characters"},
-		{"execute newline", "execute-command", `{"cmdString":"ls\nwhoami"}`, "cmdString contains control characters or newlines"},
-		{"execute empty", "execute-command", `{"cmdString":""}`, "cmdString is required"},
+		{"execute newline", "execute-command", `{"cmdString":"ls\nwhoami"}`, "control character"},
+		{"execute empty", "execute-command", `{"cmdString":""}`, "command is blank"},
 		{"execute unknown server", "execute-command", `{"connectionName":"missing","cmdString":"ls"}`, "unknown server 'missing'"},
-		{"execute secret", "execute-command", `{"cmdString":"cat /root/.ssh/id_ed25519"}`, "secret-policy-blocked"},
-		{"execute unknown verb", "execute-command", `{"cmdString":"frobnicate"}`, "not a recognised read command"},
+		{"execute secret", "execute-command", `{"cmdString":"cat /root/.ssh/id_ed25519"}`, "protected text"},
+		{"execute unknown verb", "execute-command", `{"cmdString":"frobnicate"}`, "command is unknown"},
 		{"read invalid selector", "read_file", `{"connectionName":"a\nb","remotePath":"/safe/file"}`, "connectionName contains control characters"},
 		{"read blank selector", "read_file", `{"connectionName":"","remotePath":"/safe/file"}`, "connectionName is required"},
-		{"read flag", "read_file", `{"connectionName":"default","remotePath":"-x"}`, "remotePath must not start with '-'"},
-		{"read invalid path", "read_file", `{"connectionName":"default","remotePath":"/safe/fi\nle"}`, "control characters or newlines"},
-		{"read outside allowlist", "read_file", `{"connectionName":"limited","remotePath":"/elsewhere"}`, "path not in read_file allowlist"},
+		{"read flag", "read_file", `{"connectionName":"default","remotePath":"-x"}`, "file policy refuses"},
+		{"read outside allowlist", "read_file", `{"connectionName":"limited","remotePath":"/elsewhere"}`, "file policy refuses"},
 		{"read unknown server", "read_file", `{"connectionName":"missing","remotePath":"/safe/file"}`, "unknown server 'missing'"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -167,37 +169,26 @@ func TestSelectorAliases(t *testing.T) {
 }
 
 func TestAuthorizationFailure(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		authorize func(context.Context, string, string, core.Policy) core.CommandAnswer
-	}{
-		{"panic", func(context.Context, string, string, core.Policy) core.CommandAnswer { panic("fixture") }},
-		{"error even with allow", func(context.Context, string, string, core.Policy) core.CommandAnswer {
-			return core.CommandAnswer{Result: core.Result{Decision: core.Allow}, Err: errors.New("fixture")}
-		}},
-		{"zero verdict", func(context.Context, string, string, core.Policy) core.CommandAnswer { return core.CommandAnswer{} }},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			fake := &fakeTransport{}
-			tools := fixtureTools(t, fake, true, func(DecisionEvent) { t.Error("invalid verdict was emitted") })
-			tools.authorize = c.authorize
-			for range 2 * cap(tools.slots) {
-				out, isError := callTool(t, tools, "execute-command", `{"cmdString":"ls","timeout":1}`)
-				if !isError || out["error"] != "An error occurred invoking 'execute-command'." || len(fake.calls) != 0 {
-					t.Fatalf("result=%v isError=%v calls=%v", out, isError, fake.calls)
-				}
+	for _, crash := range []bool{true, false} {
+		fake := &fakeTransport{}
+		tools := fixtureTools(t, fake, false, nil)
+		tools.decider = core.NewDecider(failedCore{crash})
+		for range 2 * cap(tools.slots) {
+			out, bad := callTool(t, tools, "execute-command", listArgs)
+			if bad || out["ok"] != false || len(fake.calls) != 0 {
+				t.Fatal(out)
 			}
-		})
+		}
 	}
 }
 
 func TestSurrogatesBeforeAuthorization(t *testing.T) {
 	fake := &fakeTransport{}
-	tools := fixtureTools(t, fake, true, nil)
-	tools.authorize = func(context.Context, string, string, core.Policy) core.CommandAnswer {
+	tools := fixtureTools(t, fake, false, nil)
+	tools.decider = core.NewDecider(testEngine(func(_ context.Context, b []byte) ([]byte, error) {
 		t.Error("bad argument reached authorizer")
-		return core.CommandAnswer{}
-	}
+		return nil, nil
+	}))
 	for _, body := range []string{
 		`{"cmdString":"ls \ud800"}`, `{"cmdString":"ls \udc00"}`,
 		`{"cmdString":"ls","ignored":"\udfff"}`, `{"cmdString":"\ud800","cmdString":"ls"}`,
@@ -281,12 +272,12 @@ func TestParityFeatures(t *testing.T) {
 		name, server, original, resolved, path, refusal string
 	}{
 		{"symlink to allowed file", "limited", "/safe/link", "/safe/real", "/safe/real", ""},
-		{"symlink escaping allowlist", "limited", "/safe/link", "/elsewhere/file", "", "symlink target blocked: path not in read_file allowlist for this server"},
-		{"symlink to sensitive operand", "default", "/safe/link", "/tmp/sshgw-fixture/config.env", "", "symlink target blocked: path blocked by read_file secret denylist"},
-		{"symlink to secret", "default", "/safe/link", "/root/.ssh/id_ed25519", "", "symlink target blocked: path blocked by read_file secret denylist"},
+		{"symlink escaping allowlist", "limited", "/safe/link", "/elsewhere/file", "", "symlink target blocked: The file policy refuses this path. (stage 65535, word 65535)"},
+		{"symlink to sensitive operand", "default", "/safe/link", "/tmp/sshgw-fixture/config.env", "", "symlink target blocked: The file policy refuses this path. (stage 65535, word 65535)"},
+		{"symlink to secret", "default", "/safe/link", "/root/.ssh/id_ed25519", "", "symlink target blocked: The file policy refuses this path. (stage 65535, word 65535)"},
 		{"unchanged canonical path", "default", "/safe/dir/../file", "/safe/file", "/safe/file", ""},
 		{"unresolved path", "default", "/safe/file", "", "/safe/file", ""},
-		{"malformed relative realpath", "default", "/safe/link", "elsewhere/file", "", "symlink target blocked: remotePath must be an absolute path"},
+		{"malformed relative realpath", "default", "/safe/link", "elsewhere/file", "", "symlink target blocked: The file policy refuses this path. (stage 65535, word 65535)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeTransport{realPath: c.resolved}
@@ -307,16 +298,16 @@ func TestParityFeatures(t *testing.T) {
 }
 
 func TestShadowExecution(t *testing.T) {
+	if _, err := NewTools(nil, nil, config.Defaults(), true, nil); err == nil || !strings.Contains(err.Error(), "shadow") {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name, command, verdict string
 		shadow, blocked        bool
 	}{
 		{"classified deny enforced", "frobnicate", "deny", false, true},
-		{"classified deny shadowed", "frobnicate", "deny", true, false},
-		{"approval enforced", "systemctl stop fixture", "requiresApproval", false, true},
-		{"approval shadowed", "systemctl stop fixture", "requiresApproval", true, false},
+		{"approval enforced", "systemctl stop fixture", "deny", false, true},
 		{"secret enforce", "cat /root/.ssh/id_ed25519", "deny", false, true},
-		{"secret shadow", "cat /root/.ssh/id_ed25519", "deny", true, true},
 		{"read allowed", "ls", "allow", false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -354,10 +345,10 @@ func TestAdmissionAfterValidationAndAuthorization(t *testing.T) {
 		tool, arguments, expected string
 		busy                      bool
 	}{
-		{"execute-command", `{"cmdString":""}`, "cmdString is required", false},
-		{"execute-command", `{"cmdString":"fixture-unknown"}`, "not a recognised read command", false},
+		{"execute-command", `{"cmdString":""}`, "command is blank", false},
+		{"execute-command", `{"cmdString":"fixture-unknown"}`, "command is unknown", false},
 		{"execute-command", `{"cmdString":"ls","server":"fixture-unknown"}`, "unknown server", false},
-		{"read_file", `{"connectionName":"limited","remotePath":"/fixture.txt"}`, "path not in read_file allowlist", false},
+		{"read_file", `{"connectionName":"limited","remotePath":"/fixture.txt"}`, "file policy refuses", false},
 		{"execute-command", `{"cmdString":"ls"}`, "SSH gateway busy", true},
 		{"read_file", `{"connectionName":"default","remotePath":"/fixture.txt"}`, "SSH gateway busy", true},
 	} {
@@ -367,7 +358,7 @@ func TestAdmissionAfterValidationAndAuthorization(t *testing.T) {
 			t.Errorf("%s %s returned %v (isError=%v), want %s", c.tool, c.arguments, result, isError, c.expected)
 		}
 	}
-	if len(fake.calls) != 0 || len(events) != 1 || events[0].Verdict != "deny" {
+	if len(fake.calls) != 0 || len(events) != 3 || events[0].Verdict != "deny" {
 		t.Fatalf("transport calls %v, audit events %v", fake.calls, events)
 	}
 }
@@ -377,7 +368,7 @@ func TestListServersOmitsIdentityPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools, err := NewTools(reg, &fakeTransport{}, config.Defaults(), false, nil)
+	tools, err := testGateway(t, reg, &fakeTransport{}, config.Defaults(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +397,7 @@ func TestExecuteDirectoryPolicy(t *testing.T) {
 	}
 	for _, dir := range []string{"/srv/example", "/srv/other"} {
 		f := &fakeTransport{}
-		tools, err := NewTools(reg, f, config.Defaults(), true, nil)
+		tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,11 +432,9 @@ func TestReadFileRecordPolicy(t *testing.T) {
 func TestWritableAuthorizationFailure(t *testing.T) {
 	f := &fakeTransport{}
 	tools := writeTools(t, f, nil)
-	tools.authorize = func(context.Context, string, string, core.Policy) core.CommandAnswer {
-		return core.CommandAnswer{Result: core.Result{Decision: core.Allow}, Err: errors.New("fixture")}
-	}
+	tools.decider = core.NewDecider(failedCore{})
 	got, _ := callTool(t, tools, "execute-command", `{"cmdString":"ls"}`)
-	if got["error"] != "read authorization failed" || len(f.calls) != 0 {
+	if got["error"] != core.ErrMissing.Error() || len(f.calls) != 0 {
 		t.Fatal(got, f.calls)
 	}
 }

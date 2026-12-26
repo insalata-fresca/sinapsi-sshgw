@@ -1,148 +1,88 @@
 # Sinapsi SSH Gateway
 
-Sinapsi SSH Gateway exposes policy-checked SSH and SFTP operations through the Model Context Protocol (MCP). Clients select targets by registry name. The gateway validates arguments and applies command, path, concurrency and output limits.
+The gateway exposes four MCP tools over HTTP. Clients select a server by name, run a command, read a file or request a single-use upload ticket. The owner chooses the servers, the rules and the decision core.
 
-## Status of the public copy
+**Upgrading from v0.3.1?** [Check the changes first](docs/upgrading.md#from-v031-to-v040). On servers with `writable` or `writeDenyTokens`, more files can be read here than with v0.3.1. In v0.4.0, `external` means that the external program decides alone.
 
-The read rules are those of 25 December 2026. They protect more files than those of v0.3.0: [what changes](docs/upgrading.md#to-v031). The published Stage 1 benchmark keeps its original classifier.
+## Check and start
 
-Upgrading? Check [new settings, limits, monitoring changes and rollback](docs/upgrading.md) before replacing the gateway.
-
-## Limits
-
-The gate judges the text of a command. It does not know links that already exist on a server.
-
-The rules are not complete. They protect known places, and an allowed command can still show a secret. Use accounts with few rights, and keep secrets out of files that an agent may read.
-
-This pre-release was not tested against a real SSH server.
-
-## Try v0.3.1 on Linux x86-64
-
-The [v0.3.1 pre-release](https://github.com/insalata-fresca/sinapsi-sshgw/releases/tag/v0.3.1) has two archives, each with a `.sha256` file:
-
-- `sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz`: the gateway with its Go core.
-- `sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz`: the same gateway and the experimental [Rattle core](cores/rattle/README.md), which needs a processor with AVX2.
-
-Download one archive and its `.sha256` file into an empty folder and run the commands there. Stop if a checksum check fails. Choose another listener with `LISTEN_ADDR` if `127.0.0.1:9204` is busy.
-
-Go alone:
+Build with Go 1.25 or later, or use the gateway executable from a verified archive.
 
 ```sh
-sha256sum -c sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.3.1-linux-amd64.tar.gz
-cd sinapsi-sshgw-v0.3.1-linux-amd64
-sha256sum -c SHA256SUMS
-./sinapsi-sshgw version
-SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
+go build -o sinapsi-sshgw ./cmd/sinapsi-sshgw
+export SSHGW_SITE_FILE=./site.json.example
+export SSHGW_CONFIG_FILE=./servers.json.example
+export SSHGW_REQUIRE_HOST_KEY_PIN=true
+./sinapsi-sshgw check
 ```
 
-Go and Rattle, compared with each other:
+The example names a fictional server. Replace the host, user, key path and fingerprint before use. Choose a dedicated account with few rights and a POSIX shell. Keep private keys outside the repository. Mount them read-only.
 
-```sh
-sha256sum -c sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz.sha256
-tar -xzf sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle.tar.gz
-cd sinapsi-sshgw-v0.3.1-linux-amd64-go-rattle
-sha256sum -c SHA256SUMS
-export SSHGW_CORE=external SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
-export SSHGW_CORE_SHA256="$(sha256sum sshgw-core-rattle | cut -d ' ' -f 1)"
-SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true ./sinapsi-sshgw
-```
+`check` starts the selected core and checks the rules and server settings offline. It names the deciding core, then prints each rule file and SHA-256, the combined `tableId` and one line per server. Unknown `SSHGW_*` settings and duplicate fields stop startup and `check`. Exit 1 means a check failed. Review missing host key pins, unconfirmed samples and unchecked patterns even on exit 0. It cannot verify DNS, SSH access, file contents on a server or broker coverage.
 
-The example registry is empty. In another terminal in the extracted directory, run `./sinapsi-sshgw healthcheck` with the same listener settings. Exit code 0 means the gateway answered. The line `listening on` names the core of each operation. Stop the example and restart with your own settings.
-
-## Run from source
-
-```sh
-SSHGW_SITE_FILE=./site.json.example SSHGW_CONFIG_FILE=./servers.json.example SSHGW_REQUIRE_HOST_KEY_PIN=true go run ./cmd/sinapsi-sshgw
-```
-
-The example registry is empty, so it cannot connect to any target. To enable access, create your own registry with entries for individually approved hosts. Each entry accepts `name`, `host`, `port`, `username`, `privateKey` (a file path), `hostKeyFingerprint` and optional `readFilePolicy`. Set `readFilePolicy.allow` and `readFilePolicy.deny` to lists of path globs, for example allow `/srv/reports/**` and deny `/srv/reports/private/**`. Protected credential paths stay blocked even when an explicit allowlist is present. Use distinct, least-privileged remote accounts, and keep host-key pinning and enforcement enabled.
-
-The binary defaults to `127.0.0.1:9204`. The container sets `LISTEN_ADDR=:9204`. Keep `/mcp` behind an authenticating gateway if clients connect remotely. Put private keys outside the repository and mount them read-only for container deployments.
-
-## Site exclusions
-
-Set `SSHGW_SITE_FILE` to a readable JSON file like [site.json.example](site.json.example). All three keys are required. Write `[]` explicitly for each unused list. Missing files, missing keys, unknown or duplicate keys and invalid entries stop startup. Restart after changing the file.
-
-* `excludedServerNames` lists host labels and numeric IDs. Matching ignores case and DNS suffixes. An ID also excludes its zero-padded forms, CT label and CT label with a descriptive suffix. Checks cover server names, hosts and upload event targets. An ID from 0 to 255 also excludes literal IPv4 addresses with that first octet.
-* `excludedAddresses` lists IP addresses. Checks cover literal and mapped addresses, DNS answers and the actual destination before connection.
-* `deniedWords` adds site-wide terms to the write and upload policy. Text matches case-insensitively inside arguments. Numeric terms match complete digit runs, including padded IDs at ID boundaries. Set `writeDenyTokens` on a server to apply token filtering to command output as well.
-
-Earlier versions had `9001`, `denied-host` and `192.0.2.44` built in. `site.json.example` keeps them.
-
-## Decisions, cores and rules
-
-By default the built-in Go core answers all eight operations. Run `sinapsi-sshgw version` to see the build and embedded rules digest. A successful `GET /healthz` reports the selected cores and rules digest.
-
-Decision events repeat caller text in `command`, `verb` and `reason`. Write audits repeat it in `command` only, except when an external core that decides alone gives the `reason` for a refused write. The gateway reads the command without quotes and looks for the first place that can hold a credential:
-
-- after the `//` of an address, when an `@` follows anywhere
-- in an option that starts with `--`, after `pass`, `secret`, `token` or `api-key` in its name
-- after the `=` or `:` that follows a word with `pass`, `pwd`, `secret`, `token`, `key`, `cred`, `auth` or `bearer` in it
-- after the `-----BEGIN ` of a key block
-
-`command` ends at that place, `verb` is hidden if the place is in the first word, and `reason` loses the parts that it quotes. A command that writes content appears without the content, as known verbs, fixed flags and eligible target paths. If an external core decides alone, its whole reason is hidden whenever the write audit rules would shorten the command. The caller still gets the full reason, and digests still cover the same text as before.
-
-Other secrets can still appear in events and logs: a value after `-u` or `-p` on a server without write access, an address without `//`, a value without a telling name, and the target file of a write. Keep secrets out of commands.
-
-[The protocol](spec/protocol.md) describes the messages. [The rule guide](rules/README.md) describes how to change and validate [the embedded rules](rules/rules.json) before rebuilding. Invalid embedded rules stop startup.
-
-The SSH tests use a loopback server.
+Start with `./sinapsi-sshgw`. The default address is `127.0.0.1:9204`. The container sets `LISTEN_ADDR=:9204`. Protect `/mcp` with authentication before giving remote clients access. Run `./sinapsi-sshgw healthcheck` with the same listener settings to check availability. Restart after changing rules or settings.
 
 ## Choosing a core
 
-This section needs v0.2.0 or later, or a [build from source](#develop). v0.1.0 ignores these settings and always uses the Go core.
+- `SSHGW_CORE=go` is the default. Leave the program path and checksum unset.
+- `SSHGW_CORE=compare` asks Go and the external program the same question. Any difference in the reply refuses the request. The log and event give `question_sha256`, the SHA-256 of the body including the operation byte.
+- `SSHGW_CORE=external` trusts the external program alone. A wrong answer can allow too much. An exam cannot find every mistake.
 
-- **Go** is the default. Leave the core settings unset.
-- **Compare** is the default for an external core on Linux. Set `SSHGW_CORE=external`, `SSHGW_CORE_PATH` (absolute path to a trusted ELF program) and `SSHGW_CORE_SHA256` (64 hex digits). Leave `SSHGW_CORE_COMPARE` unset or set it to `true`. A disagreement with Go refuses the request and records `question_sha256` in the log and event. To recompute it, hash the question body with SHA-256, including the operation byte and excluding the length prefix.
-- **External alone** requires `SSHGW_CORE_COMPARE=false`. The startup log lists the operations the chosen core decides alone. Go handles the rest.
+Both external modes need Linux, an absolute `SSHGW_CORE_PATH` and the program's SHA-256 in `SSHGW_CORE_SHA256`. Verify the download first. For example, with the Rattle program in the current folder:
 
-Comparing is safer because a wrong core can allow too much. The [exam cannot find every mistake](conformance/README.md).
+```sh
+export SSHGW_CORE=compare SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
+export SSHGW_CORE_SHA256="$(sha256sum "$SSHGW_CORE_PATH" | cut -d ' ' -f 1)"
+./sinapsi-sshgw check
+```
 
-The gateway pins the program at startup and runs one process per question with gateway permissions. A child in its own process group or session can survive.
+The gateway checks the sealed executable and starts a separate process per question with gateway permissions. Only run trusted programs. A child in its own process group or session can survive. `hello` and all five subsequent [protocol 3 operations](spec/core-v3.md#112-operations) are required. There is no fallback.
 
-`SSHGW_CORE_TIMEOUT_MS` limits each question (default 1000, range 10 to 5000). If the external core sends a malformed reply or misses its own deadline, the gateway refuses new questions for its operations and returns 503 from `/healthz` until recovery. `failures` also counts non-OK replies other than `LIMIT_EXCEEDED`, disagreements and caller cancellations after a question starts. A caller cancellation while waiting for a slot does not count. On their own, a valid non-OK reply, a disagreement between well-formed replies or a caller cancellation refuses only that question and does not trigger backoff. The gateway attempts at most five restarts per minute with growing pauses.
+`SSHGW_CORE_TIMEOUT_MS` defaults to 10000 and accepts 100 to 60000. A missing, late or broken reply refuses the question. During recovery `/healthz` returns 503. The gateway attempts at most five restarts per minute. A wait of ten seconds for a core slot ends with `decision core busy`.
 
-`busy` counts only questions refused with `decision core busy` after waiting 10 seconds for a free slot. Caller cancellations and earlier deadlines do not count.
+## Decisions, cores and rules
 
-With Rattle alone, a question took about 0.5 ms at the median and 1.2 ms at p99. Measured on a busy machine (load 20.9), so only an order of magnitude.
+The release archive includes `rules/00-policy.txt`, `rules/10-text.txt`, `rules/20-system.txt` and `rules/30-services.txt`. Verify the extracted files with `sha256sum -c SHA256SUMS`. The gateway uses its embedded copies unless `SSHGW_RULES` lists replacements.
 
-See [how to check your own core](conformance/README.md) and the [Rattle core](cores/rattle/README.md).
+[The rule guide](rules/README.md) explains the embedded table and `SSHGW_RULES`. The gateway checks both the requested and resolved paths for `read_file`. Set `readFilePolicy.allow` and `readFilePolicy.deny` to lists of path patterns. Protected files stay blocked even with an explicit allowlist.
 
-## OpenSSH user certificates
+In [the site file](site.json.example) all three arrays are required. Use `[]` for an empty list.
 
-To use a user certificate, set the registry entry’s `certificate` to the signed public certificate file and `privateKey` to its matching private key file. Keep the server fingerprint pinned. The client rereads both files for each new connection. A mismatched, expired or otherwise invalid certificate stops authentication without falling back to the raw key. If the certificate lists principals, it must include the configured username. Omit `certificate` for static key authentication.
+- `excludedServerNames` blocks labels and numeric IDs, including padded IDs and their CT labels.
+- `excludedAddresses` blocks literal addresses, DNS answers and actual destinations.
+- `deniedWords` combines with each server's `writeDenyTokens` for all questions. Numeric terms match entire digit runs, ignoring leading zeros. Setting `writeDenyTokens` also filters command output.
+
+For user certificates, set `certificate` to the signed public certificate file and `privateKey` to its matching key file. The client rereads both on each connection. Invalid certificates stop authentication.
 
 ## Audited writes
 
-Only explicitly approved targets should have `writable` set to `true`. Provide both `writeUnits` and `writeRoots` arrays. Use empty arrays to grant no units or roots. Narrow command prefixes with `writeAllow`. An empty `writeAllow` disables writes. Add `writeDenyTokens` for exclusions that apply to reads too. Any explicit write policy forces enforcement across the registry.
+The [upgrade guide](docs/upgrading.md#review-read-access-before-switching) shows how to close newly readable folders and replace common commands such as `ps aux`. Some commands, including `top -bn1` and `tail -f`, have no replacement.
 
-Provision a JetStream stream with acknowledgments covering `sinapsi.audit.sshgw.write.>`. Set `NATS_URL`, `SSHGW_AUTHZ_NATS_SEED_PATH` and `SSHGW_AUTHZ_NATS_NKEY` for a scoped publisher with stream discovery and publish permissions. The gateway verifies coverage at startup. It requires an acknowledged intent, a successful local log and reserved completion capacity before executing a write. An intent alone cannot confirm execution. Check the matching completion record and investigate any `WRITE_AUDIT_BACKFILL_REQUIRED` log entry.
+Use `writable: true`, `writeUnits`, `writeRoots` and a narrow `writeAllow`. Commands need a matching `writeRuns` entry to run without asking. The public gateway cannot issue approvals. [Example and rollback](docs/upgrading.md#from-v031-to-v040).
 
-To disable writes, set `writable` to `false` and restart. Keep the separate upload listener disabled unless it has its own access policy and transport protection.
+Provide an acknowledged JetStream stream covering `sinapsi.audit.sshgw.write.>`. Set `NATS_URL`, `SSHGW_AUTHZ_NATS_SEED_PATH` and `SSHGW_AUTHZ_NATS_NKEY` for a publisher with discovery and publish permissions. After checking each parent on the server, the gateway requires an acknowledged intent, a local journal entry and room for completion. Check the matching completion and investigate `WRITE_AUDIT_BACKFILL_REQUIRED`.
 
-## Container
+Check decision events as well as the write audit. Some refused writes now appear only in decision events, including `SERVER_WORD`, `NET_REFUSED` and `BAD_ARGUMENT`.
 
-```sh
-docker build -f Containerfile -t sinapsi-sshgw .
-docker run --rm -p 127.0.0.1:9204:9204 \
-  -v "$PWD/site.json.example:/etc/sshgw/site.json:ro" \
-  -v "$PWD/servers.json.example:/etc/sshgw/servers.json:ro" sinapsi-sshgw
-```
+Set `writable` to false to stop command writes. Uploads have a separate listener and policy. Leave uploads disabled unless the listener is protected. Configure a verified host key pin and `uploadEventTarget`. Each `uploadPaths` pattern must start with an explicit folder in `writeRoots` followed by a slash. The core checks the final path again when the ticket is used. The ticket binds one destination, byte count and checksum.
 
-The standard test suite includes in-process SSH tests and the committed differential fixture. A separate OpenSSH integration test runs against a disposable loopback server. Build with `podman build --target test -t localhost/sshgw-test -f Containerfile .`, then run `sh internal/sshclient/integration.sh localhost/sshgw-test`.
+Follow the [complete upload example](docs/upgrading.md#example-upload-configuration) to set `SSHGW_UPLOAD_ADDR`, `SSHGW_UPLOAD_PEP_IP`, `SSHGW_UPLOAD_MAX_BYTES`, `SSHGW_UPLOAD_TTL_SECONDS`, TLS and the publisher. Uploads still need `writeRoots` with `writable` false.
 
-## Develop
+## Limits and tests
 
-Use Go 1.25 or later.
+The rules are not complete. The core judges text. A permitted command can still reveal a secret. Server files and links can change between a check and use. Keep secrets out of commands, event fields and readable files. Events hide recognized credentials and use fixed reasons. Protect the logs as well as the gateway.
+
+The tests of the SSH client use a loopback fixture. `internal/sshclient/integration.sh` runs the code of the gateway against OpenSSH 10.3 in a container, with the Go core and with both cores compared: commands and `read_file` with BusyBox `ash` and with `bash`, refusals, writes and uploads with `ash`. That test calls the handlers inside one process. It doesn't start the finished program or its listeners, and a stand-in takes the audit records. No other SSH server and no `dash` as login shell were tried.
+
+After the time limit of a command the gateway closes the connection. **The command can go on running on the server.**
 
 ```sh
 go vet ./...
 go test ./...
-go build ./...
-go run ./cmd/rules-check rules/rules.json
+go test -tags stage1oracle ./...
+go test ./internal/sshgw -args -compare-core="$PWD/sshgw-core-rattle"
 ```
 
-`VERSION=v0.3.1 sh scripts/build-release.sh` writes the Linux x86-64 archive and checksum to `dist/`. The [Rattle guide](cores/rattle/README.md#build) describes the second archive. The build stops if the target directory already exists. Move the previous output aside before rebuilding with the same commit, version, toolchain and build environment.
+The last command needs a trusted protocol 3 program. The published Stage 1 benchmark keeps its original classifier.
 
-Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from the Unicode 15 character data, under the [Unicode License V3](UNICODE-LICENSE.txt).
+Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from Unicode 15 data under the [Unicode License V3](UNICODE-LICENSE.txt).

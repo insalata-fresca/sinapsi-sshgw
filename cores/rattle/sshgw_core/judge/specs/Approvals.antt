@@ -1,0 +1,49 @@
+-- Approvals (section 9.3)
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, cond, eqb, ltb, not, ℕ, ◌&&◌
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, RUNS_UNASKED, first_index
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.types use Answer
+from Rattle.core_request.types use Question, Run, Ticket
+from Rattle.core_types.specs use same
+from Rattle.core_types.types use Reading, Stop
+from native.List use get_elem?
+
+-- Kinds of a ticket (section 11.2)
+abbrev pub COMMAND : ℕ
+COMMAND = 1
+abbrev pub UPLOAD : ℕ
+UPLOAD = 2
+
+abbrev pub ticket_covers : (kind : ℕ) → (context directory text : List ℕ) → (now : ℕ) → Ticket → Bool
+ticket_covers kind context directory text now ticket =
+    eqb ticket.kind kind && (same ticket.context context && (same ticket.directory directory
+    && (same ticket.text text && (ltb now ticket.expires && not ticket.used))))
+
+abbrev pub first_ticket : (kind : ℕ) → (context directory text : List ℕ) → (now : ℕ) → List Ticket → Option ℕ
+first_ticket kind context directory text now = first_index (ticket_covers kind context directory text now) 0
+
+-- The first entry of `runs` that covers stage `d`. A stage that is refused has no reading, and no entry covers it.
+abbrev pub run_of : List Run → List (Result Reading Stop) → (d : ℕ) → Option ℕ
+run_of runs judged d = elim (get_elem? judged d) [
+  | None ↦ None
+  | Some (Err _) ↦ None
+  | Some (Ok reading) ↦ first_index (λ run. covers run reading) 0 runs
+  ]
+
+abbrev pub with_ticket : Answer → (ticket : ℕ) → Answer
+with_ticket answer ticket = record answer { decision = ALLOW; ticket = ticket }
+
+abbrev pub unasked : Answer → (entry : ℕ) → Answer
+unasked answer entry = record answer { decision = ALLOW; code = RUNS_UNASKED; detail = entry }
+
+-- Only for `APPROVAL`: a ticket for the command, then an entry of `runs` for the stage that writes
+unfoldable pub approve : Answer → Question → List (Result Reading Stop) → Answer
+approve answer question judged =
+    cond (not (eqb answer.decision APPROVAL)) answer
+      (elim (first_ticket COMMAND question.context question.directory question.command question.now question.tickets) [
+        | Some i ↦ with_ticket answer i
+        | None ↦ elim (run_of question.server.runs judged answer.stage) [
+          | Some i ↦ unasked answer i
+          | None ↦ answer
+          ]
+      ])

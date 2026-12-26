@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
-	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +27,7 @@ var auditTarget = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 type ServerEntry struct {
 	Writable               bool
 	WriteAllow             []string
+	WriteRuns              []WriteRun
 	WriteRoots             []string
 	WriteUnits             []string
 	WriteDenyTokens        []string
@@ -75,6 +76,17 @@ type Registry struct {
 }
 
 func Load(path, sitePath string) (*Registry, error) {
+	reg, err := LoadOffline(path, sitePath)
+	if err != nil {
+		return nil, err
+	}
+	if err := reg.Resolve(); err != nil {
+		return nil, err
+	}
+	return reg, nil
+}
+
+func LoadOffline(path, sitePath string) (*Registry, error) {
 	site, err := loadSite(sitePath)
 	if err != nil {
 		return nil, err
@@ -87,12 +99,13 @@ func Load(path, sitePath string) (*Registry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("registry %q: %w", path, err)
 	}
+	return reg, nil
+}
+
+func (reg *Registry) Resolve() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := reg.resolve(ctx, net.DefaultResolver.LookupNetIP); err != nil {
-		return nil, err
-	}
-	return reg, nil
+	return reg.resolve(ctx, net.DefaultResolver.LookupNetIP)
 }
 
 // Resolve every hostname before serving traffic, including read-only and
@@ -127,30 +140,37 @@ func (p SitePolicy) ParseJSON(data []byte) (*Registry, error) {
 		return nil, fmt.Errorf("registry must be a server array")
 	}
 	reg := &Registry{byName: make(map[string]int, len(raw))}
+	var problems []error
 	for i, item := range raw {
 		entry, err := parseEntry(item)
 		if err != nil {
-			return nil, fmt.Errorf("server entry %d: %w", i, err)
+			problems = append(problems, fmt.Errorf("server entry %d %q: %w", i, entry.Name, err))
+			continue
 		}
 		if p.excludedTarget(entry.Name) || p.excludedTarget(entry.Host) || p.excludedTarget(entry.UploadEventTarget) {
-			return nil, fmt.Errorf("server entry %d: excluded target", i)
+			problems = append(problems, fmt.Errorf("server entry %d: excluded target", i))
+			continue
 		}
 		if strings.TrimSpace(entry.Name) == "" {
 			continue
 		}
 		if entry.Writable && (entry.WriteRoots == nil || entry.WriteUnits == nil) {
-			return nil, fmt.Errorf("server entry %d: writable requires writeRoots and writeUnits arrays", i)
+			problems = append(problems, fmt.Errorf("server entry %d %q: writable requires writeRoots and writeUnits arrays. Use [] for an empty list", i, entry.Name))
 		}
 		if entry.Writable && !auditTarget.MatchString(entry.Name) {
-			return nil, fmt.Errorf("server entry %d: invalid write audit subject token", i)
+			problems = append(problems, fmt.Errorf("server entry %d %q: invalid write audit subject token. Use a name with 1 to 128 letters, digits, dashes or underscores", i, entry.Name))
 		}
 		if _, exists := reg.byName[entry.Name]; exists {
-			return nil, fmt.Errorf("duplicate server name %q", entry.Name)
+			problems = append(problems, fmt.Errorf("duplicate server name %q. Give each server a unique name", entry.Name))
+			continue
 		}
 		entry.excludedAddresses = p.addresses
 		entry.SiteDeniedWords = p.words
 		reg.byName[entry.Name] = len(reg.entries)
 		reg.entries = append(reg.entries, entry)
+	}
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
 	}
 	return reg, nil
 }
@@ -167,21 +187,11 @@ func (r *Registry) All() []ServerEntry {
 	return append([]ServerEntry(nil), r.entries...)
 }
 
-var (
-	writeRoot    = regexp.MustCompile(`^/(opt|srv|var/lib|var/cache|var/tmp|tmp)/[^/]+/[^/]+`)
-	reservedRoot = regexp.MustCompile(`(?i)^/var/lib/(docker|containerd|incus|lxd|machines|NetworkManager|sss|sudo|AccountsService)(/|$)`)
-)
-
 func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 	entry := ServerEntry{Port: 22, Username: "root"}
-	seen := make(map[string]bool)
 	err := decodeObject(raw, func(name string, value json.RawMessage) error {
 		switch name {
-		case "writable", "writeAllow", "writeDenyTokens", "writeUnits", "writeRoots":
-			if seen[name] {
-				return fmt.Errorf("duplicate write policy field")
-			}
-			seen[name] = true
+		case "writable", "writeRuns", "writeAllow", "writeDenyTokens", "writeUnits", "writeRoots":
 			entry.writePolicySet = true
 		}
 		switch name {
@@ -206,6 +216,10 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 			writable, err := decodeRequired[bool](value)
 			entry.Writable = writable
 			return err
+		case "writeRuns":
+			var err error
+			entry.WriteRuns, err = parseRuns(value)
+			return err
 		case "writeAllow", "writeDenyTokens", "writeUnits", "writeRoots":
 			values, err := parseStringList(value)
 			if err != nil {
@@ -215,8 +229,8 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 				return fmt.Errorf("expected an array")
 			}
 			for _, v := range values {
-				if strings.TrimSpace(v) == "" {
-					return fmt.Errorf("empty write policy entry")
+				if v == "" {
+					return fmt.Errorf("empty write policy entry. Use [] for an empty list")
 				}
 			}
 			switch name {
@@ -227,11 +241,6 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 			case "writeUnits":
 				entry.WriteUnits = values
 			case "writeRoots":
-				for _, root := range values {
-					if !writeRoot.MatchString(root) || reservedRoot.MatchString(root) || path.Clean(root) != root || strings.ContainsAny(root, "*?[]") {
-						return fmt.Errorf("expected a canonical application data directory at least two levels below an allowed base")
-					}
-				}
 				entry.WriteRoots = values
 			}
 		case "pty":
@@ -254,6 +263,8 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 			pins, err := parseFingerprints(value)
 			entry.HostKeyFingerprints = pins
 			return err
+		default:
+			return fmt.Errorf("unknown server field. Check spelling and case")
 		}
 		return nil
 	})
@@ -268,6 +279,7 @@ func decodeObject(raw json.RawMessage, visit func(string, json.RawMessage) error
 	if err != nil || start != json.Delim('{') {
 		return fmt.Errorf("expected a JSON object")
 	}
+	seen := make(map[string]bool)
 	for d.More() {
 		token, err := d.Token()
 		if err != nil {
@@ -278,6 +290,10 @@ func decodeObject(raw json.RawMessage, visit func(string, json.RawMessage) error
 			return err
 		}
 		name := token.(string)
+		if seen[name] {
+			return fmt.Errorf("%s: duplicate field", name)
+		}
+		seen[name] = true
 		if err := visit(name, value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -287,7 +303,7 @@ func decodeObject(raw json.RawMessage, visit func(string, json.RawMessage) error
 }
 
 func decodeString(raw json.RawMessage, dst *string) error {
-	// Treat explicit null as empty, including when it follows a duplicate property.
+	// Treat explicit null as empty.
 	*dst = ""
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return err
@@ -322,8 +338,9 @@ func parseReadFilePolicy(raw json.RawMessage) (*ReadFilePolicyConfig, error) {
 			var err error
 			policy.Deny, err = parseStringList(value)
 			return err
+		default:
+			return fmt.Errorf("unknown readFilePolicy field. Use allow or deny")
 		}
-		return nil
 	})
 	return &policy, err
 }

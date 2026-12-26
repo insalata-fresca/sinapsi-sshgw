@@ -1,0 +1,184 @@
+//! Options (section 7.3).
+
+use crate::*;
+use core_kinds::fits;
+use core_types::bytes::{has, same, starts_with};
+use core_types::{ATTACHED, DASH, NONE, OPTIONAL, REPEATABLE, SEPARATE, STDIN, Units};
+
+/// The option with this name.
+fn find_option<'a>(options: &'a [Opt], name: &[u8]) -> Option<&'a Opt>
+    ensures { result ≡ specs.find_option name.now options.now }
+{
+    for o in options {
+        if same(&o.name, name) {
+            return Some(o);
+        }
+    }
+    None
+}
+
+/// The option with this name was already used on node number `node`.
+fn was_used(node: usize, name: &[u8], uses: &[Used<'_>]) -> bool
+    ensures { result ≡ specs.was_used node name.now uses.now }
+{
+    for u in uses {
+        if u.node == node && same(u.name, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_repeated(walk: &Walk<'_>, o: &Opt) -> bool
+    ensures { result ≡ specs.is_repeated walk.now o.now }
+{
+    !has(o.flags, REPEATABLE) && was_used(walk.chain.len(), &o.name, &walk.uses)
+}
+
+/// `o`, spelled in word `i`, takes the value `v`, which is the end of word `at` from byte `start` on.
+fn take_value<'a>(
+    walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    o: &'a Opt,
+    at: usize,
+    start: usize,
+    v: &'a [u8],
+) -> Result<Walk<'a>, Stop>
+    ensures { result ≡ specs.take_value walk units i o at start v }
+{
+    if !fits(v, &o.arg, has(walk.node.flags, STDIN), units) {
+        return Err(unknown(BAD_ARGUMENT, 0, at));
+    }
+    let mut walk = add_use(walk, i, o, Some(v));
+    let role = Some(Role { kind: o.arg.kind, flags: o.arg.flags });
+    walk.values.push(Value { word: at, start, value: v, role });
+    Ok(walk)
+}
+
+fn one(walk: Walk<'_>) -> Taken<'_>
+    ensures { result ≡ specs.one walk }
+{
+    Taken { walk, two: false }
+}
+
+/// The value is the next word.
+fn separate_value<'a>(
+    walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    o: &'a Opt,
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.separate_value walk units i o next }
+{
+    let Some(v) = next else { return Err(unknown(MISSING_VALUE, 0, i)) };
+    if v.len() >= 2 && starts_with(b'-', v) && !has(o.arg.flags, DASH) {
+        return Err(unknown(OPTION_LIKE_VALUE, 0, i + 1));
+    }
+    let walk = take_value(walk, units, i, o, i + 1, 0, v)?;
+    Ok(Taken { walk, two: true })
+}
+
+/// Word `i` ends after the option.
+fn no_attached<'a>(
+    walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    o: &'a Opt,
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.no_attached walk units i o next }
+{
+    if o.mode == NONE || o.mode == OPTIONAL {
+        return Ok(one(add_use(walk, i, o, None)));
+    }
+    if o.mode == ATTACHED {
+        return Err(unknown(MISSING_VALUE, 0, i));
+    }
+    separate_value(walk, units, i, o, next)
+}
+
+/// The index of the first `=`, or the length if there is none.
+fn equals_sign(w: &[u8]) -> usize
+    ensures value { result ≡ specs.equals_sign w.now 0 }
+    ensures inside { result ≤ length w.now }
+{
+    let mut at = 0;
+    for &x in w {
+        if x == b'=' {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+pub fn long_option<'a>(
+    walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    w: &'a [u8],
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.long_option walk units i w next }
+{
+    let at = equals_sign(w);
+    let Some(o) = find_option(&walk.node.options, &w[..at]) else {
+        return Err(unknown(UNKNOWN_OPTION, 0, i));
+    };
+    if is_repeated(&walk, o) {
+        return Err(unknown(REPEATED_OPTION, 0, i));
+    }
+    if at == w.len() {
+        return no_attached(walk, units, i, o, next);
+    }
+    if o.mode == NONE {
+        return Err(unknown(UNEXPECTED_VALUE, 0, i));
+    }
+    if o.mode == SEPARATE {
+        return Err(unknown(VALUE_FORM, 0, i));
+    }
+    let walk = take_value(walk, units, i, o, i, at + 1, &w[at + 1..])?;
+    Ok(one(walk))
+}
+
+/// The letters of word `i`, which start at its byte 1.
+pub fn cluster<'a>(
+    mut walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    letters: &'a [u8],
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.cluster walk units i 1 letters.now next }
+{
+    let mut at = 1;
+    let mut left = letters;
+    while let Some((&c, rest)) = left.split_first() {
+        let Some(o) = find_option(&walk.node.options, &[b'-', c]) else {
+            return Err(unknown(UNKNOWN_OPTION, c, i));
+        };
+        if is_repeated(&walk, o) {
+            return Err(unknown(REPEATED_OPTION, 0, i));
+        }
+        if o.mode != NONE {
+            if rest.len() == 0 {
+                return no_attached(walk, units, i, o, next);
+            }
+            if o.mode == SEPARATE || starts_with(b'=', rest) {
+                return Err(unknown(VALUE_FORM, 0, i));
+            }
+            let walk = take_value(walk, units, i, o, i, at + 1, rest)?;
+            return Ok(one(walk));
+        }
+        walk = add_use(walk, i, o, None);
+        at += 1;
+        left = rest;
+    }
+    Ok(one(walk))
+}

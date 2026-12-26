@@ -3,6 +3,7 @@ package sshgw
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,12 +41,47 @@ func TestCSharpHTTPContract(t *testing.T) {
 		"duplicate-arguments": true, "duplicate": true,
 		"duplicate-invalid-first": true, "duplicate-invalid-last": true,
 	}
+	// Protocol 3 gives callers a fixed reason and two numeric positions.
+	reasons := map[string]string{
+		"02-non-whitelisted-destructive.request.json": "The subcommand is unknown. (stage 0, word 1)",
+		"03-leading-dash.request.json":                "The command is unknown. (stage 0, word 0)",
+		"04-shell-metachar.request.json":              "The command is unknown. (stage 1, word 0)",
+		"aliased-command":                             "The command is unknown. (stage 0, word 0)",
+		"blank-command":                               "The command is blank. (stage 65535, word 65535)",
+		"control-command":                             "The command contains a control character. (stage 65535, word 65535)",
+		"directory":                                   "The working folder is invalid. (stage 65535, word 65535)",
+	}
+	for _, name := range []string{"null-command", "secret-command", "surrogate-pair"} {
+		reasons[name] = "An argument contains protected text. (stage 0, word 1)"
+	}
+	for _, name := range []string{"read-alias", "read-relative", "read-secret", "read-allowlist"} {
+		reasons[name] = "The file policy refuses this path. (stage 65535, word 65535)"
+	}
 	var stricter, uploadCases int
 	for _, c := range fixture.Cases {
 		t.Run(c.Mode+"/"+c.Name, func(t *testing.T) {
-			tools, err := NewTools(reg, client, config.Defaults(), c.Mode == "shadow", nil)
+			tools, err := testGateway(t, reg, client, config.Defaults(), false, nil)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if reason := reasons[c.Name]; reason != "" {
+				var stage, word uint16
+				_, pos, _ := strings.Cut(reason, " (")
+				if n, err := fmt.Sscanf(pos, "stage %d, word %d)", &stage, &word); err != nil || n != 2 {
+					t.Fatal(reason, err)
+				}
+				expected := coreFailure{Error: reason, Stage: stage, Word: word}
+				c.Response, err = json.Marshal(object{"jsonrpc": "2.0", "id": 1, "result": toolContent(expected, false)})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.Mode == "shadow" && c.Name == "list-servers" {
+				for _, original := range fixture.Cases {
+					if original.Mode == "enforce" && original.Name == c.Name {
+						c.Response = original.Response
+					}
+				}
 			}
 			request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(c.Request))
 			request.Header.Set("Content-Type", "application/json")
@@ -55,7 +91,7 @@ func TestCSharpHTTPContract(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			Handler(tools).ServeHTTP(w, request)
-			// Only the upload contract changed. Compare all other captured
+			// Compare the other captured
 			// tools verbatim and check the new schema independently.
 			if c.Name == "tools-list" || c.Name == "forwarded-session" {
 				uploadCases++

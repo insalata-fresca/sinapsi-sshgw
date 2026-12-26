@@ -1,0 +1,72 @@
+-- How the program finds out: sets of positions, from the last part to the first and from the end of the value.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_kinds.specs.Language use in_class
+from Rattle.core_types.specs use contains
+from Rattle.core_types.types use Part, Repeat
+from Rattle.core_types.types.Repeat use AnyNumber, Maybe, Once, OneOrMore
+from native.List use get_elem?
+
+abbrev pub is_single : Part → ℕ → Bool
+is_single part c = in_class part.class c || contains c part.bytes
+
+abbrev pub strip : (prefix s : List ℕ) → Option (RefValue (List ℕ))
+strip [] s = Some (record { now = s })
+strip (_ ∷ _) [] = None
+strip (p ∷ prefix) (c ∷ s) = cond (eqb c p) (strip prefix s) None
+
+-- Position `k` has `k` bytes behind it.
+abbrev pub read : List Bool → ℕ → Bool
+read set k = elim (get_elem? set k) [ None ↦ false | Some mark ↦ mark ]
+
+abbrev pub skips : Repeat → Bool
+skips Once = false
+skips Maybe = true
+skips AnyNumber = true
+skips OneOrMore = false
+
+abbrev pub loops : Repeat → Bool
+loops Once = false
+loops Maybe = false
+loops AnyNumber = true
+loops OneOrMore = true
+
+abbrev pub reaches : (again : Bool) (next mine : List Bool) → ℕ → Bool
+reaches again next mine k = read next k || (again && read mine k)
+
+abbrev pub word_leads : List (List ℕ) → (again : Bool) (next mine : List Bool) → List ℕ → Bool
+word_leads [] _ _ _ _ = false
+word_leads (w ∷ words) again next mine rest =
+    elim (strip w rest) [ None ↦ false | Some after ↦ reaches again next mine (length after.now) ]
+    || word_leads words again next mine rest
+
+abbrev pub single_leads : Part → (again : Bool) (next mine : List Bool) → List ℕ → Bool
+single_leads _ _ _ _ [] = false
+single_leads part again next mine (c ∷ after) = is_single part c && reaches again next mine (length after)
+
+abbrev pub item_leads : Part → (again : Bool) (next mine : List Bool) → List ℕ → Bool
+item_leads part again next mine s = elim (strip part.lead s) [
+  | None ↦ false
+  | Some rest ↦ word_leads part.words again next mine rest.now || single_leads part again next mine rest.now
+  ]
+
+abbrev pub cell : Part → (next mine : List Bool) → List ℕ → Bool
+cell part next mine s =
+    (skips part.repeat && read next (length s)) || item_leads part (loops part.repeat) next mine s
+
+-- The marks for all ends of `v`, and those for all ends but `v` itself
+abbrev pub row : Part → List Bool → List ℕ → List Bool
+row part next [] = [ cell part next [] [] ]
+row part next (c ∷ v) = row part next v ++ [ cell part next (row part next v) (c ∷ v) ]
+
+abbrev pub earlier : Part → List Bool → List ℕ → List Bool
+earlier _ _ [] = []
+earlier part next (_ ∷ v) = row part next v
+
+abbrev pub sets : List Part → List ℕ → List Bool
+sets [] _ = [ true ]
+sets (part ∷ rest) v = row part (sets rest v) v
+
+abbrev pub fits_pattern : List Part → List ℕ → Bool
+fits_pattern parts v = leb (length v) 1024 && read (sets parts v) (length v)

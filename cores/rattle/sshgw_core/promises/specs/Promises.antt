@@ -1,0 +1,171 @@
+-- The promises P1 to P6, Q1 to Q6 and Q10 of section 10 for the whole answer to `decide`, each one to be read alone.
+-- `question` is any question. Where a promise needs that the status is `OK`, it asks for `Accepted question`.
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Option, Result, Some, [], cond, drop, false, leb, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_checks.specs use effect, is_target, read_stage, reads_pipe, recurses, sends, uses_have
+from Rattle.core_checks.specs.Promises use HasTarget, Kept
+from Rattle.core_judge.specs use
+    ALLOW, APPROVAL, COMMAND, DENY, NOTHING, READ, RUNS_UNASKED, UNDERSTOOD, checks_in, class_of, covers, does_send, is_judged, judge_all,
+    path_problem, ticket_covers, units_of, writes
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
+from Rattle.core_request.types use Question, Run, Server, Ticket
+from Rattle.core_types.specs use Each, FOLLOWS, In, SmallerTable, WRITE, has, starts_with
+from Rattle.core_types.types use Argument, Reading, Stop, Table
+from Rattle.core_judge.types use Check
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_net.specs use IsCandidate, is_refused
+from Rattle.gate_path.specs use Stricter, Within, app, eval
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+use Rattle.gate_text.specs as text
+from native.List use get_elem?
+
+-- ---- The table
+
+-- The reading of one stage of the command
+abbrev pub Reads : Question → Stage → Reading → Type 0
+Reads question stage reading =
+    read_stage question.table stage.words stage.pos (units_of question.server question.policy) ≡ Ok reading
+
+-- P1, P2 and P5, and P6 as far as it needs no path. If a command is possible, each stage is understood: it has a reading.
+-- `Kept` in `checks/specs/Promises.antt` says for that reading that each word is a node, an option, a value, an operand
+-- that fits its slot or the one `--` (P1), that its effect is the highest one (P2), and that after a pipe nothing
+-- sends (P5).
+abbrev pub P1P2P5 : Type 0
+P1P2P5 = (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) → In stage stages
+    → (reading : Reading) × Reads question stage reading
+      × Kept question.table (units_of question.server question.policy) stage.words stage.pos reading
+
+-- P3. Each argument of the kind `PATH`, other than `-`, has passed section 8.3.
+abbrev pub P3 : Type 0
+P3 = (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) → In stage stages → (reading : Reading) → Reads question stage reading
+    → (a : Argument) → In a reading.arguments → is_judged a ≡ true
+    → path_problem a (recurses reading) question.directory question.server question.policy ≡ None
+
+-- P4. A bigger table never changes the answer to a command that is possible.
+abbrev pub P4 : Type 0
+P4 = (question : Question) (small : Table) → Accepted question → SmallerTable small question.table
+    → Possible (record question { table = small })
+    → (reply (record question { table = small }) ≡ reply question) × (checks (record question { table = small }) ≡ checks question)
+
+-- P6. Walks are bounded. If a stage recurses, nothing is walked, or no link is followed, there is a target, and for each
+-- target the canonical path matches the one list that counts.
+abbrev pub P6 : Type 0
+P6 = (question : Question) → Accepted question → Possible question → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) → In stage stages → (reading : Reading) → Reads question stage reading
+    → recurses reading ≡ true
+    → ((reads_pipe reading.chain ≡ true) × (0 < stage.pos) × ¬ HasTarget reading.arguments)
+      ⊎ ((uses_have FOLLOWS reading.uses ≡ false) × HasTarget reading.arguments
+        × ((a : Argument) → In a reading.arguments → is_target a ≡ true
+          → (starts_with 47 a.value.now ≡ true)
+            × (glob.any (cond (has a.flags WRITE) question.policy.write_walk question.policy.walk)
+              (text.key (eval a.value.now question.policy).1) ≡ true)))
+
+-- ---- The whole answer
+
+-- Q1. Protected stays protected: no candidate in any word but the verbs is refused by the judgement of section 5.
+abbrev pub Q1 : Type 0
+Q1 = (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) → In stage stages → (w c : List ℕ) → In w (drop 1 stage.words) → IsCandidate c w
+    → is_refused c question.directory question.policy ≡ false
+
+-- Stage `k` writes, and no other one does.
+abbrev pub OnlyWriter : Question → List Stage → (k : ℕ) → Reading → Type 0
+OnlyWriter question stages k reading =
+    (get_elem? (judge_all question stages) k ≡ Some (Ok reading)) × (writes (effect reading) ≡ true)
+    × ((j : ℕ) (r : Result Reading Stop) → get_elem? (judge_all question stages) j ≡ Some r → writes (class_of r) ≡ true
+      → j ≡ k)
+
+-- `ticket` names a ticket that covers the question.
+abbrev pub ByTicket : Question → Type 0
+ByTicket question =
+    (t : Ticket) × (get_elem? question.tickets (reply question).ticket ≡ Some t)
+    × (ticket_covers COMMAND question.context question.directory question.command question.now t ≡ true)
+    × ((reply question).ticket ≢ NOTHING) × ((reply question).code ≡ UNDERSTOOD)
+
+-- `detail` names the first entry of `runs` that covers the only stage that writes.
+abbrev pub ByEntry : Question → List Stage → Type 0
+ByEntry question stages =
+    ((reply question).ticket ≡ NOTHING) × ((reply question).code ≡ RUNS_UNASKED)
+    × ((k : ℕ) × (reading : Reading) × (run : Run) × OnlyWriter question stages k reading
+      × (get_elem? question.server.runs (reply question).detail ≡ Some run) × (covers run reading ≡ true)
+      × ((i : ℕ) (earlier : Run) → i < (reply question).detail → get_elem? question.server.runs i ≡ Some earlier
+        → covers earlier reading ≡ false))
+
+-- Q2. No write without a yes. With `ALLOW`, either every stage only reads and the class is `READ`, or one of the two
+-- holds. Not both: one names a ticket and the other one doesn't.
+abbrev pub Q2 : Type 0
+Q2 = (question : Question) → Accepted question → (reply question).decision ≡ ALLOW
+    → (stages : List Stage) → HasStages question stages
+    → (((reply question).class ≡ READ) × Each (λ r. class_of r ≡ READ) (judge_all question stages))
+      ⊎ ((writes (reply question).class ≡ true) × (ByTicket question ⊎ ByEntry question stages))
+
+-- Q3. A yes is for one text. A ticket that covers two questions finds the same three strings in both, and a used or
+-- expired one covers nothing.
+abbrev pub Q3 : Type 0
+Q3 = (kind : ℕ) (context directory text : List ℕ) (now : ℕ) (t : Ticket)
+    → ticket_covers kind context directory text now t ≡ true
+    → (t.used ≡ false) × (now < t.expires)
+      × ((kind' : ℕ) (context' directory' text' : List ℕ) (now' : ℕ) → ticket_covers kind' context' directory' text' now' t ≡ true
+        → (context ≡ context') × (directory ≡ directory') × (text ≡ text'))
+
+-- Q4. Every written file is reported. `checks` holds exactly the arguments with `WRITE` of the one stage that writes, in
+-- word order, or nothing if none writes. No other stage has such an argument. Each file satisfies `APP`.
+abbrev pub Q4 : Type 0
+Q4 = (question : Question) → Accepted question → Possible question → (stages : List Stage) → HasStages question stages
+    → (((checks question ≡ []) × Each (λ r. writes (class_of r) ≡ false) (judge_all question stages))
+        ⊎ ((k : ℕ) × (reading : Reading) × OnlyWriter question stages k reading × (checks question ≡ checks_in reading.arguments)))
+      × ((r : Reading) → In (Ok r) (judge_all question stages) → writes (effect r) ≡ false → checks_in r.arguments ≡ [])
+      × Each (λ (check : Check). app check.path question.server.roots question.policy ≡ true) (checks question)
+
+-- Q5. The server can only narrow. `new` differs from `old` in the lists alone. More entries: `words`, `protected`,
+-- `globalDeny`, `deny`, `noWrite`, `noUpload`, `unitDeny`. Fewer entries: `units`, `roots`, `writable`, `walk`, `writeWalk`,
+-- `safe`, `globalAllowOverride`, `writes` while `only` is true, and `allow` as long as one is left. `only` may be set.
+pub record NarrowerServer (old new : Server) : Type 0 where
+  pub words : Within old.words new.words
+  pub units : Within new.units old.units
+  pub roots : Within new.roots old.roots
+  pub writes : old.only ≡ true
+      → (new.only ≡ true) × ((entry : List (List ℕ)) → In entry new.writes → In entry old.writes)
+
+pub record NarrowerPolicy (old new : Policy) : Type 0 where
+  pub stricter : Stricter old new
+  pub walk : Within new.walk old.walk
+  pub write_walk : Within new.write_walk old.write_walk
+  pub unit_deny : Within old.unit_deny new.unit_deny
+
+-- Everything else of the question stays the same. `runs` and `uploads` may differ in any way.
+abbrev pub Q5 : Type 0
+Q5 = (question : Question) (server : Server) (policy : Policy)
+    → NarrowerServer question.server server → NarrowerPolicy question.policy policy
+    → (reply question).decision ≡ DENY → (reply (record question { server = server; policy = policy })).decision ≡ DENY
+
+-- Each entry of `new` is one of `old`, or one of `old` with a higher `effect`.
+abbrev pub FewerRuns : (old new : List Run) → Type 0
+FewerRuns old new = (run : Run) → In run new
+    → (other : Run) × In other old × (other.words ≡ run.words) × (run.effect ≤ other.effect)
+      × (other.options ≡ run.options) × (other.args ≡ run.args)
+
+-- Q5 for `runs`: taking entries away, or lowering `effect`, never turns an `APPROVAL` into an `ALLOW`.
+abbrev pub Q5Runs : Type 0
+Q5Runs = (question : Question) (runs : List Run) → FewerRuns question.server.runs runs
+    → (reply question).decision ≡ APPROVAL
+    → (reply (record question { server = record question.server { runs = runs } })).decision ≡ APPROVAL
+
+-- Q6. One refusal is enough: with a stage of the class `FORBIDDEN`, `UNKNOWN` or `SECRET` the decision is `DENY`.
+abbrev pub Q6 : Type 0
+Q6 = (question : Question) (stages : List Stage) → HasStages question stages
+    → (r : Result Reading Stop) → In r (judge_all question stages)
+    → (class_of r ≡ 3) ⊎ ((class_of r ≡ 4) ⊎ (class_of r ≡ 5)) → (reply question).decision ≡ DENY
+
+-- Q7. One answer for every body: this is E1 with `#![total]`, the contract of `answer` in `answer/src/lib.rt`. A function
+-- gives the same result for the same body, it ends, and it doesn't panic.
+
+-- Q10. Nothing from the network before a write: before a stage with an effect above 0 no stage sends.
+abbrev pub Q10 : Type 0
+Q10 = (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → (j k : ℕ) (r w : Result Reading Stop)
+    → get_elem? (judge_all question stages) k ≡ Some w → writes (class_of w) ≡ true
+    → j < k → get_elem? (judge_all question stages) j ≡ Some r → does_send r ≡ false

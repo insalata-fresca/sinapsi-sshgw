@@ -1,0 +1,153 @@
+//! Operands, and options that need another one (sections 7.4 and 7.5).
+
+use crate::*;
+use core_kinds::fits;
+use core_types::bytes::{has, listed, same};
+use core_types::{Arg, Argument, FILLS_FIRST, GROUP, Reading, STDIN, Units};
+
+fn count_operands(values: &[Value<'_>]) -> usize
+    ensures value { result ≡ specs.count_operands values.now }
+    ensures bounded { result ≤ length values.now }
+{
+    let mut count = 0;
+    for v in values {
+        if v.role.is_none() {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The word of operand number `n`, counted from 0
+fn operand_at(mut n: usize, values: &[Value<'_>]) -> usize
+    ensures { result ≡ specs.operand_at n values.now }
+{
+    for v in values {
+        if v.role.is_none() {
+            if n == 0 {
+                return v.word;
+            }
+            n -= 1;
+        }
+    }
+    NO_WORD
+}
+
+/// The slot of number `x`. The last slot repeats.
+fn slot_at(slots: &[Arg], x: usize) -> Option<&Arg>
+    ensures { result ≡ specs.slot_at slots.now x }
+{
+    if slots.len() == 0 {
+        return None;
+    }
+    let last = slots.len() - 1;
+    Some(&slots[if x < last { x } else { last }])
+}
+
+fn fills_first(uses: &[Used<'_>]) -> bool
+    ensures { result ≡ specs.fills_first uses.now }
+{
+    for u in uses {
+        if has(u.flags, FILLS_FIRST) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Gives each operand its slot, from number `x` on.
+fn settle<'a>(
+    leaf: &Node,
+    units: Units<'_>,
+    mut x: usize,
+    values: &[Value<'a>],
+) -> Result<Vec<Argument<'a>>, Stop>
+    requires { x + length values.now < 2 ^ 64 }
+    ensures { result ≡ specs.settle leaf.now units [] x values.now }
+{
+    let mut arguments = Vec::new();
+    for v in values {
+        let role = match v.role {
+            Some(role) => role,
+            None => {
+                let Some(slot) = slot_at(&leaf.slots, x) else {
+                    return Err(unknown(BAD_ARGUMENT, 0, v.word));
+                };
+                if !fits(v.value, slot, has(leaf.flags, STDIN), units) {
+                    return Err(unknown(BAD_ARGUMENT, 0, v.word));
+                }
+                x += 1;
+                Role { kind: slot.kind, flags: slot.flags }
+            }
+        };
+        arguments.push(Argument {
+            word: v.word,
+            start: v.start,
+            value: v.value,
+            kind: role.kind,
+            flags: role.flags,
+        });
+    }
+    Ok(arguments)
+}
+
+/// Section 7.4
+pub fn operands<'a>(walk: &Walk<'a>, units: Units<'_>) -> Result<Vec<Argument<'a>>, Stop>
+    ensures { result ≡ specs.operands walk.now units }
+{
+    let leaf = walk.node;
+    let s = if fills_first(&walk.uses) { 1 } else { 0 };
+    if leaf.kind != GROUP {
+        let k = count_operands(&walk.values);
+        if k + s < leaf.min {
+            return Err(unknown(TOO_FEW_OPERANDS, 0, NO_WORD));
+        }
+        if k + s > leaf.max {
+            let first = if leaf.max < s { 0 } else { leaf.max - s };
+            return Err(unknown(TOO_MANY_OPERANDS, 0, operand_at(first, &walk.values)));
+        }
+    }
+    settle(leaf, units, s, &walk.values)
+}
+
+// ---- Section 7.5
+
+fn is_plain(u: &Used<'_>) -> bool
+    ensures { result ≡ specs.is_plain u.now }
+{
+    match u.value {
+        None => false,
+        Some(v) => listed(v, u.plain),
+    }
+}
+
+fn has_partner(uses: &[Used<'_>], u: &Used<'_>) -> bool
+    ensures { result ≡ specs.has_partner uses.now u.now }
+{
+    for other in uses {
+        if other.node == u.node && same(other.name, u.needs) {
+            return true;
+        }
+    }
+    false
+}
+
+fn lacks_partner(uses: &[Used<'_>]) -> bool
+    ensures { result ≡ specs.any (specs.lacks_one uses.now) uses.now }
+{
+    for u in uses {
+        if u.needs.len() != 0 && !is_plain(u) && !has_partner(uses, u) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn partners(reading: Reading<'_>) -> Result<Reading<'_>, Stop>
+    ensures { result ≡ specs.partners reading }
+{
+    if lacks_partner(&reading.uses) {
+        return Err(unknown(NEEDS_OPTION, 0, NO_WORD));
+    }
+    Ok(reading)
+}

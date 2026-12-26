@@ -1,0 +1,21 @@
+-- Q8: a command is what its parts are.
+from RattleGenerated.Prelude use List, ◌≡◌, true, ℕ, Some, Result
+from Rattle.core_judge.specs.Combine use writes
+from Rattle.core_judge.specs.Decide use judge_all
+from Rattle.core_judge.specs.Stages use class_of
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.types use Reading, Stop
+from Rattle.gate_split.specs.Cutting use cut
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+
+-- Q8. Everything but `command` stays the same. If a command is possible, each of its parts alone is possible, and at most one
+-- of its stages has an effect above 0.
+abbrev pub Q8 : Type 0
+Q8 = (question : Question) → Accepted question → Possible question
+    → ((part : List ℕ) → In part (cut question.command).0 → Possible (record question { command = part }))
+      × ((stages : List Stage) → HasStages question stages → (j k : ℕ) (r w : Result Reading Stop)
+        → get_elem? (judge_all question stages) j ≡ Some r → writes (class_of r) ≡ true
+        → get_elem? (judge_all question stages) k ≡ Some w → writes (class_of w) ≡ true → j ≡ k)

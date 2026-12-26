@@ -1,0 +1,83 @@
+-- P4 for the whole answer
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ⊤, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.core_bad.specs.Rules use is_bad
+from Rattle.core_checks.specs.Checks use read_stage
+from Rattle.core_checks.specs.Lemmas.Smaller use smaller_allows_less
+from Rattle.core_checks.specs.Promises use IsKnown
+from Rattle.core_judge.specs.Approvals use approve
+from Rattle.core_judge.specs.Combine use combine
+from Rattle.core_judge.specs.Decide use checks_of, decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Names use DENY
+from Rattle.core_judge.specs.Stages use judge_stage, judge_stages, units_of
+from Rattle.core_judge.types use Answer
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
+from Rattle.core_promises.specs.Promises use P4
+from Rattle.core_promises.specs.Lemmas.Decided use decide_with, decided, has_stages, stage_passed
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, all_pass
+from Rattle.core_promises.specs.Lemmas.Verdict use Judged
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.specs.Smaller use SmallerTable
+from Rattle.core_types.types use Reading, Stop, Table
+from Rattle.gate_split.types use Stage
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub with_table : Question → Table → Question
+with_table question table = record question { table = table }
+
+-- Section 9.3 doesn't look at the table.
+approve_table : (answer : Answer) (question : Question) (table : Table) (judged : List Judged)
+    → approve answer (with_table question table) judged ≡ approve answer question judged
+unfolding approve
+approve_table answer question table judged = refl
+
+-- If each stage has the same result, the whole answer is the same.
+pub same_answer : (question : Question) (table : Table) (stages : List Stage)
+    → judge_all (with_table question table) stages ≡ judge_all question stages
+    → decide_stages (with_table question table) stages ≡ decide_stages question stages
+unfolding decide_stages
+same_answer question table stages same =
+    ap (λ judged.
+      let answer = approve (combine judged) (with_table question table) judged in
+      (answer, cond (eqb answer.decision DENY) [] (checks_of judged))) same
+    ∙ ap (λ (answer : Answer). (answer, cond (eqb answer.decision DENY) [] (checks_of (judge_all question stages))))
+      (approve_table (combine (judge_all question stages)) question table (judge_all question stages))
+
+pub p4 : P4
+p4 question small accepted smaller possible =
+    let (stages, staged) = has_stages (with_table question small) possible in
+    let it = decided (with_table question small) possible stages staged in
+    let same : judge_all (with_table question small) stages ≡ judge_all question stages =
+      each_same (length stages) stages λ stage there.
+        let (reading, passed, _) = stage_passed (with_table question small) possible stages staged stage there in
+        (reading, passed) in
+    let all : decide (with_table question small) ≡ decide question =
+      it.is ∙ same_answer question small stages same ∙ sym (decide_with question stages staged it.no_directory) in
+    (ap (λ (it : Answer × List _). it.0) all, ap (λ (it : Answer × List _). it.1) all)
+  where
+    one_same : (count : ℕ) (stage : Stage) (reading : Reading)
+        → Passes small question.policy question.server question.directory count stage reading
+        → judge_stage small question.policy question.server question.directory count stage
+          ≡ judge_stage question.table question.policy question.server question.directory count stage
+    one_same count stage reading it =
+        let units = units_of question.server question.policy in
+        let known : IsKnown (read_stage small stage.words stage.pos units) = subst IsKnown (sym it.is_read) tt in
+        let larger : read_stage question.table stage.words stage.pos units ≡ Ok reading =
+          smaller_allows_less question.table stage.words stage.pos units accepted.good_table small smaller known ∙ it.is_read in
+        all_pass small question.policy question.server question.directory count stage reading it
+        ∙ sym (all_pass question.table question.policy question.server question.directory count stage reading
+          (record { no_word = it.no_word; no_net = it.no_net; is_read = larger; no_path = it.no_path; no_write = it.no_write }))
+
+    each_same : (count : ℕ) (stages : List Stage)
+        → ((stage : Stage) → In stage stages
+          → (reading : Reading) × Passes small question.policy question.server question.directory count stage reading)
+        → judge_stages small question.policy question.server question.directory count stages
+          ≡ judge_stages question.table question.policy question.server question.directory count stages
+    each_same _ [] _ = refl
+    each_same count (stage ∷ rest) so =
+        let (reading, it) = so stage (inl refl) in
+        ap (λ r. r ∷ judge_stages small question.policy question.server question.directory count rest) (one_same count stage reading it)
+        ∙ ap (λ list. judge_stage question.table question.policy question.server question.directory count stage ∷ list)
+          (each_same count rest λ other there. so other (inr there))

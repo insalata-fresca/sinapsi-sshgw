@@ -1,0 +1,107 @@
+-- The verb and the walk through the words (sections 7.1 and 7.2).
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_reading.specs.Options use cluster, long_option
+from Rattle.core_reading.specs.Walk use Word, and_then, link, no_word, one, start, unknown
+from Rattle.core_reading.types use Taken, Value, Walk
+from Rattle.core_types.specs use
+    BARE, DASHDASH, DASHDASH_REFUSED, GROUP, INTERLEAVE, LITERAL, MISSING_SUBCOMMAND, OPTION_AFTER_OPERAND,
+    UNKNOWN_SUBCOMMAND, UNKNOWN_VERB, VERB_DIRECTORY, WORD_STYLE, after_first, any, contains, has, same, same_path,
+    starts_with
+from Rattle.core_types.types use Node, Stop, Table, Units
+
+-- ---- 7.1 The verb
+
+-- What follows the last `/`, or all of the word if it holds none. `name` has the bytes since the last one.
+abbrev pub verb_name : (name : List ℕ) → List ℕ → List ℕ
+verb_name name [] = name
+verb_name name (c ∷ rest) = cond (eqb c 47) (verb_name [] rest) (verb_name (name ++ [ c ]) rest)
+
+-- `d ++ "/" ++ name` for a `d` other than `/`, and `"/" ++ name` for `/`
+abbrev pub in_dir : (d name : List ℕ) → List ℕ
+in_dir d name = cond (same d [ 47 ]) [] d ++ 47 ∷ name
+
+unfoldable pub dir_allowed : (dirs : List (List ℕ)) (w name : List ℕ) → Bool
+dir_allowed dirs w name = not (contains 47 w) || any (λ d. same (in_dir d name) w) dirs
+
+-- The node with this path. In a table that isn't bad there is at most one.
+abbrev pub find_node : List (List ℕ) → List Node → Option (RefValue Node)
+find_node _ [] = None
+find_node path (node ∷ rest) = cond (same_path node.path path) (Some (record { now = node })) (find_node path rest)
+
+-- ---- 7.2 The walk through the words
+
+abbrev pub operand : Walk → (i : ℕ) → (w : Word) → Walk
+operand walk i w = record walk {
+  has_operand = true;
+  values = walk.values ++ [ record { word = i; start = 0; value = w; role = None } ];
+}
+
+-- `ops` is not empty and the node lacks `INTERLEAVE`.
+abbrev pub too_late : Walk → Bool
+too_late walk = walk.has_operand && not (has walk.node.now.flags INTERLEAVE)
+
+-- The word `--`, when it doesn't come after another one
+unfoldable pub dashes : Walk → (i : ℕ) → Result Walk Stop
+dashes walk i =
+    cond (too_late walk) (Err (unknown OPTION_AFTER_OPERAND 0 i))
+      (cond (eqb walk.node.now.kind GROUP || not (has walk.node.now.flags DASHDASH)) (Err (unknown DASHDASH_REFUSED 0 i))
+        (Ok (record walk { ended = true })))
+
+-- A word that starts with a dash
+unfoldable pub option_word : Walk → Units → (i : ℕ) → (w : Word) → (next : Option Word) → Result Taken Stop
+option_word walk units i w next =
+    cond (too_late walk) (Err (unknown OPTION_AFTER_OPERAND 0 i))
+      (cond (starts_with 45 (after_first w.now) || has walk.node.now.flags WORD_STYLE)
+        (long_option walk units i w next)
+        (cluster walk units i 1 (after_first w.now) next))
+
+unfoldable pub subcommand : List Node → Walk → (i : ℕ) → (w : List ℕ) → Result Walk Stop
+subcommand nodes walk i w = elim (find_node (walk.node.now.path ++ [ w ]) nodes) [
+  | None ↦ Err (unknown UNKNOWN_SUBCOMMAND 0 i)
+  | Some node ↦ Ok (record walk { node = node; chain = walk.chain ++ [ link i node ] })
+  ]
+
+-- The next index is `i+1`.
+abbrev pub one_word : Result Walk Stop → Result Taken Stop
+one_word walked = and_then walked λ walk. Ok (one walk)
+
+abbrev pub is_option : List ℕ → Bool
+is_option w = leb 2 (length w) && starts_with 45 w
+
+-- One turn of the loop at word `i`. `next` is the word after it, if there is one.
+unfoldable pub step : List Node → Units → Walk → (i : ℕ) → (w : Word) → (next : Option Word) → Result Taken Stop
+step nodes units walk i w next =
+    cond (has walk.node.now.flags LITERAL) (one_word (Ok (operand walk i w)))
+      (cond (not walk.ended && same w.now [ 45, 45 ]) (one_word (dashes walk i))
+        (cond (not walk.ended && is_option w.now) (option_word walk units i w next)
+          (cond (eqb walk.node.now.kind GROUP) (one_word (subcommand nodes walk i w.now))
+            (one_word (Ok (operand walk i w))))))
+
+-- The words from number `i` on
+abbrev pub walk_words : List Node → Units → Walk → (i : ℕ) → (words : List (List ℕ)) → Result Walk Stop
+walk_words _ _ walk _ [] = Ok walk
+walk_words nodes units walk i (w ∷ []) =
+    and_then (step nodes units walk i (record { now = w }) None) λ taken. Ok taken.walk
+walk_words nodes units walk i (w ∷ v ∷ rest) =
+    and_then (step nodes units walk i (record { now = w }) (Some (record { now = v }))) λ taken.
+      cond taken.two (walk_words nodes units taken.walk (i + 2) rest)
+        (walk_words nodes units taken.walk (i + 1) (v ∷ rest))
+
+-- The end of the words
+unfoldable pub finish : Walk → Result Walk Stop
+finish walk =
+    cond (eqb walk.node.now.kind GROUP && not (has walk.node.now.flags BARE)) (Err (unknown MISSING_SUBCOMMAND 0 no_word)) (Ok walk)
+
+-- A stage has at least one word. For a stage without one the text says nothing, and this says `UNKNOWN_VERB`.
+unfoldable pub walk_stage : Table → (stage : List (List ℕ)) → Units → Result Walk Stop
+walk_stage table [] _ = Err (unknown UNKNOWN_VERB 0 0)
+walk_stage table (w ∷ rest) units =
+    let name = verb_name [] w in
+    cond (dir_allowed table.dirs w name)
+      (elim (find_node [ name ] table.nodes) [
+        | None ↦ Err (unknown UNKNOWN_VERB 0 0)
+        | Some node ↦ and_then (walk_words table.nodes units (start node) 1 rest) finish
+      ])
+      (Err (unknown VERB_DIRECTORY 0 0))

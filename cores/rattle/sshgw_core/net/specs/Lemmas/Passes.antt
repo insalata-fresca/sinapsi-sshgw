@@ -1,0 +1,139 @@
+-- Statements 4 and 5 for the net
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_path.types use Policy
+use Rattle.gate_path.specs as path
+from Rattle.gate_path.specs use In, Stricter, starts_with
+from Rattle.gate_path.specs.Lemmas.Narrow use eval_narrows, hidden_narrows
+from Rattle.gate_net.specs.Net use
+    has_slash, is_place, is_refused, net, net_from, net_word, places, some_refused, starts, without_dots
+from Rattle.gate_net.specs.Statements use IsCandidate, NetNarrows, NothingRefusedPasses
+
+word_passes : (many bad : Bool) → eqb (cond many 0x30 (cond bad 0x31 0)) 0 ≡ true → (many ≡ false) × (bad ≡ false)
+word_passes many bad is = (grind_qf, grind_qf)
+
+word_passed : (many bad : Bool) → many ≡ false → bad ≡ false → eqb (cond many 0x30 (cond bad 0x31 0)) 0 ≡ true
+word_passed many bad one two = grind_qf
+
+rest_passes : (good : Bool) (rest : Option (ℕ × ℕ)) (this : ℕ × ℕ) → cond good rest (Some this) ≡ None → (good ≡ true) × (rest ≡ None)
+rest_passes true rest this is = (refl, is)
+rest_passes false rest this is = absurd grind_qf
+
+neither : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+neither a b is = (grind_qf, grind_qf)
+
+neither' : (a b : Bool) → a ≡ false → b ≡ false → (a || b) ≡ false
+neither' a b one two = grind_qf
+
+is_there : (w : List ℕ) (from count at : ℕ) → from ≤ at → at < from + count → is_place w at ≡ true → In at (places w from count)
+is_there w from zero at low high here = absurd omega
+is_there w from (suc count) at low high here =
+  let cases : (at ≡ from) ⊎ (suc from ≤ at) = omega in
+  elim cases [
+    | inl same ↦ first (is_place w from) (subst (λ at. is_place w at ≡ true) same here) same
+    | inr later ↦ behind (is_place w from) (is_there w (suc from) count at later omega here)
+  ]
+  where
+    first : (test : Bool) → test ≡ true → at ≡ from →
+      In at (cond test (from ∷ places w (suc from) count) (places w (suc from) count))
+    first true is same = inl same
+    first false is same = absurd grind_qf
+    behind : (test : Bool) → In at (places w (suc from) count) →
+      In at (cond test (from ∷ places w (suc from) count) (places w (suc from) count))
+    behind true more = inr more
+    behind false more = more
+
+none_refused : (w : List ℕ) (list : List ℕ) (directory : List ℕ) (policy : Policy) → some_refused w list directory policy ≡ false →
+  (at : ℕ) → In at list → is_refused (drop at w) directory policy ≡ false
+none_refused w [] directory policy is at there = absurd there
+none_refused w (x ∷ rest) directory policy is at there =
+  let parts = neither (is_refused (drop x w) directory policy) (some_refused w rest directory policy) is in
+  elim there [
+    | inl same ↦ subst (λ at. is_refused (drop at w) directory policy ≡ false) (sym same) parts.0
+    | inr later ↦ none_refused w rest directory policy parts.1 at later
+  ]
+
+words_pass : (i : ℕ) (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) → net_from i words directory policy ≡ None →
+  (w c : List ℕ) → In w words → IsCandidate c w → is_refused c directory policy ≡ false
+words_pass i [] directory policy is w c there candidate = absurd there
+words_pass i (x ∷ rest) directory policy is w c there candidate =
+  let parts = rest_passes (eqb (net_word x directory policy) 0) (net_from (i + 1) rest directory policy) (net_word x directory policy, i) is in
+  elim there [
+    | inl same ↦
+        let word = word_passes (ltb 64 (length (starts x))) (some_refused x (starts x) directory policy) parts.0 in
+        let (at, inside, place, cut) = subst (IsCandidate c) same candidate in
+        subst (λ c. is_refused c directory policy ≡ false) (sym cut)
+          (none_refused x (starts x) directory policy word.1 at (is_there x 0 (length x) at omega omega place))
+    | inr later ↦ words_pass (i + 1) rest directory policy parts.1 w c later candidate
+  ]
+
+pub nothing_refused_passes : NothingRefusedPasses
+nothing_refused_passes verb words directory policy is = words_pass 1 words directory policy is
+
+-- ---- Statement 5
+
+eval_kept : (old new : Policy) → Stricter old new → (c : List ℕ) →
+  not (eqb (path.eval c new).0 0) ≡ false → not (eqb (path.eval c old).0 0) ≡ false
+eval_kept old new it c is = back (path.eval c old).0 (eval_narrows old new it c (out (path.eval c new).0 is))
+  where
+    out : (n : ℕ) → not (eqb n 0) ≡ false → n ≡ 0
+    out n is = grind
+    back : (n : ℕ) → n ≡ 0 → not (eqb n 0) ≡ false
+    back n is = grind
+
+pub refused_narrows : (old new : Policy) → Stricter old new → (c directory : List ℕ) →
+  is_refused c directory new ≡ false → is_refused c directory old ≡ false
+refused_narrows old new it c directory is = go (starts_with [ 47 ] c) (has_slash c) (eqb (length directory) 0) is
+  where
+    kept : (p : List ℕ) → path.hidden p new ≡ false → path.hidden p old ≡ false
+    kept p is = hidden_narrows old new it p is
+    test : (rooted slash empty : Bool) → Policy → Bool
+    test rooted slash empty policy =
+      cond rooted (not (eqb (path.eval c policy).0 0))
+      (cond slash (path.hidden ([ 47 ] ++ without_dots c) policy) (path.hidden ([ 47, 126, 47 ] ++ c) policy)
+        || (not empty && path.hidden (path.join_path directory c) policy))
+    last : (empty : Bool) → (not empty && path.hidden (path.join_path directory c) new) ≡ false →
+      (not empty && path.hidden (path.join_path directory c) old) ≡ false
+    last true is = refl
+    last false is = kept (path.join_path directory c) is
+    go : (rooted slash empty : Bool) → test rooted slash empty new ≡ false → test rooted slash empty old ≡ false
+    go true slash empty is = eval_kept old new it c is
+    go false true empty is =
+      let parts = neither (path.hidden ([ 47 ] ++ without_dots c) new) (not empty && path.hidden (path.join_path directory c) new) is in
+      neither' (path.hidden ([ 47 ] ++ without_dots c) old) (not empty && path.hidden (path.join_path directory c) old)
+        (kept ([ 47 ] ++ without_dots c) parts.0) (last empty parts.1)
+    go false false empty is =
+      let parts = neither (path.hidden ([ 47, 126, 47 ] ++ c) new) (not empty && path.hidden (path.join_path directory c) new) is in
+      neither' (path.hidden ([ 47, 126, 47 ] ++ c) old) (not empty && path.hidden (path.join_path directory c) old)
+        (kept ([ 47, 126, 47 ] ++ c) parts.0) (last empty parts.1)
+
+some_narrows : (old new : Policy) → Stricter old new → (w : List ℕ) (list : List ℕ) (directory : List ℕ) →
+  some_refused w list directory new ≡ false → some_refused w list directory old ≡ false
+some_narrows old new it w [] directory is = refl
+some_narrows old new it w (at ∷ rest) directory is =
+  let parts = neither (is_refused (drop at w) directory new) (some_refused w rest directory new) is in
+  neither' (is_refused (drop at w) directory old) (some_refused w rest directory old)
+    (refused_narrows old new it (drop at w) directory parts.0) (some_narrows old new it w rest directory parts.1)
+
+from_narrows : (old new : Policy) → Stricter old new → (i : ℕ) (words : List (List ℕ)) (directory : List ℕ) →
+  net_from i words directory new ≡ None → net_from i words directory old ≡ None
+from_narrows old new it i [] directory is = refl
+from_narrows old new it i (w ∷ rest) directory is =
+  let parts = rest_passes (eqb (net_word w directory new) 0) (net_from (i + 1) rest directory new) (net_word w directory new, i) is in
+  let word = word_passes (ltb 64 (length (starts w))) (some_refused w (starts w) directory new) parts.0 in
+  let same = word_passed (ltb 64 (length (starts w))) (some_refused w (starts w) directory old) word.0
+    (some_narrows old new it w (starts w) directory word.1) in
+  open_cond (eqb (net_word w directory old) 0) same ∙ from_narrows old new it (i + 1) rest directory parts.1
+  where
+    open_cond : (test : Bool) → test ≡ true →
+      cond test (net_from (i + 1) rest directory old) (Some (net_word w directory old, i)) ≡ net_from (i + 1) rest directory old
+    open_cond true is = refl
+    open_cond false is = absurd grind_qf
+
+pub net_narrows : NetNarrows
+net_narrows old new it stage directory is = from_narrows old new it 1 (drop 1 stage) directory is

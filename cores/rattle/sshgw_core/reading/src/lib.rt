@@ -1,0 +1,99 @@
+//! Reading a stage (sections 7.1 to 7.5).
+#![targets("x86_64-linux")]
+#![total]
+
+mod operands;
+mod options;
+mod walk;
+
+pub use walk::read;
+
+use core_types::{Link, Node, Opt, Stop, Used};
+
+pub const NO_WORD: usize = 0xFFFF;
+
+const UNKNOWN: u8 = 4;
+
+const UNKNOWN_VERB: u8 = 0x01;
+const VERB_DIRECTORY: u8 = 0x02;
+const UNKNOWN_SUBCOMMAND: u8 = 0x03;
+const MISSING_SUBCOMMAND: u8 = 0x04;
+const UNKNOWN_OPTION: u8 = 0x05;
+const UNEXPECTED_VALUE: u8 = 0x06;
+const MISSING_VALUE: u8 = 0x07;
+const VALUE_FORM: u8 = 0x08;
+const OPTION_LIKE_VALUE: u8 = 0x09;
+const REPEATED_OPTION: u8 = 0x0A;
+const DASHDASH_REFUSED: u8 = 0x0B;
+const OPTION_AFTER_OPERAND: u8 = 0x0C;
+const BAD_ARGUMENT: u8 = 0x0D;
+const TOO_FEW_OPERANDS: u8 = 0x0E;
+const TOO_MANY_OPERANDS: u8 = 0x0F;
+const NEEDS_OPTION: u8 = 0x16;
+
+/// The kind and the flags of the `Arg` of an option.
+#[derive(Drop, Clone, Copy)]
+pub struct Role {
+    pub kind: u8,
+    pub flags: u16,
+}
+
+/// The value of an option, or an operand. An operand has no `role` until all options are known.
+#[derive(Drop)]
+pub struct Value<'a> {
+    pub word: usize,
+    pub start: usize,
+    pub value: &'a [u8],
+    pub role: Option<Role>,
+}
+
+/// A stage that is read up to some word.
+#[derive(Drop)]
+pub struct Walk<'a> {
+    /// The last node of the chain
+    pub node: &'a Node,
+    /// `--` was read.
+    pub ended: bool,
+    /// `ops` isn't empty.
+    pub has_operand: bool,
+    pub chain: Vec<Link<'a>>,
+    pub uses: Vec<Used<'a>>,
+    pub values: Vec<Value<'a>>,
+}
+
+/// A walk after one more word, or after `two` with a separate value.
+#[derive(Drop)]
+pub struct Taken<'a> {
+    pub walk: Walk<'a>,
+    pub two: bool,
+}
+
+fn unknown(code: u8, detail: u8, word: usize) -> Stop
+    ensures { result ≡ specs.unknown code detail word }
+{
+    Stop { class: UNKNOWN, code, detail, word }
+}
+
+fn link(word: usize, node: &Node) -> Link<'_>
+    ensures { result ≡ specs.link word node }
+{
+    Link { word, path: &node.path, kind: node.kind, effect: node.effect, flags: node.flags }
+}
+
+/// A use of `o` on the last node of the chain.
+fn add_use<'a>(mut walk: Walk<'a>, i: usize, o: &'a Opt, value: Option<&'a [u8]>) -> Walk<'a>
+    ensures { result ≡ specs.add_use walk i o value }
+{
+    let node = walk.chain.len();
+    walk.uses.push(Used {
+        node,
+        word: i,
+        name: &o.name,
+        effect: o.effect,
+        flags: o.flags,
+        needs: &o.needs,
+        plain: &o.plain,
+        value,
+    });
+    walk
+}

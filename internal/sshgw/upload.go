@@ -7,19 +7,19 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
+	protocol "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 )
@@ -40,6 +40,7 @@ type destination struct {
 }
 
 type uploads struct {
+	checked   map[string]bool
 	opts      config.UploadOptions
 	client    *http.Client
 	publisher *Publisher
@@ -57,6 +58,7 @@ func (t *Tools) EnableUploads(o config.UploadOptions, p *Publisher) (http.Handle
 	if p == nil || !o.Peer.IsValid() || o.Limit < 1 || o.Limit > config.MaxUploadBytes || o.TTL < 1 || o.TTL > 300 {
 		return nil, errors.New("uploads require a publisher, policy peer and bounded limits")
 	}
+	checked := make(map[string]bool)
 	for _, target := range t.targets {
 		e := target.entry
 		if len(e.UploadPaths) == 0 {
@@ -64,10 +66,11 @@ func (t *Tools) EnableUploads(o config.UploadOptions, p *Publisher) (http.Handle
 		}
 		pins, err := hostkey.New(e.HostKeyFingerprints, true)
 		if err != nil || !pins.HasPin() || !eventTarget.MatchString(e.UploadEventTarget) {
-			return nil, errors.New("upload targets require an SSH pin and uploadEventTarget")
+			return nil, fmt.Errorf("server %q uploadPaths: supply a verified hostKeyFingerprint and a valid uploadEventTarget", e.Name)
 		}
+		checked[e.Name] = true
 	}
-	t.uploads = &uploads{
+	t.uploads = &uploads{checked: checked,
 		opts: o, publisher: p, now: time.Now,
 		pending: make(map[[32]byte]ticket),
 		active:  make(map[destination]bool),
@@ -130,7 +133,7 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 		return failure(refusal)
 	}
 	target, ok := t.targets[name]
-	if !ok {
+	if !ok || !u.checked[name] {
 		return failure("unknown upload server")
 	}
 	file := sshclient.Upload{Path: stringValue(a.text["remotePath"]), SHA256: stringValue(a.text["sha256"])}
@@ -139,17 +142,12 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 		return failure("size required")
 	}
 	file.Size = *size
-	policy := target.writePolicy()
-	if target.policy == nil || !file.Valid(u.opts.Limit) {
+	if !file.Valid(u.opts.Limit) {
 		return failure("upload refused by policy")
 	}
-	answer := t.decider.Upload(r.Context(), file.Path, *target.policy, policy)
-	if !answer.Allowed || !slices.Contains(target.entry.UploadPaths, file.Path) {
-		t.emitFileDisagreement(target, "sshgw.upload", core.QuestionSHA256(answer.Err))
-		if errors.Is(answer.Err, core.ErrBusy) {
-			return failure(core.ErrBusy.Error())
-		}
-		return failure("upload refused by policy")
+	answer := t.checkUpload(r.Context(), target, file)
+	if answer.Decision != protocol.Allow {
+		return answer.refusal()
 	}
 	v := ticket{server: name, file: file}
 	if raw := a.text["opencloudUrl"]; raw != nil {
@@ -163,6 +161,16 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 		return failure("upload ticket capacity reached")
 	}
 	return object{"ok": true, "ticket": token, "expiresIn": u.opts.TTL}
+}
+
+func (t *Tools) checkUpload(ctx context.Context, s target, file sshclient.Upload) decision {
+	q := s.question(protocol.Upload, t.rules.TableID)
+	q.Path, q.Content = file.Path, fmt.Sprintf("%d:%s", file.Size, file.SHA256)
+	d := t.ask(ctx, s, q)
+	if d.Decision != protocol.Allow && t.emit != nil {
+		t.emit(t.event(s, d, "", "", "sshgw.upload"))
+	}
+	return d
 }
 
 func cloudAllowed(raw, host string) bool {
@@ -212,7 +220,7 @@ func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 	}
 	u := t.uploads
 	v, ok := u.consume(auth[0][7:])
-	if !ok {
+	if !ok || !u.checked[v.server] {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -252,6 +260,14 @@ func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
+	s := t.targets[v.server]
+	answer := t.checkUpload(ctx, s, v.file)
+	audit.details = object{"revision": s.revision}
+	t.event(s, answer, "", "", "sshgw.upload").fields(audit.details)
+	if answer.Decision != protocol.Allow {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	var src io.Reader = r.Body
 	if v.source != "" {
 		if n, err := io.Copy(io.Discard, io.LimitReader(r.Body, 1)); n != 0 || err != nil {
@@ -274,6 +290,11 @@ func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		src = res.Body
+	}
+	if t.authorizeWrite(s, answer, audit.details) != nil {
+		log.Printf("gateway refusal server=%q reason=approval ticket unavailable", s.entry.Name)
+		w.WriteHeader(http.StatusForbidden)
+		return
 	}
 	backup, err := t.ssh.Upload(ctx, e, v.file, src)
 	if errors.Is(err, sshclient.ErrInvalidStream) {

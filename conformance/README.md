@@ -1,90 +1,73 @@
-# Check a decision core
+# How to write a decision core in a new language
 
-Build a native Linux executable in any language. Implement [protocol v2](../spec/protocol.md)
-and the [Stage 1 semantics](../docs/rattle-stage1-spec.md) for the operations you
-advertise. Read framed stdin, flush one response to stdout per question and
-keep no decision state. Report a stable identity, frame limit and embedded
-rules digest in `hello`. Only a core limited to operations 1 to 3 with all
-rules supplied by the caller may use the zero digest. See [core-go](../cmd/core-go/main.go).
+A core is one program that decides whether a command, a file or an upload is allowed. The gateway asks it, and does nothing that it refuses. This page says how to write one and how to check it.
 
-## A pass is not enough
+## What to read
 
-Earlier versions missed faulty cores in two reviews. In the first, 17 of 36
-passed. After new questions caught all 36, a second reviewer wrote another
-set before reading the questions. In that review, 6 of 24 passed. One of
-twelve written by the original author also passed on the first try.
-These counts are separate from the Stage 1 benchmark.
+1. [The specification](../spec/core-v3.md). Everything that a core does is in sections 2 to 9 and 11. Section 10 lists what follows from them.
+2. [Stage 1](../docs/rattle-stage1-spec.md), only the sections that the specification names, and [its table of lowercase letters](../docs/rattle-stage1-unicode15-lower.tsv).
 
-The exam now pairs permitted and refused cases for file URLs, working
-directories, client options, maintenance operations and file changes.
-It catches the six earlier misses. In a separate trial, the author of
-these questions wrote twelve more faulty cores for `commands` and
-`writes`. One passed the full exam with seed 1. In a new independent
-review, 5 of 16 faulty cores for these two operations passed. The questions
-still miss some differences in how cores handle whitespace in directory
-names, file URLs with a host, grouped short options, journal offsets, unit
-names and spellings of an address.
+The only commands with a name in the specification are those that belong to the shell itself: no row may begin with one of them (6.3, rule 12). The rows of the tools come over the wire: all of them once with `table`, when the gateway starts, and those that a command may need with its `decide`, or none. So a new tool needs no new code.
 
-`go test ./cmd/conformance` checks statement coverage for the command and
-write decisions listed in [the coverage test](../cmd/conformance/coverage_test.go)
-and their helpers. The test lists eight statements outside the reach of
-the protocol. Reaching a statement does not test every combination of
-options, paths and policy entries.
+## What to write
 
-A pass applies only to this executable, these rules and this version of the
-exam. It cannot prove a core safe to use alone. Comparing with the built-in
-core remains the safer mode.
+- **A loop** (section 11.1): read four bytes and a body from standard input, write one answer to standard output, flush, go on. End of input between two frames is exit code 0, a length that isn't allowed and an end of input inside a frame are exit code 2 without an answer. A whole frame with a wrong body is something else: it gets an answer of one byte, the status (11.3), and the program goes on.
+- **A function** from the body of a question to the body of the answer. It keeps nothing between two questions and uses no clock, file, environment or network.
 
-## Run the exam
+A good order: messages and limits (11.2 to 11.4), bad tables (6.3), words (3), globs and paths (4), the net (5), reading a stage (6 and 7), the server (8), the verdict (9). The number of differences doesn't have to fall with each part: a part can also change answers that were right by accident. The report counts the wrong answers by operation and expected answer, which shows what is missing.
 
-Run from the checkout root on Linux with procfs. Isolate unfamiliar code.
-Like the gateway, the exam launches a sealed copy as `/proc/self/fd/3` with
-no arguments, an empty environment and working directory `/`. It supervises
-descendants but provides no filesystem, resource or network sandbox.
+Places where a first version is often wrong:
+
+- A status is checked over the whole question before the next one: a wrong last byte is `MALFORMED`, even if a limit is exceeded before it.
+- Globs work on UTF-16 units. The lists of the policy fold the case, with the table and not with the function of the language. The globs in `runs` and `uploads` don't fold it (`EXACT`, 8.1).
+- `CUT` runs over the bytes of the whole command before `LEX` sees a part.
+- The position in the pipe starts again in each part.
+- A list may be full. The last entry counts like the first one.
+
+## The exam
+
+It needs Linux and a native executable. It runs the program without arguments, with an empty environment, in the folder `/`. That isn't a sandbox: run a program that you don't trust in a container.
 
 ```sh
-go build -o dist/core-go ./cmd/core-go
 go build -o dist/conformance ./cmd/conformance
-./dist/conformance -core ./dist/core-go -short
-./dist/conformance -core ./dist/core-go -json result.json
-go test -tags conformancefaults -run TestFaults -v ./cmd/conformance
+go build -o dist/core-v3 ./cmd/core-v3
+./dist/conformance -core ./dist/core-v3
 ```
 
-Pass your program to `-core` and pin it with `-sha256 HEX`. Defaults are seed 1
-and 2,000 generated questions per advertised operation. At least 200 distinct
-questions per operation also run in fresh processes with one `hello`, one
-question and EOF. See `Fresh` and `FreshSuites` in JSON.
+| Option | Meaning |
+|---|---|
+| `-core FILE` | the program |
+| `-rules FOLDER` | the rule files, `rules/table` if the exam starts in the root of this repository |
+| `-seed N` | the seed for half of the random questions. The other half has the day as its seed |
+| `-random N` | how many random questions, 20,000 by default |
+| `-fresh N` | about how many questions are the first one of a new process, 300 by default. The exam takes every n-th question, so it can be a few more |
+| `-timeout 10s` | the time limit for one answer. Questions that are sent together share one limit |
+| `-sha256 HEX` | the checksum that the program must have |
+| `-json FILE` | a new file with the whole report. For the first ten differences it holds the first byte that differs, where an answer was compared with the expected bytes, and the whole question, or for a check of the frame loop what the exam tried to send. Some checks have no question or no expected bytes, for example the same question asked twice |
 
-Allow about a minute for a fast short run and several minutes for a full run.
-Both have a 20-minute ceiling and a 10-second deadline per exchange. The
-gateway defaults to one second, so a core that passes can still be too slow
-for it. At 5 ms per answer, allow the full budget.
-On a busy machine, "too slow" is no verdict. Repeat the run alone.
+What it asks:
 
-Legacy data means questions and recorded answers from an older version.
-Short runs sample it and reduce idle checks. With slower responses the full
-exam splits it across eight processes. Force `-streams 1` for one long history
-or `-streams 8` for parallel replay.
+- **Questions written by hand from the text,** with the section beside each: both sides of every rule, every code, every status, every limit at the limit and one above. Their answers don't come from any program.
+- **Random questions,** from the real rules and from invented ones. The Go core in this repository gives the answers.
+- **Heavy questions,** close to the limits, for the time of the longest answer.
+- **The promises of section 10** that show from outside: P4, P4a, Q3, Q5, Q7 and Q8. They say how two answers belong together. Beside that, each of these answers is compared with the one of the Go core. Only an answer with a valid form gets that far. Any other one is a difference too, but isn't counted by operation.
+- **The frame loop:** single bytes, several frames at once, cut frames, wrong lengths, exit codes, output that nobody asked for, and processes that the program leaves behind.
 
-## Read the result
+The answer to `hello` is the only one that isn't known before. The exam checks its fields: protocol 3, a name and a version of the allowed form, 32 zero bytes, the largest frame and the five operations. From then on every answer to `hello` has to be the same as the first one, also in a new process.
 
-Exit 0 means agreement on the selected questions and successful process
-checks. The reason texts in `commands` and `writes` must match Go byte for
-byte. **Read `shortened` even on exit 0.** A subset such as
-`-operations paths,words`, a smaller `-made` count or `-short` can also pass.
+| Exit code | Meaning |
+|---|---|
+| 0 | passed: every other answer was the expected one, byte for byte, every process ended as it should, every code and status was asked for, and the report is written |
+| 1 | not passed |
+| 2 | a wrong call |
+| 3 | no result, because the report could not be written completely |
 
-The exam exits 1 on failure and 2 on usage or report errors. `go run` returns
-1 for either. `-json` reserves a new file before the exam. An interrupted run
-writes no report and can leave an empty file. Repeat the printed flags with
-the same checkout and executable. Compare the question number and SHA-256.
-Only `-show` prints the question body in hex. Treat it as sensitive.
+After fewer random or fresh questions than usual, a pass says so in its last line, and the JSON report always. What a core writes to standard error is thrown away. The report shows the first ten differences in readable form.
 
-Specification examples, Unicode mappings, compatible Stage 1 frame pairs and
-unambiguous legacy paths have independent answers. `Go+legacy-floor` checks
-that Go's answer is at least as restrictive as the recorded decision.
-`legacy+Go` uses Go to distinguish two codes that shared a recorded reason.
-Testing Go against its own answers checks consistency only.
+**The condition for a new core in this repository** is a pass of the whole exam, without `-random` and `-fresh`, with at least three seeds, on the program that is published.
 
-Even a single missing rule can escape. Removing entries one at a time left
-180 of 3,158 without a demonstrated change in any answer. Other histories,
-delayed output and shared mistakes can escape too. A core can recognise the exam.
+## What a pass doesn't say
+
+The exam can't try every question. When a hundred thousand answers are right, one rare mistake can still be left, and a program can be made to recognise the exam. A mistake in the text itself shows nowhere. The gateway can ask two cores and refuse when they differ: that is safer than one core alone.
+
+If the exam and your reading of the text differ, read the section that it names once more. If you still think the exam is wrong, open an issue with the question from the JSON report.

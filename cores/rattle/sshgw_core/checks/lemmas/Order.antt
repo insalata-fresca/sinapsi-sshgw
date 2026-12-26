@@ -1,0 +1,181 @@
+-- Where the arguments stand: in word order, each at the end of its word.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], drop, length, refl, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core_checks.specs.Lemmas.Lists use each_both, each_so
+from Rattle.core_checks.specs.Promises use
+    Ascending, Cluster, IsEnd, IsRead, Settles, Use, Words, a_node, a_value, an_operand, an_option, argument_of, none_left, skip_node,
+    skip_option
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_types.specs use Each
+from Rattle.core_types.types use Arg, Argument, Node, Table, Units
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The words of the values and operands go up, and the first is number `i` or later.
+abbrev Placed : (i : ℕ) → List Use → Type 0
+Placed _ [] = ⊤
+Placed i (a_node _ _ ∷ rest) = Placed i rest
+Placed i (an_option _ _ _ _ ∷ rest) = Placed i rest
+Placed i (a_value word _ _ _ ∷ rest) = (i ≤ word) × Placed (word + 1) rest
+Placed i (an_operand word _ ∷ rest) = (i ≤ word) × Placed (word + 1) rest
+
+placed_later : (i j : ℕ) (uses : List Use) → i ≤ j → Placed j uses → Placed i uses
+placed_later _ _ [] _ _ = tt
+placed_later i j (a_node _ _ ∷ rest) at placed = placed_later i j rest at placed
+placed_later i j (an_option _ _ _ _ ∷ rest) at placed = placed_later i j rest at placed
+placed_later i j (a_value _ _ _ _ ∷ rest) at (first, later) = (omega only (at, first), later)
+placed_later i j (an_operand _ _ ∷ rest) at (first, later) = (omega only (at, first), later)
+
+cluster_placed : {node : Node} {units : Units} {number i j : ℕ} {letters : List ℕ} {first : List Use} (rest : List Use)
+    → Cluster node units number i j letters None first → Placed (i + 1) rest → Placed i (first ++ rest)
+cluster_placed {i = i} rest grammar.Cluster.no_more placed = placed_later i (i + 1) rest omega placed
+cluster_placed rest (grammar.Cluster.letter _ _ _ _ more) placed = cluster_placed rest more placed
+cluster_placed {i = i} rest (grammar.Cluster.last_letter _ _ _ _) placed = placed_later i (i + 1) rest omega placed
+cluster_placed rest (grammar.Cluster.letter_with _ _ _ _ _ _) placed = (omega, placed)
+
+cluster_two : {node : Node} {units : Units} {number i j : ℕ} {letters v : List ℕ} {first : List Use} (rest : List Use)
+    → Cluster node units number i j letters (Some v) first → Placed (i + 2) rest → Placed i (first ++ rest)
+cluster_two rest (grammar.Cluster.letter _ _ _ _ more) placed = cluster_two rest more placed
+cluster_two {i = i} rest (grammar.Cluster.letter_before _ _ _ _ _ _ _) placed =
+    let next : i + 2 ≡ i + 1 + 1 = omega in (omega, subst (λ n. Placed n rest) next placed)
+
+words_placed : {nodes : List Node} {units : Units} {number : ℕ} {node leaf : Node} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use}
+    → Words nodes units number node ended i words leaf uses → Placed i uses
+words_placed (grammar.Words.the_end _) = tt
+words_placed {i = i} (grammar.Words.subcommand {uses = uses} _ _ _ _ _ more) =
+    placed_later i (i + 1) uses omega (words_placed more)
+words_placed (grammar.Words.operand _ _ more) = (omega, words_placed more)
+words_placed {i = i} {uses = uses} (grammar.Words.dashes _ _ more) = placed_later i (i + 1) uses omega (words_placed more)
+words_placed {i = i} (grammar.Words.option {uses = uses} _ _ _ more) = placed_later i (i + 1) uses omega (words_placed more)
+words_placed (grammar.Words.option_with _ _ _ _ _ more) = (omega, words_placed more)
+words_placed {i = i} (grammar.Words.option_before {uses = uses} _ _ _ _ _ _ more) =
+    let next : i + 2 ≡ i + 1 + 1 = omega in (omega, subst (λ n. Placed n uses) next (words_placed more))
+words_placed (grammar.Words.cluster {uses = uses} _ _ first more) = cluster_placed uses first (words_placed more)
+words_placed (grammar.Words.cluster_before {uses = uses} _ _ _ first more) = cluster_two uses first (words_placed more)
+
+-- ---- The end of a word
+
+abbrev EndAt : (stage : List (List ℕ)) (word start : ℕ) (v : List ℕ) → Type 0
+EndAt stage word start v = (w : List ℕ) × ((get_elem? stage word ≡ Some w) × (v ≡ drop start w))
+
+abbrev IsSound : (stage : List (List ℕ)) → Use → Type 0
+IsSound _ (a_node _ _) = ⊤
+IsSound _ (an_option _ _ _ _) = ⊤
+IsSound stage (a_value word start v _) = EndAt stage word start v
+IsSound stage (an_operand word v) = EndAt stage word 0 v
+
+drop_more : (j : ℕ) (w : List ℕ) (c : ℕ) (rest : List ℕ) → c ∷ rest ≡ drop j w → rest ≡ drop (j + 1) w
+drop_more j w c rest is = go j w is ∙ (let next : suc j ≡ j + 1 = omega in ap (λ n. drop n w) next)
+  where
+    go : (j : ℕ) (w : List ℕ) → c ∷ rest ≡ drop j w → rest ≡ drop (suc j) w
+    go zero [] is = absurd (cc only is)
+    go zero (_ ∷ _) is = cc only is
+    go (suc _) [] is = absurd (cc only is)
+    go (suc j) (_ ∷ w) is = go j w is
+
+drop_name : (name : List ℕ) (c : ℕ) (v : List ℕ) → v ≡ drop (length name + 1) (name ++ c ∷ v)
+drop_name name c v = go name ∙ (let next : suc (length name) ≡ length name + 1 = omega in ap (λ n. drop n (name ++ c ∷ v)) next)
+  where
+    go : (name : List ℕ) → v ≡ drop (suc (length name)) (name ++ c ∷ v)
+    go [] = refl
+    go (_ ∷ name) = go name
+
+cluster_sound : {node : Node} {units : Units} {number i j : ℕ} {letters : List ℕ} {next : Option (List ℕ)} {first : List Use}
+    (stage : List (List ℕ)) (w : List ℕ)
+    → get_elem? stage i ≡ Some w → letters ≡ drop j w
+    → ((v : List ℕ) → next ≡ Some v → get_elem? stage (i + 1) ≡ Some v)
+    → Cluster node units number i j letters next first → Each (IsSound stage) first
+cluster_sound _ _ _ _ _ grammar.Cluster.no_more = tt
+cluster_sound {j = j} stage w here at after (grammar.Cluster.letter _ _ _ _ more) =
+    (tt, cluster_sound stage w here (drop_more j w _ _ at) after more)
+cluster_sound _ _ _ _ _ (grammar.Cluster.last_letter _ _ _ _) = (tt, tt)
+cluster_sound {j = j} stage w here at _ (grammar.Cluster.letter_with {x = x} v _ _ _ _ _) =
+    (tt, ((w, (here, drop_more j w _ (x ∷ v) at)), tt))
+cluster_sound stage w _ _ after (grammar.Cluster.letter_before v _ _ _ _ _ _) = (tt, ((v, (after v refl, refl)), tt))
+
+mod _ (stage : List (List ℕ)) (i : ℕ) (w : List ℕ) (rest : List (List ℕ))
+    (at : (j : ℕ) → get_elem? stage (i + j) ≡ get_elem? (w ∷ rest) j) where
+  first_word : get_elem? stage i ≡ Some w
+  first_word = let same_index : i ≡ i + 0 = omega in ap (get_elem? stage) same_index ∙ at 0
+
+  next_words : (j : ℕ) → get_elem? stage (i + 1 + j) ≡ get_elem? rest j
+  next_words j = let same_index : i + 1 + j ≡ i + suc j = omega in ap (get_elem? stage) same_index ∙ at (suc j)
+
+mod _ (stage : List (List ℕ)) (i : ℕ) (w x : List ℕ) (rest : List (List ℕ))
+    (at : (j : ℕ) → get_elem? stage (i + j) ≡ get_elem? (w ∷ x ∷ rest) j) where
+  second_word : get_elem? stage (i + 1) ≡ Some x
+  second_word = first_word stage (i + 1) x rest (next_words stage i w (x ∷ rest) at)
+
+  later_words : (j : ℕ) → get_elem? stage (i + 2 + j) ≡ get_elem? rest j
+  later_words j =
+      let same_index : i + 2 + j ≡ i + 1 + 1 + j = omega in
+      ap (get_elem? stage) same_index ∙ next_words stage (i + 1) x rest (next_words stage i w (x ∷ rest) at) j
+
+no_next : (stage : List (List ℕ)) (n : ℕ) (v : List ℕ) → None ≡ Some v → get_elem? stage n ≡ Some v
+no_next _ _ _ none = absurd (cc only none)
+
+words_sound : {nodes : List Node} {units : Units} {number : ℕ} {node leaf : Node} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use} (stage : List (List ℕ))
+    → ((j : ℕ) → get_elem? stage (i + j) ≡ get_elem? words j)
+    → Words nodes units number node ended i words leaf uses → Each (IsSound stage) uses
+words_sound _ _ (grammar.Words.the_end _) = tt
+words_sound {i = i} stage at (grammar.Words.subcommand {rest = rest} w _ _ _ _ more) =
+    (tt, words_sound stage (next_words stage i w rest at) more)
+words_sound {i = i} stage at (grammar.Words.operand {rest = rest} w _ more) =
+    ((w, (first_word stage i w rest at, refl)), words_sound stage (next_words stage i w rest at) more)
+words_sound {i = i} stage at (grammar.Words.dashes {rest = rest} _ _ more) = words_sound stage (next_words stage i _ rest at) more
+words_sound {i = i} stage at (grammar.Words.option {rest = rest} _ _ _ more) =
+    (tt, words_sound stage (next_words stage i _ rest at) more)
+words_sound {i = i} stage at (grammar.Words.option_with {rest = rest} o v _ _ _ more) =
+    (tt, ((_, (first_word stage i _ rest at, drop_name o.name 61 v)), words_sound stage (next_words stage i _ rest at) more))
+words_sound {i = i} stage at (grammar.Words.option_before {rest = rest} o v _ _ _ _ more) =
+    (tt, ((v, (second_word stage i _ v rest at, refl)), words_sound stage (later_words stage i _ v rest at) more))
+words_sound {i = i} stage at (grammar.Words.cluster {rest = rest} {first = first} {uses = uses} {c = c} letters _ derivation more) =
+    each_both first uses
+      (cluster_sound stage (45 ∷ c ∷ letters) (first_word stage i _ rest at) refl (λ v none. no_next stage (i + 1) v none) derivation)
+      (words_sound stage (next_words stage i _ rest at) more)
+words_sound {i = i} stage at (grammar.Words.cluster_before {rest = rest} {first = first} {uses = uses} letters v _ derivation more) =
+    each_both first uses
+      (cluster_sound stage (45 ∷ letters) (first_word stage i _ (v ∷ rest) at) refl
+        (λ v' is. second_word stage i _ v rest at ∙ is) derivation)
+      (words_sound stage (later_words stage i _ v rest at) more)
+
+pub stage_placed : {table : Table} {units : Units} {stage : List (List ℕ)} {leaf : Node} {uses : List Use}
+    → IsRead table units stage leaf uses → Placed 1 uses × Each (IsSound stage) uses
+stage_placed {stage = stage} read =
+    let at : (j : ℕ) → get_elem? stage (1 + j) ≡ get_elem? read.rest j =
+      λ j. (let next : 1 + j ≡ suc j = omega in ap (get_elem? stage) next) ∙ ap (λ stage. get_elem? stage (suc j)) read.is_stage in
+    (subst (Placed 1) (sym read.is_uses) (words_placed read.words),
+      subst (Each (IsSound stage)) (sym read.is_uses) (tt, words_sound stage at read.words))
+
+-- ---- The same for the arguments
+
+settled_above : {leaf : Node} {units : Units} {x : ℕ} {uses : List Use} {arguments : List Argument} (i : ℕ)
+    → Settles leaf units x uses arguments → Placed (i + 1) uses → Each (λ (a : Argument). i < a.word) arguments
+settled_above _ none_left _ = tt
+settled_above i (skip_node more) placed = settled_above i more placed
+settled_above i (skip_option more) placed = settled_above i more placed
+settled_above i (grammar.Settles.one_value {word = word} {arguments = arguments} more) (at, placed) =
+    (omega only at, each_so arguments (λ a above. omega only (at, above)) (settled_above word more placed))
+settled_above i (grammar.Settles.one_operand {word = word} {arguments = arguments} _ _ _ more) (at, placed) =
+    (omega only at, each_so arguments (λ a above. omega only (at, above)) (settled_above word more placed))
+
+pub settled_ascend : {leaf : Node} {units : Units} {x : ℕ} {uses : List Use} {arguments : List Argument} (i : ℕ)
+    → Settles leaf units x uses arguments → Placed i uses → Ascending arguments
+settled_ascend _ none_left _ = tt
+settled_ascend i (skip_node more) placed = settled_ascend i more placed
+settled_ascend i (skip_option more) placed = settled_ascend i more placed
+settled_ascend i (grammar.Settles.one_value {word = word} more) (_, placed) =
+    (settled_above word more placed, settled_ascend (word + 1) more placed)
+settled_ascend i (grammar.Settles.one_operand {word = word} _ _ _ more) (_, placed) =
+    (settled_above word more placed, settled_ascend (word + 1) more placed)
+
+pub settled_ends : {leaf : Node} {units : Units} {x : ℕ} {uses : List Use} {arguments : List Argument} (stage : List (List ℕ))
+    → Settles leaf units x uses arguments → Each (IsSound stage) uses → Each (IsEnd stage) arguments
+settled_ends _ none_left _ = tt
+settled_ends stage (skip_node more) (_, sound) = settled_ends stage more sound
+settled_ends stage (skip_option more) (_, sound) = settled_ends stage more sound
+settled_ends stage (grammar.Settles.one_value more) (here, sound) = (here, settled_ends stage more sound)
+settled_ends stage (grammar.Settles.one_operand _ _ _ more) (here, sound) = (here, settled_ends stage more sound)

@@ -1,0 +1,245 @@
+# Lists of the policy, kept by hand.
+# A pattern matches the whole path: * inside one part, ** across parts, without regard to case.
+
+verbdirs /bin /sbin /usr/bin /usr/sbin
+
+# Never read and never written, whatever a server allows
+policy protected **/id_* **/.ssh **/.ssh/** **/mcp-gateway
+policy protected **/mcp-gateway/** **/etc/shadow* **/etc/gshadow* **/etc/master.passwd*
+policy protected **/etc/security/opasswd* **/etc/samba/smbpasswd* **/var/backups/shadow* **/var/backups/gshadow*
+policy protected **/etc/wireguard **/etc/wireguard/** **/etc/pve/priv **/etc/pve/priv/**
+policy protected **/etc/ssl/private **/etc/ssl/private/**
+policy protected **/tmp/wireguard **/tmp/wireguard/** **/ssh_host_key* **/ssh_host_*_key*
+policy protected **/dropbear_*_host_key* /dev /dev/** /proc/kcore
+policy protected /proc/kmem /proc/kmsg **/trace_pipe /proc/**/pagemap
+policy protected /proc/**/root /proc/**/root/** /proc/**/cwd /proc/**/cwd/**
+policy protected /proc/**/fd /proc/**/fd/** /proc/**/fdinfo /proc/**/fdinfo/**
+policy protected /proc/**/environ /proc/**/mem /proc/**/map_files /proc/**/map_files/**
+policy protected /proc/self /proc/self/** /proc/thread-self /proc/thread-self/**
+
+# Names that look like a credential, anywhere in a path
+policy protected **secret** **token** **key** **credentials**
+policy protected **passw** **netrc** **pgpass** **htpasswd**
+policy protected **kube/config** **rclone.conf** **tailscaled.state** **docker/config.json**
+policy protected **.aws/** **_history **.pem*
+policy protected **/.env.** **/.envrc** **k3s.yaml**
+policy protected **k3s.yml** /proc/cmdline /proc/**/cmdline /proc/environ
+policy protected /proc/**/environ
+
+# Journals and memory dumps
+policy protected **/var/log/journal **/var/log/journal/**
+policy protected **/run/log/journal **/run/log/journal/**
+policy protected **/var/lib/systemd/coredump **/var/lib/systemd/coredump/**
+policy protected **/var/lib/apport/coredump **/var/lib/apport/coredump/**
+policy protected **/var/crash **/var/crash/**
+policy protected **/var/spool/abrt **/var/spool/abrt/**
+policy protected **/var/cache/abrt **/var/cache/abrt/**
+
+# Files with a credential, and the copies that people and tools make of them. The name doesn't say what is inside, so some
+# ordinary files are refused too: templates like .env.example or .env_example, a picture called game.p8.png, notes called
+# demo.journal.md. The rows below with a * at the end do the same, for example with config/config.php.dist.
+policy protected copies **.env **/.git/config **/.git-credentials **.my.cnf **debian.cnf **.histfile **/.*_history
+policy protected copies **/hostapd*.conf **/wpa_supplicant*.conf **.journal **.p8 **.p12 **.ppk **.age **.rdb **.aof
+
+# Endings that mostly mean a credential. They count also for a server with a list of allowed places. Other files with
+# such an ending are refused too, for example a script for sample data called demo.seed.
+policy protected copies **.nk **.creds **.cred **.jwk
+policy protected **.seed **.seed~* **.seed-* **.seed_* **.seed.bak* **.seed.old* **.seed.orig* **.seed.save* **.seed.dpkg* **.seed.gz* **.seed.1* **.seed.2*
+
+# Beside a database: new rows stand there first
+policy protected **.db-* **.sqlite-* **.sqlite3-*
+
+# State of containers with their environment and command line
+policy protected **/crun/*/config.json* **/runc/**/state.json* **/runtime-runc/**/state.json* **/containers/*/config.v2.json* **/containers/storage/db.sql* **/*-containers/*/userdata/config.json*
+policy protected **/containers/storage/libpod/db.sql* **/containers/storage/libpod/bolt_state.db* **/image/*/imagedb/content/** **/*-images/*/=*
+
+# Logins that tools keep
+policy protected **/nats/context/** **.npmrc* **/wp-config* **/nextcloud/config/config.php*
+policy protected **.curlrc* **.wgetrc* **.pypirc* **.s3cfg* **/gh/hosts.yml* **auth.json* **/oauth_creds* **/.claude.json*
+policy protected **/.cloudflared/** **/cloudflared/*.json* **msmtprc* **.viminfo* **.lesshst*
+
+policy protected **/var/log/installer **/io.containerd.runtime.v2.task/** **/pve-cluster/backup/** **/pve-cluster/config.db* **/vz/snippets/** **/mnt/pve/*/snippets/** **/snippets/*.y*ml* **/app.ini* **/etc/semaphore/** **/.runner* **.kdbx* **.ovpn* **.jks*
+
+# Archives and disks of whole machines
+policy protected **/vzdump-*.tar* **/vzdump-*.tgz* **/vzdump-*.vma* **/var/lib/vz/images/** **/tmp/backup-*gz* **/sysupgrade.tgz* **/swapfile* **/swap.img*
+
+# Settings that hold a credential
+policy protected **/etc/pve/domains.cfg* **/etc/pve/sdn/ipams.cfg* **/etc/pve/sdn/dns.cfg*
+policy protected **/etc/proxmox-backup/shadow.json* **/etc/proxmox-backup/remote.cfg* **/etc/proxmox-backup/tfa.json* **/etc/proxmox-backup/notifications-priv.cfg*
+policy protected **/etc/apt/auth.conf* **/etc/apt/auth.conf.d/** **/etc/subscription*
+policy protected **/etc/NetworkManager/system-connections/** **/etc/systemd/network/*.netdev* **/etc/systemd/network/*.netdev.d/** **/etc/netplan/**
+policy protected **/etc/swanctl/** **/etc/openvpn/** **/etc/keepalived/** **/etc/snmp/snmpd.conf* **/var/lib/snmp/**
+policy protected **/etc/nullmailer/remotes* **/etc/nslcd.conf* **/.acme.sh/** **.mylogin.cnf* **/etc/ksmbd/ksmbdpwd.db* **.pfx* **/headscale/*.sqlite*
+policy protected **/etc/ddclient.conf* **/etc/iscsi/iscsid.conf* **.psk*
+policy protected **/etc/nut/upsd.users* **/etc/nut/upsmon.conf* **/etc/ssmtp/** **/etc/redis/** **/etc/grafana/grafana.ini*
+policy protected **/etc/mosquitto/** **/etc/sssd/** **/acme.json* **/etc/letsencrypt/*.ini* **/var/lib/samba/private/** **/var/lib/extrausers/shadow*
+policy protected **/etc/environment*
+
+# Services with a secret of their own, copies that a running machine makes, raw data of databases
+policy protected **/etc/zabbix/** **/etc/telegraf/** **/etc/freeradius/** **/alertmanager.y*ml* **/etc/frr/** **/etc/pihole/**
+policy protected **/AdGuardHome.yaml* **/config/config.php* **.tfstate*
+policy protected **/run/NetworkManager/system-connections/** **/run/systemd/network/*.netdev* **/run/systemd/network/*.netdev.d/** **/systemd/transient/** **/run/cloud-init/combined*
+policy protected **/var/lib/postgresql/**/base/** **/var/lib/postgresql/**/global/** **/var/lib/postgresql/**/pg_wal/** **/var/lib/mysql/**
+policy protected **/wp-config.php* **/#.env* **/var/log/mysql **/var/log/mysql/**bin*
+# Copies of a database by the endings that people and tools give them. Not **.db.*, that would refuse host names.
+policy protected **.db~* **.db_* **.db.dpkg* **.db.bak* **.db.backup* **.db.old* **.db.orig* **.db.save* **.db.copy* **.db.gz* **.db.xz* **.db.zst* **.db.bz2* **.db.0* **.db.1* **.db.2*
+policy protected **.sqlite~* **.sqlite_* **.sqlite.dpkg* **.sqlite.bak* **.sqlite.backup* **.sqlite.old* **.sqlite.orig* **.sqlite.save* **.sqlite.copy* **.sqlite.gz* **.sqlite.xz* **.sqlite.zst* **.sqlite.bz2* **.sqlite.0* **.sqlite.1* **.sqlite.2*
+policy protected **.sqlite3~* **.sqlite3_* **.sqlite3.dpkg* **.sqlite3.bak* **.sqlite3.backup* **.sqlite3.old* **.sqlite3.orig* **.sqlite3.save* **.sqlite3.copy* **.sqlite3.gz* **.sqlite3.xz* **.sqlite3.zst* **.sqlite3.bz2* **.sqlite3.0* **.sqlite3.1* **.sqlite3.2*
+policy protected **/etc/kernel/cmdline* **/loader/entries/*.conf*
+
+# More programs that keep a login or a private part of a network in their settings
+policy protected **/etc/netbird/** **/var/lib/netbird/** **/etc/proxmox-backup/s3.cfg* **/etc/proxmox-backup/domains.cfg* **/etc/crowdsec/bouncers/**
+policy protected **/github-copilot/*.json* **/tea/config.yml* **/glab-cli/config.yml* **/auth.toml* **/.wrangler/config/** **/.fly/config.yml*
+policy protected **/hcloud/cli.toml* **/doctl/config.yaml* **/stripe/config.toml* **/kopia/*.config* **/Bitwarden?CLI/**
+
+# The settings of a virtual machine can hold its first password. The tool shows stars there.
+policy protected **/etc/headscale/config.* **/var/spool/cron **/var/spool/cron/** **/etc/crontabs **/etc/crontabs/** **/etc/network/interfaces* **/etc/network/interfaces.d/** **/etc/pve/**qemu-server/**
+
+# First installation and start of a machine
+policy protected **/var/lib/cloud/instance*/** **/var/lib/cloud/seed/** **/run/cloud-init/*sensitive* **/var/log/cloud-init-output.log*
+policy protected **/var/log/installer/** **/var/cache/debconf/config.dat* **/var/cache/debconf/passwords.dat*
+policy protected **/proc/bootconfig **/chosen/bootargs **/boot/grub/grub.cfg* **/trace_pipe_raw
+
+# Settings of packages that hold credentials, and the files made from them. After network a sign has to follow,
+# or the folder of NetworkManager would be refused too.
+policy protected **/etc/config/acme* **/.uci/acme* **/var/state/acme* **/etc/config/aria2*
+policy protected **/.uci/aria2* **/var/state/aria2* **/etc/config/chilli* **/.uci/chilli*
+policy protected **/var/state/chilli* **/etc/config/cloudflared* **/.uci/cloudflared* **/var/state/cloudflared*
+policy protected **/etc/config/dawn* **/.uci/dawn* **/var/state/dawn* **/etc/config/ddns*
+policy protected **/.uci/ddns* **/var/state/ddns* **/etc/config/etherwake* **/.uci/etherwake*
+policy protected **/var/state/etherwake* **/etc/config/frpc* **/.uci/frpc* **/var/state/frpc*
+policy protected **/etc/config/frps* **/.uci/frps* **/var/state/frps* **/etc/config/ipsec*
+policy protected **/.uci/ipsec* **/var/state/ipsec* **/etc/config/keepalived* **/.uci/keepalived*
+policy protected **/var/state/keepalived* **/etc/config/mosquitto* **/.uci/mosquitto* **/var/state/mosquitto*
+policy protected **/etc/config/network* **/.uci/network* **/var/state/network* **/etc/config/nut_monitor*
+policy protected **/.uci/nut_monitor* **/var/state/nut_monitor* **/etc/config/nut_server* **/.uci/nut_server*
+policy protected **/var/state/nut_server* **/etc/config/opennds* **/.uci/opennds* **/var/state/opennds*
+policy protected **/etc/config/openvpn* **/.uci/openvpn* **/var/state/openvpn* **/etc/config/pptpd*
+policy protected **/.uci/pptpd* **/var/state/pptpd* **/etc/config/rpcd* **/.uci/rpcd*
+policy protected **/var/state/rpcd* **/etc/config/samba4* **/.uci/samba4* **/var/state/samba4*
+policy protected **/etc/config/shadowsocks-libev* **/.uci/shadowsocks-libev* **/var/state/shadowsocks-libev* **/etc/config/snmpd*
+policy protected **/.uci/snmpd* **/var/state/snmpd* **/etc/config/swanctl* **/.uci/swanctl*
+policy protected **/var/state/swanctl* **/etc/config/transmission* **/.uci/transmission* **/var/state/transmission*
+policy protected **/etc/config/travelmate* **/.uci/travelmate* **/var/state/travelmate* **/etc/config/uhttpd*
+policy protected **/.uci/uhttpd* **/var/state/uhttpd* **/etc/config/wireless* **/.uci/wireless*
+policy protected **/var/state/wireless* **/etc/config/xl2tpd* **/.uci/xl2tpd* **/var/state/xl2tpd*
+policy protected **/etc/config/zerotier* **/.uci/zerotier* **/var/state/zerotier*
+policy protected **/var/etc/acme** **/tmp/etc/acme** **/var/etc/aria2** **/tmp/etc/aria2**
+policy protected **/var/etc/chilli** **/tmp/etc/chilli** **/var/etc/cloudflared** **/tmp/etc/cloudflared**
+policy protected **/var/etc/dawn** **/tmp/etc/dawn** **/var/etc/ddns** **/tmp/etc/ddns**
+policy protected **/var/etc/etherwake** **/tmp/etc/etherwake** **/var/etc/frpc** **/tmp/etc/frpc**
+policy protected **/var/etc/frps** **/tmp/etc/frps** **/var/etc/ipsec** **/tmp/etc/ipsec**
+policy protected **/var/etc/keepalived** **/tmp/etc/keepalived** **/var/etc/mosquitto** **/tmp/etc/mosquitto**
+policy protected **/var/etc/network** **/tmp/etc/network** **/var/etc/nut_monitor** **/tmp/etc/nut_monitor**
+policy protected **/var/etc/nut_server** **/tmp/etc/nut_server** **/var/etc/opennds** **/tmp/etc/opennds**
+policy protected **/var/etc/openvpn** **/tmp/etc/openvpn** **/var/etc/pptpd** **/tmp/etc/pptpd**
+policy protected **/var/etc/rpcd** **/tmp/etc/rpcd** **/var/etc/samba4** **/tmp/etc/samba4**
+policy protected **/var/etc/shadowsocks-libev** **/tmp/etc/shadowsocks-libev** **/var/etc/snmpd** **/tmp/etc/snmpd**
+policy protected **/var/etc/swanctl** **/tmp/etc/swanctl** **/var/etc/transmission** **/tmp/etc/transmission**
+policy protected **/var/etc/travelmate** **/tmp/etc/travelmate** **/var/etc/uhttpd** **/tmp/etc/uhttpd**
+policy protected **/var/etc/wireless** **/tmp/etc/wireless** **/var/etc/xl2tpd** **/tmp/etc/xl2tpd**
+policy protected **/var/etc/zerotier** **/tmp/etc/zerotier** **/var/etc/httpd** **/tmp/etc/httpd**
+policy protected **/var/etc/nut** **/tmp/etc/nut**
+policy protected **/run/acme**.conf* **/var/acme**.conf* **/tmp/acme**.conf* **/run/aria2**.conf*
+policy protected **/var/aria2**.conf* **/tmp/aria2**.conf* **/run/chilli**.conf* **/var/chilli**.conf*
+policy protected **/tmp/chilli**.conf* **/run/cloudflared**.conf* **/var/cloudflared**.conf* **/tmp/cloudflared**.conf*
+policy protected **/run/dawn**.conf* **/var/dawn**.conf* **/tmp/dawn**.conf* **/run/ddns**.conf*
+policy protected **/var/ddns**.conf* **/tmp/ddns**.conf* **/run/etherwake**.conf* **/var/etherwake**.conf*
+policy protected **/tmp/etherwake**.conf* **/run/frpc**.conf* **/var/frpc**.conf* **/tmp/frpc**.conf*
+policy protected **/run/frps**.conf* **/var/frps**.conf* **/tmp/frps**.conf* **/run/ipsec**.conf*
+policy protected **/var/ipsec**.conf* **/tmp/ipsec**.conf* **/run/keepalived**.conf* **/var/keepalived**.conf*
+policy protected **/tmp/keepalived**.conf* **/run/mosquitto**.conf* **/var/mosquitto**.conf* **/tmp/mosquitto**.conf*
+policy protected **/run/network.**conf* **/run/network-**.conf* **/run/network/**.conf* **/var/network.**conf* **/var/network-**.conf* **/var/network/**.conf* **/tmp/network.**conf* **/tmp/network-**.conf* **/tmp/network/**.conf* **/run/nut_monitor**.conf*
+policy protected **/var/nut_monitor**.conf* **/tmp/nut_monitor**.conf* **/run/nut_server**.conf* **/var/nut_server**.conf*
+policy protected **/tmp/nut_server**.conf* **/run/opennds**.conf* **/var/opennds**.conf* **/tmp/opennds**.conf*
+policy protected **/run/openvpn**.conf* **/var/openvpn**.conf* **/tmp/openvpn**.conf* **/run/pptpd**.conf*
+policy protected **/var/pptpd**.conf* **/tmp/pptpd**.conf* **/run/rpcd**.conf* **/var/rpcd**.conf*
+policy protected **/tmp/rpcd**.conf* **/run/samba4**.conf* **/var/samba4**.conf* **/tmp/samba4**.conf*
+policy protected **/run/shadowsocks-libev**.conf* **/var/shadowsocks-libev**.conf* **/tmp/shadowsocks-libev**.conf* **/run/snmpd**.conf*
+policy protected **/var/snmpd**.conf* **/tmp/snmpd**.conf* **/run/swanctl**.conf* **/var/swanctl**.conf*
+policy protected **/tmp/swanctl**.conf* **/run/transmission**.conf* **/var/transmission**.conf* **/tmp/transmission**.conf*
+policy protected **/run/travelmate**.conf* **/var/travelmate**.conf* **/tmp/travelmate**.conf* **/run/uhttpd**.conf*
+policy protected **/var/uhttpd**.conf* **/tmp/uhttpd**.conf* **/run/wireless**.conf* **/var/wireless**.conf*
+policy protected **/tmp/wireless**.conf* **/run/xl2tpd**.conf* **/var/xl2tpd**.conf* **/tmp/xl2tpd**.conf*
+policy protected **/run/zerotier**.conf* **/var/zerotier**.conf* **/tmp/zerotier**.conf* **/run/httpd**.conf*
+policy protected **/var/httpd**.conf* **/tmp/httpd**.conf* **/run/nut**.conf* **/var/nut**.conf*
+policy protected **/tmp/nut**.conf*
+policy protected **/etc/config/adguardhome* **/.uci/adguardhome* **/var/state/adguardhome* **/var/etc/adguardhome** **/tmp/etc/adguardhome**
+policy protected **/run/adguardhome**.conf* **/var/adguardhome**.conf* **/tmp/adguardhome**.conf*
+policy protected **/etc/config/msmtp* **/.uci/msmtp* **/var/state/msmtp* **/var/etc/msmtp** **/tmp/etc/msmtp**
+policy protected **/run/msmtp**.conf* **/var/msmtp**.conf* **/tmp/msmtp**.conf*
+policy protected **/etc/config/tailscale* **/.uci/tailscale* **/var/state/tailscale* **/var/etc/tailscale** **/tmp/etc/tailscale**
+policy protected **/run/tailscale**.conf* **/var/tailscale**.conf* **/tmp/tailscale**.conf*
+policy protected **/etc/config/mjpg-streamer* **/.uci/mjpg-streamer* **/var/state/mjpg-streamer* **/var/etc/mjpg-streamer** **/tmp/etc/mjpg-streamer**
+policy protected **/run/mjpg-streamer**.conf* **/var/mjpg-streamer**.conf* **/tmp/mjpg-streamer**.conf*
+policy protected **/etc/config/ngrokc* **/.uci/ngrokc* **/var/state/ngrokc* **/var/etc/ngrokc** **/tmp/etc/ngrokc**
+policy protected **/run/ngrokc**.conf* **/var/ngrokc**.conf* **/tmp/ngrokc**.conf*
+policy protected **/etc/config/ocserv* **/.uci/ocserv* **/var/state/ocserv* **/var/etc/ocserv** **/tmp/etc/ocserv**
+policy protected **/run/ocserv**.conf* **/var/ocserv**.conf* **/tmp/ocserv**.conf*
+policy protected **/etc/config/xray* **/.uci/xray* **/var/state/xray* **/var/etc/xray** **/tmp/etc/xray**
+policy protected **/run/xray**.conf* **/var/xray**.conf* **/tmp/xray**.conf*
+
+# Exceptions: null device and standard streams
+policy safe /dev/null /dev/stdin /dev/stdout
+policy safe /dev/stderr
+
+# Refused by default
+policy globalDeny **/config.env **/*.env **/nats-client/** **/*.seed
+policy globalDeny **/*.nk **/*.creds **/*.key **/*.pem
+policy globalDeny **/*.pfx **/*.p12 **/id_* **/.ssh/**
+policy globalDeny /root/.ssh/** **/*.sqlite **/*.sqlite3 **/*.db
+policy globalDeny **/secrets/** **/vaultwarden/** **/bitwarden/** **/infisical/**
+policy globalDeny copies **/*.jwks
+policy globalDeny **/*.jwk **/jwt/** **/mcp-gateway/**
+policy globalDeny **/*.cred **/agent-keys/** **/agents/**
+
+# Exceptions from the default
+policy globalAllowOverride **/nginx/**/*.conf
+
+# Where a command that reads may walk through folders
+policy walk /var/log/**
+
+# Where a write may touch a file, below the folders that the server lists
+policy writable /opt/*/** /srv/*/** /var/lib/*/** /var/cache/*/**
+policy writable /var/tmp/** /tmp/**
+
+# Where a write may walk through folders
+policy writeWalk /opt/*/** /srv/*/** /var/lib/*/** /var/cache/*/**
+policy writeWalk /var/tmp/*/** /tmp/*/**
+
+# Never written: state of the system and of services, programs, settings that start programs
+policy noWrite /var/lib/pve* /var/lib/pve*/** /var/lib/vz /var/lib/vz/**
+policy noWrite /var/lib/lxc /var/lib/lxc/** /var/lib/lxcfs /var/lib/lxcfs/**
+policy noWrite /var/lib/dpkg /var/lib/dpkg/** /var/lib/apt /var/lib/apt/**
+policy noWrite /var/lib/systemd /var/lib/systemd/** /var/lib/docker /var/lib/docker/**
+policy noWrite /var/lib/containers /var/lib/containers/** /var/lib/mysql /var/lib/mysql/**
+policy noWrite /var/lib/postgresql /var/lib/postgresql/** /var/lib/ceph /var/lib/ceph/**
+policy noWrite /var/lib/tailscale /var/lib/tailscale/** /var/lib/headscale /var/lib/headscale/**
+policy noWrite /var/lib/netbird /var/lib/netbird/** /var/lib/zerotier-one /var/lib/zerotier-one/**
+policy noWrite /var/lib/cloud /var/lib/cloud/** /var/lib/polkit-1 /var/lib/polkit-1/**
+policy noWrite /var/lib/rancher /var/lib/rancher/** /var/lib/kubelet /var/lib/kubelet/**
+policy noWrite /var/lib/extrausers /var/lib/extrausers/**
+policy noWrite /var/lib/ufw /var/lib/ufw/** /var/lib/iptables /var/lib/iptables/**
+policy noWrite /var/lib/libvirt /var/lib/libvirt/** **/snippets
+policy noWrite **/snippets/** **/hooks **/hooks/** **/bin
+policy noWrite **/sbin **/bin/** **/sbin/** /etc
+policy noWrite /etc/** **.sh **.bash **.zsh
+policy noWrite **.py **.pl **.rb **.js **.mjs **.cjs **.php **.phtml **.lua **.so **.so.*
+policy noWrite **.service **.timer **.socket **.path
+policy noWrite **.pkla **.rules **/systemd **/systemd/**
+policy noWrite **/cron* **/cron*/** **/polkit* **/polkit*/**
+policy noWrite **/sudoers* **/sudoers*/** **/ssh **/ssh/**
+policy noWrite **/override.conf **/compose*.yml **/compose*.yaml **/docker-compose*.yml
+policy noWrite **/docker-compose*.yaml **/podman-compose*.yml **/podman-compose*.yaml
+
+# Where no file may be put
+policy noUpload /dev /dev/** /proc /proc/**
+policy noUpload /sys /sys/**
+
+# Services that are never restarted, also if a server lists them
+policy unitDeny systemd-* pve* proxmox* lxc*
+policy unitDeny watchdog* ssh* network* ifup*
+policy unitDeny ifdown* openvswitch* dbus* tailscale*
+policy unitDeny wg* cron* getty* corosync
+policy unitDeny nftables headscale *@* *resolved*
+policy unitDeny *firewall* netbird* zerotier* cloudflared* ufw* netfilter-persistent*

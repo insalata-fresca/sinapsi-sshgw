@@ -1,0 +1,72 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_net.crate.given use
+    add_load-given, all_letters-given, dots-given, first_slash-given, has_slash-given, net-given, net_word-given, starts-given
+use Rattle.gate_net.specs as specs
+use Rattle.gate_text.specs as text
+
+abbrev pub all_letters {𝓁} : all_letters-given {𝓁, _}
+all_letters = record { loop-b = λ now. specs.all_letters now.b-iterator ≡ specs.all_letters now.part.now }
+
+abbrev pub has_slash {𝓁} : has_slash-given {𝓁, _}
+has_slash = record { loop-b = λ now. specs.has_slash now.b-iterator ≡ specs.has_slash now.c.now }
+
+abbrev pub first_slash {𝓁} : first_slash-given {𝓁, _}
+first_slash = record {
+  loop-i = λ now. (now.i + specs.first_slash (drop now.i now.w.now) ≡ specs.first_slash now.w.now) × (now.i ≤ length now.w.now);
+  loop-i-measure = λ now. length now.w - now.i;
+}
+
+abbrev pub starts {𝓁} : starts-given {𝓁, _}
+starts = record {
+  loop-at = λ now.
+    (now.out ++ specs.places now.w.now now.at (length now.w.now - now.at) ≡ specs.starts now.w.now)
+    × (length now.out < 65) × (now.at ≤ length now.w.now);
+  loop-at-measure = λ now. length now.w - now.at;
+}
+
+abbrev pub dots {𝓁} : dots-given {𝓁, _}
+dots = record {
+  loop-i = λ now. (specs.without_dots (drop now.i now.c.now) ≡ specs.without_dots now.c.now) × (now.i ≤ length now.c.now);
+  loop-i-measure = λ now. length now.c - now.i;
+}
+
+-- Each place is inside of the word.
+abbrev pub inside : (n : ℕ) → List ℕ → Bool
+inside n [] = true
+inside n (at ∷ rest) = ltb at n && inside n rest
+
+abbrev pub net_word {𝓁} : net_word-given {𝓁, _}
+net_word = record {
+  loop-at = λ now.
+    (specs.some_refused now.w.now now.at-iterator now.directory.now now.policy.now
+      ≡ specs.some_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now)
+    × (inside (length now.w.now) now.at-iterator ≡ true);
+  loop-here = λ now.
+    (specs.some_refused now.w.now now.here-iterator now.directory.now now.policy.now
+      ≡ specs.some_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now)
+    × (inside (length now.w.now) now.here-iterator ≡ true)
+    × (now.place.byte ≡ length (text.encode (take now.place.scalar now.scalars)))
+    × (now.place.unit ≡ length (text.units (take now.place.scalar now.scalars)));
+  loop-here-measure = λ now. length now.here-iterator;
+}
+
+abbrev pub net {𝓁} : net-given {𝓁, _}
+net = record {
+  loop-i = λ now. specs.net_from now.i (drop now.i now.stage.now) now.directory.now now.policy.now
+    ≡ specs.net now.stage.now now.directory.now now.policy.now;
+  loop-i-measure = λ now. length now.stage - now.i;
+}
+
+abbrev pub add_load {𝓁} : add_load-given {𝓁, _}
+add_load = record {
+  loop-at = λ now.
+    (now.total + specs.loads now.w.now now.at-iterator now.directory.now ≡ now.before + specs.word_load now.w.now now.directory.now)
+    × (now.total ≤ 32768) × (inside (length now.w.now) now.at-iterator ≡ true);
+}

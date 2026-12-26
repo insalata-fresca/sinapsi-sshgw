@@ -1,0 +1,35 @@
+-- Which quote is open after some bytes. CUT and LEX agree on this one rule (section 3.2 and Stage 1, section 6.1).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_lex.specs.Lex use Segments, lex
+
+-- The open quote, or 0 outside of quotes, and whether the byte before was a "\" that takes the next byte with it.
+abbrev pub Quote : Type 0
+Quote = ℕ × Bool
+
+abbrev pub outside : Quote
+outside = (0, false)
+
+-- A "\" counts within double quotes only. A quote ends at the same byte that began it.
+abbrev pub after_byte : Quote → (b : ℕ) → Quote
+after_byte state b =
+  cond state.1 (state.0, false)
+  (cond (eqb state.0 0) (cond (eqb b 39 || eqb b 34) (b, false) outside)
+  (cond (eqb state.0 34 && eqb b 92) (state.0, true)
+  (cond (eqb b state.0) outside (state.0, false))))
+
+abbrev pub after_bytes : Quote → List ℕ → Quote
+after_bytes state [] = state
+after_bytes state (b ∷ rest) = after_bytes (after_byte state b) rest
+
+-- What follows these bytes stands outside of quotes.
+abbrev pub EndsOutside : (before : List ℕ) → Type 0
+EndsOutside before = (after_bytes outside before).0 ≡ 0
+
+-- What LEX accepts has closed its quotes.
+abbrev pub AcceptedIsClosed : Type 0
+AcceptedIsClosed = (part : List ℕ) (segments : Segments) → lex part ≡ Ok segments → EndsOutside part

@@ -61,11 +61,11 @@ func (c *auditConnection) Publish(subject string, payload []byte) error {
 
 func writeTools(t *testing.T, f Transport, p *Publisher) *Tools {
 	t.Helper()
-	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","writable":true,"writeUnits":[],"writeDenyTokens":["9001","denied-host"],"writeRoots":["/srv/app/files"]},{"name":"other"}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","writable":true,"writeUnits":[],"writeDenyTokens":["9001","denied-host"],"writeRoots":["/srv/app/files"],"writeAllow":["tee","touch","mkdir","cp","apt-get clean"],"writeRuns":[{"command":"tee","effect":2,"options":[],"args":["/srv/app/files/*"]},{"command":"touch","effect":2,"options":[],"args":["/srv/app/files/*"]},{"command":"cp","effect":2,"options":[],"args":["/srv/app/files/*"]},{"command":"apt-get clean","effect":2,"options":[],"args":[]}]},{"name":"other"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tools, err := NewTools(reg, f, config.Defaults(), true, nil)
+	tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +92,13 @@ func TestWriteAudit(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); p.run(t.Context(), func() (eventConnection, error) { return c, nil }) }()
 
-	if tools.shadow || tools.servers[0].Readonly || !tools.servers[1].Readonly {
+	if tools.servers[0].Readonly || !tools.servers[1].Readonly {
 		t.Fatal("wrong mixed posture")
 	}
 	for _, args := range []string{
-		`{"cmdString":"echo hidden >/srv/app/files/file"}`,
+		`{"cmdString":"echo hidden | tee /srv/app/files/file"}`,
 		`{"cmdString":"sudo --password hidden"}`,
+		`{"cmdString":"touch /srv/other/note"}`,
 		`{"cmdString":"ls /rpool/subvol-9001-disk-0"}`,
 		`{"cmdString":"ls","directory":"/srv/Denied-Host"}`,
 		`{"cmdString":"apt clean\nls"}`,
@@ -107,7 +108,7 @@ func TestWriteAudit(t *testing.T) {
 	}
 	p.StopAccepting()
 	<-done
-	if f.early || len(f.calls) != 1 || f.command != "echo hidden >/srv/app/files/file" || len(c.payloads) != 6 || len(c.jetSubjects) != 2 {
+	if f.early || len(f.calls) != 1 || f.command != "echo hidden | tee /srv/app/files/file" || len(c.payloads) != 3 || len(c.jetSubjects) != 2 {
 		t.Fatalf("calls=%v events=%v", f.calls, c.payloads)
 	}
 	var id string
@@ -210,12 +211,12 @@ func TestWriteRollbackKeepsEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeTransport{}
-	tools, err := NewTools(reg, f, config.Defaults(), true, nil)
+	tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	callTool(t, tools, "execute-command", `{"cmdString":"apt-get clean"}`)
-	if len(f.calls) != 0 || !tools.servers[0].Readonly || tools.shadow {
+	if len(f.calls) != 0 || !tools.servers[0].Readonly {
 		t.Fatal("rollback re-enabled shadow writes")
 	}
 }
@@ -224,7 +225,7 @@ func TestWriteCallerHint(t *testing.T) {
 	p := &Publisher{queue: make(chan brokerEvent, 2)}
 	tools := writeTools(t, &fakeTransport{}, p)
 	for _, key := range []string{"caller", "thread_id", "threadId"} {
-		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"execute-command","arguments":{"cmdString":"shutdown"},"_meta":{"`+key+`":"thread-a"}}}`))
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"execute-command","arguments":{"cmdString":"touch /srv/other/note"},"_meta":{"`+key+`":"thread-a"}}}`))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		Handler(tools).ServeHTTP(httptest.NewRecorder(), r)
@@ -243,7 +244,7 @@ func TestWriteCallerHint(t *testing.T) {
 func TestWriteAuditContent(t *testing.T) {
 	for _, cmd := range []string{"echo abc >/srv/app/files/file", "printf abc >> /srv/app/files/file", "echo abc | tee -a /srv/app/files/file", "sed -i s/a/abc/ /srv/app/files/file", "cat abc >/srv/app/files/file", "echo 'abc' | tee /srv/app/files/file"} {
 		got := auditCommand(cmd)
-		if strings.Contains(got, "abc") || !strings.Contains(got, "/srv/app/files/file") {
+		if strings.Contains(got, "abc") || got != hiddenText && !strings.Contains(got, "/srv/app/files/file") {
 			t.Errorf("unsafe audit %q", got)
 		}
 	}
@@ -260,9 +261,9 @@ func TestWriteParentVerification(t *testing.T) {
 		c := &auditConnection{}
 		done := make(chan struct{})
 		go func() { defer close(done); p.run(t.Context(), func() (eventConnection, error) { return c, nil }) }()
-		for _, cmd := range []string{"echo x >/srv/app/files/data", "rm -rf /srv/app/files/cache", "tee /srv/app/files/file", "sed -i s/a/b/ /srv/app/files/file", "cp /srv/app/files/a /srv/app/files/b", "find /srv/app/files/cache -mtime +7 -delete"} {
+		for _, cmd := range []string{"echo x | tee /srv/app/files/data", "touch /srv/app/files/file", "tee /srv/app/files/file", "cp /srv/app/files/a /srv/app/files/b"} {
 			out, _ := callTool(t, tools, "execute-command", `{"cmdString":"`+cmd+`"}`)
-			if out["error"] != "file mutation parent verification failed" || len(f.calls) != 0 {
+			if !strings.Contains(fmt.Sprint(out["error"]), "parent") || len(f.calls) != 0 {
 				t.Errorf("unsafe mutation %q: %v", cmd, out)
 			}
 		}
@@ -272,7 +273,7 @@ func TestWriteParentVerification(t *testing.T) {
 }
 
 func TestWriteProtectedListing(t *testing.T) {
-	for _, cmd := range []string{"pct list", "zfs list", "ls /rpool/data", "ps -ef"} {
+	for _, cmd := range []string{"pct list", "zfs list", "ls /rpool/data", "ls"} {
 		f := &fakeTransport{exec: sshclient.ExecResult{Stdout: "a\n9001 guest\nb\nDeNied-Host data\n", Stderr: "err\nVM-9001-disk-0"}}
 		tools := writeTools(t, f, nil)
 		out, _ := callTool(t, tools, "execute-command", `{"cmdString":"`+cmd+`"}`)

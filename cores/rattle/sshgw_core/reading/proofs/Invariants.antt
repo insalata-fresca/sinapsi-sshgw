@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use [], cond, length, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, eqb, ◌&&◌
+use Rattle.core_reading.specs as specs
+from Rattle.core_types.specs use FILLS_FIRST, has, same
+use Rattle.core_reading.crate.given as given
+
+abbrev pub options-find_option {𝓁} : given.options-find_option-given {𝓁, _}
+options-find_option = record { loop-o = λ now. specs.find_option now.name.now now.o-iterator ≡ specs.find_option now.name.now now.options.now }
+
+abbrev pub options-was_used {𝓁} : given.options-was_used-given {𝓁, _}
+options-was_used = record { loop-u = λ now. specs.was_used now.node now.name.now now.u-iterator ≡ specs.was_used now.node now.name.now now.uses.now }
+
+abbrev pub options-equals_sign {𝓁} : given.options-equals_sign-given {𝓁, _}
+options-equals_sign = record {
+  loop-x = λ now. (specs.equals_sign now.x-iterator now.at ≡ specs.equals_sign now.w.now 0) × (now.at + length now.x-iterator ≡ length now.w.now);
+}
+
+abbrev pub options-cluster {𝓁} : given.options-cluster-given {𝓁, _}
+options-cluster = record {
+  loop-left = λ now.
+      (specs.cluster now.walk now.units now.i now.at now.left.now now.next ≡ specs.cluster now.args.walk now.units now.i 1 now.letters.now now.next)
+      × (now.at + length now.left.now ≡ 1 + length now.letters.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub walk-verb_name {𝓁} : given.walk-verb_name-given {𝓁, _}
+walk-verb_name = record { loop-c = λ now. specs.verb_name now.name now.c-iterator ≡ specs.verb_name [] now.w.now }
+
+abbrev pub walk-dir_allowed {𝓁} : given.walk-dir_allowed-given {𝓁, _}
+walk-dir_allowed = record { loop-d = λ now. specs.any (λ d. same (specs.in_dir d now.name.now) now.w.now) now.d-iterator ≡ specs.any (λ d. same (specs.in_dir d now.name.now) now.w.now) now.dirs.now }
+
+abbrev pub walk-find_node {𝓁} : given.walk-find_node-given {𝓁, _}
+walk-find_node = record { loop-node = λ now. specs.find_node now.path.now now.node-iterator ≡ specs.find_node now.path.now now.nodes.now }
+
+abbrev pub walk-child_path {𝓁} : given.walk-child_path-given {𝓁, _}
+walk-child_path = record { loop-x = λ now. now.path ++ now.x-iterator ≡ now.parent.now }
+
+abbrev pub walk-walk_words {𝓁} : given.walk-walk_words-given {𝓁, _}
+walk-walk_words = record {
+  loop-rest = λ now.
+      (specs.walk_words now.nodes.now now.units now.walk now.i now.rest.now ≡ specs.walk_words now.nodes.now now.units now.args.walk 1 now.words.now)
+      × (now.i + length now.rest.now ≤ 1 + length now.words.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub operands-count_operands {𝓁} : given.operands-count_operands-given {𝓁, _}
+operands-count_operands = record {
+  loop-v = λ now. (now.count + specs.count_operands now.v-iterator ≡ specs.count_operands now.values.now) × (now.count + length now.v-iterator ≤ length now.values.now);
+}
+
+abbrev pub operands-operand_at {𝓁} : given.operands-operand_at-given {𝓁, _}
+operands-operand_at = record { loop-v = λ now. specs.operand_at now.n now.v-iterator ≡ specs.operand_at now.args.n now.values.now }
+
+abbrev pub operands-fills_first {𝓁} : given.operands-fills_first-given {𝓁, _}
+operands-fills_first = record { loop-u = λ now. specs.any (λ u. has u.flags FILLS_FIRST) now.u-iterator ≡ specs.any (λ u. has u.flags FILLS_FIRST) now.uses.now }
+
+abbrev pub operands-settle {𝓁} : given.operands-settle-given {𝓁, _}
+operands-settle = record {
+  loop-v = λ now.
+      (specs.settle now.leaf.now now.units now.arguments now.x now.v-iterator ≡ specs.settle now.leaf.now now.units [] now.args.x now.values.now)
+      × (now.x + length now.v-iterator < 2 ^ 64);
+}
+
+abbrev pub operands-has_partner {𝓁} : given.operands-has_partner-given {𝓁, _}
+operands-has_partner = record { loop-other = λ now. specs.any (λ other. eqb other.node now.u.now.node && same other.name.now now.u.now.needs.now) now.other-iterator ≡ specs.any (λ other. eqb other.node now.u.now.node && same other.name.now now.u.now.needs.now) now.uses.now }
+
+abbrev pub operands-lacks_partner {𝓁} : given.operands-lacks_partner-given {𝓁, _}
+operands-lacks_partner = record { loop-u = λ now. specs.any (specs.lacks_one now.uses.now) now.u-iterator ≡ specs.any (specs.lacks_one now.uses.now) now.uses.now }

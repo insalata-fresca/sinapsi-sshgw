@@ -1,0 +1,65 @@
+-- Operands (section 7.4). `values` are the values of options and the operands, in word order: an operand has no role.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, length, ltb, min, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_kinds.specs use fits
+from Rattle.core_reading.specs.Walk use and_then, no_word, unknown
+from Rattle.core_reading.types use Role, Value, Walk
+from Rattle.core_types.specs use
+    BAD_ARGUMENT, FILLS_FIRST, GROUP, STDIN, TOO_FEW_OPERANDS, TOO_MANY_OPERANDS, any, has
+from Rattle.core_types.types use Arg, Argument, Node, Stop, Units, Used
+from native.List use get_elem?
+
+abbrev pub is_operand : Value → Bool
+is_operand v = elim v.role [ None ↦ true | Some _ ↦ false ]
+
+-- `k`
+abbrev pub count_operands : List Value → ℕ
+count_operands [] = 0
+count_operands (v ∷ rest) = cond (is_operand v) 1 0 + count_operands rest
+
+-- The word of operand number `n`, counted from 0
+abbrev pub operand_at : (n : ℕ) → List Value → ℕ
+operand_at _ [] = no_word
+operand_at n (v ∷ rest) =
+    cond (is_operand v) (cond (eqb n 0) v.word (operand_at (n - 1) rest)) (operand_at n rest)
+
+abbrev pub fills_first : List Used → Bool
+fills_first = any λ u. has u.flags FILLS_FIRST
+
+-- Slot `min(x, number of slots - 1)`: the last one repeats.
+abbrev pub slot_at : List Arg → (x : ℕ) → Option (RefValue Arg)
+slot_at slots x = elim (get_elem? slots (min x (length slots - 1))) [
+  | None ↦ None
+  | Some arg ↦ Some (record { now = arg })
+  ]
+
+abbrev pub argument : Value → (kind flags : ℕ) → Argument
+argument v kind flags =
+    record { word = v.word; start = v.start; value = v.value; kind = kind; flags = flags }
+
+-- The arguments: all option values and all operands, in word order, after those in `before`. The next operand belongs
+-- to slot number `x`.
+abbrev pub settle : (leaf : Node) → Units → (before : List Argument) → (x : ℕ) → List Value → Result (List Argument) Stop
+settle _ _ before _ [] = Ok before
+settle leaf units before x (v ∷ rest) = elim v.role [
+  | Some role ↦ settle leaf units (before ++ [ argument v role.kind role.flags ]) x rest
+  | None ↦ elim (slot_at leaf.slots x) [
+    | None ↦ Err (unknown BAD_ARGUMENT 0 v.word)
+    | Some slot ↦
+        cond (fits v.value.now slot.now (has leaf.flags STDIN) units)
+          (settle leaf units (before ++ [ argument v slot.now.kind slot.now.flags ]) (x + 1) rest)
+          (Err (unknown BAD_ARGUMENT 0 v.word))
+    ]
+  ]
+
+-- For a `GROUP` with `BARE`, `k` is 0 and nothing stops.
+unfoldable pub operands : Walk → Units → Result (List Argument) Stop
+operands walk units =
+    let leaf = walk.node.now in
+    let s = cond (fills_first walk.uses) 1 0 in
+    let k = count_operands walk.values in
+    let settled = settle leaf units [] s walk.values in
+    cond (eqb leaf.kind GROUP) settled
+      (cond (ltb (k + s) leaf.min) (Err (unknown TOO_FEW_OPERANDS 0 no_word))
+        (cond (ltb leaf.max (k + s)) (Err (unknown TOO_MANY_OPERANDS 0 (operand_at (leaf.max - s) walk.values))) settled))

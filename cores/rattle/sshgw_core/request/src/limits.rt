@@ -1,0 +1,168 @@
+//! The limits of section 11.4 for a policy, a server, tickets and the strings of a question.
+
+use crate::{File, Parent, Question, Rows, Run, Server, Ticket, Upload};
+use core_decode::limits::{each_within, table_within};
+use gate_glob::Globs;
+use gate_path::Policy;
+
+/// A list with at most `count` strings of at most `size` bytes
+fn strings_within(count: usize, size: usize, strings: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.strings_within count size strings.now }
+{
+    strings.len() <= count && each_within(size, strings)
+}
+
+fn globs_within(globs: &Globs) -> bool
+    ensures { result ≡ specs.strings_within 1024 256 globs.now }
+{
+    strings_within(1024, 256, globs.written())
+}
+
+/// How many globs the policy has, when no list is too long
+fn all_globs_within(policy: &Policy) -> bool
+    ensures { result ≡ specs.all (specs.strings_within 1024 256) (specs.glob_lists policy.now) }
+{
+    globs_within(&policy.protected)
+        && globs_within(&policy.global_deny)
+        && globs_within(&policy.global_allow)
+        && globs_within(&policy.allow)
+        && globs_within(&policy.deny)
+        && globs_within(&policy.walk)
+        && globs_within(&policy.writable)
+        && globs_within(&policy.no_write)
+        && globs_within(&policy.write_walk)
+        && globs_within(&policy.no_upload)
+        && globs_within(&policy.unit_deny)
+}
+
+/// The lists together, each of which has at most 1,024 globs
+fn count_globs(policy: &Policy) -> usize
+    requires { specs.all (specs.strings_within 1024 256) (specs.glob_lists policy.now) ≡ true }
+    ensures { result ≡ specs.sum length (specs.glob_lists policy.now) }
+{
+    policy.protected.written().len()
+        + policy.global_deny.written().len()
+        + policy.global_allow.written().len()
+        + policy.allow.written().len()
+        + policy.deny.written().len()
+        + policy.walk.written().len()
+        + policy.writable.written().len()
+        + policy.no_write.written().len()
+        + policy.write_walk.written().len()
+        + policy.no_upload.written().len()
+        + policy.unit_deny.written().len()
+}
+
+pub fn policy_within(policy: &Policy) -> bool
+    ensures { result ≡ specs.policy_within policy.now }
+{
+    all_globs_within(policy) && count_globs(policy) <= 2048 && strings_within(32, 256, &policy.safe)
+}
+
+fn writes_within(writes: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.all (specs.strings_within 4 256) writes.now }
+{
+    for entry in writes {
+        if !strings_within(4, 256, entry) {
+            return false;
+        }
+    }
+    true
+}
+
+fn run_within(run: &Run) -> bool
+    ensures { result ≡ specs.run_within run.now }
+{
+    strings_within(4, 256, &run.words) && strings_within(32, 64, &run.options) && strings_within(32, 256, &run.args)
+}
+
+fn runs_within(runs: &[Run]) -> bool
+    ensures { result ≡ specs.all specs.run_within runs.now }
+{
+    for run in runs {
+        if !run_within(run) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn server_within(server: &Server) -> bool
+    ensures { result ≡ specs.server_within server.now }
+{
+    strings_within(256, 256, server.words.written())
+        && strings_within(256, 256, &server.units)
+        && strings_within(256, 256, &server.roots)
+        && server.writes.len() <= 256
+        && writes_within(&server.writes)
+        && server.runs.len() <= 64
+        && runs_within(&server.runs)
+        && strings_within(256, 256, &server.uploads)
+}
+
+fn ticket_within(ticket: &Ticket) -> bool
+    ensures { result ≡ specs.ticket_within ticket.now }
+{
+    ticket.context.len() <= 1024 && ticket.directory.len() <= 1024 && ticket.text.len() <= 8192
+}
+
+fn each_ticket_within(tickets: &[Ticket]) -> bool
+    ensures { result ≡ specs.all specs.ticket_within tickets.now }
+{
+    for ticket in tickets {
+        if !ticket_within(ticket) {
+            return false;
+        }
+    }
+    true
+}
+
+fn tickets_within(tickets: &[Ticket]) -> bool
+    ensures { result ≡ specs.tickets_within tickets.now }
+{
+    tickets.len() <= 64 && each_ticket_within(tickets)
+}
+
+pub fn rows_within(rows: &Rows) -> bool
+    ensures { result ≡ specs.rows_within rows.now }
+{
+    table_within(&rows.table)
+}
+
+pub fn question_within(question: &Question) -> bool
+    ensures { result ≡ specs.question_within question.now }
+{
+    table_within(&question.table)
+        && policy_within(&question.policy)
+        && server_within(&question.server)
+        && question.context.len() <= 1024
+        && tickets_within(&question.tickets)
+        && question.directory.len() <= 1024
+        && question.command.len() <= 8192
+}
+
+pub fn file_within(file: &File) -> bool
+    ensures { result ≡ specs.file_within file.now }
+{
+    policy_within(&file.policy) && server_within(&file.server) && file.path.len() <= 4096
+}
+
+pub fn upload_within(upload: &Upload) -> bool
+    ensures { result ≡ specs.upload_within upload.now }
+{
+    policy_within(&upload.policy)
+        && server_within(&upload.server)
+        && upload.context.len() <= 1024
+        && tickets_within(&upload.tickets)
+        && upload.path.len() <= 4096
+        && upload.content.len() <= 1024
+}
+
+pub fn parent_within(parent: &Parent) -> bool
+    ensures { result ≡ specs.parent_within parent.now }
+{
+    policy_within(&parent.policy)
+        && server_within(&parent.server)
+        && parent.file.len() <= 4096
+        && parent.parent.len() <= 4096
+}

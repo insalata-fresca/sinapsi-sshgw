@@ -1,0 +1,55 @@
+-- Path arguments of an understood stage (section 8.3)
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, length, not, ℕ, ◌&&◌, ◌∷◌
+from Rattle.core_judge.specs.Names use
+    PATH_REFUSED, PATH_RELATIVE, SECRET, WALK_REFUSED, WRITE_REFUSED, or_else, stop
+from Rattle.core_request.types use Server
+from Rattle.core_types.specs use FORBIDDEN, PATH, TARGET, WRITE, any, has, same, starts_with
+from Rattle.core_types.types use Argument, Stop
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_path.specs use app, eval, is_parent, join_path, split
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+
+-- The arguments of the kind `PATH` whose value isn't `-`
+abbrev pub is_judged : Argument → Bool
+is_judged a = eqb a.kind PATH && not (same a.value.now [ 45 ])
+
+-- Step 1: `p`, if there is one
+abbrev pub full_path : (v directory : List ℕ) → Option (List ℕ)
+full_path v directory =
+    cond (starts_with 47 v) (Some v) (cond (eqb (length directory) 0) None (Some (join_path directory v)))
+
+-- Some part of `v` is `..`. What stands before the first `/` counts too, but in step 3 `v` starts with `/`.
+abbrev pub climbs : (v : List ℕ) → Bool
+climbs v = any is_parent (split [] v)
+
+-- Step 3, for a `TARGET` when the reading recurses: `v` starts with `/`, it has no part `..`, and ANY(L, c) holds.
+unfoldable pub may_walk : Argument → (c : List ℕ) → Policy → Bool
+may_walk a c policy =
+    starts_with 47 a.value.now && (not (climbs a.value.now)
+    && glob.any (cond (has a.flags WRITE) policy.write_walk policy.walk) (text.key c))
+
+-- Steps 3 and 4. `walks` says that the reading recurses.
+unfoldable pub place_problem : Argument → (c : List ℕ) → (walks : Bool) → Server → Policy → Option Stop
+place_problem a c walks server policy =
+    cond (walks && (has a.flags TARGET && not (may_walk a c policy))) (Some (stop SECRET WALK_REFUSED 0 a.word))
+      (cond (has a.flags WRITE && not (app a.value.now server.roots policy)) (Some (stop FORBIDDEN WRITE_REFUSED 0 a.word))
+        None)
+
+-- All steps. Without a `p` there is no `c`, and then `v` doesn't start with `/`: neither step 3 nor step 4 passes.
+unfoldable pub path_problem : Argument → (walks : Bool) → (directory : List ℕ) → Server → Policy → Option Stop
+path_problem a walks directory server policy = elim (full_path a.value.now directory) [
+  | None ↦
+      cond (not (eqb (length policy.allow) 0)) (Some (stop SECRET PATH_RELATIVE 0 a.word))
+        (place_problem a [] walks server policy)
+  | Some p ↦
+      cond (not (eqb (eval p policy).0 0)) (Some (stop SECRET PATH_REFUSED (eval p policy).0 a.word))
+        (place_problem a (eval p policy).1 walks server policy)
+  ]
+
+-- The first problem, in word order
+abbrev pub paths_problem : List Argument → (walks : Bool) → (directory : List ℕ) → Server → Policy → Option Stop
+paths_problem [] _ _ _ _ = None
+paths_problem (a ∷ rest) walks directory server policy =
+    or_else (cond (is_judged a) (path_problem a walks directory server policy) None)
+      (paths_problem rest walks directory server policy)

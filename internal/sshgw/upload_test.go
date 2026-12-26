@@ -24,10 +24,10 @@ const dest = "/tmp/example"
 
 func uploadFixture(t *testing.T, cloud *httptest.Server) (*Tools, http.Handler, *fakeTransport) {
 	t.Helper()
-	paths := []string{dest, "/tmp/9001.dat", "/tmp/DENIED-HOST.dat", "/tmp/blocked.dat", "/proc", "/sys", "/proc/version", "/sys/kernel", "/tmp/../tmp/example", "/tmp/./example", "/tmp/x;id", "/tmp/$(id)", "/tmp/x\ny", "/tmp/*", "/tmp/a?", "/tmp/id_rsa", "/etc/shadow", "/tmp/a.pem", "/tmp/config.env", "/tmp/secret", "/tmp/.ssh/key", "/dev/null", "/tmp/secrets/nginx/a.conf"}
+	paths := []string{"/tmp/exampl?", "/tmp/9001.dat", "/tmp/DENIED-HOST.dat", "/tmp/blocked.dat", "/tmp/../tmp/example", "/tmp/./example", "/tmp/x;id", "/tmp/$(id)", "/tmp/x\ny", "/tmp/foo/*", "/tmp/a?", "/tmp/id_rsa", "/tmp/a.pem", "/tmp/config.env", "/tmp/secret", "/tmp/.ssh/key", "/tmp/secrets/nginx/a.conf"}
 	regJSON, err := json.Marshal([]object{
 		{"name": "default"},
-		{"name": "fixture", "host": "Router.Example", "uploadEventTarget": "999", "uploadPaths": paths, "writeDenyTokens": []string{"blocked"}, "hostKeyFingerprint": strings.Repeat("a", 64), "readFilePolicy": object{"allow": []string{"/**"}, "deny": []string{"/tmp/secret"}}},
+		{"name": "fixture", "host": "Router.Example", "uploadEventTarget": "999", "uploadPaths": paths, "writeRoots": []string{"/tmp"}, "writeDenyTokens": []string{"blocked"}, "hostKeyFingerprint": strings.Repeat("a", 64), "readFilePolicy": object{"allow": []string{"/**"}, "deny": []string{"/tmp/secret"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func uploadFixture(t *testing.T, cloud *httptest.Server) (*Tools, http.Handler, 
 		t.Fatal(err)
 	}
 	f := &fakeTransport{}
-	tools, err := NewTools(reg, f, config.Defaults(), true, nil)
+	tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestUploadAuthorization(t *testing.T) {
 	if schema["additionalProperties"] != false || len(props) != 6 || props["localPath"] != nil || props["sha256"] == nil || props["size"] == nil {
 		t.Fatal("unexpected upload schema")
 	}
-	for _, path := range append(tools.targets["fixture"].entry.UploadPaths[1:], "/tmp/unlisted", "relative") {
+	for _, path := range append(tools.targets["fixture"].entry.UploadPaths[1:], "/tmp/unlisted", "relative", "/proc", "/sys", "/proc/version", "/sys/kernel", "/etc/shadow", "/dev/null") {
 		out, _ := callTool(t, tools, "upload", uploadArgs(object{"remotePath": path}))
 		if out["ticket"] != nil {
 			t.Errorf("accepted %q", path)
@@ -281,8 +281,19 @@ func TestUploadAdmissionAndHeaders(t *testing.T) {
 func TestUploadNumericBoundaries(t *testing.T) {
 	tools, _, _ := uploadFixture(t, nil)
 	entry := tools.targets["fixture"].entry
-	for _, path := range []string{"/tmp/nightrun_09001", "/tmp/1639001.dat"} {
-		entry.UploadPaths[0] = path
-		issue(t, tools, object{"remotePath": path})
+	entry.UploadPaths[0] = "/tmp/nightrun_09001"
+	if out, _ := callTool(t, tools, "upload", uploadArgs(object{"remotePath": entry.UploadPaths[0]})); out["ticket"] != nil {
+		t.Fatal("padded numeric word accepted")
+	}
+	entry.UploadPaths[0] = "/tmp/1639001.dat"
+	issue(t, tools, object{"remotePath": entry.UploadPaths[0]})
+}
+
+func TestRedeemRequiresCheckedServer(t *testing.T) {
+	tools, h, f := uploadFixture(t, nil)
+	token := issue(t, tools, nil)
+	delete(tools.uploads.checked, "fixture")
+	if put(h, token, "/upload", sample) != http.StatusUnauthorized || len(f.calls) != 0 {
+		t.Fatal("expected refusal before transport")
 	}
 }

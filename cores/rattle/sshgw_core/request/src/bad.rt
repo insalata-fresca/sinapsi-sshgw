@@ -1,0 +1,170 @@
+//! `BAD_POLICY` (section 11.3, with the rules for `safe` of Stage 1, section 5.1) and `BAD_SERVER` (section 8.1).
+
+use crate::{Run, Server};
+use core_types::bytes::{same, starts_with};
+use gate_glob::Globs;
+use gate_path::{Policy, clean};
+use gate_text::is_utf8;
+
+fn all_utf8(strings: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_utf8 strings.now }
+{
+    for s in strings {
+        if !is_utf8(s) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `0x20..0x7E` without `A..Z`
+fn is_safe_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_safe_byte b }
+{
+    0x20 <= b && b <= 0x7E && !(0x41 <= b && b <= 0x5A)
+}
+
+fn is_safe_entry(entry: &[u8]) -> bool
+    ensures { result ≡ specs.all specs.is_safe_byte entry.now }
+{
+    for &b in entry {
+        if !is_safe_byte(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn all_safe_entries(entries: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all (specs.all specs.is_safe_byte) entries.now }
+{
+    for entry in entries {
+        if !is_safe_entry(entry) {
+            return false;
+        }
+    }
+    true
+}
+
+fn globs_utf8(globs: &Globs) -> bool
+    ensures { result ≡ specs.all specs.is_utf8 globs.now }
+{
+    all_utf8(globs.written())
+}
+
+pub fn is_bad_policy(policy: &Policy) -> bool
+    ensures { result ≡ specs.is_bad_policy policy.now }
+{
+    let good = globs_utf8(&policy.protected)
+        && globs_utf8(&policy.global_deny)
+        && globs_utf8(&policy.global_allow)
+        && globs_utf8(&policy.allow)
+        && globs_utf8(&policy.deny)
+        && globs_utf8(&policy.walk)
+        && globs_utf8(&policy.writable)
+        && globs_utf8(&policy.no_write)
+        && globs_utf8(&policy.write_walk)
+        && globs_utf8(&policy.no_upload)
+        && globs_utf8(&policy.unit_deny);
+    !(good && all_safe_entries(&policy.safe))
+}
+
+// ---- 8.1
+
+/// Not empty, and valid UTF-8
+fn is_text(s: &[u8]) -> bool
+    ensures { result ≡ specs.is_text s.now }
+{
+    s.len() > 0 && is_utf8(s)
+}
+
+fn all_text(strings: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_text strings.now }
+{
+    for s in strings {
+        if !is_text(s) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_root(root: &[u8]) -> bool
+    ensures { result ≡ specs.is_root root.now }
+{
+    starts_with(b'/', root) && !same(root, &[b'/']) && same(&clean(root), root)
+}
+
+fn all_roots(roots: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_root roots.now }
+{
+    for root in roots {
+        if !is_root(root) {
+            return false;
+        }
+    }
+    true
+}
+
+fn none_empty(words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_some words.now }
+{
+    for w in words {
+        if w.len() == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// An entry of `writes`: some words, and none of them empty
+fn is_write(entry: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_write entry.now }
+{
+    entry.len() > 0 && none_empty(entry)
+}
+
+fn all_writes(writes: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.all specs.is_write writes.now }
+{
+    for entry in writes {
+        if !is_write(entry) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_run(run: &Run) -> bool
+    ensures { result ≡ specs.is_run run.now }
+{
+    run.words.len() > 0
+        && all_text(&run.words)
+        && (run.effect == 1 || run.effect == 2)
+        && all_text(&run.options)
+        && all_text(&run.args)
+}
+
+fn all_runs(runs: &[Run]) -> bool
+    ensures { result ≡ specs.all specs.is_run runs.now }
+{
+    for run in runs {
+        if !is_run(run) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_bad_server(server: &Server) -> bool
+    ensures { result ≡ specs.is_bad_server server.now }
+{
+    let good = all_text(server.words.written())
+        && all_text(&server.units)
+        && all_roots(&server.roots)
+        && all_writes(&server.writes)
+        && (server.only || server.writes.len() == 0)
+        && all_runs(&server.runs)
+        && all_text(&server.uploads);
+    !good
+}

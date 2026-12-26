@@ -1,0 +1,172 @@
+//! The limits of a table (section 11.4). They are checked when the whole payload is read.
+
+use core_types::{Arg, Node, Opt, Part, Table};
+
+/// Each string has at most `size` bytes.
+pub fn each_within(size: usize, strings: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.each_within size strings.now }
+{
+    for s in strings {
+        if s.len() > size {
+            return false;
+        }
+    }
+    true
+}
+
+/// A list `words` or `plain`.
+fn words_within(words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.words_within words.now }
+{
+    words.len() <= 128 && each_within(64, words)
+}
+
+fn part_within(part: &Part) -> bool
+    ensures { result ≡ specs.part_within part.now }
+{
+    words_within(&part.words) && part.bytes.len() <= 32
+}
+
+fn parts_within(parts: &[Part]) -> bool
+    ensures { result ≡ specs.all specs.part_within parts.now }
+{
+    for part in parts {
+        if !part_within(part) {
+            return false;
+        }
+    }
+    true
+}
+
+fn arg_within(arg: &Arg) -> bool
+    ensures { result ≡ specs.arg_within arg.now }
+{
+    words_within(&arg.words) && arg.parts.len() <= 8 && parts_within(&arg.parts)
+}
+
+fn slots_within(slots: &[Arg]) -> bool
+    ensures { result ≡ specs.all specs.arg_within slots.now }
+{
+    for arg in slots {
+        if !arg_within(arg) {
+            return false;
+        }
+    }
+    true
+}
+
+fn option_within(o: &Opt) -> bool
+    ensures { result ≡ specs.option_within o.now }
+{
+    o.name.len() <= 64 && o.needs.len() <= 64 && words_within(&o.plain) && arg_within(&o.arg)
+}
+
+fn options_within(options: &[Opt]) -> bool
+    ensures { result ≡ specs.all specs.option_within options.now }
+{
+    for o in options {
+        if !option_within(o) {
+            return false;
+        }
+    }
+    true
+}
+
+fn node_within(node: &Node) -> bool
+    ensures { result ≡ specs.node_within node.now }
+{
+    node.path.len() <= 4
+        && each_within(64, &node.path)
+        && node.slots.len() <= 4
+        && slots_within(&node.slots)
+        && node.options.len() <= 256
+        && options_within(&node.options)
+}
+
+fn nodes_within(nodes: &[Node]) -> bool
+    ensures { result ≡ specs.all specs.node_within nodes.now }
+{
+    for node in nodes {
+        if !node_within(node) {
+            return false;
+        }
+    }
+    true
+}
+
+/// What is left of a budget after `count` of it, if that is enough.
+pub fn spend(budget: usize, count: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget count }
+{
+    if count <= budget { Some(budget - count) } else { None }
+}
+
+fn options_fit(nodes: &[Node], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum (λ node. length node.options) nodes.now) budget }
+{
+    for node in nodes {
+        match spend(budget, node.options.len()) {
+            Some(left) => budget = left,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn spend_parts(parts: &[Part], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.strings_of_parts parts.now) }
+{
+    for part in parts {
+        budget = spend(budget, part.words.len())?;
+    }
+    Some(budget)
+}
+
+fn spend_arg(arg: &Arg, budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.strings_of_arg arg.now) }
+{
+    let left = spend(budget, arg.words.len())?;
+    spend_parts(&arg.parts, left)
+}
+
+fn spend_slots(slots: &[Arg], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.strings_of_slots slots.now) }
+{
+    for arg in slots {
+        budget = spend_arg(arg, budget)?;
+    }
+    Some(budget)
+}
+
+fn spend_options(options: &[Opt], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.strings_of_options options.now) }
+{
+    for o in options {
+        let left = spend(budget, o.plain.len())?;
+        budget = spend_arg(&o.arg, left)?;
+    }
+    Some(budget)
+}
+
+fn strings_fit(nodes: &[Node], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum specs.strings_of nodes.now) budget }
+{
+    for node in nodes {
+        let Some(left) = spend_slots(&node.slots, budget) else { return false };
+        let Some(left) = spend_options(&node.options, left) else { return false };
+        budget = left;
+    }
+    true
+}
+
+/// No limit of a table is exceeded.
+pub fn table_within(table: &Table) -> bool
+    ensures { result ≡ specs.table_within table.now }
+{
+    table.dirs.len() <= 8
+        && each_within(256, &table.dirs)
+        && table.nodes.len() <= 1024
+        && nodes_within(&table.nodes)
+        && options_fit(&table.nodes, 8192)
+        && strings_fit(&table.nodes, 16384)
+}

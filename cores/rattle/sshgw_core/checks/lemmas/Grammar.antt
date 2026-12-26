@@ -1,0 +1,841 @@
+-- P1: a walk that succeeds follows the grammar of `specs/Promises.antt`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl,
+    take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs.Lemmas.Lists use any_sound
+from Rattle.core_checks.specs.Promises use
+    Cluster, Fits, IsRead, IsVerb, Use, Words, a_node, a_value, alone, an_operand, an_option, attached, has_cluster_form, has_long_form, is_group, links_of,
+    may_follow, options_of, separate
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_kinds.specs use fits
+from Rattle.core_reading.specs.Options use
+    cluster, equals_sign, find_option, is_repeated, long_option, no_attached, separate_value, take_value
+from Rattle.core_reading.specs.Walk use Word, add_use, and_then, link, one, start, unknown
+from Rattle.core_reading.specs.Words use
+    dashes, dir_allowed, find_node, finish, in_dir, is_option, one_word, operand, option_word, step, subcommand, too_late,
+    verb_name, walk_stage, walk_words
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_types.specs use
+    BARE, DASHDASH, GROUP, In, LITERAL, NONE, SEPARATE, STDIN, VALUE_FORM, WORD_STYLE, after_first, any, contains,
+    has, is_empty, same, same_path, starts_with
+from Rattle.core_types.specs.Lemmas.Bytes use same_path_sound, same_sound
+from Rattle.core_types.types use Arg, Link, Node, Opt, Stop, Table, Units, Used
+from native.List use length-take_of_le, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Looking up
+
+pub found_option : (name : List ℕ) (options : List Opt) (o : RefValue Opt)
+    → find_option name options ≡ Some o → In o.now options × (o.now.name ≡ name)
+found_option _ [] _ e = absurd (cc only e)
+found_option name (x ∷ rest) o e = go (found_option name rest o) (same x.name name) refl
+  where
+    go : (find_option name rest ≡ Some o → In o.now rest × (o.now.name ≡ name))
+        → (test : Bool) → same x.name name ≡ test → In o.now (x ∷ rest) × (o.now.name ≡ name)
+    go _ true is =
+        let same_one : o.now ≡ x = grind_qf only (e, is) in
+        (inl same_one, ap (λ (o : Opt). o.name) same_one ∙ same_sound x.name name is)
+    go later false is = let (there, named) = later (grind_qf only (e, is)) in (inr there, named)
+
+pub found_node : (path : List (List ℕ)) (nodes : List Node) (node : RefValue Node)
+    → find_node path nodes ≡ Some node → In node.now nodes × (node.now.path ≡ path)
+found_node _ [] _ e = absurd (cc only e)
+found_node path (x ∷ rest) node e = go (found_node path rest node) (same_path x.path path) refl
+  where
+    go : (find_node path rest ≡ Some node → In node.now rest × (node.now.path ≡ path))
+        → (test : Bool) → same_path x.path path ≡ test → In node.now (x ∷ rest) × (node.now.path ≡ path)
+    go _ true is =
+        let same_one : node.now ≡ x = grind_qf only (e, is) in
+        (inl same_one, ap (λ (node : Node). node.path) same_one ∙ same_path_sound x.path path is)
+    go later false is = let (there, named) = later (grind_qf only (e, is)) in (inr there, named)
+
+and_both : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+and_both one two = grind_qf only (one, two)
+
+pub ok_apart : {A B : Type 0} {stop : Stop} {value : A} → Err stop ≡ Ok value → B
+ok_apart e = absurd (cc only e)
+
+-- ---- What a step that succeeds has added to a walk
+
+abbrev pub value_of : (word start : ℕ) → List ℕ → Option Role → Value
+value_of word start v role = record { word = word; start = start; value = record { now = v }; role = role }
+
+abbrev pub role_of : Arg → Role
+role_of arg = record { kind = arg.kind; flags = arg.flags }
+
+abbrev pub values_of : List Use → List Value
+values_of [] = []
+values_of (a_node _ _ ∷ rest) = values_of rest
+values_of (an_option _ _ _ _ ∷ rest) = values_of rest
+values_of (a_value word start v arg ∷ rest) = value_of word start v (Some (role_of arg)) ∷ values_of rest
+values_of (an_operand word v ∷ rest) = value_of word 0 v None ∷ values_of rest
+
+-- `after` is `before` with these uses.
+pub record Extends (before : Walk) (uses : List Use) (after : Walk) : Type 0 where
+  pub chain : after.chain ≡ before.chain ++ links_of uses
+  pub options : after.uses ≡ before.uses ++ options_of uses
+  pub values : after.values ≡ before.values ++ values_of uses
+
+links_joined : (one two : List Use) → links_of (one ++ two) ≡ links_of one ++ links_of two
+links_joined [] _ = refl
+links_joined (a_node word node ∷ rest) two = ap (link word (record { now = node }) ∷◌) (links_joined rest two)
+links_joined (an_option _ _ _ _ ∷ rest) two = links_joined rest two
+links_joined (a_value _ _ _ _ ∷ rest) two = links_joined rest two
+links_joined (an_operand _ _ ∷ rest) two = links_joined rest two
+
+options_joined : (one two : List Use) → options_of (one ++ two) ≡ options_of one ++ options_of two
+options_joined [] _ = refl
+options_joined (a_node _ _ ∷ rest) two = options_joined rest two
+options_joined (an_option number word o value ∷ rest) two = grind_qf only (options_joined rest two)
+options_joined (a_value _ _ _ _ ∷ rest) two = options_joined rest two
+options_joined (an_operand _ _ ∷ rest) two = options_joined rest two
+
+values_joined : (one two : List Use) → values_of (one ++ two) ≡ values_of one ++ values_of two
+values_joined [] _ = refl
+values_joined (a_node _ _ ∷ rest) two = values_joined rest two
+values_joined (an_option _ _ _ _ ∷ rest) two = values_joined rest two
+values_joined (a_value word start v arg ∷ rest) two =
+    ap (value_of word start v (Some (role_of arg)) ∷◌) (values_joined rest two)
+values_joined (an_operand word v ∷ rest) two = ap (value_of word 0 v None ∷◌) (values_joined rest two)
+
+extends_nothing : (walk : Walk) → Extends walk [] walk
+extends_nothing walk = record {
+  chain = sym (append-nil walk.chain);
+  options = sym (append-nil walk.uses);
+  values = sym (append-nil walk.values);
+}
+
+extends_both : {a b c : Walk} {one two : List Use} → Extends a one b → Extends b two c → Extends a (one ++ two) c
+extends_both {a} {b} {c} {one} {two} first second = record {
+  chain =
+      second.chain ∙ ap (◌++ links_of two) first.chain ∙ append_assoc a.chain _ _
+      ∙ ap (a.chain ++◌) (sym (links_joined one two));
+  options =
+      second.options ∙ ap (◌++ options_of two) first.options ∙ append_assoc a.uses _ _
+      ∙ ap (a.uses ++◌) (sym (options_joined one two));
+  values =
+      second.values ∙ ap (◌++ values_of two) first.values ∙ append_assoc a.values _ _
+      ∙ ap (a.values ++◌) (sym (values_joined one two));
+}
+
+-- An option leaves the node, the chain and `ended` as they are.
+pub record Stays (before after : Walk) : Type 0 where
+  pub node : after.node ≡ before.node
+  pub chain : after.chain ≡ before.chain
+  pub ended : after.ended ≡ before.ended
+
+stays_both : {a b c : Walk} → Stays a b → Stays b c → Stays a c
+stays_both first second = record {
+  node = second.node ∙ first.node;
+  chain = second.chain ∙ first.chain;
+  ended = second.ended ∙ first.ended;
+}
+
+-- The word `next` is taken as a value, or not.
+pub data Takes (next : Option Word) : (two : Bool) (v : Option (List ℕ)) → Type 0 where
+  not_taken : Takes next false None
+  is_taken : (v : List ℕ) → next ≡ Some (record { now = v }) → Takes next true (Some v)
+
+abbrev with_value : Walk → (i : ℕ) → RefValue Opt → (at start : ℕ) → Word → Walk
+with_value walk i o at start v = record (add_use walk i o (Some v)) {
+  values = walk.values ++ [ value_of at start v.now (Some (role_of o.now.arg)) ];
+}
+
+pub took_value : (walk : Walk) (units : Units) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word) (after : Walk)
+    → take_value walk units i o at start v ≡ Ok after
+    → Fits v.now o.now.arg walk.node.now units × (after ≡ with_value walk i o at start v)
+unfolding take_value
+took_value walk units i o at start v after e = go (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl
+  where
+    go : (test : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ test
+        → Fits v.now o.now.arg walk.node.now units × (after ≡ with_value walk i o at start v)
+    go true test = (test, grind_qf only (e, test))
+    go false test = absurd (grind_qf only (e, test))
+
+uses_option : (walk : Walk) (i : ℕ) (o : RefValue Opt)
+    → Extends walk [ an_option (length walk.chain) i o.now None ] (add_use walk i o None)
+uses_option walk i o =
+    record { chain = sym (append-nil walk.chain); options = refl; values = sym (append-nil walk.values) }
+
+adds_value : (walk : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word)
+    → Extends walk [ an_option (length walk.chain) i o.now (Some v), a_value at start v.now o.now.arg ]
+        (with_value walk i o at start v)
+adds_value walk i o at start v = record { chain = sym (append-nil walk.chain); options = refl; values = refl }
+
+-- ---- An option at the end of its word
+
+-- What `no_attached` says when it succeeds.
+data Ends (walk : Walk) (units : Units) (i : ℕ) (o : Opt) (next : Option Word) (taken : Taken) : Type 0 where
+  without : alone o ≡ true → taken ≡ one (add_use walk i (record { now = o }) None)
+      → Ends walk units i o next taken
+  before_value : (v : List ℕ) → next ≡ Some (record { now = v })
+      → separate o ≡ true → may_follow v o ≡ true → Fits v o.arg walk.node.now units
+      → taken ≡ record { walk = with_value walk i (record { now = o }) (i + 1) 0 (record { now = v }); two = true }
+      → Ends walk units i o next taken
+
+took_next : (walk : Walk) (units : Units) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+    → separate o.now ≡ true → separate_value walk units i o next ≡ Ok taken → Ends walk units i o.now next taken
+unfolding separate_value
+took_next walk units i o None taken _ e = ok_apart e
+took_next walk units i o (Some v) taken is_separate e = by_form (may_follow v.now o.now) refl
+  where
+    by_value : may_follow v.now o.now ≡ true
+        → (took : Result Walk Stop) → take_value walk units i o (i + 1) 0 v ≡ took → Ends walk units i o.now (Some v) taken
+    by_value form (Err _) took = absurd (grind_qf only (e, form, took))
+    by_value form (Ok after) took =
+        let (fitting, same_walk) = took_value walk units i o (i + 1) 0 v after took in
+        before_value v.now refl is_separate form fitting (grind_qf only (e, form, took, same_walk))
+
+    by_form : (test : Bool) → may_follow v.now o.now ≡ test → Ends walk units i o.now (Some v) taken
+    by_form false form = absurd (grind_qf only (e, form))
+    by_form true form = by_value form (take_value walk units i o (i + 1) 0 v) refl
+
+option_ends : (walk : Walk) (units : Units) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+    → no_attached walk units i o next ≡ Ok taken → Ends walk units i o.now next taken
+unfolding no_attached
+option_ends walk units i o next taken e = go (alone o.now) (eqb o.now.mode 1) refl refl
+  where
+    go : (is_alone is_attached : Bool) → alone o.now ≡ is_alone → eqb o.now.mode 1 ≡ is_attached
+        → Ends walk units i o.now next taken
+    go true _ a _ = without a (grind_qf only (e, a))
+    go false true a b = absurd (grind_qf only (e, a, b))
+    go false false a b = took_next walk units i o next taken (grind_qf only (a, b)) (grind_qf only (e, a, b))
+
+-- ---- A cluster
+
+pub record ClusterRead (walk : Walk) (units : Units) (i j : ℕ) (letters : List ℕ) (next : Option Word) (taken : Taken)
+    : Type 0 where
+  pub v : Option (List ℕ)
+  pub takes : Takes next taken.two v
+  pub uses : List Use
+  pub derivation : Cluster walk.node.now units (length walk.chain) i j letters v uses
+  pub extends : Extends walk uses taken.walk
+  pub stays : Stays walk taken.walk
+
+pub cluster_reads : (letters : List ℕ) (walk : Walk) (units : Units) (i j : ℕ) (next : Option Word) (taken : Taken)
+    → cluster walk units i j letters next ≡ Ok taken → ClusterRead walk units i j letters next taken
+cluster_reads [] walk units i j next taken e =
+    subst (ClusterRead walk units i j [] next) (grind_qf only e) (record {
+      v = None;
+      takes = not_taken;
+      uses = [];
+      derivation = grammar.Cluster.no_more;
+      extends = extends_nothing walk;
+      stays = record { node = refl; chain = refl; ended = refl };
+    })
+cluster_reads (c ∷ rest) walk units i j next taken e =
+    by_option (cluster_reads rest) (find_option [ 45, c ] walk.node.now.options) refl
+  where
+    by_rest : (o : RefValue Opt) → In o.now walk.node.now.options → o.now.name ≡ [ 45, c ]
+        → (rest : List ℕ)
+        → eqb o.now.mode NONE ≡ false
+        → cond (is_empty rest) (no_attached walk units i o next)
+            (cond (eqb o.now.mode SEPARATE || starts_with 61 rest) (Err (unknown VALUE_FORM 0 i))
+              (and_then (take_value walk units i o i (j + 1) (record { now = rest })) λ walk. Ok (one walk)))
+          ≡ Ok taken
+        → ClusterRead walk units i j (c ∷ rest) next taken
+    by_rest o there named [] some e = elim (option_ends walk units i o next taken e) [
+      | without is_alone same_one ↦
+          subst (ClusterRead walk units i j [ c ] next) (sym same_one) (record {
+            v = None;
+            takes = not_taken;
+            uses = [ an_option (length walk.chain) i o.now None ];
+            derivation = grammar.Cluster.last_letter o.now there named is_alone;
+            extends = uses_option walk i o;
+            stays = record { node = refl; chain = refl; ended = refl };
+          })
+      | before_value v is_next is_separate form fitting same_one ↦
+          subst (ClusterRead walk units i j [ c ] next) (sym same_one) (record {
+            v = Some v;
+            takes = is_taken v is_next;
+            uses = [ an_option (length walk.chain) i o.now (Some (record { now = v })), a_value (i + 1) 0 v o.now.arg ];
+            derivation = grammar.Cluster.letter_before v o.now there named is_separate form fitting;
+            extends = adds_value walk i o (i + 1) 0 (record { now = v });
+            stays = record { node = refl; chain = refl; ended = refl };
+          })
+      ]
+    by_rest o there named (x ∷ more) some e = by_value (take_value walk units i o i (j + 1) (record { now = x ∷ more })) refl
+      where
+        by_value : (took : Result Walk Stop) → take_value walk units i o i (j + 1) (record { now = x ∷ more }) ≡ took
+            → ClusterRead walk units i j (c ∷ x ∷ more) next taken
+        by_value (Err _) took = absurd (grind_qf only (e, took))
+        by_value (Ok after) took =
+            let (fitting, same_walk) = took_value walk units i o i (j + 1) (record { now = x ∷ more }) after took in
+            let attaches : (attached o.now && not (eqb x 61)) ≡ true = grind_qf only (e, some, took) in
+            let same_one : taken ≡ one (with_value walk i o i (j + 1) (record { now = x ∷ more })) =
+              grind_qf only (e, took, same_walk, attaches) in
+            subst (ClusterRead walk units i j (c ∷ x ∷ more) next) (sym same_one) (record {
+              v = None;
+              takes = not_taken;
+              uses = [
+                  an_option (length walk.chain) i o.now (Some (record { now = x ∷ more })),
+                  a_value i (j + 1) (x ∷ more) o.now.arg,
+                ];
+              derivation = grammar.Cluster.letter_with more o.now there named attaches fitting;
+              extends = adds_value walk i o i (j + 1) (record { now = x ∷ more });
+              stays = record { node = refl; chain = refl; ended = refl };
+            })
+
+    by_mode : ((walk : Walk) (units : Units) (i j : ℕ) (next : Option Word) (taken : Taken)
+          → cluster walk units i j rest next ≡ Ok taken → ClusterRead walk units i j rest next taken)
+        → (o : RefValue Opt) → In o.now walk.node.now.options → o.now.name ≡ [ 45, c ]
+        → (test : Bool) → eqb o.now.mode NONE ≡ test
+        → cond test (cluster (add_use walk i o None) units i (j + 1) rest next)
+            (cond (is_empty rest) (no_attached walk units i o next)
+              (cond (eqb o.now.mode SEPARATE || starts_with 61 rest) (Err (unknown VALUE_FORM 0 i))
+                (and_then (take_value walk units i o i (j + 1) (record { now = rest })) λ walk. Ok (one walk))))
+          ≡ Ok taken
+        → ClusterRead walk units i j (c ∷ rest) next taken
+    by_mode later o there named true none e =
+        let more = later (add_use walk i o None) units i (j + 1) next taken e in
+        record {
+          v = more.v;
+          takes = more.takes;
+          uses = an_option (length walk.chain) i o.now None ∷ more.uses;
+          derivation = grammar.Cluster.letter o.now there named none more.derivation;
+          extends = extends_both (uses_option walk i o) more.extends;
+          stays = record { node = more.stays.node; chain = more.stays.chain; ended = more.stays.ended };
+        }
+    by_mode _ o there named false some e = by_rest o there named rest some e
+
+    by_option : ((walk : Walk) (units : Units) (i j : ℕ) (next : Option Word) (taken : Taken)
+          → cluster walk units i j rest next ≡ Ok taken → ClusterRead walk units i j rest next taken)
+        → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found
+        → ClusterRead walk units i j (c ∷ rest) next taken
+    by_option _ None found = absurd (grind_qf only (e, found))
+    by_option later (Some o) found = by_repeat (is_repeated walk o.now) refl
+      where
+        by_repeat : (test : Bool) → is_repeated walk o.now ≡ test → ClusterRead walk units i j (c ∷ rest) next taken
+        by_repeat true test = absurd (grind_qf only (e, found, test))
+        by_repeat false test =
+            let (there, named) = found_option [ 45, c ] walk.node.now.options o found in
+            by_mode later o there named (eqb o.now.mode NONE) refl (grind_qf only (e, found, test))
+
+-- ---- A long option
+
+index_splits : (w : List ℕ) (at : ℕ)
+    → (j : ℕ) × (equals_sign w at ≡ at + j)
+      × ((j ≡ length w) ⊎ ((j < length w) × (w ≡ take j w ++ 61 ∷ drop (suc j) w)))
+index_splits [] at = (0, omega, inl refl)
+index_splits (x ∷ rest) at = go (eqb x 61) refl (index_splits rest (at + 1))
+  where
+    go : (test : Bool) → eqb x 61 ≡ test
+        → (j : ℕ) × (equals_sign rest (at + 1) ≡ at + 1 + j)
+          × ((j ≡ length rest) ⊎ ((j < length rest) × (rest ≡ take j rest ++ 61 ∷ drop (suc j) rest)))
+        → (j : ℕ) × (equals_sign (x ∷ rest) at ≡ at + j)
+          × ((j ≡ length (x ∷ rest)) ⊎ ((j < length (x ∷ rest)) × (x ∷ rest ≡ take j (x ∷ rest) ++ 61 ∷ drop (suc j) (x ∷ rest))))
+    go true is _ =
+        let same_byte : x ≡ 61 = grind_qf only is in
+        (0, grind_qf only is, inr (omega, ap (◌∷ rest) same_byte))
+    go false is (j, index, split) =
+        (suc j, grind_qf only (is, index), elim split [
+        | inl whole ↦ inl (ap suc whole)
+        | inr (inside, parts) ↦ inr (omega only inside, ap (x ∷◌) parts)
+        ])
+
+-- A word splits at its first `=`, or it has none.
+equals_splits : (w : List ℕ)
+    → ((equals_sign w 0 ≡ length w))
+      ⊎ ((equals_sign w 0 < length w) × (w ≡ take (equals_sign w 0) w ++ 61 ∷ drop (equals_sign w 0 + 1) w))
+equals_splits w =
+    let (j, index, split) = index_splits w 0 in
+    let is_j : j ≡ equals_sign w 0 = omega only index in
+    let next : suc j ≡ j + 1 = omega in
+    elim split [
+    | inl whole ↦ inl (sym is_j ∙ whole)
+    | inr (inside, parts) ↦
+        inr (subst (λ j. j < length w) is_j inside,
+          subst (λ j. w ≡ take j w ++ 61 ∷ drop (j + 1) w) is_j
+            (parts ∙ ap (λ n. take j w ++ 61 ∷ drop n w) next))
+    ]
+
+-- ---- A step
+
+-- The words that are left after a step, and the number of the next one
+abbrev pub after_step : (two : Bool) → (v : Option (List ℕ)) → List (List ℕ) → List (List ℕ)
+after_step two None rest = rest
+after_step two (Some v) rest = v ∷ rest
+
+abbrev pub next_number : (two : Bool) → ℕ → ℕ
+next_number two i = cond two (i + 2) (i + 1)
+
+-- The node stays, or it is one with one more word in its path.
+abbrev pub Moves : (before after : Walk) → Type 0
+Moves before after =
+    (after.node ≡ before.node) ⊎ ((w : List ℕ) × (after.node.now.path ≡ before.node.now.path ++ [ w ]))
+
+pub record StepRead (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+    : Type 0 where
+  pub v : Option (List ℕ)
+  pub takes : Takes next taken.two v
+  pub uses : List Use
+  pub extends : Extends walk uses taken.walk
+  pub moves : Moves walk taken.walk
+  pub derives : (rest : List (List ℕ)) (leaf : Node) (later : List Use)
+      → Words nodes units (length taken.walk.chain) taken.walk.node.now taken.walk.ended (next_number taken.two i) rest leaf later
+      → Words nodes units (length walk.chain) walk.node.now walk.ended i (w ∷ after_step taken.two v rest) leaf (uses ++ later)
+
+-- What follows in `Words` may be said of the walk that it started from.
+moved : {nodes : List Node} {units : Units} (before after : Walk) {i : ℕ} {rest : List (List ℕ)} {leaf : Node} {later : List Use}
+    → Stays before after
+    → Words nodes units (length after.chain) after.node.now after.ended i rest leaf later
+    → Words nodes units (length before.chain) before.node.now before.ended i rest leaf later
+moved {nodes} {units} before after {i} {rest} {leaf} {later} stays words =
+    subst (λ (chain : List Link). Words nodes units (length chain) before.node.now before.ended i rest leaf later) stays.chain
+      (subst (λ (ended : Bool). Words nodes units (length after.chain) before.node.now ended i rest leaf later) stays.ended
+        (subst (λ (node : RefValue Node). Words nodes units (length after.chain) node.now after.ended i rest leaf later)
+          stays.node words))
+
+-- A step that isn't after `--`, and leaves the node, the chain and `ended` as they are.
+goes_on_from : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+    (v : Option (List ℕ)) (uses : List Use)
+    → Takes next taken.two v → walk.ended ≡ false → Stays walk taken.walk → Extends walk uses taken.walk
+    → ((rest : List (List ℕ)) (leaf : Node) (later : List Use)
+      → Words nodes units (length walk.chain) walk.node.now false (next_number taken.two i) rest leaf later
+      → Words nodes units (length walk.chain) walk.node.now false i (w ∷ after_step taken.two v rest) leaf (uses ++ later))
+    → StepRead nodes units walk i w next taken
+goes_on_from nodes units walk i w next taken v uses takes goes_on stays extends derives = record {
+  v = v;
+  takes = takes;
+  uses = uses;
+  extends = extends;
+  moves = inl stays.node;
+  derives = λ rest leaf later words.
+      subst (λ (ended : Bool). Words nodes units (length walk.chain) walk.node.now ended i (w ∷ after_step taken.two v rest) leaf (uses ++ later))
+        (sym goes_on)
+        (derives rest leaf later
+          (subst (λ (ended : Bool). Words nodes units (length walk.chain) walk.node.now ended (next_number taken.two i) rest leaf later) goes_on
+            (moved walk taken.walk stays words)));
+}
+
+long_step : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+    → walk.ended ≡ false → has_long_form walk.node.now w ≡ true
+    → long_option walk units i (record { now = w }) next ≡ Ok taken
+    → StepRead nodes units walk i w next taken
+unfolding long_option
+long_step nodes units walk i w next taken goes_on form_of_w e =
+    by_option (find_option (take (equals_sign w 0) w) walk.node.now.options) refl
+  where
+    by_split : (o : RefValue Opt)
+        → find_option (take (equals_sign w 0) w) walk.node.now.options ≡ Some o
+        → In o.now walk.node.now.options → o.now.name ≡ take (equals_sign w 0) w → is_repeated walk o.now ≡ false
+        → StepRead nodes units walk i w next taken
+    by_split o found there named once = elim (equals_splits w) [
+      | inl whole ↦
+          let valueless : no_attached walk units i o next ≡ Ok taken = grind_qf only (e, found, once, whole) in
+          let is_word : o.now.name ≡ w = named ∙ ap (λ n. take n w) whole ∙ take-length w in
+          let is_long : has_long_form walk.node.now o.now.name ≡ true = ap (has_long_form walk.node.now) is_word ∙ form_of_w in
+          elim (option_ends walk units i o next taken valueless) [
+          | without is_alone same_one ↦
+              subst (StepRead nodes units walk i w next) (sym same_one)
+                (goes_on_from nodes units walk i w next (one (add_use walk i o None)) None [ an_option (length walk.chain) i o.now None ]
+                  not_taken goes_on (record { node = refl; chain = refl; ended = refl }) (uses_option walk i o)
+                  λ rest leaf later words.
+                    subst (λ (w : List ℕ). Words nodes units (length walk.chain) walk.node.now false i (w ∷ rest) leaf
+                        (an_option (length walk.chain) i o.now None ∷ later))
+                      is_word (grammar.Words.option o.now there (and_both is_long is_alone) words))
+          | before_value v is_next is_separate form fitting same_one ↦
+              subst (StepRead nodes units walk i w next) (sym same_one)
+                (goes_on_from nodes units walk i w next
+                  (record { walk = with_value walk i o (i + 1) 0 (record { now = v }); two = true }) (Some v)
+                  [ an_option (length walk.chain) i o.now (Some (record { now = v })), a_value (i + 1) 0 v o.now.arg ]
+                  (is_taken v is_next) goes_on (record { node = refl; chain = refl; ended = refl })
+                  (adds_value walk i o (i + 1) 0 (record { now = v }))
+                  λ rest leaf later words.
+                    subst (λ (w : List ℕ). Words nodes units (length walk.chain) walk.node.now false i (w ∷ v ∷ rest) leaf
+                        (an_option (length walk.chain) i o.now (Some (record { now = v })) ∷ a_value (i + 1) 0 v o.now.arg ∷ later))
+                      is_word (grammar.Words.option_before o.now v there (and_both is_long is_separate) form fitting words))
+          ]
+      | inr (inside, parts) ↦
+          let v = drop (equals_sign w 0 + 1) w in
+          by_value found there named once inside parts
+            (take_value walk units i o i (equals_sign w 0 + 1) (record { now = v })) refl
+      ]
+      where
+        by_value : find_option (take (equals_sign w 0) w) walk.node.now.options ≡ Some o
+            → In o.now walk.node.now.options → o.now.name ≡ take (equals_sign w 0) w → is_repeated walk o.now ≡ false
+            → equals_sign w 0 < length w
+            → w ≡ take (equals_sign w 0) w ++ 61 ∷ drop (equals_sign w 0 + 1) w
+            → (took : Result Walk Stop)
+            → take_value walk units i o i (equals_sign w 0 + 1) (record { now = drop (equals_sign w 0 + 1) w }) ≡ took
+            → StepRead nodes units walk i w next taken
+        by_value found there named once inside parts (Err _) took = absurd (grind_qf only (e, found, once, inside, took))
+        by_value found there named once inside parts (Ok after) took =
+            let v = drop (equals_sign w 0 + 1) w in
+            let (fitting, same_walk) = took_value walk units i o i (equals_sign w 0 + 1) (record { now = v }) after took in
+            let attaches : attached o.now ≡ true = grind_qf only (e, found, once, inside, took) in
+            let size : equals_sign w 0 ≡ length o.now.name =
+              sym (ap length named ∙ length-take_of_le _ w (omega only inside)) in
+            let same_one : taken ≡ one (with_value walk i o i (length o.now.name + 1) (record { now = v })) =
+              (let it : taken ≡ one after = grind_qf only (e, found, once, inside, took, attaches) in it) ∙ ap one same_walk
+              ∙ ap (λ n. one (with_value walk i o i (n + 1) (record { now = v }))) size in
+            let is_word : o.now.name ++ 61 ∷ v ≡ w = ap (◌++ 61 ∷ v) named ∙ sym parts in
+            let is_long : has_long_form walk.node.now (o.now.name ++ 61 ∷ v) ≡ true = ap (has_long_form walk.node.now) is_word ∙ form_of_w in
+            subst (StepRead nodes units walk i w next) (sym same_one)
+              (goes_on_from nodes units walk i w next (one (with_value walk i o i (length o.now.name + 1) (record { now = v }))) None
+                [ an_option (length walk.chain) i o.now (Some (record { now = v })), a_value i (length o.now.name + 1) v o.now.arg ]
+                not_taken goes_on (record { node = refl; chain = refl; ended = refl })
+                (adds_value walk i o i (length o.now.name + 1) (record { now = v }))
+                λ rest leaf later words.
+                  subst (λ (w' : List ℕ). Words nodes units (length walk.chain) walk.node.now false i (w' ∷ rest) leaf
+                      (an_option (length walk.chain) i o.now (Some (record { now = v })) ∷ a_value i (length o.now.name + 1) v o.now.arg ∷ later))
+                    is_word
+                    (grammar.Words.option_with o.now v there (and_both is_long attaches) fitting words))
+
+    by_option : (found : Option (RefValue Opt)) → find_option (take (equals_sign w 0) w) walk.node.now.options ≡ found
+        → StepRead nodes units walk i w next taken
+    by_option None found = absurd (grind_qf only (e, found))
+    by_option (Some o) found = by_repeat (is_repeated walk o.now) refl
+      where
+        by_repeat : (test : Bool) → is_repeated walk o.now ≡ test → StepRead nodes units walk i w next taken
+        by_repeat true test = absurd (grind_qf only (e, found, test))
+        by_repeat false test = let (there, named) = found_option _ walk.node.now.options o found in by_split o found there named test
+
+option_step : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+    → walk.ended ≡ false → has walk.node.now.flags LITERAL ≡ false → is_option w ≡ true
+    → option_word walk units i (record { now = w }) next ≡ Ok taken
+    → StepRead nodes units walk i w next taken
+unfolding option_word
+option_step nodes units walk i w next taken goes_on literal form e = by_place (too_late walk) refl
+  where
+    by_first : (w : List ℕ) → is_option w ≡ true → 45 ∷ after_first w ≡ w
+    by_first [] is = absurd (grind only is)
+    by_first (x ∷ rest) is = ap (◌∷ rest) (grind_qf only is)
+
+    by_letters : (w : List ℕ) → is_option w ≡ true → (c : ℕ) × (letters : List ℕ) × (after_first w ≡ c ∷ letters)
+    by_letters [] is = absurd (grind only is)
+    by_letters (_ ∷ []) is = absurd (grind only is)
+    by_letters (_ ∷ c ∷ letters) _ = (c, letters, refl)
+
+    by_cluster : has_cluster_form walk.node.now w ≡ true
+        → ClusterRead walk units i 1 (after_first w) next taken → StepRead nodes units walk i w next taken
+    by_cluster form_of_w read =
+        goes_on_from nodes units walk i w next taken read.v read.uses read.takes goes_on read.stays read.extends
+          λ rest leaf later words.
+            subst (λ (w' : List ℕ). Words nodes units (length walk.chain) walk.node.now false i (w' ∷ after_step taken.two read.v rest) leaf (read.uses ++ later))
+              (by_first w form) (go read.v taken.two read.takes read.derivation rest leaf later words)
+      where
+        is_cluster : has_cluster_form walk.node.now (45 ∷ after_first w) ≡ true
+        is_cluster = ap (has_cluster_form walk.node.now) (by_first w form) ∙ form_of_w
+
+        go : (v : Option (List ℕ)) (two : Bool) → Takes next two v
+            → Cluster walk.node.now units (length walk.chain) i 1 (after_first w) v read.uses
+            → (rest : List (List ℕ)) (leaf : Node) (later : List Use)
+            → Words nodes units (length walk.chain) walk.node.now false (next_number two i) rest leaf later
+            → Words nodes units (length walk.chain) walk.node.now false i ((45 ∷ after_first w) ∷ after_step two v rest) leaf (read.uses ++ later)
+        go _ _ not_taken derivation rest leaf later words =
+            let (c, letters, is) = by_letters w form in
+            subst (λ (after : List ℕ). Words nodes units (length walk.chain) walk.node.now false i ((45 ∷ after) ∷ rest) leaf (read.uses ++ later))
+              (sym is)
+              (grammar.Words.cluster letters
+                (ap (λ (after : List ℕ). has_cluster_form walk.node.now (45 ∷ after)) (sym is) ∙ is_cluster)
+                (subst (λ (after : List ℕ). Cluster walk.node.now units (length walk.chain) i 1 after None read.uses) is derivation) words)
+        go _ _ (is_taken v _) derivation rest leaf later words = grammar.Words.cluster_before (after_first w) v is_cluster derivation words
+
+    by_style : too_late walk ≡ false → (is_long : Bool)
+        → (starts_with 45 (after_first w) || has walk.node.now.flags WORD_STYLE) ≡ is_long
+        → StepRead nodes units walk i w next taken
+    by_style early true is_long = long_step nodes units walk i w next taken goes_on (grind_qf only (literal, form, is_long)) (grind_qf only (e, early, is_long))
+    by_style early false is_long =
+        by_cluster (grind_qf only (literal, form, is_long)) (cluster_reads (after_first w) walk units i 1 next taken (grind_qf only (e, early, is_long)))
+
+    by_place : (late : Bool) → too_late walk ≡ late → StepRead nodes units walk i w next taken
+    by_place true late = absurd (grind_qf only (e, late))
+    by_place false late = by_style late (starts_with 45 (after_first w) || has walk.node.now.flags WORD_STYLE) refl
+
+operand_step : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word)
+    → (has walk.node.now.flags LITERAL ≡ true)
+      ⊎ ((is_group walk.node.now ≡ false) × ((walk.ended || not (is_option w)) ≡ true))
+    → StepRead nodes units walk i w next (one (operand walk i (record { now = w })))
+operand_step nodes units walk i w next here = record {
+  v = None;
+  takes = not_taken;
+  uses = [ an_operand i w ];
+  extends = record { chain = sym (append-nil walk.chain); options = sym (append-nil walk.uses); values = refl };
+  moves = inl refl;
+  derives = λ rest leaf later words. grammar.Words.operand w here words;
+}
+
+-- One word of the walk
+pub one_step : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+    → step nodes units walk i (record { now = w }) next ≡ Ok taken
+    → StepRead nodes units walk i w next taken
+unfolding step dashes subcommand
+one_step nodes units walk i w next taken e =
+    by_literal (has walk.node.now.flags LITERAL) (not walk.ended && same w [ 45, 45 ]) (not walk.ended && is_option w)
+      (is_group walk.node.now) refl refl refl refl
+  where
+    by_dashes : has walk.node.now.flags LITERAL ≡ false → (dashed : Result Walk Stop) → dashes walk i ≡ dashed → one_word (dashes walk i) ≡ Ok taken
+        → (not walk.ended && same w [ 45, 45 ]) ≡ true → StepRead nodes units walk i w next taken
+    by_dashes _ (Err _) dashed is _ = absurd (grind_qf only (dashed, is))
+    by_dashes literal (Ok after) dashed is here =
+        let same_walk : after ≡ record walk { ended = true } = grind_qf only dashed in
+        let same_one : taken ≡ one (record walk { ended = true }) = (let it : taken ≡ one after = grind_qf only (dashed, is) in it) ∙ ap one same_walk in
+        let leaf_node : is_group walk.node.now ≡ false = grind_qf only dashed in
+        let allowed : (has walk.node.now.flags DASHDASH && not (has walk.node.now.flags LITERAL)) ≡ true = grind_qf only (dashed, literal) in
+        let goes_on : walk.ended ≡ false = grind_qf only here in
+        let is_dashes : same w [ 45, 45 ] ≡ true = grind_qf only here in
+        subst (StepRead nodes units walk i w next) (sym same_one) (record {
+          v = None;
+          takes = not_taken;
+          uses = [];
+          extends = record {
+            chain = sym (append-nil walk.chain);
+            options = sym (append-nil walk.uses);
+            values = sym (append-nil walk.values);
+          };
+          moves = inl refl;
+          derives = λ rest leaf later words.
+              subst (λ (ended : Bool). Words nodes units (length walk.chain) walk.node.now ended i (w ∷ rest) leaf later) (sym goes_on)
+                (subst (λ (w' : List ℕ). Words nodes units (length walk.chain) walk.node.now false i (w' ∷ rest) leaf later)
+                  (sym (same_sound w _ is_dashes)) (grammar.Words.dashes leaf_node allowed words));
+        })
+
+    by_node : (is_group walk.node.now && not (has walk.node.now.flags LITERAL)) ≡ true → one_word (subcommand nodes walk i w) ≡ Ok taken
+        → (found : Option (RefValue Node)) → find_node (walk.node.now.path ++ [ w ]) nodes ≡ found
+        → StepRead nodes units walk i w next taken
+    by_node group is None found = absurd (grind_qf only (is, found))
+    by_node group is (Some node) found =
+        let (there, named) = found_node _ nodes node found in
+        let same_one : taken ≡ one (record walk { node = node; chain = walk.chain ++ [ link i node ] }) = grind_qf only (is, found) in
+        subst (StepRead nodes units walk i w next) (sym same_one) (record {
+          v = None;
+          takes = not_taken;
+          uses = [ a_node i node.now ];
+          extends = record { chain = refl; options = sym (append-nil walk.uses); values = sym (append-nil walk.values) };
+          moves = inr (w, named);
+          derives = λ rest leaf later words.
+              grammar.Words.subcommand w node.now group there named
+                (subst (λ n. Words nodes units n node.now walk.ended (i + 1) rest leaf later) (one_more walk.chain (link i node)) words);
+        })
+      where
+        one_more : (chain : List Link) (x : Link) → length (chain ++ [ x ]) ≡ length chain + 1
+        one_more [] _ = refl
+        one_more (_ ∷ rest) x = omega only (one_more rest x)
+
+    by_literal : (literal dashed option group : Bool)
+        → has walk.node.now.flags LITERAL ≡ literal → (not walk.ended && same w [ 45, 45 ]) ≡ dashed
+        → (not walk.ended && is_option w) ≡ option → is_group walk.node.now ≡ group
+        → StepRead nodes units walk i w next taken
+    by_literal true _ _ _ literal _ _ _ =
+        subst (StepRead nodes units walk i w next) (grind_qf only (e, literal)) (operand_step nodes units walk i w next (inl literal))
+    by_literal false true _ _ literal dashed _ _ =
+        by_dashes literal (dashes walk i) refl (grind_qf only (e, literal, dashed)) dashed
+    by_literal false false true _ literal dashed option _ =
+        option_step nodes units walk i w next taken (grind_qf only option) literal (grind_qf only option) (grind_qf only (e, literal, dashed, option))
+    by_literal false false false true literal dashed option group =
+        by_node (grind_qf only (group, literal)) (grind_qf only (e, literal, dashed, option, group)) (find_node (walk.node.now.path ++ [ w ]) nodes) refl
+    by_literal false false false false literal dashed option group =
+        subst (StepRead nodes units walk i w next) (grind_qf only (e, literal, dashed, option, group))
+          (operand_step nodes units walk i w next (inr (group, grind_qf only option)))
+
+-- ---- All steps
+
+pub record WordsRead (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (words : List (List ℕ)) (after : Walk) : Type 0 where
+  pub uses : List Use
+  pub extends : Extends walk uses after
+  pub derivation : Words nodes units (length walk.chain) walk.node.now walk.ended i words after.node.now uses
+
+abbrev pub Ended : Walk → Type 0
+Ended walk = (is_group walk.node.now ≡ false) ⊎ (has walk.node.now.flags BARE ≡ true)
+
+no_words : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (after : Walk)
+    → after ≡ walk → Ended after → WordsRead nodes units walk i [] after
+no_words nodes units walk i after same_walk end =
+    subst (WordsRead nodes units walk i []) (sym same_walk) (record {
+      uses = [];
+      extends = extends_nothing walk;
+      derivation = grammar.Words.the_end (subst Ended same_walk end);
+    })
+
+joined : (nodes : List Node) (units : Units) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken) (after : Walk)
+    → (first : StepRead nodes units walk i w next taken)
+    → (rest : List (List ℕ))
+    → WordsRead nodes units taken.walk (next_number taken.two i) rest after
+    → WordsRead nodes units walk i (w ∷ after_step taken.two first.v rest) after
+joined nodes units walk i w next taken after first rest more = record {
+  uses = first.uses ++ more.uses;
+  extends = extends_both first.extends more.extends;
+  derivation = first.derives rest after.node.now more.uses more.derivation;
+}
+
+-- A word that isn't followed by another one takes none.
+pub all_words : (nodes : List Node) (units : Units) (words : List (List ℕ)) (walk : Walk) (i : ℕ) (after : Walk)
+    → walk_words nodes units walk i words ≡ Ok after → Ended after → WordsRead nodes units walk i words after
+all_words nodes units [] walk i after e end = no_words nodes units walk i after (cc only e) end
+all_words nodes units (w ∷ []) walk i after e end = go (step nodes units walk i (record { now = w }) None) refl
+  where
+    by_taken : (taken : Taken) → after ≡ taken.walk → (read : StepRead nodes units walk i w None taken)
+        → (two : Bool) (v : Option (List ℕ)) → taken.two ≡ two → read.v ≡ v → Takes None two v
+        → WordsRead nodes units walk i [ w ] after
+    by_taken taken same_walk read _ _ is_two is_v not_taken =
+        subst (λ (words : List (List ℕ)). WordsRead nodes units walk i (w ∷ words) after)
+          (ap (λ v. after_step taken.two v []) is_v)
+          (joined nodes units walk i w None taken after read [] (no_words nodes units taken.walk _ after same_walk end))
+    by_taken _ _ _ _ _ _ _ (is_taken _ none) = absurd (cc only none)
+
+    go : (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) None ≡ stepped
+        → WordsRead nodes units walk i [ w ] after
+    go (Err _) stepped = absurd (grind_qf only (e, stepped))
+    go (Ok taken) stepped =
+        let read = one_step nodes units walk i w None taken stepped in
+        by_taken taken (grind_qf only (e, stepped)) read taken.two read.v refl refl read.takes
+all_words nodes units (w ∷ x ∷ rest) walk i after e end =
+    go (step nodes units walk i (record { now = w }) (Some (record { now = x }))) refl
+      (λ walk i. all_words nodes units rest walk i after) (λ walk i. all_words nodes units (x ∷ rest) walk i after)
+  where
+    next : Option Word
+    next = Some (record { now = x })
+
+    by_taken : (taken : Taken) (read : StepRead nodes units walk i w next taken)
+        → cond taken.two (walk_words nodes units taken.walk (i + 2) rest) (walk_words nodes units taken.walk (i + 1) (x ∷ rest)) ≡ Ok after
+        → ((walk : Walk) (i : ℕ) → walk_words nodes units walk i rest ≡ Ok after → Ended after → WordsRead nodes units walk i rest after)
+        → ((walk : Walk) (i : ℕ) → walk_words nodes units walk i (x ∷ rest) ≡ Ok after → Ended after
+          → WordsRead nodes units walk i (x ∷ rest) after)
+        → (two : Bool) (v : Option (List ℕ)) → taken.two ≡ two → read.v ≡ v → Takes next two v
+        → WordsRead nodes units walk i (w ∷ x ∷ rest) after
+    by_taken taken read e _ later _ _ is_two is_v not_taken =
+        subst (λ (words : List (List ℕ)). WordsRead nodes units walk i (w ∷ words) after)
+          (ap (λ v. after_step taken.two v (x ∷ rest)) is_v)
+          (joined nodes units walk i w next taken after read (x ∷ rest)
+            (subst (λ n. WordsRead nodes units taken.walk n (x ∷ rest) after) (ap (λ two. next_number two i) (sym is_two))
+              (later taken.walk (i + 1) (grind_qf only (e, is_two)) end)))
+    by_taken taken read e later _ _ _ is_two is_v (is_taken v is_next) =
+        let same_word : v ≡ x = grind_qf only is_next in
+        subst (λ (words : List (List ℕ)). WordsRead nodes units walk i (w ∷ words) after)
+          (ap (λ v. after_step taken.two v rest) is_v ∙ ap (◌∷ rest) same_word)
+          (joined nodes units walk i w next taken after read rest
+            (subst (λ n. WordsRead nodes units taken.walk n rest after) (ap (λ two. next_number two i) (sym is_two))
+              (later taken.walk (i + 2) (grind_qf only (e, is_two)) end)))
+
+    go : (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) next ≡ stepped
+        → ((walk : Walk) (i : ℕ) → walk_words nodes units walk i rest ≡ Ok after → Ended after → WordsRead nodes units walk i rest after)
+        → ((walk : Walk) (i : ℕ) → walk_words nodes units walk i (x ∷ rest) ≡ Ok after → Ended after
+          → WordsRead nodes units walk i (x ∷ rest) after)
+        → WordsRead nodes units walk i (w ∷ x ∷ rest) after
+    go (Err _) stepped _ _ = absurd (grind_qf only (e, stepped))
+    go (Ok taken) stepped two_later one_later =
+        let read = one_step nodes units walk i w next taken stepped in
+        by_taken taken read (grind_qf only (e, stepped)) two_later one_later taken.two read.v refl refl read.takes
+
+-- ---- The verb
+
+slash_at_end : (c : ℕ) (name : List ℕ) → contains 47 name ≡ false → eqb c 47 ≡ false → contains 47 (name ++ [ c ]) ≡ false
+slash_at_end c [] _ other = grind_qf only other
+slash_at_end c (x ∷ name) none other = grind_qf only (none, slash_at_end c name (grind_qf only none) other)
+
+name_has_no_slash : (w name : List ℕ) → contains 47 name ≡ false → contains 47 (verb_name name w) ≡ false
+name_has_no_slash [] name none = none
+name_has_no_slash (c ∷ rest) name none = go (eqb c 47) refl (name_has_no_slash rest)
+  where
+    go : (test : Bool) → eqb c 47 ≡ test
+        → ((name : List ℕ) → contains 47 name ≡ false → contains 47 (verb_name name rest) ≡ false)
+        → contains 47 (verb_name name (c ∷ rest)) ≡ false
+    go true is later = ap (λ test. contains 47 (cond test (verb_name [] rest) (verb_name (name ++ [ c ]) rest))) is ∙ later [] refl
+    go false is later =
+        ap (λ test. contains 47 (cond test (verb_name [] rest) (verb_name (name ++ [ c ]) rest))) is
+        ∙ later (name ++ [ c ]) (slash_at_end c name none is)
+
+whole_name : (w name : List ℕ) → contains 47 w ≡ false → verb_name name w ≡ name ++ w
+whole_name [] name _ = sym (append-nil name)
+whole_name (c ∷ rest) name none =
+    let other : eqb c 47 ≡ false = grind_qf only none in
+    ap (λ test. cond test (verb_name [] rest) (verb_name (name ++ [ c ]) rest)) other
+    ∙ whole_name rest (name ++ [ c ]) (grind_qf only none) ∙ append_assoc name [ c ] rest
+
+verb_sound : (dirs : List (List ℕ)) (w : List ℕ) → dir_allowed dirs w (verb_name [] w) ≡ true → IsVerb dirs w (verb_name [] w)
+unfolding dir_allowed
+verb_sound dirs w e = (name_has_no_slash w [] refl, by_slash (contains 47 w) refl)
+  where
+    name : List ℕ
+    name = verb_name [] w
+
+    by_dir : (d : List ℕ) → In d dirs → in_dir d name ≡ w → (root : Bool) → same d [ 47 ] ≡ root
+        → (w ≡ name) ⊎ ((In [ 47 ] dirs × (w ≡ 47 ∷ name))
+          ⊎ ((dir : List ℕ) × (In dir dirs × ((dir ≢ [ 47 ]) × (w ≡ dir ++ 47 ∷ name)))))
+    by_dir d there is true root =
+        inr (inl (subst (λ d. In d dirs) (same_sound d [ 47 ] root) there,
+          sym is ∙ ap (λ test. cond test [] d ++ 47 ∷ name) root))
+    by_dir d there is false root =
+        inr (inr (d, (there, ((λ (it : d ≡ [ 47 ]). grind_qf only (root, ap (λ d. same d [ 47 ]) it)),
+          sym is ∙ ap (λ test. cond test [] d ++ 47 ∷ name) root))))
+
+    by_slash : (test : Bool) → contains 47 w ≡ test
+        → (w ≡ name) ⊎ ((In [ 47 ] dirs × (w ≡ 47 ∷ name))
+          ⊎ ((dir : List ℕ) × (In dir dirs × ((dir ≢ [ 47 ]) × (w ≡ dir ++ 47 ∷ name)))))
+    by_slash false none = inl (sym (whole_name w [] none))
+    by_slash true some =
+        let (d, (there, is)) = any_sound (λ d. same (in_dir d name) w) dirs (grind_qf only (e, some)) in
+        by_dir d there (same_sound _ w is) (same d [ 47 ]) refl
+
+-- ---- The stage
+
+pub record StageRead (table : Table) (units : Units) (stage : List (List ℕ)) (after : Walk) : Type 0 where
+  pub uses : List Use
+  pub is_read : IsRead table units stage after.node.now uses
+  pub chain : after.chain ≡ links_of uses
+  pub options : after.uses ≡ options_of uses
+  pub values : after.values ≡ values_of uses
+
+pub finished : (walk after : Walk) → finish walk ≡ Ok after → (after ≡ walk) × Ended after
+unfolding finish
+finished walk after e = go (is_group walk.node.now) (has walk.node.now.flags BARE) refl refl
+  where
+    go : (group bare : Bool) → is_group walk.node.now ≡ group → has walk.node.now.flags BARE ≡ bare
+        → (after ≡ walk) × Ended after
+    go false _ a _ =
+        let is : after ≡ walk = grind_qf only (e, a) in (is, inl (ap (λ (walk : Walk). is_group walk.node.now) is ∙ a))
+    go true true a b =
+        let is : after ≡ walk = grind_qf only (e, a, b) in
+        (is, inr (ap (λ (walk : Walk). has walk.node.now.flags BARE) is ∙ b))
+    go true false a b = absurd (grind_qf only (e, a, b))
+
+pub stage_reads : (table : Table) (units : Units) (stage : List (List ℕ)) (after : Walk)
+    → walk_stage table stage units ≡ Ok after → StageRead table units stage after
+unfolding walk_stage
+stage_reads table units [] after e = ok_apart e
+stage_reads table units (w ∷ rest) after e = by_dir (dir_allowed table.dirs w (verb_name [] w)) refl
+  where
+    name : List ℕ
+    name = verb_name [] w
+
+    by_words : (node : RefValue Node) → dir_allowed table.dirs w name ≡ true → find_node [ name ] table.nodes ≡ Some node
+        → (walked : Result Walk Stop) → walk_words table.nodes units (start node) 1 rest ≡ walked
+        → StageRead table units (w ∷ rest) after
+    by_words node allowed found (Err _) walked = absurd (grind_qf only (e, allowed, found, walked))
+    by_words node allowed found (Ok walk) walked =
+        let (same_walk, end) = finished walk after (grind_qf only (e, allowed, found, walked)) in
+        let (there, named) = found_node _ table.nodes node found in
+        let read = all_words table.nodes units rest (start node) 1 after (walked ∙ ap Ok (sym same_walk)) end in
+        record {
+          uses = a_node 0 node.now ∷ read.uses;
+          is_read = record {
+            first = w;
+            rest = rest;
+            is_stage = refl;
+            name = name;
+            is_verb = verb_sound table.dirs w allowed;
+            node = node.now;
+            in_table = there;
+            has_name = named;
+            later = read.uses;
+            words = read.derivation;
+            is_uses = refl;
+          };
+          chain = read.extends.chain;
+          options = read.extends.options;
+          values = read.extends.values;
+        }
+
+    by_node : dir_allowed table.dirs w name ≡ true
+        → (found : Option (RefValue Node)) → find_node [ name ] table.nodes ≡ found
+        → StageRead table units (w ∷ rest) after
+    by_node allowed None found = absurd (grind_qf only (e, allowed, found))
+    by_node allowed (Some node) found = by_words node allowed found (walk_words table.nodes units (start node) 1 rest) refl
+
+    by_dir : (test : Bool) → dir_allowed table.dirs w name ≡ test → StageRead table units (w ∷ rest) after
+    by_dir false allowed = absurd (grind_qf only (e, allowed))
+    by_dir true allowed = by_node allowed (find_node [ name ] table.nodes) refl

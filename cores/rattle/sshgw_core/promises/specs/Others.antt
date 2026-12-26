@@ -1,0 +1,52 @@
+-- Q2, Q3 and Q5 for the other questions of section 9.5: `file`, `upload` and `parent`
+from RattleGenerated.Prelude use List, Some, false, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.core_judge.specs.Approvals use UPLOAD, ticket_covers
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, IRREVERSIBLE, NOTHING, RUNS_UNASKED, UNDERSTOOD
+from Rattle.core_judge.specs.Others use file_answer, parent_answer, upload_answer
+from Rattle.core_promises.specs.Promises use NarrowerPolicy, NarrowerServer
+from Rattle.core_request.specs.Limits use upload_within
+from Rattle.core_request.types use File, Parent, Server, Ticket, Upload
+from Rattle.gate_glob.specs use exact
+from Rattle.gate_path.specs.Places use app
+from Rattle.gate_path.specs.Statements use Within
+from Rattle.gate_path.types use Policy
+from native.List use get_elem?
+
+-- Q2 for `upload`. With `ALLOW` the class is `IRREVERSIBLE`, and `ticket` names a ticket for this upload, or `detail`
+-- names the first entry of `uploads` that fits the path, and `APP(path)` holds. Q3 speaks about both kinds of tickets.
+abbrev pub Q2Upload : Type 0
+Q2Upload = (question : Upload) → upload_within question ≡ true → (upload_answer question).decision ≡ ALLOW
+    → ((upload_answer question).class ≡ IRREVERSIBLE)
+      × (((t : Ticket) × (get_elem? question.tickets (upload_answer question).ticket ≡ Some t)
+          × (ticket_covers UPLOAD question.context question.content question.path question.now t ≡ true)
+          × ((upload_answer question).ticket ≢ NOTHING) × ((upload_answer question).code ≡ UNDERSTOOD))
+        ⊎ (((upload_answer question).ticket ≡ NOTHING) × ((upload_answer question).code ≡ RUNS_UNASKED)
+          × (app question.path question.server.roots question.policy ≡ true)
+          × ((g : List ℕ) × (get_elem? question.server.uploads (upload_answer question).detail ≡ Some g) × (exact g question.path ≡ true)
+            × ((i : ℕ) (earlier : List ℕ) → i < (upload_answer question).detail → get_elem? question.server.uploads i ≡ Some earlier
+              → exact earlier question.path ≡ false))))
+
+-- Q5: a narrower server or policy never turns a `DENY` into something else.
+abbrev pub Q5File : Type 0
+Q5File = (question : File) (server : Server) (policy : Policy)
+    → NarrowerServer question.server server → NarrowerPolicy question.policy policy
+    → (file_answer question).0.decision ≡ DENY
+    → (file_answer (record question { server = server; policy = policy })).0.decision ≡ DENY
+
+abbrev pub Q5Upload : Type 0
+Q5Upload = (question : Upload) (server : Server) (policy : Policy)
+    → NarrowerServer question.server server → NarrowerPolicy question.policy policy
+    → (upload_answer question).decision ≡ DENY
+    → (upload_answer (record question { server = server; policy = policy })).decision ≡ DENY
+
+abbrev pub Q5Parent : Type 0
+Q5Parent = (question : Parent) (server : Server) (policy : Policy)
+    → NarrowerServer question.server server → NarrowerPolicy question.policy policy
+    → (parent_answer question).decision ≡ DENY
+    → (parent_answer (record question { server = server; policy = policy })).decision ≡ DENY
+
+-- Q5 for `uploads`: taking entries away never turns an `APPROVAL` into an `ALLOW`.
+abbrev pub Q5Uploads : Type 0
+Q5Uploads = (question : Upload) (uploads : List (List ℕ)) → Within uploads question.server.uploads
+    → (upload_answer question).decision ≡ APPROVAL
+    → (upload_answer (record question { server = record question.server { uploads = uploads } })).decision ≡ APPROVAL

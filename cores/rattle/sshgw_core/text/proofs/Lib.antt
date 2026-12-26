@@ -2,6 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Meaning
+pub mod Halves
+pub mod Joined
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
@@ -11,9 +13,21 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.gate_text.specs.Table use table
+use Rattle.gate_text.specs as specs
+from RattleGenerated.Prelude use drop
 from Rattle.gate_text.specs use SameTable, decode_from, lookup, lower
+from Rattle.gate_text.crate.proofs.Halves use first, first_at, found, row, row_at
+from Rattle.gate_text.crate.proofs.Joined use
+    encode_next, few_units, joined, place_inside, rest_key, rest_text, size_four, size_one, size_three, size_two, units_inside, units_next, units_one, units_pair,
+    units_single
+from Rattle.gate_text.specs use encode, encode_one, key_of, units
+from RattleGenerated.Prelude use take
+from Rattle.gate_text.crate.needs use
+    folded-join_keys-returns-goal, folded-key_from-returns-clause-text-goal, folded-key_from-returns-goal,
+    folded-key_from-split_at-requires-goal, folded-next_place-loop-place-preserved-goal,
+    folded-next_place-overflow_add-place-2-goal, folded-next_place-overflow_add-place-3-goal
 from Rattle.gate_text.crate.needs use decode-loop-byte-preserved-6-goal, lower-returns-then-u-le90-goal,
-    lower-returns-then-u-lt128-goal, lower-loop-row-init-goal, lower-returns-then-u-eq304-goal, lower-returns-then-u-le57343-goal
+    lower-returns-then-u-lt128-goal, lower-loop-high-preserved-goal, lower-returns-goal, lower-returns-then-u-eq304-goal, lower-returns-then-u-le57343-goal
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -67,15 +81,140 @@ pub lower-returns-then-u-le57343 {𝓁} : lower-returns-then-u-le57343-goal {�
 lower-returns-then-u-le57343 known =
   pick_surrogate _ _ known.if-u-eq304.is known.if-u-2.is known.if-u-le57343.is ∙ sym (lower_pick known.args.u)
 
-pub lower-loop-row-init {𝓁} : lower-loop-row-init-goal {𝓁}
-lower-loop-row-init known =
+pub lower-loop-high-preserved {𝓁} : lower-loop-high-preserved-goal {𝓁}
+lower-loop-high-preserved known =
+  let middle = first_at known.middle.result known.element-value.value known.element-value.is in
+  let (between, small, low, high) = known.loop-high.invariant in
+  elim known.if-u-3.branch [
+    | inl way ↦
+        (omega (way.high-is, way.low-is, known.middle.is, known.loop-high-test.is), omega (way.high-is, small),
+          inr (at_most (ap first way.low-is ∙ middle) way.if-u-3.is), kept_high way.high-is high)
+    | inr way ↦
+        (omega (way.high-is, way.low-is, known.middle.is, known.loop-high-test.is),
+          omega (way.high-is, known.middle.is, known.loop-high-test.is, small), kept_low way.low-is low,
+          inr (at_least way.if-u-3.is (ap first way.high-is ∙ middle)))
+  ]
+  where
+    at_most : {a b u : ℕ} → a ≡ b → b ≤ u → a ≤ u
+    at_most is less = omega
+    at_least : {a b u : ℕ} → u < b → a ≡ b → u < a
+    at_least less is = omega
+    kept_low : {a b u : ℕ} → a ≡ b → (b ≡ 0) ⊎ (first b ≤ u) → (a ≡ 0) ⊎ (first a ≤ u)
+    kept_low {u = u} is low = subst (λ n. (n ≡ 0) ⊎ (first n ≤ u)) (sym is) low
+    kept_high : {a b u : ℕ} → a ≡ b → (b ≡ 1172) ⊎ (u < first b) → (a ≡ 1172) ⊎ (u < first a)
+    kept_high {u = u} is high = subst (λ n. (n ≡ 1172) ⊎ (u < first n)) (sym is) high
+
+pub lower-returns {𝓁} : lower-returns-goal {𝓁}
+lower-returns known =
   let side : (known.args.u < 0xD800) ⊎ (0xDFFF < known.args.u) =
     elim known.not-then-u-2.branch [ inl way ↦ inl way.if-u-2.is | inr way ↦ inr way.if-u-le57343.is ] in
-  ap (λ t. lookup t known.args.u) (known.into_iter.ensures.value ∙ same_table)
-  ∙ pick_other _ _ known.if-u-eq304.is side ∙ sym (lower_pick known.args.u)
+  let low = known.loop-high.low in
+  let (between, small, below, over) = known.loop-high.invariant in
+  let next : known.loop-high.high ≡ low + 1 = omega (between, known.loop-high-test.is) in
+  let last : (low + 1 ≡ 1172) ⊎ (known.args.u < first (low + 1)) =
+    subst (λ h. (h ≡ 1172) ⊎ (known.args.u < first h)) next over in
+  let value = known.element-value.value in
+  let one = row_at low value known.element-value.is in
+  let half = first_at low value known.element-value.is in
+  let there = found low known.args.u (omega (between, small)) below last in
+  let here : lookup table known.args.u ≡ cond (eqb (value / 65536) known.args.u) (value % 65536) known.args.u =
+    ap (λ t. lookup t known.args.u) (sym same_table) ∙ there
+    ∙ ap (λ f. cond (eqb f known.args.u) (row low % 65536) known.args.u) half
+    ∙ ap (λ r. cond (eqb (value / 65536) known.args.u) (r % 65536) known.args.u) one in
+  let chosen : known.if-row-u.value ≡ cond (eqb (value / 65536) known.args.u) (value % 65536) known.args.u =
+    elim known.if-row-u.branch [
+      | inl way ↦ way.value-is ∙ taken (value / 65536) known.args.u (value % 65536) way.if-row-u.is
+      | inr way ↦ way.value-is ∙ left (value / 65536) known.args.u (value % 65536) way.if-row-u.is
+    ] in
+  chosen ∙ sym here ∙ pick_other _ _ known.if-u-eq304.is side ∙ sym (lower_pick known.args.u)
+  where
+    taken : (f u t : ℕ) → f ≡ u → t ≡ cond (eqb f u) t u
+    taken f u t is = grind_qf
+    left : (f u t : ℕ) → f ≢ u → u ≡ cond (eqb f u) t u
+    left f u t is = grind_qf
 
 pub lower-returns-then-u-le90 {𝓁} : lower-returns-then-u-le90-goal {𝓁}
 lower-returns-then-u-le90 known = grind_qf (lower_ascii known.args.u omega)
 
 pub lower-returns-then-u-lt128 {𝓁} : lower-returns-then-u-lt128-goal {𝓁}
 lower-returns-then-u-lt128 known = grind_qf (lower_ascii known.args.u omega)
+
+-- ---- A string that is folded once
+
+pub folded-next_place-loop-place-preserved {𝓁} : folded-next_place-loop-place-preserved-goal {𝓁}
+folded-next_place-loop-place-preserved known =
+  let s = known.args.scalars.now in
+  let i = known.loop-place.place.scalar in
+  let c = known.element-scalars.value in
+  let bytes : known.if-c-lt128.bytes ≡ length (encode_one c) = elim known.if-c-lt128.branch [
+    | inl one ↦ one.bytes-is ∙ size_one c one.if-c-lt128.is
+    | inr more ↦ more.bytes-is ∙ elim more.if-c-lt2048.branch [
+      | inl two ↦ two.bytes-is ∙ size_two c more.if-c-lt128.is two.if-c-lt2048.is
+      | inr long ↦ long.bytes-is ∙ elim long.if-c-lt65536.branch [
+        | inl three ↦ three.bytes-is ∙ size_three c long.if-c-lt2048.is three.if-c-lt65536.is
+        | inr four ↦ four.bytes-is ∙ size_four c four.if-c-lt65536.is
+      ]
+    ]
+  ] in
+  let count : known.if-c-lt65536-2.units ≡ length (units_one c) = elim known.if-c-lt65536-2.branch [
+    | inl one ↦ one.units-is ∙ units_single c one.if-c-lt65536-2.is
+    | inr two ↦ two.units-is ∙ units_pair c two.if-c-lt65536-2.is
+  ] in
+  let (byte, unit) = known.loop-place.invariant in
+  (omega (byte, bytes, encode_next s i c known.element-scalars.is), omega (unit, count, units_next s i c known.element-scalars.is))
+
+pub folded-next_place-overflow_add-place-2 {𝓁} : folded-next_place-overflow_add-place-2-goal {𝓁}
+folded-next_place-overflow_add-place-2 known =
+  let s = known.args.scalars.now in
+  let i = known.loop-place.place.scalar in
+  let c = known.element-scalars.value in
+  let bytes : known.if-c-lt128.bytes ≡ length (encode_one c) = elim known.if-c-lt128.branch [
+    | inl one ↦ one.bytes-is ∙ size_one c one.if-c-lt128.is
+    | inr more ↦ more.bytes-is ∙ elim more.if-c-lt2048.branch [
+      | inl two ↦ two.bytes-is ∙ size_two c more.if-c-lt128.is two.if-c-lt2048.is
+      | inr long ↦ long.bytes-is ∙ elim long.if-c-lt65536.branch [
+        | inl three ↦ three.bytes-is ∙ size_three c long.if-c-lt2048.is three.if-c-lt65536.is
+        | inr four ↦ four.bytes-is ∙ size_four c four.if-c-lt65536.is
+      ]
+    ]
+  ] in
+  omega (known.loop-place.invariant.0, bytes, encode_next s i c known.element-scalars.is,
+    place_inside known.args.s.now s (i + 1) known.requires.whole, known.ranges.s-length)
+
+pub folded-next_place-overflow_add-place-3 {𝓁} : folded-next_place-overflow_add-place-3-goal {𝓁}
+folded-next_place-overflow_add-place-3 known =
+  let s = known.args.scalars.now in
+  let i = known.loop-place.place.scalar in
+  let c = known.element-scalars.value in
+  let count : known.if-c-lt65536-2.units ≡ length (units_one c) = elim known.if-c-lt65536-2.branch [
+    | inl one ↦ one.units-is ∙ units_single c one.if-c-lt65536-2.is
+    | inr two ↦ two.units-is ∙ units_pair c two.if-c-lt65536-2.is
+  ] in
+  omega (known.loop-place.invariant.1, count, units_next s i c known.element-scalars.is, few_units (take (i + 1) s),
+    place_inside known.args.s.now s (i + 1) known.requires.whole, known.ranges.s-length)
+
+pub folded-key_from-split_at-requires {𝓁} : folded-key_from-split_at-requires-goal {𝓁}
+folded-key_from-split_at-requires known =
+  let s = known.args.scalars.now in
+  let n = known.args.place.scalar in
+  omega (known.requires.unit, units_inside s n, ap length known.requires.key)
+
+pub folded-key_from-returns {𝓁} : folded-key_from-returns-goal {𝓁}
+folded-key_from-returns known =
+  let s = known.args.scalars.now in
+  let n = known.args.place.scalar in
+  known.split_at.ensures.rest ∙ ap (drop known.args.place.unit) known.requires.key ∙ ap (λ m. drop m (key_of s)) known.requires.unit
+  ∙ rest_key known.args.s.now s n known.requires.whole
+  ∙ ap (λ m. specs.key (drop m known.args.s.now)) (sym known.requires.byte)
+
+pub folded-key_from-returns-clause-text {𝓁} : folded-key_from-returns-clause-text-goal {𝓁}
+folded-key_from-returns-clause-text known =
+  ap (λ m. specs.is_utf8 (drop m known.args.s.now)) known.requires.byte
+  ∙ rest_text known.args.s.now known.args.scalars.now known.args.place.scalar known.requires.whole
+
+pub folded-join_keys-returns {𝓁} : folded-join_keys-returns-goal {𝓁}
+folded-join_keys-returns known =
+  let whole : known.loop-v.out ≡ known.args.a_key.now ++ known.args.b_key.now =
+    grind only (known.loop-v.invariant, known.next-2.ensures.value, known.in-None-next.is, append-nil known.loop-v.out) in
+  whole ∙ ap (λ l. l ++ known.args.b_key.now) known.requires.keys.0 ∙ ap (λ l. specs.key known.args.a.now ++ l) known.requires.keys.1
+  ∙ sym (joined known.args.a.now known.args.b.now known.requires.texts.0 known.requires.texts.1)

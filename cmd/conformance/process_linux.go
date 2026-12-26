@@ -1,3 +1,5 @@
+//go:build linux
+
 package main
 
 import (
@@ -15,11 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
 	"golang.org/x/sys/unix"
 )
-
-const replyTime = 10 * time.Second
 
 type executable struct {
 	file *os.File
@@ -92,11 +91,13 @@ func adopt() error {
 type process struct {
 	cmd     *exec.Cmd
 	in, out *os.File
-	until   time.Time
+	limit   time.Duration // for one answer
 	done    chan struct{}
+	sent    []byte // everything written to the program, if keep is set
+	keep    bool
 }
 
-func (x *executable) start(until time.Time) (*process, error) {
+func (x *executable) start(limit time.Duration) (*process, error) {
 	cmd := exec.Command("/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{x.file}
 	cmd.Dir = "/"
@@ -119,28 +120,24 @@ func (x *executable) start(until time.Time) (*process, error) {
 		out.Close()
 		return nil, err
 	}
-	return &process{cmd: cmd, in: in, out: out, until: until}, nil
+	return &process{cmd: cmd, in: in, out: out, limit: limit}, nil
 }
 
 func (c *process) deadline() time.Time {
-	d := time.Now().Add(replyTime)
-	if c.until.Before(d) {
-		return c.until
-	}
-	return d
+	return time.Now().Add(c.limit)
 }
 
 func frame(body []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)
 }
 
-func readBody(r io.Reader, limit int) ([]byte, error) {
+func readBody(r io.Reader) ([]byte, error) {
 	var h [4]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return nil, err
 	}
 	n := binary.BigEndian.Uint32(h[:])
-	if n == 0 || n > uint32(limit) {
+	if n == 0 || n > maxFrame {
 		return nil, errors.New("bad frame length")
 	}
 	b := make([]byte, n)
@@ -149,20 +146,13 @@ func readBody(r io.Reader, limit int) ([]byte, error) {
 }
 
 func (c *process) exchange(body []byte, split bool) ([]byte, error) {
-	return c.request(body, split, false)
-}
-
-func (c *process) request(body []byte, split, final bool) ([]byte, error) {
-	if err := c.write(body, split); err != nil {
+	if err := c.write(frame(body), split); err != nil {
 		return nil, err
 	}
-	if final {
-		c.in.Close()
-	}
-	return readBody(c.out, p.FrameLimit(p.Op(body[0])))
+	return readBody(c.out)
 }
 
-func (c *process) write(body []byte, split bool) error {
+func (c *process) write(b []byte, split bool) error {
 	d := c.deadline()
 	if err := c.in.SetWriteDeadline(d); err != nil {
 		return err
@@ -170,7 +160,9 @@ func (c *process) write(body []byte, split bool) error {
 	if err := c.out.SetReadDeadline(d); err != nil {
 		return err
 	}
-	b := frame(body)
+	if c.keep {
+		c.sent = append(c.sent, b...)
+	}
 	for len(b) > 0 {
 		chunk := b
 		if split {
@@ -191,7 +183,7 @@ func (c *process) write(body []byte, split bool) error {
 // Observe stdout while there is no pending question. A single byte fails.
 func (c *process) quiet(duration time.Duration) bool {
 	d := time.Now().Add(duration)
-	if d.After(c.until) || c.out.SetReadDeadline(d) != nil {
+	if c.out.SetReadDeadline(d) != nil {
 		return false
 	}
 	var b [1]byte
@@ -199,25 +191,28 @@ func (c *process) quiet(duration time.Duration) bool {
 	return n == 0 && errors.Is(err, os.ErrDeadlineExceeded)
 }
 
-func (c *process) finish(tail []byte, code int, closeInput bool) bool {
+// finish expects the end of the program: no more output and this exit code.
+func (c *process) finish(code int, closeInput bool) error {
 	d := c.deadline()
-	if len(tail) > 0 && c.in.SetWriteDeadline(d) != nil || c.out.SetReadDeadline(d) != nil {
-		return false
+	if c.out.SetReadDeadline(d) != nil {
+		return errors.New("cannot read from the program")
 	}
-	if len(tail) > 0 {
-		if _, err := c.in.Write(tail); err != nil {
-			return false
-		}
-	}
-	// Invalid lengths must terminate without waiting for a payload or EOF.
 	if closeInput {
 		c.in.Close()
 	}
 	var b [1]byte
-	if n, err := c.out.Read(b[:]); n != 0 || err != io.EOF {
-		return false
+	if n, err := c.out.Read(b[:]); n != 0 {
+		return errors.New("output without a question")
+	} else if err != io.EOF {
+		return errors.New("the program doesn't end")
 	}
-	return c.wait(d) && c.cmd.ProcessState.ExitCode() == code
+	if !c.wait(d) {
+		return errors.New("the program closed its output and doesn't end")
+	}
+	if got := c.cmd.ProcessState.ExitCode(); got != code {
+		return fmt.Errorf("exit code %d", got)
+	}
+	return nil
 }
 
 func (c *process) wait(d time.Time) bool {
@@ -233,7 +228,29 @@ func (c *process) wait(d time.Time) bool {
 	}
 }
 
-func (c *process) stop() bool { return c.terminate() && reap() }
+// stop ends the process and everything that it has started. When the program had already
+// ended by itself, a process that is still there is an error of the program.
+func (c *process) stop() error {
+	ended := false
+	if c.done != nil {
+		select {
+		case <-c.done:
+			ended = true
+		default:
+		}
+	}
+	if !c.terminate() {
+		return errors.New("the program can't be ended")
+	}
+	left, ok := reap()
+	if !ok {
+		return errors.New("a process that the program has started can't be ended")
+	}
+	if ended && left {
+		return errors.New("the program ended and left a process behind")
+	}
+	return nil
+}
 
 func (c *process) terminate() bool {
 	c.in.Close()
@@ -249,13 +266,15 @@ func (c *process) terminate() bool {
 	return true
 }
 
-func reap() bool {
+// reap ends what is left below this program, and says whether there was anything.
+func reap() (left, ok bool) {
 	end := time.Now().Add(time.Second)
 	for time.Now().Before(end) {
 		pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
 		if err == syscall.ECHILD {
-			return true
+			return left, true
 		}
+		left = true
 		if pid > 0 {
 			continue
 		}
@@ -270,5 +289,5 @@ func reap() bool {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return false
+	return left, false
 }

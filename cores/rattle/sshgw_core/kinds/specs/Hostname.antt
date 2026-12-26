@@ -1,0 +1,87 @@
+-- `HOSTNAME` as section 6.1 says it.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌
+from Rattle.core_types.specs use all, any, between, is_alnum, is_digit, is_empty, is_name_byte
+
+abbrev pub is_hex : ℕ → Bool
+is_hex c = is_digit c || (between 97 c 102 || between 65 c 70)
+
+-- `A-Z a-z 0-9 . _ : -`
+abbrev pub is_host_byte : ℕ → Bool
+is_host_byte c = is_name_byte c || eqb c 58
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count c (x ∷ rest) = cond (eqb x c) 1 0 + count c rest
+
+-- ---- Two or more `:`
+
+-- What is left after removing every `0` and `:` from the start
+abbrev pub after_zeros : List ℕ → List ℕ
+after_zeros [] = []
+after_zeros (c ∷ rest) = cond (eqb c 48 || eqb c 58) (after_zeros rest) (c ∷ rest)
+
+abbrev pub is_f : ℕ → Bool
+is_f c = eqb c 102 || eqb c 70
+
+-- `ffff:`, in any case of the letters
+abbrev pub starts_ffff : List ℕ → Bool
+starts_ffff (a ∷ b ∷ c ∷ d ∷ e ∷ _) = is_f a && (is_f b && (is_f c && (is_f d && eqb e 58)))
+starts_ffff _ = false
+
+-- ---- Otherwise
+
+abbrev pub before_colon : List ℕ → List ℕ
+before_colon [] = []
+before_colon (c ∷ rest) = cond (eqb c 58) [] (c ∷ before_colon rest)
+
+abbrev pub without_dot : List ℕ → List ℕ
+without_dot [] = []
+without_dot (c ∷ []) = cond (eqb c 46) [] [ c ]
+without_dot (c ∷ d ∷ rest) = c ∷ without_dot (d ∷ rest)
+
+-- Split at every `.`. `part` has the bytes since the last one.
+abbrev pub split_dots : (part : List ℕ) → List ℕ → List (List ℕ)
+split_dots part [] = [ part ]
+split_dots part (c ∷ rest) = cond (eqb c 46) (part ∷ split_dots [] rest) (split_dots (part ++ [ c ]) rest)
+
+abbrev pub is_0x : List ℕ → Bool
+is_0x (first ∷ x ∷ rest) = eqb first 48 && ((eqb x 120 || eqb x 88) && all is_hex rest)
+is_0x _ = false
+
+-- 1 or more digits, or `0x` or `0X` and 0 or more hexadecimal digits
+abbrev pub is_numeric : List ℕ → Bool
+is_numeric p = (leb 1 (length p) && all is_digit p) || is_0x p
+
+abbrev pub number : (before : ℕ) → List ℕ → ℕ
+number before [] = before
+number before (c ∷ rest) = number (before * 10 + (c - 48)) rest
+
+-- A `0` in front of another digit
+abbrev pub needless_zero : List ℕ → Bool
+needless_zero (c ∷ _ ∷ _) = eqb c 48
+needless_zero _ = false
+
+abbrev pub is_octet : List ℕ → Bool
+is_octet p =
+    leb 1 (length p)
+    && (leb (length p) 3 && (all is_digit p && (not (needless_zero p) && leb (number 0 p) 255)))
+
+abbrev pub four_octets : List (List ℕ) → Bool
+four_octets parts = not (all is_numeric parts) || (eqb (length parts) 4 && all is_octet parts)
+
+-- No part is empty, and if every part is numeric, they are four octets.
+abbrev pub normal_parts : List (List ℕ) → Bool
+normal_parts parts = not (any is_empty parts) && four_octets parts
+
+abbrev pub is_normal : List ℕ → Bool
+is_normal h =
+    cond (leb 2 (count 58 h)) (eqb (count 46 h) 0 && not (starts_ffff (after_zeros h)))
+      (normal_parts (split_dots [] (without_dot (before_colon h))))
+
+abbrev pub starts_host : List ℕ → Bool
+starts_host [] = false
+starts_host (c ∷ _) = is_alnum c || eqb c 58
+
+abbrev pub hostname : List ℕ → Bool
+hostname h = leb 1 (length h) && (leb (length h) 253 && (all is_host_byte h && (starts_host h && is_normal h)))

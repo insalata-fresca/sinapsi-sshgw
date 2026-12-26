@@ -1,0 +1,36 @@
+//! Approvals (section 9.3).
+
+use core_request::Ticket;
+use core_types::bytes::same;
+
+fn covers(ticket: &Ticket, kind: u8, context: &[u8], directory: &[u8], text: &[u8], now: usize) -> bool
+    ensures { result ≡ specs.ticket_covers kind context.now directory.now text.now now ticket.now }
+{
+    ticket.kind == kind
+        && same(&ticket.context, context)
+        && same(&ticket.directory, directory)
+        && same(&ticket.text, text)
+        && now < ticket.expires
+        && !ticket.used
+}
+
+/// The index of the first ticket that covers the question
+pub fn first_ticket(
+    tickets: &[Ticket],
+    kind: u8,
+    context: &[u8],
+    directory: &[u8],
+    text: &[u8],
+    now: usize,
+) -> Option<usize>
+    ensures { result ≡ specs.first_index (specs.ticket_covers kind context.now directory.now text.now now) 0 tickets.now }
+{
+    let mut i: usize = 0;
+    while i < tickets.len() {
+        if covers(&tickets[i], kind, context, directory, text, now) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

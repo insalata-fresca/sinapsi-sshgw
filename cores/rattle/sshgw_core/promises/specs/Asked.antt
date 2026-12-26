@@ -1,0 +1,52 @@
+-- What the promises of section 10 speak about: a request `decide` with the status `OK`.
+from RattleGenerated.Prelude use Bool, List, Ok, Some, [], false, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core_answer.specs use OK, answer, answer_bytes, checks_bytes
+from Rattle.core_bad.specs use is_bad
+from Rattle.core_decode.specs use whole
+from Rattle.core_judge.specs use DENY, decide, judge_all
+from Rattle.core_judge.types use Answer, Check
+from Rattle.core_request.specs use is_bad_policy, is_bad_server, question as question_from, question_within
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs use Each
+from Rattle.core_types.types use Node, Opt, Reading, Stop
+from Rattle.gate_split.specs use read_command
+from Rattle.gate_split.types use Stage
+
+-- The wire has no effect above 3.
+abbrev pub SmallEffects : List Node → Type 0
+SmallEffects = Each λ (node : Node). (node.effect ≤ 3) × Each (λ (o : Opt). o.effect ≤ 3) node.options
+
+-- The question passes sections 11.3 and 11.4, so its status is `OK`.
+pub record Accepted (question : Question) : Type 0 where
+  pub within : question_within question ≡ true
+  pub good_table : is_bad question.table ≡ false
+  pub good_policy : is_bad_policy question.policy ≡ false
+  pub good_server : is_bad_server question.server ≡ false
+  pub effects : SmallEffects question.table.nodes
+
+abbrev pub reply : Question → Answer
+reply question = (decide question).0
+
+abbrev pub checks : Question → List Check
+checks question = (decide question).1
+
+-- "Possible" means `APPROVAL` or `ALLOW`.
+abbrev pub Possible : Question → Type 0
+Possible question = (reply question).decision ≢ DENY
+
+-- `stages` are the stages of the command, of all its parts.
+abbrev pub HasStages : Question → List Stage → Type 0
+HasStages question stages = read_command question.command question.directory ≡ Ok stages
+
+-- A possible command has stages, and at least one. Each promise says "for the stages of the question": without this one
+-- they would say nothing about a command that has none.
+abbrev pub StagesExist : Type 0
+StagesExist = (question : Question) → Possible question
+    → (first : Stage) × (rest : List Stage) × HasStages question (first ∷ rest)
+
+-- Every answer to `decide` with the status `OK` is `tableId`, `reply` and `checks` of one question like that. So what
+-- the promises say of `reply` and `checks`, they say of the bytes that the program writes.
+abbrev pub RepliesAreAnswers : Type 0
+RepliesAreAnswers = (payload rest : List ℕ) → answer (0x21 ∷ payload) ≡ OK ∷ rest
+    → (question : Question) × (whole question_from (record { now = payload }) ≡ Some question) × Accepted question
+      × (rest ≡ question.id ++ answer_bytes (reply question) ++ checks_bytes (checks question))

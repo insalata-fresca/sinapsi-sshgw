@@ -1,0 +1,210 @@
+-- Bad tables (section 6.3): one function for each rule. A table is bad when one of the twelve holds.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
+from Rattle.core_types.specs use
+    BARE, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, PATH, PATTERN, STDIN, TARGET, TEXT, URL, WORD, WORD_STYLE,
+    WRITE, after_first, all, any, between, contains, has, is_alnum, is_empty, is_name_byte, is_visible, listed, same,
+    same_path, starts_with
+from Rattle.core_types.types use Arg, Node, Opt, Part, Table
+from Rattle.core_bad.specs.Shell use is_shell_word
+
+abbrev pub is_none : {A : Type 0} → List A → Bool
+is_none [] = true
+is_none (_ ∷ _) = false
+
+-- ---- 1. Directories
+
+-- What stands before, between and after the `/`. `part` is the start of the first one.
+abbrev pub split : (part : List ℕ) → List ℕ → List (List ℕ)
+split part [] = [ part ]
+split part (c ∷ rest) = cond (eqb c 47) (part ∷ split [] rest) (split (part ++ [ c ]) rest)
+
+-- Not empty, not `.` and not `..`
+abbrev pub is_part : List ℕ → Bool
+is_part part = not (is_empty part) && (not (same part [ 46 ]) && not (same part [ 46, 46 ]))
+
+-- `/`, or `/` followed by nonempty parts joined by single `/`
+unfoldable pub wrong_dir : List ℕ → Bool
+wrong_dir dir =
+    not (same dir [ 47 ] || (starts_with 47 dir && all is_part (split [] (after_first dir))))
+    || not (all is_visible dir)
+
+-- ---- 2. Words of a node path
+
+unfoldable pub wrong_word : List ℕ → Bool
+wrong_word w =
+    is_empty w || (not (all is_visible w) || (contains 47 w || (contains 61 w || starts_with 45 w)))
+
+unfoldable pub rule_2 : Node → Bool
+rule_2 node = any wrong_word node.path
+
+-- ---- 3. The same path or the same name twice
+
+abbrev pub has_path : (path : List (List ℕ)) → List Node → Bool
+has_path path = any λ node. same_path node.path path
+
+abbrev pub same_path_twice : List Node → Bool
+same_path_twice [] = false
+same_path_twice (node ∷ rest) = has_path node.path rest || same_path_twice rest
+
+abbrev pub has_name : (name : List ℕ) → List Opt → Bool
+has_name name = any λ o. same o.name name
+
+abbrev pub same_name_twice : List Opt → Bool
+same_name_twice [] = false
+same_name_twice (o ∷ rest) = has_name o.name rest || same_name_twice rest
+
+unfoldable pub rule_3 : Node → Bool
+rule_3 node = same_name_twice node.options
+
+-- ---- 4. Option names
+
+abbrev pub starts_alnum : List ℕ → Bool
+starts_alnum [] = false
+starts_alnum (first ∷ _) = is_alnum first
+
+-- 1 to 62 bytes of `A-Z a-z 0-9 . _ -`
+abbrev pub are_letters : List ℕ → Bool
+are_letters name = leb 1 (length name) && (leb (length name) 62 && all is_name_byte name)
+
+-- `--` and then such bytes, the first of them not `-`
+unfoldable pub is_long_name : List ℕ → Bool
+is_long_name name =
+    let letters = after_first (after_first name) in
+    starts_with 45 name && (starts_with 45 (after_first name)
+    && (are_letters letters && not (starts_with 45 letters)))
+
+-- `-` and one letter or digit
+unfoldable pub is_short_name : List ℕ → Bool
+is_short_name name = eqb (length name) 2 && (starts_with 45 name && starts_alnum (after_first name))
+
+-- `-` and then such bytes, starting with a letter or digit
+unfoldable pub is_word_name : List ℕ → Bool
+is_word_name name =
+    let letters = after_first name in starts_with 45 name && (are_letters letters && starts_alnum letters)
+
+abbrev pub is_name : (word_style : Bool) → List ℕ → Bool
+is_name word_style name = is_long_name name || (is_short_name name || (word_style && is_word_name name))
+
+unfoldable pub rule_4 : Node → Bool
+rule_4 node = any (λ o. not (is_name (has node.flags WORD_STYLE) o.name)) node.options
+
+-- ---- 5. A leaf
+
+abbrev pub fills_first : Opt → Bool
+fills_first o = has o.flags FILLS_FIRST
+
+unfoldable pub rule_5 : Node → Bool
+rule_5 node =
+    let slots = length node.slots in
+    eqb node.kind LEAF
+    && (has node.flags BARE
+    || (ltb node.max node.min
+    || (ltb 512 node.max
+    || ((eqb slots 0 && not (eqb node.max 0))
+    || ((not (eqb slots 0) && eqb node.max 0)
+    || (ltb slots 2 && any fills_first node.options))))))
+
+-- ---- 6. A group
+
+unfoldable pub rule_6 : Node → Bool
+rule_6 node =
+    eqb node.kind GROUP
+    && (not (eqb node.min 0)
+    || (not (eqb node.max 0)
+    || (not (eqb (length node.slots) 0) || any fills_first node.options)))
+
+-- ---- 7. Arguments. The `Arg` of an option without a value is empty, so nothing here holds of it.
+
+abbrev pub writes : Arg → Bool
+writes arg = has arg.flags WRITE
+
+abbrev pub option_writes : Opt → Bool
+option_writes o = writes o.arg
+
+unfoldable pub wrong_arg : Arg → Bool
+wrong_arg arg =
+    (not (eqb arg.kind PATH) && (has arg.flags TARGET || (has arg.flags WRITE || has arg.flags FOLDER)))
+    || ((has arg.flags FOLDER && not (has arg.flags WRITE))
+    || ((not (eqb (length arg.words) 0) && (not (eqb arg.kind WORD) && (not (eqb arg.kind HOST) && not (eqb arg.kind URL))))
+    || (listed [] arg.words
+    || ((not (eqb (length arg.parts) 0) && not (eqb arg.kind PATTERN))
+    || (eqb arg.kind PATTERN && eqb (length arg.parts) 0)))))
+
+abbrev pub wrong_option_arg : Opt → Bool
+wrong_option_arg o = wrong_arg o.arg
+
+unfoldable pub rule_7 : Node → Bool
+rule_7 node =
+    (has node.flags STDIN && (any writes node.slots || any option_writes node.options))
+    || (any wrong_arg node.slots || any wrong_option_arg node.options)
+
+-- ---- 8. Parts of a pattern
+
+abbrev pub is_printable : ℕ → Bool
+is_printable c = between 32 c 126
+
+unfoldable pub wrong_part : Part → Bool
+wrong_part part =
+    (eqb (length part.words) 0 && (eqb part.class 0 && eqb (length part.bytes) 0))
+    || (listed [] part.words || (not (all is_printable part.bytes) || not (all is_printable part.lead)))
+
+abbrev pub wrong_parts : Arg → Bool
+wrong_parts arg = any wrong_part arg.parts
+
+abbrev pub wrong_option_parts : Opt → Bool
+wrong_option_parts o = wrong_parts o.arg
+
+unfoldable pub rule_8 : Node → Bool
+rule_8 node = any wrong_parts node.slots || any wrong_option_parts node.options
+
+-- ---- 9. Options that need another one
+
+unfoldable pub wrong_needs : List Opt → Opt → Bool
+wrong_needs options o =
+    (not (eqb (length o.needs) 0) && (same o.needs o.name || not (has_name o.needs options)))
+    || (not (eqb (length o.plain) 0) && (eqb (length o.needs) 0 || eqb o.mode NONE))
+
+unfoldable pub rule_9 : Node → Bool
+rule_9 node = any (wrong_needs node.options) node.options
+
+-- ---- 10. An argument that is written, without an effect
+
+abbrev pub writes_without_effect : Opt → Bool
+writes_without_effect o = writes o.arg && eqb o.effect 0
+
+unfoldable pub rule_10 : Node → Bool
+rule_10 node = any writes_without_effect node.options || (eqb node.effect 0 && any writes node.slots)
+
+-- ---- 11. `LITERAL`
+
+abbrev pub is_no_text : Arg → Bool
+is_no_text arg = not (eqb arg.kind TEXT)
+
+unfoldable pub rule_11 : Node → Bool
+rule_11 node =
+    has node.flags LITERAL
+    && (eqb node.kind GROUP || (not (eqb (length node.options) 0) || any is_no_text node.slots))
+
+-- ---- 12. Words of the shell, in `Shell.antt`
+
+unfoldable pub rule_12 : Node → Bool
+rule_12 node = elim node.path [ [] ↦ false | first ∷ _ ↦ is_shell_word first ]
+
+-- ---- The whole table
+
+unfoldable pub is_bad : Table → Bool
+is_bad table =
+    let nodes = table.nodes in
+    any wrong_dir table.dirs
+    || (any rule_2 nodes
+    || (same_path_twice nodes || (any rule_3 nodes
+    || (any rule_4 nodes
+    || (any rule_5 nodes
+    || (any rule_6 nodes
+    || (any rule_7 nodes
+    || (any rule_8 nodes
+    || (any rule_9 nodes
+    || (any rule_10 nodes
+    || (any rule_11 nodes
+    || any rule_12 nodes)))))))))))

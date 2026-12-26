@@ -1,0 +1,30 @@
+-- Options that need another one (section 7.5), and the whole reading.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, cond, eqb, false, not, ℕ, ◌&&◌
+from Rattle.core_reading.specs.Operands use operands
+from Rattle.core_reading.specs.Walk use and_then, no_word, unknown
+from Rattle.core_reading.specs.Words use walk_stage
+from Rattle.core_types.specs use
+    NEEDS_OPTION, any, is_empty, listed, same
+from Rattle.core_types.types use Reading, Stop, Table, Units, Used
+
+-- The use has a value, and the value equals one of `plain`.
+abbrev pub is_plain : Used → Bool
+is_plain u = elim u.value [ None ↦ false | Some v ↦ listed v.now u.plain.now ]
+
+-- The option named by `needs` is used on the same node, before or after.
+abbrev pub has_partner : List Used → Used → Bool
+has_partner uses u = any (λ other. eqb other.node u.node && same other.name.now u.needs.now) uses
+
+abbrev pub lacks_one : List Used → Used → Bool
+lacks_one uses u = not (is_empty u.needs.now) && (not (is_plain u) && not (has_partner uses u))
+
+unfoldable pub partners : Reading → Result Reading Stop
+partners reading = cond (any (lacks_one reading.uses) reading.uses) (Err (unknown NEEDS_OPTION 0 no_word)) (Ok reading)
+
+-- Sections 7.1 to 7.5, one after the other
+unfoldable pub read : Table → (stage : List (List ℕ)) → Units → Result Reading Stop
+read table stage units =
+    and_then (walk_stage table stage units) λ walk.
+    and_then (operands walk units) λ arguments.
+    partners (record { chain = walk.chain; uses = walk.uses; arguments = arguments })

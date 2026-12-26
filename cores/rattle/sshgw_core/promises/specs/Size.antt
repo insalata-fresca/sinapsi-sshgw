@@ -1,0 +1,21 @@
+-- Every answer fits a frame of section 11.1, and no number in it is cut off. So the two bytes of a `u16` say the number that
+-- they stand for, and the bytes say the answer.
+from RattleGenerated.Prelude use List, length, ℕ, ◌<◌, ◌≤◌
+from Rattle.core_answer.specs.Answer use answer
+from Rattle.core_judge.types use Check
+from Rattle.core_promises.specs.Asked use Accepted, checks, reply
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use Each
+
+abbrev pub EveryAnswerFits : Type 0
+EveryAnswerFits = (body : List ℕ) → (1 ≤ length (answer body)) × (length (answer body) ≤ 262144)
+
+-- The numbers of `checks`: how many there are, and how long each path is
+abbrev pub ChecksFit : Type 0
+ChecksFit = (question : Question) → Accepted question
+    → (length (checks question) < 65536) × Each (λ (check : Check). length check.path < 65536) (checks question)
+
+-- The numbers of the answer itself. 0xFFFF stands for "none", and every index is smaller.
+abbrev pub NumbersFit : Type 0
+NumbersFit = (question : Question) → Accepted question
+    → ((reply question).stage ≤ 65535) × ((reply question).word ≤ 65535) × ((reply question).ticket ≤ 65535)

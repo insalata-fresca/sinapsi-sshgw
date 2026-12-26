@@ -1,0 +1,97 @@
+-- The checks on a reading (section 7.6). They run in this order, and the first one that fails ends the stage.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, ltb, max, min, not, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌
+from Rattle.core_reading.specs use and_then, no_word, read
+from Rattle.core_types.specs use
+    FOLLOWS, FOLLOWS_LINKS, FORBIDDEN, FORBIDDEN_EFFECT, NEEDS_SELECTOR, NODE_RECURSES, NODE_SENDS, NO_TARGET,
+    PIPE_STDIN, RECURSES, SELECTOR, SELECTOR_MISSING, SENDS, SENDS_AFTER_PIPE, TARGET, any, has, same
+from Rattle.core_types.types use Argument, Link, Reading, Stop, Table, Units, Used
+
+-- A check that fails has the class `FORBIDDEN`, which is 3.
+abbrev pub forbidden : (code word : ℕ) → Stop
+forbidden code word = record { class = FORBIDDEN; code = code; detail = 0; word = word }
+
+-- Some node of the chain, or some used option, has the flag.
+abbrev pub chain_has : (flag : ℕ) → List Link → Bool
+chain_has flag = any λ link. has link.flags flag
+
+abbrev pub uses_have : (flag : ℕ) → List Used → Bool
+uses_have flag = any λ u. has u.flags flag
+
+-- ---- 1. Effect
+
+-- The smaller one of the words
+abbrev pub earlier : Option ℕ → ℕ → Option ℕ
+earlier None word = Some word
+earlier (Some other) word = Some (min word other)
+
+abbrev pub forbidden_node : Option ℕ → List Link → Option ℕ
+forbidden_node found [] = found
+forbidden_node found (link ∷ rest) =
+    forbidden_node (cond (eqb link.effect 3) (earlier found link.word) found) rest
+
+abbrev pub forbidden_use : Option ℕ → List Used → Option ℕ
+forbidden_use found [] = found
+forbidden_use found (u ∷ rest) = forbidden_use (cond (eqb u.effect 3) (earlier found u.word) found) rest
+
+-- The first word that spells a node or an option with effect 3
+unfoldable pub forbidden_word : Reading → Option ℕ
+forbidden_word reading = forbidden_use (forbidden_node None reading.chain) reading.uses
+
+-- ---- 3. Sending
+
+abbrev pub sends : Reading → Bool
+sends reading = chain_has NODE_SENDS reading.chain || uses_have SENDS reading.uses
+
+-- ---- 4. Walks
+
+abbrev pub recurses : Reading → Bool
+recurses reading = chain_has NODE_RECURSES reading.chain || uses_have RECURSES reading.uses
+
+-- An argument whose `Arg` has `TARGET` and whose value is not `-`
+abbrev pub is_target : Argument → Bool
+is_target a = has a.flags TARGET && not (same a.value.now [ 45 ])
+
+-- `leaf`, the last node of the chain, has `PIPE_STDIN`.
+abbrev pub reads_pipe : List Link → Bool
+reads_pipe [] = false
+reads_pipe (leaf ∷ []) = has leaf.flags PIPE_STDIN
+reads_pipe (_ ∷ next ∷ rest) = reads_pipe (next ∷ rest)
+
+unfoldable pub walk_problem : (pos : ℕ) → Reading → Option Stop
+walk_problem pos reading =
+    let target = any is_target reading.arguments in
+    cond (not (recurses reading)) None
+      (cond (not target && (reads_pipe reading.chain && ltb 0 pos)) None
+        (cond (uses_have FOLLOWS reading.uses) (Some (forbidden FOLLOWS_LINKS no_word))
+          (cond target None (Some (forbidden NO_TARGET no_word)))))
+
+-- ---- All four
+
+unfoldable pub problem : (pos : ℕ) → Reading → Option Stop
+problem pos reading = elim (forbidden_word reading) [
+  | Some word ↦ Some (forbidden FORBIDDEN_EFFECT word)
+  | None ↦
+      cond (chain_has NEEDS_SELECTOR reading.chain && not (uses_have SELECTOR reading.uses)) (Some (forbidden SELECTOR_MISSING no_word))
+        (cond (ltb 0 pos && sends reading) (Some (forbidden SENDS_AFTER_PIPE no_word)) (walk_problem pos reading))
+  ]
+
+-- The reading of an understood stage, or a stop
+unfoldable pub read_stage : Table → (stage : List (List ℕ)) → (pos : ℕ) → Units → Result Reading Stop
+read_stage table stage pos units =
+    and_then (read table stage units) λ reading.
+    elim (problem pos reading) [ None ↦ Ok reading | Some stop ↦ Err stop ]
+
+-- ---- The effect of an understood stage
+
+abbrev pub highest_node : List Link → ℕ
+highest_node [] = 0
+highest_node (link ∷ rest) = max link.effect (highest_node rest)
+
+abbrev pub highest_use : List Used → ℕ
+highest_use [] = 0
+highest_use (u ∷ rest) = max u.effect (highest_use rest)
+
+-- The highest effect among the nodes of the chain and the used options
+abbrev pub effect : Reading → ℕ
+effect reading = max (highest_node reading.chain) (highest_use reading.uses)

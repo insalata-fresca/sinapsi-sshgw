@@ -18,7 +18,7 @@ import (
 
 const expectedVectors = 21_047
 
-// The three policy configurations of internal/gate/golden_test.go.
+// The three policy configurations of internal/gate/golden_test.go in v0.3.1.
 var goldenConfigs = []*gate.PolicyConfig{
 	nil,
 	{
@@ -51,7 +51,7 @@ var refusals = []string{
 	"path blocked by read_file secret denylist",
 }
 
-// looserAuth mirrors isStricterOrEqualAuth in internal/gate/golden_test.go.
+// looserAuth mirrors isStricterOrEqualAuth in internal/gate/golden_test.go in v0.3.1.
 func looserAuth(got, floor auth) bool {
 	rank := func(d byte) int { return 2 - int(d) } // allow 0, approval 1, deny 2
 	return rank(got.decision) < rank(floor.decision) ||

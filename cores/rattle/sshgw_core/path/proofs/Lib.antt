@@ -11,13 +11,19 @@ from native.List use get_elem?, get_or
 from std.List use map
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
-from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from native.List use drop_of_length-le, elements, get_or-drop, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 use Rattle.gate_path.specs as specs
+from native.List use length-drop
+from Rattle.gate_path.crate.needs use names-starts_at-returns-then-len-n-goal, names-starts_at-returns-then-s-part-goal
+from Rattle.gate_path.crate.needs use decide-returns-then-same_bytes-goal, names-contains-loop-i-preserved-goal, places-hidden_folded-returns-then-same_bytes-goal
 from Rattle.gate_path.crate.needs use eval-returns-clause-dominance-goal
 from Rattle.gate_path.crate.proofs.Security use protected_dominance
 from Rattle.gate_path.crate.invariants use slashed
+use Rattle.gate_text.specs as text
+from Rattle.gate_path.types use Number, Policy, Text
+use Rattle.gate_glob.specs as glob
 
 pub slashed_canonical : (seg : List ℕ) (rest : List (List ℕ)) → slashed (seg ∷ rest) ≡ specs.canonical (seg ∷ rest)
 slashed_canonical seg [] = ap (λ it. 47 ∷ it) (append-nil seg)
@@ -30,11 +36,136 @@ same_longer (_ ∷ _) [] differ = refl
 same_longer (x ∷ xs) (y ∷ ys) differ =
   let more = same_longer xs ys (λ is. differ (ap suc is)) in grind_qf
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
-  slashed_canonical, same_longer)
+pub same_bytes_longer : (xs ys : List ℕ) → length xs ≢ length ys → specs.same_bytes xs ys ≡ false
+same_bytes_longer [] [] differ = absurd (differ refl)
+same_bytes_longer [] (_ ∷ _) differ = refl
+same_bytes_longer (_ ∷ _) [] differ = refl
+same_bytes_longer (x ∷ xs) (y ∷ ys) differ =
+  let more = same_bytes_longer xs ys (λ is. differ (ap suc is)) in grind_qf
+
+pub starts_short : (first s : List ℕ) (i : ℕ) → i < length first → length s ≤ i → specs.starts_with (drop i first) (drop i s) ≡ false
+starts_short first s i some none =
+  let (x, at) = has_some first i some in
+  rw (drop_next first i at, drop_of_length-le s none) refl
+
+-- Each unit at the start stands in the part too.
+starts_each : (first s : List ℕ) (m a : ℕ) → specs.starts_with first s ≡ true → get_elem? first m ≡ Some a → get_or s m 0 ≡ a
+starts_each [] s m a is at = absurd grind_qf
+starts_each (x ∷ xs) [] m a is at = absurd grind_qf
+starts_each (x ∷ xs) (y ∷ ys) zero a is at = grind
+starts_each (x ∷ xs) (y ∷ ys) (suc m) a is at =
+  let rest : specs.starts_with xs ys ≡ true = grind_qf only (is) in starts_each xs ys m a rest at
+
+pub starts_differ : (first s : List ℕ) (i m a b : ℕ) → get_elem? first m ≡ Some a → get_elem? s (i + m) ≡ Some b → b ≢ a →
+  specs.starts_with first (drop i s) ≡ false
+starts_differ first s i m a b here there differ = go (specs.starts_with first (drop i s)) refl
+  where
+    some_same : {a b : ℕ} → ◌≡◌ {A = Option ℕ} (Some a) (Some b) → a ≡ b
+    some_same is = grind_qf
+    unit : get_or (drop i s) m 0 ≡ b
+    unit = get_or-drop i s m 0 ∙ some_same (sym (get_elem?-eq-get_or s 0 (at_bound s (i + m) there)) ∙ there)
+    go : (test : Bool) → specs.starts_with first (drop i s) ≡ test → test ≡ false
+    go false is = refl
+    go true is = absurd (differ (sym unit ∙ starts_each first (drop i s) m a is here))
+
+pub starts_less : (first s : List ℕ) → length s < length first → specs.starts_with first s ≡ false
+starts_less [] s less = absurd omega
+starts_less (x ∷ xs) [] less = refl
+starts_less (x ∷ xs) (y ∷ ys) less = let rest = starts_less xs ys omega in rw rest (and_false (eqb y x))
+  where
+    and_false : (a : Bool) → (a && false) ≡ false
+    and_false a = grind_qf
+
+contains_next : (part s : List ℕ) (i : ℕ) → i < length s → specs.starts_with part (drop i s) ≡ false →
+  specs.contains part (drop i s) ≡ specs.contains part (drop (i + 1) s)
+contains_next part s i some none =
+  let (x, at) = has_some s i some in
+  let split : drop i s ≡ x ∷ drop (i + 1) s = drop_next s i at in
+  ap (specs.contains part) split
+    ∙ ap (λ (test : Bool). test || specs.contains part (drop (i + 1) s)) (ap (specs.starts_with part) (sym split) ∙ none)
+
+pub names-contains-loop-i-preserved {𝓁} : names-contains-loop-i-preserved-goal {𝓁}
+names-contains-loop-i-preserved known =
+  let below : known.loop-i.i < length known.args.s.now = omega (known.loop-i-test.is, known.len.ensures.value) in
+  let step = contains_next known.args.part.now known.args.s.now known.loop-i.i below
+    (sym known.starts_at.ensures.value ∙ known.if-starts_at.is) in
+  (ap (λ n. specs.contains known.args.part.now (drop n known.args.s.now)) known.i.is ∙ sym step ∙ known.loop-i.invariant.0,
+    omega (below, known.i.is))
+
+pub same_is : (xs ys : List ℕ) → specs.same_bytes xs ys ≡ true → xs ≡ ys
+same_is [] [] is = refl
+same_is [] (_ ∷ _) is = absurd grind_qf
+same_is (_ ∷ _) [] is = absurd grind_qf
+same_is (x ∷ xs) (y ∷ ys) is =
+  let one : x ≡ y = grind only (is) in
+  let rest : specs.same_bytes xs ys ≡ true = grind_qf only (is) in
+  let more = same_is xs ys rest in rw (one, more) refl
+
+number_trimmed : (d : List ℕ) (runs : List (List ℕ)) → specs.has_trimmed (specs.without_zeros d) runs ≡ specs.has_number d runs
+number_trimmed d [] = refl
+number_trimmed d (run ∷ rest) = ap (λ more. specs.same_bytes (specs.without_zeros run) (specs.without_zeros d) || more) (number_trimmed d rest)
+
+name_same : (d v folded : List ℕ) → specs.denied_by_read (specs.read_name d) v folded ≡ specs.denied_by d v folded
+name_same d v folded = go (specs.all_digits d)
+  where
+    go : (digits : Bool) → specs.denied_by_read (cond digits (Number (specs.without_zeros d)) (Text (text.key d))) v folded
+      ≡ cond digits (specs.has_high v || specs.has_number d (specs.runs [] v)) (specs.contains (text.key d) folded)
+    go true = ap (λ found. specs.has_high v || found) (number_trimmed d (specs.runs [] v))
+    go false = refl
+
+pub denied_of_read : (v : List ℕ) (words : List (List ℕ)) → specs.denied_read v (specs.read_names words) ≡ specs.denied v words
+denied_of_read v [] = refl
+denied_of_read v (d ∷ rest) = rw (name_same d v (text.key v), denied_of_read v rest) refl
+
+-- A path that is its own `clean` needs one look at the lists.
+pub hidden_same : (p : List ℕ) (policy : Policy) → specs.clean p ≡ p → specs.prot policy (text.key p) ≡ false →
+  specs.hidden p policy ≡ ((glob.any policy.global_deny (text.key p) || glob.any policy.deny (text.key p)) && not (glob.any policy.global_allow (text.key p)))
+hidden_same p policy is free = rw (is, free) refl
+
+pub decide_alone : (raw c : List ℕ) (policy : Policy) → specs.prot policy raw ≡ false → specs.prot policy c ≡ false →
+  specs.decide raw c policy ≡ specs.decide c c policy
+decide_alone raw c policy one two = rw (one, two) refl
+
+pub ruleset default_tactic = (denied_of_read, same_is, hidden_same, decide_alone, auto, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
+  slashed_canonical, same_longer, same_bytes_longer, starts_short)
 
 
 pub eval-returns-clause-dominance {𝓁} : eval-returns-clause-dominance-goal {𝓁}
 eval-returns-clause-dominance known =
   subst (specs.Unprotected known.args.p.now known.args.policy.now) (sym known.staged.ensures.value)
     (protected_dominance known.args.p.now known.args.policy.now)
+
+pub places-hidden_folded-returns-then-same_bytes {𝓁} : places-hidden_folded-returns-then-same_bytes-goal {𝓁}
+places-hidden_folded-returns-then-same_bytes known =
+  let p = known.args.p.now in
+  let policy = known.args.policy.now in
+  let key : known.args.key.now ≡ text.key p = known.requires in
+  let cleaned : known.deref.result.now ≡ specs.clean p = known.deref.ensures.value ∙ known.clean-cleaned.ensures.value in
+  let is : specs.clean p ≡ p =
+    same_is (specs.clean p) p (ap (λ l. specs.same_bytes l p) (sym cleaned) ∙ sym known.same_bytes.ensures.value ∙ known.if-same_bytes.is) in
+  let free : specs.prot policy (text.key p) ≡ false = ap (specs.prot policy) (sym key) ∙ sym known.prot.ensures.value ∙ known.if-prot.is in
+  known.is_out.ensures.value
+  ∙ ap (λ c. (glob.any policy.global_deny c || glob.any policy.deny c) && not (glob.any policy.global_allow c)) key
+  ∙ sym (hidden_same p policy is free)
+
+pub decide-returns-then-same_bytes {𝓁} : decide-returns-then-same_bytes-goal {𝓁}
+decide-returns-then-same_bytes known =
+  let p = known.args.p.now in
+  let c = known.args.c.now in
+  let policy = known.args.policy.now in
+  let raw : known.args.raw.now ≡ text.key p = known.requires in
+  let is : c ≡ p = same_is c p (sym known.same_bytes.ensures.value ∙ known.if-same_bytes.is) in
+  let free : specs.prot policy known.args.raw.now ≡ false = sym known.prot.ensures.value ∙ known.if-prot.is in
+  known.by_lists.ensures.value free
+  ∙ ap (λ k. specs.decide k k policy) raw
+  ∙ ap (λ k. specs.decide (text.key p) k policy) (ap text.key (sym is))
+
+pub names-starts_at-returns-then-len-n {𝓁} : names-starts_at-returns-then-len-n-goal {𝓁}
+names-starts_at-returns-then-len-n known =
+  sym (starts_less known.args.part.now (drop known.args.i known.args.s.now)
+    (omega (known.if-len-n.is, known.len.ensures.value, known.len-n.ensures.value, length-drop known.args.i known.args.s.now)))
+
+pub names-starts_at-returns-then-s-part {𝓁} : names-starts_at-returns-then-s-part-goal {𝓁}
+names-starts_at-returns-then-s-part known =
+  sym (starts_differ known.args.part.now known.args.s.now known.args.i (known.len-n.result - 1) known.element-part.value known.element-s.value
+    known.element-part.is known.element-s.is known.if-s-part.is)

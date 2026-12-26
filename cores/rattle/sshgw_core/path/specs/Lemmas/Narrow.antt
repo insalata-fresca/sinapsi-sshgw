@@ -1,0 +1,183 @@
+-- EVAL, HIDDEN, UP and APP under a stricter policy
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+use Rattle.gate_glob.specs as glob
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_path.specs.Eval use canonical, decide, eval, has_wildcard, is_safe, prot, resolve, same, split
+from Rattle.gate_path.specs.Places use app, clean, hidden, is_below, is_denied_anywhere, is_written_plainly, same_bytes, up
+from Rattle.gate_path.specs.Statements use
+    AppNarrows, EvalNarrows, HiddenNarrows, In, LongerIsStricter, Stricter, UpNarrows, Within
+from Rattle.gate_path.specs.Lemmas.Lists use any_grows, either, in_front, same_list
+
+-- One test follows from another.
+abbrev Gives : (a b : Bool) → Type 0
+Gives a b = a ≡ true → b ≡ true
+
+safe_at : (safe : List (List ℕ)) (key x : List ℕ) → In x safe → same key x ≡ true → is_safe safe key ≡ true
+safe_at [] key x there is = absurd there
+safe_at (y ∷ rest) key x (inl same_one) is =
+  let here : same key y ≡ true = subst (λ y. same key y ≡ true) same_one is in grind_qf
+safe_at (y ∷ rest) key x (inr later) is = let more = safe_at rest key x later is in grind_qf
+
+safe_grows : (few many : List (List ℕ)) (key : List ℕ) → Within few many → Gives (is_safe few key) (is_safe many key)
+safe_grows [] many key within is = absurd grind_qf
+safe_grows (x ∷ rest) many key within is =
+  elim (either (same key x) (is_safe rest key) is) [
+    | inl here ↦ safe_at many key x (within x (inl refl)) here
+    | inr later ↦ safe_grows rest many key (λ y there. within y (inr there)) later
+  ]
+
+pub prot_grows : (old new : Policy) → Stricter old new → (key : List ℕ) → prot old key ≡ true → prot new key ≡ true
+prot_grows old new it key is =
+  logic (is_safe old.safe key) (is_safe new.safe key) (glob.any old.protected key) (glob.any new.protected key)
+    (safe_grows new.safe old.safe key it.safe) (any_grows old.protected new.protected key it.protected) is
+  where
+    logic : (s s' p p' : Bool) → Gives s' s → Gives p p' → (not s && p) ≡ true → (not s' && p') ≡ true
+    logic s s' p p' safe more is = grind_qf
+
+contra : (a b : Bool) → Gives a b → b ≡ false → a ≡ false
+contra true b gives is = absurd (let one = gives refl in grind_qf)
+contra false b gives is = refl
+
+-- The tests of `hidden` and of step 8, on what they ask
+abbrev refused : (globally denied excused : Bool) → Bool
+refused globally denied excused = (globally || denied) && not excused
+
+refused_grows : (g d x g' d' x' : Bool) → Gives g g' → Gives d d' → Gives x' x → Gives (refused g d x) (refused g' d' x')
+refused_grows g d x g' d' x' a b c is = grind_qf
+
+list_grows : (old new : Policy) → Stricter old new → (key : List ℕ) →
+  Gives (refused (glob.any old.global_deny key) (glob.any old.deny key) (glob.any old.global_allow key))
+    (refused (glob.any new.global_deny key) (glob.any new.deny key) (glob.any new.global_allow key))
+list_grows old new it key =
+  refused_grows (glob.any old.global_deny key) (glob.any old.deny key) (glob.any old.global_allow key)
+    (glob.any new.global_deny key) (glob.any new.deny key) (glob.any new.global_allow key)
+    (any_grows old.global_deny new.global_deny key it.global_deny) (any_grows old.deny new.deny key it.deny)
+    (any_grows new.global_allow old.global_allow key it.global_allow)
+
+-- `decide` on the tests that it makes
+abbrev choose : (secret_c secret_raw no_allow allowed denied refused : Bool) → ℕ
+choose secret_c secret_raw no_allow allowed denied refused =
+  cond (secret_c || secret_raw) 5 (cond (not no_allow) (cond (not allowed) 6 (cond denied 7 0)) (cond refused 8 0))
+
+choose_narrows : (c r n a d x c' r' n' a' d' x' : Bool) → n' ≡ n → Gives c c' → Gives r r' → Gives a' a → Gives d d' → Gives x x' →
+  choose c' r' n' a' d' x' ≡ 0 → choose c r n a d x ≡ 0
+choose_narrows true r n a d x c' r' n' a' d' x' same secret secret' allowed denied refused is =
+  absurd (let one = secret refl in grind_qf)
+choose_narrows false true n a d x c' r' n' a' d' x' same secret secret' allowed denied refused is =
+  absurd (let one = secret' refl in grind_qf)
+choose_narrows false false true a d true c' r' n' a' d' x' same secret secret' allowed denied refused is =
+  absurd (let one = refused refl in grind_qf)
+choose_narrows false false true a d false c' r' n' a' d' x' same secret secret' allowed denied refused is = refl
+choose_narrows false false false false d x c' r' n' a' d' x' same secret secret' allowed denied refused is =
+  absurd (let one : a' ≡ true → ⊥ = (λ e. let two = allowed e in grind_qf) in go a' one)
+  where
+    go : (a' : Bool) → (a' ≡ true → ⊥) → ⊥
+    go true never = never refl
+    go false never = grind_qf
+choose_narrows false false false true true x c' r' n' a' d' x' same secret secret' allowed denied refused is =
+  absurd (let one = denied refl in grind_qf)
+choose_narrows false false false true false x c' r' n' a' d' x' same secret secret' allowed denied refused is = refl
+
+decide_narrows : (old new : Policy) → Stricter old new → (raw c : List ℕ) → decide raw c new ≡ 0 → decide raw c old ≡ 0
+decide_narrows old new it raw c is =
+  choose_narrows (prot old c) (prot old raw) (eqb (length old.allow) 0) (glob.any old.allow c) (glob.any old.deny c)
+    (refused (glob.any old.global_deny c) (glob.any old.deny c) (glob.any old.global_allow c))
+    (prot new c) (prot new raw) (eqb (length new.allow) 0) (glob.any new.allow c) (glob.any new.deny c)
+    (refused (glob.any new.global_deny c) (glob.any new.deny c) (glob.any new.global_allow c))
+    it.allow_kept (prot_grows old new it c) (prot_grows old new it raw) (any_grows new.allow old.allow c it.allow)
+    (any_grows old.deny new.deny c it.deny) (list_grows old new it c) is
+
+abbrev staged : (bad_start bad_text wild : Bool) → (stack : Option (List (List ℕ))) → (raw : List ℕ) → Policy → ℕ × List ℕ
+staged bad_start bad_text wild stack raw policy =
+  cond bad_start (1, []) (cond bad_text (2, []) (cond wild (3, [])
+    (elim stack [ None ↦ (4, []) | Some it ↦ (decide raw (text.key (canonical it)) policy, canonical it) ])))
+
+staged_narrows : (s t w : Bool) (stack : Option (List (List ℕ))) (raw : List ℕ) (old new : Policy) → Stricter old new →
+  (staged s t w stack raw new).0 ≡ 0 → (staged s t w stack raw old).0 ≡ 0
+staged_narrows true t w stack raw old new it is = is
+staged_narrows false true w stack raw old new it is = is
+staged_narrows false false true stack raw old new it is = is
+staged_narrows false false false None raw old new it is = is
+staged_narrows false false false (Some stack) raw old new it is = decide_narrows old new it raw (text.key (canonical stack)) is
+
+pub eval_narrows : EvalNarrows
+eval_narrows old new it p is =
+  staged_narrows (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (not (text.is_utf8 p)) (has_wildcard p)
+    (resolve [] (split [] p)) (text.key p) old new it is
+
+pub hidden_narrows : HiddenNarrows
+hidden_narrows old new it p is =
+  contra (hidden p old) (hidden p new)
+    (logic (prot old raw) (prot old c) (refused (glob.any old.global_deny c) (glob.any old.deny c) (glob.any old.global_allow c))
+      (prot new raw) (prot new c) (refused (glob.any new.global_deny c) (glob.any new.deny c) (glob.any new.global_allow c))
+      (prot_grows old new it raw) (prot_grows old new it c) (list_grows old new it c)) is
+  where
+    raw : List ℕ
+    raw = text.key p
+    c : List ℕ
+    c = text.key (clean p)
+    logic : (a b x a' b' x' : Bool) → Gives a a' → Gives b b' → Gives x x' → Gives ((a || b) || x) ((a' || b') || x')
+    logic a b x a' b' x' one two three is = grind_qf
+
+denied_narrows : (old new : Policy) → Stricter old new → (p : List ℕ) →
+  Gives (is_denied_anywhere p old) (is_denied_anywhere p new)
+denied_narrows old new it p =
+  logic (glob.any old.global_deny key) (glob.any old.deny key) (glob.any old.no_upload key) (glob.any old.protected key)
+    (glob.any new.global_deny key) (glob.any new.deny key) (glob.any new.no_upload key) (glob.any new.protected key)
+    (any_grows old.global_deny new.global_deny key it.global_deny) (any_grows old.deny new.deny key it.deny)
+    (any_grows old.no_upload new.no_upload key it.no_upload) (any_grows old.protected new.protected key it.protected)
+  where
+    key : List ℕ
+    key = text.key p
+    logic : (a b c d a' b' c' d' : Bool) → Gives a a' → Gives b b' → Gives c c' → Gives d d' →
+      Gives (a || b || c || d) (a' || b' || c' || d')
+    logic a b c d a' b' c' d' one two three four is = grind_qf
+
+is_zero : (n : ℕ) → eqb n 0 ≡ true → n ≡ 0
+is_zero n is = grind
+
+zero_is : (n : ℕ) → n ≡ 0 → eqb n 0 ≡ true
+zero_is n is = grind
+
+pub up_narrows : UpNarrows
+up_narrows old new it p is =
+  logic (is_written_plainly p) (same_bytes (clean p) p) (eqb (eval p old).0 0) (eqb (eval p new).0 0)
+    (is_denied_anywhere p old) (is_denied_anywhere p new)
+    (λ allowed. zero_is (eval p old).0 (eval_narrows old new it p (is_zero (eval p new).0 allowed)))
+    (denied_narrows old new it p) is
+  where
+    logic : (a b c c' d d' : Bool) → Gives c' c → Gives d d' → (a && b && c' && not d') ≡ true → (a && b && c && not d) ≡ true
+    logic a b c c' d d' one two is = grind_qf
+
+pub app_narrows : AppNarrows
+app_narrows old new it p roots is =
+  logic (up p old) (up p new) (is_below roots p) (glob.any old.writable key) (glob.any new.writable key)
+    (glob.any old.no_write key) (glob.any new.no_write key)
+    (up_narrows old new it p) (any_grows new.writable old.writable key it.writable) (any_grows old.no_write new.no_write key it.no_write) is
+  where
+    key : List ℕ
+    key = text.key p
+    logic : (u u' r w w' n n' : Bool) → Gives u' u → Gives w' w → Gives n n' → (u' && r && w' && not n') ≡ true →
+      (u && r && w && not n) ≡ true
+    logic u u' r w w' n n' one two three is = grind_qf
+
+pub longer_is_stricter : LongerIsStricter
+longer_is_stricter policy protected global_deny deny = record {
+  protected = in_front policy.protected protected;
+  global_deny = in_front policy.global_deny global_deny;
+  deny = in_front policy.deny deny;
+  no_write = same_list policy.no_write;
+  no_upload = same_list policy.no_upload;
+  safe = same_list policy.safe;
+  global_allow = same_list policy.global_allow;
+  writable = same_list policy.writable;
+  allow = same_list policy.allow;
+  allow_kept = refl;
+}

@@ -1,0 +1,484 @@
+-- Q8: from a command to one of its parts
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, true, ℕ, ◌&&◌,
+    ◌+◌, ◌++◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_bad.specs.Rules use is_bad, rule_2, wrong_word
+from Rattle.core_checks.specs.Checks use effect
+from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_checks.specs.Lemmas.Lists use any_none
+from Rattle.core_checks.specs.Promises use IsVerb, Kept
+from Rattle.core_judge.specs.Approvals use approve
+from Rattle.core_judge.specs.Combine use combine, first_sender, from_stage, nothing_yet, second, verdict_of, writers, writes
+from Rattle.core_judge.specs.Decide use decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY
+from Rattle.core_judge.specs.Stages use class_of, does_send, judge_stage, judge_stages, units_of
+from Rattle.core_judge.specs.Writes use write_problem
+from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, reply
+from Rattle.core_promises.specs.Parts use Q8
+from Rattle.core_promises.specs.Lemmas.Allowed use each_from, in_list, index_of, is_reading
+from Rattle.core_promises.specs.Lemmas.Decided use approve_allows, decide_with, decided, each_in, from_stage_keeps, has_stages, reply_is, stage_passed
+from Rattle.core_promises.specs.Lemmas.Parts use IsClean, OnePartAlone, parts_alone, parts_clean, visible_not_blank
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, all_pass, stage_of
+from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged, no_writer, one_writer, writers_are
+from Rattle.core_promises.specs.Lemmas.Weight use byte_in, bytes_weight, lex_weight, some_byte, stages_weight, word_in, words_weight
+from Rattle.core_promises.specs.Lemmas.Whole use only_writer, q10
+from Rattle.core_request.types use Question, Server
+from Rattle.core_types.specs.Bytes use all, any, is_empty, is_visible
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.types use Node, Reading, Stop, Table
+from Rattle.gate_lex.specs use Segments, lex
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.specs.Cutting use cut
+from Rattle.gate_split.specs.Words use
+    check_text, followed_by, has_control, has_long_word, is_long, is_too_large, load, numbered, read_command, read_parts,
+    word_count, words_load
+from Rattle.gate_split.specs.Lemmas.Parts use parts_stand
+from Rattle.gate_split.types use Stage
+from Rattle.gate_text.specs use decode, is_blank
+from native.List use get_elem?, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- When a verdict isn't `DENY`
+
+increasing : (judged : List Judged) (k n : ℕ) → In n (writers k judged) → k ≤ n
+increasing [] _ _ there = absurd there
+increasing (x ∷ rest) k n there = go (writes (class_of x)) refl (increasing rest (k + 1) n)
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → (In n (writers (k + 1) rest) → k + 1 ≤ n) → k ≤ n
+    go true is later =
+        elim (subst (In n) (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) is) there) [
+        | inl same ↦ omega only same
+        | inr more ↦ omega only (later more)
+        ]
+    go false is later =
+        omega only (later (subst (In n) (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) is) there))
+
+apart : (judged : List Judged) (k d e : ℕ) (more : List ℕ) → writers k judged ≡ d ∷ e ∷ more → d < e
+apart [] _ _ _ _ is = absurd (cc only is)
+apart (x ∷ rest) k d e more is = go (writes (class_of x)) refl (apart rest (k + 1) d e more)
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → (writers (k + 1) rest ≡ d ∷ e ∷ more → d < e) → d < e
+    go true here _ =
+        let whole : k ∷ writers (k + 1) rest ≡ d ∷ e ∷ more =
+          sym (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here) ∙ is in
+        let first : k ≡ d = cc only whole in
+        let later : writers (k + 1) rest ≡ e ∷ more = cc only whole in
+        omega only (first, increasing rest (k + 1) e (subst (In e) (sym later) (inl refl)))
+    go false here later = later (sym (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here) ∙ is)
+
+quiet_before : (judged : List Judged) (k d : ℕ)
+    → ((j : ℕ) (r : Judged) → get_elem? judged j ≡ Some r → k + j < d → does_send r ≡ false) → first_sender k d judged ≡ None
+quiet_before [] _ _ _ = refl
+quiet_before (x ∷ rest) k d quiet =
+    go (ltb k d) refl (quiet_before rest (k + 1) d λ j r at before. quiet (suc j) r at (omega only before))
+  where
+    go : (test : Bool) → ltb k d ≡ test → first_sender (k + 1) d rest ≡ None → first_sender k d (x ∷ rest) ≡ None
+    go false is _ = grind_qf only is
+    go true is later =
+        let here : does_send x ≡ false = quiet 0 x refl (let below : k < d = grind only is in omega only below) in
+        grind_qf only (is, here, later)
+
+abbrev OneWrite : List Judged → Type 0
+OneWrite judged = (j k : ℕ) (r w : Judged) → get_elem? judged j ≡ Some r → writes (class_of r) ≡ true
+    → get_elem? judged k ≡ Some w → writes (class_of w) ≡ true → j ≡ k
+
+abbrev Quiet : List Judged → Type 0
+Quiet judged = (j k : ℕ) (r w : Judged) → get_elem? judged k ≡ Some w → writes (class_of w) ≡ true
+    → j < k → get_elem? judged j ≡ Some r → does_send r ≡ false
+
+combine_with : (judged : List Judged) → ((verdict_of nothing_yet 0 judged).decision ≡ APPROVAL
+      → (second (writers 0 judged) ≡ None) × (first_sender 0 (verdict_of nothing_yet 0 judged).stage judged ≡ None))
+    → (verdict_of nothing_yet 0 judged).decision ≢ DENY → (combine judged).decision ≢ DENY
+unfolding combine
+combine_with judged clear alive =
+    go (eqb (verdict_of nothing_yet 0 judged).decision APPROVAL) refl
+  where
+    kept_ : (combine judged ≡ from_stage (verdict_of nothing_yet 0 judged) judged) → (combine judged).decision ≢ DENY
+    kept_ same denied = alive (sym (from_stage_keeps (verdict_of nothing_yet 0 judged) judged).0 ∙ ap (λ (a : Answer). a.decision) (sym same) ∙ denied)
+    go : (test : Bool) → eqb (verdict_of nothing_yet 0 judged).decision APPROVAL ≡ test → (combine judged).decision ≢ DENY
+    go true is =
+        let approval : (verdict_of nothing_yet 0 judged).decision ≡ APPROVAL = grind only is in
+        let (two, sender) = clear approval in
+        kept_ (grind_qf only (is, two, sender))
+    go false is = kept_ (grind_qf only is)
+
+-- Without a refusal, with at most one write and nothing that sends before it, the decision isn't `DENY`.
+alive_with : (judged : List Judged) → Each (λ r. ¬ IsRefusal (class_of r)) judged → OneWrite judged → Quiet judged → (combine judged).decision ≢ DENY
+alive_with judged fine once quiet = go (writers 0 judged) refl
+  where
+    start : nothing_yet.decision ≢ DENY
+    start is = absurd (omega only is)
+    go : (list : List ℕ) → writers 0 judged ≡ list → (combine judged).decision ≢ DENY
+    go [] none =
+        let same = no_writer judged nothing_yet 0 fine none in
+        let allow : (verdict_of nothing_yet 0 judged).decision ≡ ALLOW = ap (λ (v : Verdict). v.decision) same in
+        combine_with judged (λ approval. absurd (omega only (allow, approval))) (λ denied. omega only (allow, denied))
+    go (d ∷ []) one =
+        let (approval, stage, _) = one_writer judged nothing_yet 0 d fine start one in
+        let (j, r, is_d, at, w) = writers_are judged 0 d (subst (In d) (sym one) (inl refl)) in
+        combine_with judged
+          (λ _. (ap second one,
+            ap (λ d. first_sender 0 d judged) stage ∙ quiet_before judged 0 d λ i s at_i before.
+              quiet i j s r at w (omega only (before, is_d)) at_i))
+          (λ denied. omega only (approval, denied))
+    go (d ∷ e ∷ more) many =
+        let (j, r, is_d, at, w) = writers_are judged 0 d (subst (In d) (sym many) (inl refl)) in
+        let (k, s, is_e, at', w') = writers_are judged 0 e (subst (In e) (sym many) (inr (inl refl))) in
+        absurd (omega only (once j k r s at w at' w', apart judged 0 d e more many, is_d, is_e))
+
+-- ---- Section 3 for one part
+
+pub record Text (command directory : List ℕ) (stages : List Stage) : Type 0 where
+  pub text : check_text command ≡ 0
+  pub even : (cut command).1 ≡ 0
+  pub read : read_parts (cut command).0 ≡ Ok stages
+  pub size : is_too_large stages ≡ false
+  pub few : ltb 32768 (load stages directory) ≡ false
+
+pub text_of : (command directory : List ℕ) (stages : List Stage) → read_command command directory ≡ Ok stages → Text command directory stages
+text_of command directory stages e =
+    go (eqb (check_text command) 0) refl (eqb (cut command).1 0) refl (read_parts (cut command).0) refl
+  where
+    go : (a : Bool) → eqb (check_text command) 0 ≡ a → (b : Bool) → eqb (cut command).1 0 ≡ b
+        → (c : _) → read_parts (cut command).0 ≡ c → Text command directory stages
+    go false a _ _ _ _ = absurd (grind_qf only (e, a))
+    go true a false b _ _ = absurd (grind_qf only (e, a, b))
+    go true a true b (Err _) c = absurd (grind_qf only (e, a, b, c))
+    go true a true b (Ok other) c = by_size (is_too_large other) refl (ltb 32768 (load other directory)) refl
+      where
+        by_size : (x : Bool) → is_too_large other ≡ x → (y : Bool) → ltb 32768 (load other directory) ≡ y → Text command directory stages
+        by_size true x _ _ = absurd (grind_qf only (e, a, b, c, x))
+        by_size false x true y = absurd (grind_qf only (e, a, b, c, x, y))
+        by_size false x false y =
+            let same : other ≡ stages = grind_qf only (e, a, b, c, x, y) in
+            record {
+              text = grind only a; even = grind only b; read = c ∙ ap Ok same;
+              size = ap is_too_large (sym same) ∙ x; few = ap (λ s. ltb 32768 (load s directory)) (sym same) ∙ y;
+            }
+
+-- The stages of a part stand together among those of the command.
+record PartOf (part : List ℕ) (stages : List Stage) : Type 0 where
+  segments : Segments
+  lexed : lex part ≡ Ok segments
+  some : eqb (length segments) 0 ≡ false
+  front : List Stage
+  back : List Stage
+  is : stages ≡ front ++ (numbered 0 segments ++ back)
+
+part_of : (parts : List (List ℕ)) (stages : List Stage) → read_parts parts ≡ Ok stages → (part : List ℕ) → In part parts → PartOf part stages
+part_of [] _ _ _ there = absurd there
+part_of (first ∷ rest) stages e part there = go (lex first) refl (read_parts rest) refl (part_of rest)
+  where
+    go : (l : _) → lex first ≡ l → (r : _) → read_parts rest ≡ r
+        → ((stages : List Stage) → read_parts rest ≡ Ok stages → (part : List ℕ) → In part rest → PartOf part stages) → PartOf part stages
+    go (Err _) l _ _ _ = absurd (grind_qf only (e, l))
+    go (Ok segments) l r is_r later = by_some (eqb (length segments) 0) refl r is_r
+      where
+        by_some : (none : Bool) → eqb (length segments) 0 ≡ none → (r : _) → read_parts rest ≡ r → PartOf part stages
+        by_some true none _ _ = absurd (grind_qf only (e, l, none))
+        by_some false none (Err _) is_r = absurd (grind_qf only (e, l, none, is_r))
+        by_some false none (Ok more) is_r =
+            let whole : numbered 0 segments ++ more ≡ stages = grind_qf only (e, l, none, is_r) in
+            elim there [
+            | inl is ↦ record {
+                segments = segments; lexed = ap lex is ∙ l; some = none; front = []; back = more; is = sym whole;
+              }
+            | inr in_rest ↦
+                let it = later more is_r part in_rest in
+                record {
+                  segments = it.segments; lexed = it.lexed; some = it.some; front = numbered 0 segments ++ it.front; back = it.back;
+                  is = sym whole ∙ ap (numbered 0 segments ++◌) it.is ∙ sym (append_assoc (numbered 0 segments) it.front _);
+                }
+            ]
+
+count_both : (a b : List Stage) → word_count (a ++ b) ≡ word_count a + word_count b
+count_both [] _ = omega
+count_both (x ∷ a) b = omega only (count_both a b)
+
+load_both : (a b : List Stage) (directory : List ℕ) → load (a ++ b) directory ≡ load a directory + load b directory
+load_both [] _ _ = omega
+load_both (x ∷ a) b directory = omega only (load_both a b directory)
+
+long_both : (a b : List Stage) → has_long_word (a ++ b) ≡ false → (has_long_word a ≡ false) × (has_long_word b ≡ false)
+long_both [] _ e = (refl, e)
+long_both (x ∷ a) b e = go (is_long x.words) refl (long_both a b)
+  where
+    go : (test : Bool) → is_long x.words ≡ test → (has_long_word (a ++ b) ≡ false → (has_long_word a ≡ false) × (has_long_word b ≡ false))
+        → (has_long_word (x ∷ a) ≡ false) × (has_long_word b ≡ false)
+    go true is _ = absurd (grind_qf only (e, is))
+    go false is later = let (one, two) = later (grind_qf only (e, is)) in (grind_qf only (is, one), two)
+
+smaller_size : (front middle back : List Stage) → is_too_large (front ++ (middle ++ back)) ≡ false → is_too_large middle ≡ false
+smaller_size front middle back e =
+    let all = front ++ (middle ++ back) in
+    let a : ltb 16 (length all) ≡ false = grind_qf only e in
+    let b : ltb 256 (word_count all) ≡ false = grind_qf only e in
+    let c : has_long_word all ≡ false = grind_qf only e in
+    let size : length all ≡ length front + (length middle + length back) =
+      length-append front (middle ++ back) ∙ ap (length front +◌) (length-append middle back) in
+    let words : word_count all ≡ word_count front + (word_count middle + word_count back) =
+      count_both front (middle ++ back) ∙ ap (word_count front +◌) (count_both middle back) in
+    let a' : length all ≤ 16 = grind only a in
+    let b' : word_count all ≤ 256 = grind only b in
+    let small : length middle ≤ 16 = omega only (a', size) in
+    let few : word_count middle ≤ 256 = omega only (b', words) in
+    let a'' : ltb 16 (length middle) ≡ false = grind only small in
+    let b'' : ltb 256 (word_count middle) ≡ false = grind only few in
+    let c'' = (long_both middle back (long_both front (middle ++ back) c).1).0 in
+    grind_qf only (a'', b'', c'')
+
+smaller_load : (front middle back : List Stage) (directory : List ℕ)
+    → ltb 32768 (load (front ++ (middle ++ back)) directory) ≡ false → ltb 32768 (load middle directory) ≡ false
+smaller_load front middle back directory e =
+    let all : load (front ++ (middle ++ back)) directory ≤ 32768 = grind only e in
+    let small : load middle directory ≤ 32768 = omega only (all, load_both front (middle ++ back) directory, load_both middle back directory) in
+    grind only small
+
+read_alone : (part directory : List ℕ) (segments : Segments) → check_text part ≡ 0 → OnePartAlone part → lex part ≡ Ok segments
+    → eqb (length segments) 0 ≡ false → is_too_large (numbered 0 segments) ≡ false → ltb 32768 (load (numbered 0 segments) directory) ≡ false
+    → read_command part directory ≡ Ok (numbered 0 segments)
+read_alone part directory segments text one lexed some size few =
+    let parts : (cut part).0 ≡ [ part ] = ap (λ (c : List (List ℕ) × ℕ). c.0) one in
+    let even : (cut part).1 ≡ 0 = ap (λ (c : List (List ℕ) × ℕ). c.1) one in
+    let nil = append-nil (numbered 0 segments) in
+    let alone : read_parts [ part ] ≡ Ok (numbered 0 segments ++ []) = grind_qf only (lexed, some) in
+    let read : read_parts (cut part).0 ≡ Ok (numbered 0 segments) = ap read_parts parts ∙ alone ∙ ap (λ s. ok s) nil in
+    grind_qf only (text, even, read, size, few)
+  where
+    ok : List Stage → Result (List Stage) (ℕ × ℕ)
+    ok s = Ok s
+
+-- ---- A part isn't blank: the verb of its first stage stands in the table, so it has a visible byte.
+
+text_clean : (text : List ℕ) → check_text text ≡ 0 → IsClean text
+text_clean text e = go (decode text) refl
+  where
+    go : (read : Option (List ℕ)) → decode text ≡ read → IsClean text
+    go None is = absurd (grind_qf only (e, is))
+    go (Some scalars) is = by (is_blank scalars) refl (has_control scalars) refl
+      where
+        by : (a : Bool) → is_blank scalars ≡ a → (b : Bool) → has_control scalars ≡ b → IsClean text
+        by true a _ _ = absurd (grind_qf only (e, is, a))
+        by false a true b = absurd (grind_qf only (e, is, a, b))
+        by false a false b = (scalars, is, b)
+
+clean_is_text : (text scalars : List ℕ) → decode text ≡ Some scalars → is_blank scalars ≡ false → has_control scalars ≡ false → check_text text ≡ 0
+clean_is_text text scalars is blank control = grind_qf only (is, blank, control)
+
+good_words : (table : Table) → is_bad table ≡ false → any rule_2 table.nodes ≡ false
+unfolding is_bad
+good_words table good = grind_qf only good
+
+good_name : (node : Node) (name : List ℕ) → rule_2 node ≡ false → node.path ≡ [ name ] → (is_empty name ≡ false) × (all is_visible name ≡ true)
+unfolding rule_2 wrong_word
+good_name node name good is =
+    let one : any wrong_word [ name ] ≡ false = ap (any wrong_word) (sym is) ∙ good in
+    (grind_qf only one, grind_qf only one)
+
+-- The first byte of the verb name
+visible_byte : (name : List ℕ) → is_empty name ≡ false → all is_visible name ≡ true → (b : ℕ) × In b name × (33 ≤ b) × (b ≤ 126)
+visible_byte [] some _ = absurd (cc only some)
+visible_byte (b ∷ rest) _ visible =
+    let here : is_visible b ≡ true = grind_qf only visible in (b, inl refl, grind only here, grind only here)
+
+in_right : (b : ℕ) (one two : List ℕ) → In b two → In b (one ++ two)
+in_right _ [] _ there = there
+in_right b (_ ∷ one) two there = inr (in_right b one two there)
+
+in_verb : (dirs : List (List ℕ)) (w name : List ℕ) (b : ℕ) → IsVerb dirs w name → In b name → In b w
+in_verb dirs w name b (_, inl is) there = subst (In b) (sym is) there
+in_verb dirs w name b (_, inr (inl (_, is))) there = subst (In b) (sym is) (inr there)
+in_verb dirs w name b (_, inr (inr (dir, (_, (_, is))))) there = subst (In b) (sym is) (in_right b dir (47 ∷ name) (inr there))
+
+-- A byte of a word is a byte of the text.
+from_text : (part : List ℕ) (segments : Segments) (words : List (List ℕ)) (word : List ℕ) (b : ℕ)
+    → lex part ≡ Ok segments → In words segments → In word words → In b word → In b part
+from_text part segments words word b lexed in_segments in_words there =
+    let one : weight b ≡ 1 = let same : eqb b b ≡ true = grind in ap (λ t. cond t 1 0) same in
+    let heavy : 0 < bytes_weight weight part =
+      omega only (one, byte_in weight b word there, word_in weight word words in_words, stage_in segments in_segments,
+        lex_weight weight part segments lexed) in
+    let (x, in_part, some) = some_byte weight part heavy in
+    subst (λ x. In x part) (is_b x some) in_part
+  where
+    weight : ℕ → ℕ
+    weight x = cond (eqb x b) 1 0
+    is_b : (x : ℕ) → 0 < cond (eqb x b) 1 0 → x ≡ b
+    is_b x some = grind only some
+    stage_in : (segments : Segments) → In words segments → words_weight weight words ≤ stages_weight weight segments
+    stage_in [] there = absurd there
+    stage_in (x ∷ rest) (inl is) = omega only (ap (words_weight weight) is)
+    stage_in (x ∷ rest) (inr there) = omega only (stage_in rest there)
+
+-- ---- The same stages, judged for the part alone
+
+write_count : (reading : Reading) (count count' : ℕ) (directory : List ℕ) (server : Server)
+    → (count ≡ 1 → count' ≡ 1) → write_problem reading count directory server ≡ None → write_problem reading count' directory server ≡ None
+unfolding write_problem
+write_count reading count count' directory server alone e = go (eqb count 1) refl
+  where
+    go : (test : Bool) → eqb count 1 ≡ test → write_problem reading count' directory server ≡ None
+    go true is =
+        let one : count' ≡ 1 = alone (grind only is) in
+        let is' : eqb count' 1 ≡ true = grind only one in
+        grind_qf only (e, is, is')
+    go false is = grind_qf only (e, is)
+
+mod _ (table : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) where
+  at_judged : (stages : List Stage) (i : ℕ) (stage : Stage) → get_elem? stages i ≡ Some stage
+      → get_elem? (judge_stages table policy server directory count stages) i ≡ Some (judge_stage table policy server directory count stage)
+  at_judged [] _ _ at = absurd (cc only at)
+  at_judged (x ∷ rest) zero stage at =
+      let same : x ≡ stage = cc only at in ap (λ s. some_ (judge_stage table policy server directory count s)) same
+    where
+      some_ : Judged → Option Judged
+      some_ r = Some r
+  at_judged (x ∷ rest) (suc i) stage at = at_judged rest i stage at
+
+  from_judged : (stages : List Stage) (i : ℕ) (r : Judged) → get_elem? (judge_stages table policy server directory count stages) i ≡ Some r
+      → (stage : Stage) × (get_elem? stages i ≡ Some stage) × (r ≡ judge_stage table policy server directory count stage)
+  from_judged [] _ _ at = absurd (cc only at)
+  from_judged (x ∷ rest) zero r at = (x, refl, sym (cc only at))
+  from_judged (x ∷ rest) (suc i) r at = from_judged rest i r at
+
+at_middle : (front middle back : List Stage) (i : ℕ) (stage : Stage) → get_elem? middle i ≡ Some stage
+    → get_elem? (front ++ (middle ++ back)) (length front + i) ≡ Some stage
+at_middle [] middle back i stage at = ap (get_elem? (middle ++ back)) start ∙ in_first middle i at
+  where
+    start : length {A = Stage} [] + i ≡ i
+    start = omega
+    in_first : (middle : List Stage) (i : ℕ) → get_elem? middle i ≡ Some stage → get_elem? (middle ++ back) i ≡ Some stage
+    in_first [] _ at = absurd (cc only at)
+    in_first (_ ∷ _) zero at = at
+    in_first (_ ∷ rest) (suc i) at = in_first rest i at
+at_middle (x ∷ front) middle back i stage at =
+    ap (get_elem? (x ∷ front ++ (middle ++ back))) next ∙ at_middle front middle back i stage at
+  where
+    next : length (x ∷ front) + i ≡ suc (length front + i)
+    next = omega
+
+pub q8 : Q8
+q8 question accepted possible = (by_part, once)
+  where
+    once : (stages : List Stage) → HasStages question stages → (j k : ℕ) (r w : Judged)
+        → get_elem? (judge_all question stages) j ≡ Some r → writes (class_of r) ≡ true
+        → get_elem? (judge_all question stages) k ≡ Some w → writes (class_of w) ≡ true → j ≡ k
+    once stages staged j k r w at_j is_j at_k is_k =
+        let it = decided question possible stages staged in
+        cc only ((only_writer question stages it j r at_j is_j).list, (only_writer question stages it k w at_k is_k).list)
+
+    by_part : (part : List ℕ) → In part (cut question.command).0 → Possible (record question { command = part })
+    by_part part there denied =
+        let (stages, staged) = has_stages question possible in
+        let whole = text_of question.command question.directory stages staged in
+        let it = part_of (cut question.command).0 stages whole.read part there in
+        with_stages stages staged whole it denied
+      where
+        alone : Question
+        alone = record question { command = part }
+        with_stages : (stages : List Stage) → HasStages question stages → Text question.command question.directory stages
+            → PartOf part stages → (reply alone).decision ≡ DENY → ⊥
+        with_stages stages staged whole it denied =
+            alive_with (judge_all alone middle) fine one_write quiet
+              (approve_allows (combine (judge_all alone middle)) alone (judge_all alone middle)
+                (sym (ap (λ (a : Answer). a.decision) (reply_is alone middle is_decided)) ∙ denied))
+          where
+            middle : List Stage
+            middle = numbered 0 it.segments
+            all_is : stages ≡ it.front ++ (middle ++ it.back)
+            all_is = it.is
+            inside : (i : ℕ) (stage : Stage) → get_elem? middle i ≡ Some stage → get_elem? stages (length it.front + i) ≡ Some stage
+            inside i stage at = ap (λ s. get_elem? s (length it.front + i)) all_is ∙ at_middle it.front middle it.back i stage at
+
+            -- The first stage
+            first_stage : (segments : Segments) → eqb (length segments) 0 ≡ false
+                → (words : List (List ℕ)) × In words segments × (get_elem? (numbered 0 segments) 0 ≡ Some (record { words = words; pos = 0 }))
+            first_stage [] none = absurd (grind only none)
+            first_stage (words ∷ _) _ = (words, inl refl, refl)
+
+            -- Each stage passes, with the number of stages that the part has.
+            passed_alone : (i : ℕ) (stage : Stage) → get_elem? middle i ≡ Some stage
+                → (reading : Reading) × (judge_stage question.table question.policy question.server question.directory (length middle) stage ≡ Ok reading)
+                  × (judge_stage question.table question.policy question.server question.directory (length stages) stage ≡ Ok reading)
+            passed_alone i stage at =
+                let (reading, passed, _) = stage_passed question possible stages staged stage (in_list stages _ stage (inside i stage at)) in
+                let long : length stages ≡ length it.front + (length middle + length it.back) =
+                  ap length all_is ∙ length-append it.front (middle ++ it.back) ∙ ap (length it.front +◌) (length-append middle it.back) in
+                let some : 0 < length middle = below middle i stage at in
+                let count : length stages ≡ 1 → length middle ≡ 1 = λ one. omega only (one, long, some) in
+                (reading,
+                  all_pass question.table question.policy question.server question.directory (length middle) stage reading (record {
+                    no_word = passed.no_word; no_net = passed.no_net; is_read = passed.is_read; no_path = passed.no_path;
+                    no_write = write_count reading (length stages) (length middle) question.directory question.server count passed.no_write;
+                  }),
+                  all_pass question.table question.policy question.server question.directory (length stages) stage reading passed)
+              where
+                below : (list : List Stage) (i : ℕ) (stage : Stage) → get_elem? list i ≡ Some stage → 0 < length list
+                below [] _ _ at = absurd (cc only at)
+                below (_ ∷ rest) _ _ _ = omega
+
+            -- What stands at a place of the part stands at one of the command.
+            moved : (i : ℕ) (r : Judged) → get_elem? (judge_all alone middle) i ≡ Some r
+                → ((reading : Reading) × (r ≡ Ok reading)) × (get_elem? (judge_all question stages) (length it.front + i) ≡ Some r)
+            moved i r at =
+                let (stage, at_stage, is_r) = from_judged question.table question.policy question.server question.directory (length middle) middle i r at in
+                let (reading, here, there_) = passed_alone i stage at_stage in
+                ((reading, is_r ∙ here),
+                  at_judged question.table question.policy question.server question.directory (length stages) stages _ stage (inside i stage at_stage)
+                  ∙ ap (λ r. some_ r) (there_ ∙ sym here ∙ sym is_r))
+              where
+                some_ : Judged → Option Judged
+                some_ r = Some r
+
+            whole_fine : Each (λ r. ¬ IsRefusal (class_of r)) (judge_all question stages)
+            whole_fine = (decided question possible stages staged).fine
+
+            fine : Each (λ r. ¬ IsRefusal (class_of r)) (judge_all alone middle)
+            fine = each_from (judge_all alone middle) λ r in_middle.
+              let (i, at) = index_of (judge_all alone middle) r in_middle in
+              let (_, at_whole) = moved i r at in
+              each_in (judge_all question stages) whole_fine r (in_list (judge_all question stages) _ r at_whole)
+
+            one_write : OneWrite (judge_all alone middle)
+            one_write j k r w at_j is_j at_k is_k =
+                omega only (once stages staged (length it.front + j) (length it.front + k) r w (moved j r at_j).1 is_j (moved k w at_k).1 is_k)
+
+            quiet : Quiet (judge_all alone middle)
+            quiet j k r w at_k is_k before at_j =
+                q10 question possible stages staged (length it.front + j) (length it.front + k) r w (moved k w at_k).1 is_k
+                  (omega only before) (moved j r at_j).1
+
+            -- The text of the part
+            clean : IsClean part
+            clean = parts_clean (cut question.command).0 [] question.command (parts_stand question.command)
+              (text_clean question.command whole.text) part there
+
+            has_visible : (b : ℕ) × In b part × (33 ≤ b) × (b ≤ 126)
+            has_visible =
+                let (words, in_segments, at) = first_stage it.segments it.some in
+                let stage : Stage = record { words = words; pos = 0 } in
+                let (reading, passed, _) = stage_passed question possible stages staged stage (in_list stages _ stage (inside 0 stage at)) in
+                let read = (kept question.table words 0 (units_of question.server question.policy) reading passed.is_read).is_read in
+                let two = any_none rule_2 question.table.nodes (good_words question.table accepted.good_table) read.node read.in_table in
+                let (some, visible) = good_name read.node read.name two read.has_name in
+                let (b, in_name, low, high) = visible_byte read.name some visible in
+                let in_word = in_verb question.table.dirs read.first read.name b read.is_verb in_name in
+                (b, from_text part it.segments words read.first b it.lexed in_segments
+                  (subst (In read.first) (sym read.is_stage) (inl refl)) in_word, low, high)
+
+            text : check_text part ≡ 0
+            text =
+                let (scalars, is, control) = clean in
+                let (b, in_part, low, high) = has_visible in
+                clean_is_text part scalars is (visible_not_blank part scalars b is in_part low high) control
+
+            read_part : HasStages alone middle
+            read_part = read_alone part question.directory it.segments text (parts_alone question.command whole.even part there) it.lexed it.some
+              (smaller_size it.front middle it.back (ap is_too_large (sym all_is) ∙ whole.size))
+              (smaller_load it.front middle it.back question.directory (ap (λ s. ltb 32768 (load s question.directory)) (sym all_is) ∙ whole.few))
+
+            is_decided : decide alone ≡ decide_stages alone middle
+            is_decided = decide_with alone middle read_part (decided question possible stages staged).no_directory

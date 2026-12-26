@@ -1,0 +1,80 @@
+-- The functions whose specifications are opaque elsewhere.
+from RattleGenerated.Prelude use ThisTarget
+mod Opaque ⦃this_target : ThisTarget⦄ where
+
+use Rattle.core_judge.crate.needs as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_judge.crate.proofs.Lists use last_leaf
+from native.List use get_elem?-eq-none
+from Rattle.core_judge.specs.Directory use is_bad_directory, directory_problem
+from Rattle.core_judge.specs.Paths use may_walk, place_problem, path_problem
+from Rattle.core_judge.specs.Writes use write_problem
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.specs.Stages use judge_stage
+from Rattle.core_judge.specs.Combine use from_stage, combine
+from Rattle.core_judge.specs.Approvals use approve
+from Rattle.core_judge.specs.Decide use decide, decide_stages
+from Rattle.core_judge.specs.Others use file_answer, upload_answer, parent_answer
+
+pub server-is_bad_directory {𝓁} : needs.server-is_bad_directory-needs {𝓁}
+unfolding is_bad_directory
+server-is_bad_directory = grind auto
+
+pub server-directory_problem {𝓁} : needs.server-directory_problem-needs {𝓁}
+unfolding directory_problem
+server-directory_problem = grind auto
+
+pub server-may_walk {𝓁} : needs.server-may_walk-needs {𝓁}
+unfolding may_walk
+server-may_walk = grind auto
+
+pub server-place_problem {𝓁} : needs.server-place_problem-needs {𝓁}
+unfolding place_problem
+server-place_problem = grind auto
+
+pub server-path_problem {𝓁} : needs.server-path_problem-needs {𝓁}
+unfolding path_problem
+server-path_problem = grind auto
+
+pub server-write_problem {𝓁} : needs.server-write_problem-needs {𝓁}
+unfolding write_problem
+server-write_problem = grind auto
+
+pub runs-covers {𝓁} : needs.runs-covers-needs {𝓁}
+unfolding covers
+runs-covers = grind auto
+
+pub stages-judge_stage {𝓁} : needs.stages-judge_stage-needs {𝓁}
+unfolding judge_stage
+stages-judge_stage = grind auto
+
+pub verdict-from_stage {𝓁} : needs.verdict-from_stage-needs {𝓁}
+unfolding from_stage
+verdict-from_stage = grind (auto, get_elem?-eq-none)
+
+pub verdict-combine {𝓁} : needs.verdict-combine-needs {𝓁}
+unfolding combine
+verdict-combine = grind auto
+
+pub verdict-approve {𝓁} : needs.verdict-approve-needs {𝓁}
+unfolding approve
+verdict-approve = grind auto
+
+pub verdict-decide {𝓁} : needs.verdict-decide-needs {𝓁}
+unfolding decide decide_stages
+verdict-decide = grind auto
+
+pub others-file {𝓁} : needs.others-file-needs {𝓁}
+unfolding file_answer
+others-file = grind auto
+
+pub others-upload {𝓁} : needs.others-upload-needs {𝓁}
+unfolding upload_answer
+others-upload = grind auto
+
+pub others-parent {𝓁} : needs.others-parent-needs {𝓁}
+unfolding parent_answer
+others-parent = grind auto
+
+pub server-leaf_path {𝓁} : needs.server-leaf_path-needs {𝓁}
+server-leaf_path = grind (auto, last_leaf)

@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, min, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+use Rattle.core_judge.specs as specs
+use Rattle.core_judge.crate.given as given
+from Rattle.gate_path.specs use is_parent, split
+from Rattle.core_types.specs use contains
+
+abbrev pub server-has_shell_byte {𝓁} : given.server-has_shell_byte-given {𝓁, _}
+server-has_shell_byte = record { loop-b = λ now. specs.any specs.is_shell_byte now.b-iterator ≡ specs.any specs.is_shell_byte now.directory.now }
+
+abbrev pub server-climbs {𝓁} : given.server-climbs-given {𝓁, _}
+server-climbs = record { loop-part = λ now. specs.any is_parent now.part-iterator ≡ specs.climbs now.v.now }
+
+abbrev pub server-paths_problem {𝓁} : given.server-paths_problem-given {𝓁, _}
+server-paths_problem = record {
+  loop-a = λ now.
+    specs.paths_problem now.a-iterator now.walks now.directory.now now.server.now now.policy.now
+    ≡ specs.paths_problem now.arguments.now now.walks now.directory.now now.server.now now.policy.now;
+}
+
+abbrev pub server-is_beginning {𝓁} : given.server-is_beginning-given {𝓁, _}
+server-is_beginning = record { loop-x = λ now. specs.is_beginning now.x-iterator now.rest.now ≡ specs.is_beginning now.entry.now now.path.now }
+
+abbrev pub server-is_listed {𝓁} : given.server-is_listed-given {𝓁, _}
+server-is_listed = record {
+  loop-entry = λ now.
+    specs.any (λ entry. specs.is_beginning entry now.path.now) now.entry-iterator
+    ≡ specs.any (λ entry. specs.is_beginning entry now.path.now) now.writes.now;
+}
+
+abbrev pub runs-uses_named {𝓁} : given.runs-uses_named-given {𝓁, _}
+runs-uses_named = record { loop-u = λ now. specs.all (specs.is_named now.last now.names.now) now.u-iterator ≡ specs.all (specs.is_named now.last now.names.now) now.uses.now }
+
+abbrev pub runs-is_used {𝓁} : given.runs-is_used-given {𝓁, _}
+runs-is_used = record { loop-u = λ now. specs.is_used now.u-iterator now.name.now ≡ specs.is_used now.uses.now now.name.now }
+
+abbrev pub runs-names_used {𝓁} : given.runs-names_used-given {𝓁, _}
+runs-names_used = record { loop-name = λ now. specs.all (specs.is_used now.uses.now) now.name-iterator ≡ specs.all (specs.is_used now.uses.now) now.names.now }
+
+-- The program counts `k` up to the last glob, so one index of a value stands for many.
+abbrev pub runs-each_fits {𝓁} : given.runs-each_fits-given {𝓁, _}
+runs-each_fits = record {
+  loop-a = λ now.
+    (specs.each_fits now.globs.now now.k now.a-iterator ≡ specs.each_fits now.globs.now 0 now.arguments.now)
+    × (now.k ≤ now.last) × (now.last + 1 ≡ length now.globs.now);
+}
+
+abbrev pub runs-first_run {𝓁} : given.runs-first_run-given {𝓁, _}
+runs-first_run = record {
+  loop-i = λ now.
+    specs.first_index (λ run. specs.covers run now.reading.now) now.i (drop now.i now.runs.now)
+    ≡ specs.first_index (λ run. specs.covers run now.reading.now) 0 now.runs.now;
+  loop-i-measure = λ now. length now.runs - now.i;
+}
+
+abbrev pub tickets-first_ticket {𝓁} : given.tickets-first_ticket-given {𝓁, _}
+tickets-first_ticket = record {
+  loop-i = λ now.
+    specs.first_index (specs.ticket_covers now.kind now.context.now now.directory.now now.text.now now.now) now.i (drop now.i now.tickets.now)
+    ≡ specs.first_index (specs.ticket_covers now.kind now.context.now now.directory.now now.text.now now.now) 0 now.tickets.now;
+  loop-i-measure = λ now. length now.tickets - now.i;
+}
+
+abbrev pub stages-first_denied {𝓁} : given.stages-first_denied-given {𝓁, _}
+stages-first_denied = record {
+  loop-i = λ now.
+    specs.first_index (λ w. specs.denied w now.names.now) now.i (drop now.i now.words.now)
+    ≡ specs.first_index (λ w. specs.denied w now.names.now) 0 now.words.now;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub stages-judge_stages {𝓁} : given.stages-judge_stages-given {𝓁, _}
+stages-judge_stages = record {
+  loop-stage = λ now.
+    now.judged ++ specs.judge_stages now.table.now now.policy.now now.server.now now.directory.now (length now.stages.now) now.stage-iterator
+    ≡ specs.judge_stages now.table.now now.policy.now now.server.now now.directory.now (length now.stages.now) now.stages.now;
+}
+
+abbrev pub verdict-verdict_of {𝓁} : given.verdict-verdict_of-given {𝓁, _}
+verdict-verdict_of = record {
+  loop-stage = λ now.
+    (specs.verdict_of now.v now.k now.stage-iterator ≡ specs.verdict_of specs.nothing_yet 0 now.judged.now)
+    × (now.k + length now.stage-iterator ≡ length now.judged.now);
+}
+
+-- After the first writer the next one counts.
+abbrev pub next_writer : (found : Bool) → List ℕ → Option ℕ
+next_writer false list = specs.second list
+next_writer true [] = None
+next_writer true (k ∷ _) = Some k
+
+abbrev pub verdict-second_write {𝓁} : given.verdict-second_write-given {𝓁, _}
+verdict-second_write = record {
+  loop-stage = λ now.
+    (next_writer now.found (specs.writers now.k now.stage-iterator) ≡ specs.second (specs.writers 0 now.judged.now))
+    × (now.k + length now.stage-iterator ≡ length now.judged.now);
+}
+
+abbrev pub verdict-first_sender {𝓁} : given.verdict-first_sender-given {𝓁, _}
+verdict-first_sender = record {
+  loop-stage = λ now.
+    (specs.first_sender now.k now.d now.stage-iterator ≡ specs.first_sender 0 now.d now.judged.now)
+    × (now.k + length now.stage-iterator ≡ length now.judged.now);
+}
+
+abbrev pub verdict-checks_of {𝓁} : given.verdict-checks_of-given {𝓁, _}
+verdict-checks_of = record {
+  loop-stage = λ now. now.checks ++ specs.checks_of now.stage-iterator ≡ specs.checks_of now.judged.now;
+  loop-a = λ now. now.checks ++ specs.checks_in now.a-iterator ++ specs.checks_of now.stage-iterator ≡ specs.checks_of now.judged.now;
+}
+
+abbrev pub others-first_upload {𝓁} : given.others-first_upload-given {𝓁, _}
+others-first_upload = record {
+  loop-i = λ now.
+    specs.first_index (λ g. specs.exact g now.path.now) now.i (drop now.i now.globs.now)
+    ≡ specs.first_index (λ g. specs.exact g now.path.now) 0 now.globs.now;
+  loop-i-measure = λ now. length now.globs - now.i;
+}
+
+abbrev pub others-folder_length {𝓁} : given.others-folder_length-given {𝓁, _}
+others-folder_length = record {
+  loop-n = λ now. (contains 47 (drop now.n now.file.now) ≡ false) × (now.n ≤ length now.file.now);
+  loop-n-measure = λ now. now.n;
+}

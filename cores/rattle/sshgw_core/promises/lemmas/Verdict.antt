@@ -1,0 +1,213 @@
+-- What a verdict other than `DENY` says about the stages (section 9.2)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, ltb, refl, true, ℕ, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌⊎◌
+from Rattle.core_judge.specs.Combine use
+    combine, first_sender, from_stage, nothing_yet, one_more, second, verdict_of, writers, writes
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, NOTHING, READ, SECRET
+from Rattle.core_judge.specs.Stages use class_of, does_send
+from Rattle.core_judge.types use verdict-Verdict as Verdict
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.types use Reading, Stop
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Judged : Type 0
+Judged = Result Reading Stop
+
+-- `FORBIDDEN`, `UNKNOWN` or `SECRET`
+abbrev pub IsRefusal : ℕ → Type 0
+IsRefusal class = (class ≡ 3) ⊎ ((class ≡ 4) ⊎ (class ≡ 5))
+
+not_denied : (v : Verdict) (k class : ℕ) → (one_more v k class).decision ≢ DENY → (v.decision ≢ DENY) × (class ≢ 3) × (class ≢ 4)
+not_denied v k class alive = (λ is. alive (grind_qf only is), λ is. alive (by v is (inl refl)), λ is. alive (by v is (inr refl)))
+  where
+    by : {n : ℕ} (v : Verdict) → class ≡ n → (n ≡ 3) ⊎ (n ≡ 4) → (one_more v k class).decision ≡ DENY
+    by v is which = grind_qf only (is, which)
+
+-- No stage is refused, if the loop doesn't end with `DENY`.
+pub none_refused : (judged : List Judged) (v : Verdict) (k : ℕ)
+    → (verdict_of v k judged).decision ≢ DENY → (v.decision ≢ DENY) × Each (λ r. ¬ IsRefusal (class_of r)) judged
+none_refused [] v k alive = (alive, tt)
+none_refused (r ∷ rest) v k alive = go (eqb (class_of r) SECRET) refl (none_refused rest (one_more v k (class_of r)) (k + 1))
+  where
+    go : (test : Bool) → eqb (class_of r) SECRET ≡ test
+        → ((verdict_of (one_more v k (class_of r)) (k + 1) rest).decision ≢ DENY
+          → ((one_more v k (class_of r)).decision ≢ DENY) × Each (λ r. ¬ IsRefusal (class_of r)) rest)
+        → (v.decision ≢ DENY) × Each (λ r. ¬ IsRefusal (class_of r)) (r ∷ rest)
+    go true is _ = absurd (alive (grind_qf only is))
+    go false is later =
+        let (before, others) = later (λ denied. alive (grind_qf only (is, denied))) in
+        let (first, no_three, no_four) = not_denied v k (class_of r) before in
+        (first, ((λ refusal. elim refusal [
+          | inl three ↦ no_three three
+          | inr more ↦ elim more [ inl four ↦ no_four four | inr five ↦ absurd (grind only (is, five)) ]
+          ]), others))
+
+-- ---- The stages that write
+
+pub writers_have : (judged : List Judged) (k j : ℕ) (r : Judged)
+    → get_elem? judged j ≡ Some r → writes (class_of r) ≡ true → In (k + j) (writers k judged)
+writers_have [] _ _ _ there _ = absurd (grind only there)
+writers_have (x ∷ rest) k zero r there is = go (writes (class_of x)) refl
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → In (k + 0) (writers k (x ∷ rest))
+    go true here = subst (In (k + 0)) (sym (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here)) (inl omega)
+    go false here = absurd (grind only (there, is, here))
+writers_have (x ∷ rest) k (suc j) r there is = go (writes (class_of x)) refl
+    (subst (λ n. In n (writers (k + 1) rest)) omega (writers_have rest (k + 1) j r (grind only there) is))
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → In (k + suc j) (writers (k + 1) rest)
+        → In (k + suc j) (writers k (x ∷ rest))
+    go true here later =
+        subst (In (k + suc j)) (sym (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here)) (inr later)
+    go false here later =
+        subst (In (k + suc j)) (sym (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here)) later
+
+pub writers_are : (judged : List Judged) (k n : ℕ) → In n (writers k judged)
+    → (j : ℕ) × (r : Judged) × (n ≡ k + j) × (get_elem? judged j ≡ Some r) × (writes (class_of r) ≡ true)
+writers_are [] _ _ there = absurd there
+writers_are (x ∷ rest) k n there = go (writes (class_of x)) refl (writers_are rest (k + 1) n)
+  where
+    Found : Type 0
+    Found = (j : ℕ) × (r : Judged) × (n ≡ k + j) × (get_elem? (x ∷ rest) j ≡ Some r) × (writes (class_of r) ≡ true)
+    go : (test : Bool) → writes (class_of x) ≡ test
+        → (In n (writers (k + 1) rest)
+          → (j : ℕ) × (r : Judged) × (n ≡ k + 1 + j) × (get_elem? rest j ≡ Some r) × (writes (class_of r) ≡ true))
+        → (j : ℕ) × (r : Judged) × (n ≡ k + j) × (get_elem? (x ∷ rest) j ≡ Some r) × (writes (class_of r) ≡ true)
+    go true here later =
+        elim (subst (In n) (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here) there) [
+        | inl is ↦ (0, x, omega only is, refl, here)
+        | inr more ↦ let (j, r, is, at, w) = later more in (suc j, r, omega only is, at, w)
+        ]
+    go false here later =
+        let (j, r, is, at, w) = later (subst (In n) (ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here) there) in
+        (suc j, r, omega only is, at, w)
+
+-- A stage that isn't refused and doesn't write leaves the verdict as it is.
+pub no_writer : (judged : List Judged) (v : Verdict) (k : ℕ)
+    → Each (λ r. ¬ IsRefusal (class_of r)) judged → writers k judged ≡ [] → verdict_of v k judged ≡ v
+no_writer [] _ _ _ _ = refl
+no_writer (x ∷ rest) v k (fine, others) none =
+    go (writes (class_of x)) refl (no_writer rest v (k + 1) others)
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → (writers (k + 1) rest ≡ [] → verdict_of v (k + 1) rest ≡ v)
+        → verdict_of v k (x ∷ rest) ≡ v
+    go true here _ = absurd (cc only (none, ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) here))
+    go false here later =
+        let not_three : eqb (class_of x) 3 ≡ false = by 3 (λ is. fine (inl is)) in
+        let not_four : eqb (class_of x) 4 ≡ false = by 4 (λ is. fine (inr (inl is))) in
+        let not_five : eqb (class_of x) 5 ≡ false = by 5 (λ is. fine (inr (inr is))) in
+        let same : one_more v k (class_of x) ≡ v = grind_qf only (not_three, not_four, here) in
+        grind_qf only (not_five, same, later (grind_qf only (none, here)))
+      where
+        by : (n : ℕ) → (class_of x ≡ n → ⊥) → eqb (class_of x) n ≡ false
+        by n other = grind only other
+
+-- With one stage that writes, that one decides.
+pub one_writer : (judged : List Judged) (v : Verdict) (k d : ℕ)
+    → Each (λ r. ¬ IsRefusal (class_of r)) judged → v.decision ≢ DENY → writers k judged ≡ [ d ]
+    → ((verdict_of v k judged).decision ≡ APPROVAL) × ((verdict_of v k judged).stage ≡ d)
+      × (writes (verdict_of v k judged).class ≡ true)
+one_writer [] _ _ _ _ _ one = absurd (cc only one)
+one_writer (x ∷ rest) v k d (fine, others) alive one =
+    go (writes (class_of x)) refl (one_writer rest v (k + 1) d others alive)
+  where
+    Decides : Verdict → Type 0
+    Decides w = (w.decision ≡ APPROVAL) × (w.stage ≡ d) × (writes w.class ≡ true)
+    not_five : eqb (class_of x) 5 ≡ false
+    not_five = grind only (λ (is : class_of x ≡ 5). fine (inr (inr is)))
+    not_three : eqb (class_of x) 3 ≡ false
+    not_three = grind only (λ (is : class_of x ≡ 3). fine (inl is))
+    not_four : eqb (class_of x) 4 ≡ false
+    not_four = grind only (λ (is : class_of x ≡ 4). fine (inr (inl is)))
+    not_denied_yet : eqb v.decision DENY ≡ false
+    not_denied_yet = grind only alive
+    go : (test : Bool) → writes (class_of x) ≡ test
+        → (writers (k + 1) rest ≡ [ d ]
+          → ((verdict_of v (k + 1) rest).decision ≡ APPROVAL) × ((verdict_of v (k + 1) rest).stage ≡ d)
+            × (writes (verdict_of v (k + 1) rest).class ≡ true))
+        → ((verdict_of v k (x ∷ rest)).decision ≡ APPROVAL) × ((verdict_of v k (x ∷ rest)).stage ≡ d)
+          × (writes (verdict_of v k (x ∷ rest)).class ≡ true)
+    go true here _ =
+        let is_one : k ∷ writers (k + 1) rest ≡ [ d ] =
+          ap (λ b. cond b (k ∷ writers (k + 1) rest) (writers (k + 1) rest)) (sym here) ∙ one in
+        let none : writers (k + 1) rest ≡ [] = cc only is_one in
+        let is_d : k ≡ d = cc only is_one in
+        let stays : verdict_of (one_more v k (class_of x)) (k + 1) rest ≡ one_more v k (class_of x) =
+          no_writer rest (one_more v k (class_of x)) (k + 1) others none in
+        let all : verdict_of v k (x ∷ rest) ≡ one_more v k (class_of x) = grind_qf only (not_five, stays) in
+        ( grind_qf only (all, not_three, not_four, here, not_denied_yet),
+          grind_qf only (all, not_three, not_four, here, not_denied_yet, is_d),
+          grind_qf only (all, not_three, not_four, here, not_denied_yet) )
+    go false here later =
+        let same : one_more v k (class_of x) ≡ v = grind_qf only (not_three, not_four, here) in
+        let all : verdict_of v k (x ∷ rest) ≡ verdict_of v (k + 1) rest = grind_qf only (not_five, same) in
+        let (a, b, c) = later (grind_qf only (one, here)) in
+        (cc only (all, a), cc only (all, b), cc only (all, c))
+
+-- ---- What sends before a write
+
+pub none_sends : (judged : List Judged) (k d j : ℕ) (r : Judged)
+    → first_sender k d judged ≡ None → get_elem? judged j ≡ Some r → k + j < d → does_send r ≡ false
+none_sends [] _ _ _ _ _ there _ = absurd (grind only there)
+none_sends (x ∷ rest) k d zero r none there before = go (does_send x) refl
+  where
+    go : (test : Bool) → does_send x ≡ test → does_send r ≡ false
+    go true is = absurd (let below : ltb k d ≡ true = grind only before in grind_qf only (none, below, is))
+    go false is = grind only (there, is)
+none_sends (x ∷ rest) k d (suc j) r none there before =
+    let below : ltb k d ≡ true = grind only before in
+    let later : first_sender (k + 1) d rest ≡ None = go (does_send x) refl below in
+    none_sends rest (k + 1) d j r later (grind only there) (omega only before)
+  where
+    go : (test : Bool) → does_send x ≡ test → ltb k d ≡ true → first_sender (k + 1) d rest ≡ None
+    go true is below = absurd (grind_qf only (none, below, is))
+    go false is below = grind_qf only (none, below, is)
+
+-- ---- With a stage that writes the loop ends with `APPROVAL`.
+
+not_eqb : {n m : ℕ} → (n ≡ m → ⊥) → eqb n m ≡ false
+not_eqb other = grind only other
+
+pub stays_approval : (judged : List Judged) (v : Verdict) (k : ℕ)
+    → Each (λ r. ¬ IsRefusal (class_of r)) judged → v.decision ≡ APPROVAL → (verdict_of v k judged).decision ≡ APPROVAL
+stays_approval [] _ _ _ is = is
+stays_approval (x ∷ rest) v k (fine, others) is =
+    let not_three = not_eqb (λ (is : class_of x ≡ 3). fine (inl is)) in
+    let not_four = not_eqb (λ (is : class_of x ≡ 4). fine (inr (inl is))) in
+    let not_five = not_eqb (λ (is : class_of x ≡ 5). fine (inr (inr is))) in
+    let next : (one_more v k (class_of x)).decision ≡ APPROVAL = go (writes (class_of x)) refl not_three not_four in
+    let same : verdict_of v k (x ∷ rest) ≡ verdict_of (one_more v k (class_of x)) (k + 1) rest = grind_qf only not_five in
+    ap (λ (v : Verdict). v.decision) same ∙ stays_approval rest (one_more v k (class_of x)) (k + 1) others next
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → eqb (class_of x) 3 ≡ false → eqb (class_of x) 4 ≡ false
+        → (one_more v k (class_of x)).decision ≡ APPROVAL
+    go true w a b = let live : eqb v.decision 0 ≡ false = grind only is in grind_qf only (w, a, b, live)
+    go false w a b = let live : eqb v.decision 0 ≡ false = grind only is in grind_qf only (w, a, b, live, is)
+
+pub approval_with : (judged : List Judged) (v : Verdict) (k d : ℕ) (more : List ℕ)
+    → Each (λ r. ¬ IsRefusal (class_of r)) judged → v.decision ≢ DENY → writers k judged ≡ d ∷ more
+    → (verdict_of v k judged).decision ≡ APPROVAL
+approval_with [] _ _ _ _ _ _ some = absurd (cc only some)
+approval_with (x ∷ rest) v k d more (fine, others) alive some =
+    let not_three = not_eqb (λ (is : class_of x ≡ 3). fine (inl is)) in
+    let not_four = not_eqb (λ (is : class_of x ≡ 4). fine (inr (inl is))) in
+    let not_five = not_eqb (λ (is : class_of x ≡ 5). fine (inr (inr is))) in
+    let live = not_eqb alive in
+    let same : verdict_of v k (x ∷ rest) ≡ verdict_of (one_more v k (class_of x)) (k + 1) rest = grind_qf only not_five in
+    ap (λ (v : Verdict). v.decision) same
+    ∙ go (writes (class_of x)) refl not_three not_four live (stays_approval rest (one_more v k (class_of x)) (k + 1) others)
+      (approval_with rest v (k + 1) d more others alive)
+  where
+    go : (test : Bool) → writes (class_of x) ≡ test → eqb (class_of x) 3 ≡ false → eqb (class_of x) 4 ≡ false
+        → eqb v.decision DENY ≡ false
+        → ((one_more v k (class_of x)).decision ≡ APPROVAL
+          → (verdict_of (one_more v k (class_of x)) (k + 1) rest).decision ≡ APPROVAL)
+        → (writers (k + 1) rest ≡ d ∷ more → (verdict_of v (k + 1) rest).decision ≡ APPROVAL)
+        → (verdict_of (one_more v k (class_of x)) (k + 1) rest).decision ≡ APPROVAL
+    go true w a b live stays _ = stays (grind_qf only (w, a, b, live))
+    go false w a b live _ later =
+        let same : one_more v k (class_of x) ≡ v = grind_qf only (w, a, b, live) in
+        ap (λ v. (verdict_of v (k + 1) rest).decision) same ∙ later (grind_qf only (some, w))

@@ -1,0 +1,94 @@
+//! Entries of `runs` (section 8.1).
+
+use crate::server::leaf_path;
+use core_checks::effect;
+use core_request::Run;
+use core_types::bytes::{listed, same, same_path};
+use core_types::{Argument, Reading, Used};
+use gate_glob::exact;
+
+/// Each option is used on the last node, which has this number, and is named in the entry.
+fn uses_named(uses: &[Used<'_>], last: usize, names: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all (specs.is_named last names.now) uses.now }
+{
+    for u in uses {
+        if u.node != last || !listed(u.name, names) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_used(name: &[u8], uses: &[Used<'_>]) -> bool
+    ensures { result ≡ specs.is_used uses.now name.now }
+{
+    for u in uses {
+        if same(u.name, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn names_used(names: &[Vec<u8>], uses: &[Used<'_>]) -> bool
+    ensures { result ≡ specs.all (specs.is_used uses.now) names.now }
+{
+    for name in names {
+        if !is_used(name, uses) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Each value fits its glob, and the last glob repeats.
+fn each_fits(globs: &[Vec<u8>], arguments: &[Argument<'_>]) -> bool
+    requires { 0 < length globs.now }
+    ensures { result ≡ specs.each_fits globs.now 0 arguments.now }
+{
+    let last = globs.len() - 1;
+    let mut k: usize = 0;
+    for a in arguments {
+        if !exact(&globs[k], a.value) {
+            return false;
+        }
+        if k < last {
+            k += 1;
+        }
+    }
+    true
+}
+
+fn values_fit(globs: &[Vec<u8>], arguments: &[Argument<'_>]) -> bool
+    ensures { result ≡ specs.values_fit globs.now arguments.now }
+{
+    if globs.len() == 0 {
+        return arguments.len() == 0;
+    }
+    globs.len() <= arguments.len() && each_fits(globs, arguments)
+}
+
+fn covers(run: &Run, reading: &Reading<'_>) -> bool
+    ensures { result ≡ specs.covers run.now reading.now }
+{
+    same_path(&run.words, leaf_path(&reading.chain))
+        && effect(reading) <= run.effect
+        && uses_named(&reading.uses, reading.chain.len(), &run.options)
+        && names_used(&run.options, &reading.uses)
+        && values_fit(&run.args, &reading.arguments)
+}
+
+/// The index of the first entry that covers the stage
+pub fn first_run(runs: &[Run], reading: &Reading<'_>) -> Option<usize>
+    ensures { result ≡ specs.first_index (λ run. specs.covers run reading.now) 0 runs.now }
+    ensures bound { (i : ℕ) → result ≡ Some i → i < length runs.now }
+{
+    let mut i: usize = 0;
+    while i < runs.len() {
+        if covers(&runs[i], reading) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

@@ -11,10 +11,10 @@ import (
 
 func TestCoreSettings(t *testing.T) {
 	s, err := parseSettings(nil)
-	if err != nil || s.path != "" || s.compare || s.timeout != time.Second {
+	if err != nil || s.path != "" || s.compare || s.timeout != 10*time.Second {
 		t.Fatal(s, err)
 	}
-	for _, opt := range []string{"SSHGW_CORE=", "SSHGW_CORE=other", "SSHGW_CORE_PATH=/a", "SSHGW_CORE_SHA256=x", "SSHGW_CORE_TIMEOUT_MS=9", "SSHGW_CORE_TIMEOUT_MS=5001", "SSHGW_CORE_TIMEOUT_MS=1s", "SSHGW_CORE_COMPARE=yes", "SSHGW_CORE_COMPARE=true", "SSHGW_CORE_COMPARE=false", "SSHGW_CORE_OTHER=x", "SSHGW_CORES=external"} {
+	for _, opt := range []string{"SSHGW_CORE=", "SSHGW_CORE=other", "SSHGW_CORE_PATH=/a", "SSHGW_CORE_SHA256=x", "SSHGW_CORE_TIMEOUT_MS=99", "SSHGW_CORE_TIMEOUT_MS=60001", "SSHGW_CORE_TIMEOUT_MS=1s", "SSHGW_CORE_COMPARE=yes", "SSHGW_CORE_COMPARE=true", "SSHGW_CORE_COMPARE=false", "SSHGW_CORE_OTHER=x", "SSHGW_CORES=external"} {
 		key, _, _ := strings.Cut(opt, "=")
 		if _, err := parseSettings([]string{opt}); err == nil || !strings.Contains(err.Error(), key) {
 			t.Error(key)
@@ -33,9 +33,9 @@ func TestCoreSettings(t *testing.T) {
 			t.Error(tc.want)
 		}
 	}
-	for _, ms := range []string{"10", "5000"} {
-		s, err := parseSettings([]string{"SSHGW_CORE=external", "SSHGW_CORE_PATH=/a", "SSHGW_CORE_SHA256=" + strings.Repeat("F0", 32), "SSHGW_CORE_COMPARE=true", "SSHGW_CORE_TIMEOUT_MS=" + ms})
-		if err != nil || !s.compare || s.sum[0] != 240 || s.timeout.String() != map[string]string{"10": "10ms", "5000": "5s"}[ms] {
+	for _, ms := range []string{"100", "60000"} {
+		s, err := parseSettings([]string{"SSHGW_CORE=compare", "SSHGW_CORE_PATH=/a", "SSHGW_CORE_SHA256=" + strings.Repeat("F0", 32), "SSHGW_CORE_TIMEOUT_MS=" + ms})
+		if err != nil || !s.compare || s.sum[0] != 240 || s.timeout.String() != map[string]string{"100": "100ms", "60000": "1m0s"}[ms] {
 			t.Fatal(s, err)
 		}
 	}
@@ -95,9 +95,9 @@ func TestQueueDeadline(t *testing.T) {
 
 func TestCoreOperatorNotes(t *testing.T) {
 	for name, phrases := range map[string][]string{
-		"config.env.example": {"SSHGW_CORE_COMPARE=false", "exam cannot find every mistake"},
-		"docs/upgrading.md":  {"SSHGW_CORE_COMPARE=false", "exam cannot find every mistake"},
-		"README.md":          {"child in its own process group or session can survive", "decision core busy", "question_sha256", "SSHGW_CORE_COMPARE=false", "exam cannot find every mistake"},
+		"config.env.example": {"SSHGW_CORE=external", "exam cannot find every mistake"},
+		"docs/upgrading.md":  {"SSHGW_CORE=external", "exam cannot find every mistake"},
+		"README.md":          {"child in its own process group or session can survive", "decision core busy", "question_sha256", "SSHGW_CORE=external", "exam cannot find every mistake"},
 	} {
 		data, err := os.ReadFile("../../" + name)
 		if err != nil {

@@ -1,0 +1,157 @@
+-- Every answer to `decide` with the status `OK` is that of one question, and the wire has no effect above 3.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_answer.specs.Answer use OK, answer, answer_decide
+from Rattle.core_answer.specs.Encode use answer_bytes, checks_bytes
+from Rattle.core_bad.specs.Rules use is_bad
+from Rattle.core_checks.specs.Lemmas.Lists use each_both
+from Rattle.core_decode.specs.Wire use
+    Reader, Rest, items_from, list, node, number, option, raw, small, string, strings, table, then, whole
+use Rattle.core_decode.specs.Wire as wire
+from Rattle.core_promises.specs.Asked use Accepted, RepliesAreAnswers, SmallEffects, checks, reply
+from Rattle.core_request.specs.Bad use is_bad_policy, is_bad_server
+from Rattle.core_request.specs.Limits use question_within
+use Rattle.core_request.specs.Wire as request
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use Each
+from Rattle.core_types.types use Node, Opt, Table
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A B : Type 0} where
+  -- A reader that succeeds in two steps
+  pub then_parts : (first : Option (A × Rest)) (next : A → Reader B) (out : B × Rest) → then first next ≡ Some out
+      → (value : A) × (rest : Rest) × (first ≡ Some (value, rest)) × (next value rest ≡ Some out)
+  then_parts None _ _ e = absurd (cc only e)
+  then_parts (Some (value, rest)) next out e = (value, rest, refl, e)
+
+-- What every item has, every item of a list has.
+items_each : {A : Type 0} (P : A → Type 0) (item : Reader A) (so : (rest : Rest) (x : A) (more : Rest) → item rest ≡ Some (x, more) → P x)
+    (count : ℕ) (items : List A) (rest : Rest) (all : List A) (more : Rest)
+    → Each P items → items_from item items count rest ≡ Some (all, more) → Each P all
+items_each P item so zero items rest all more each e = subst (Each P) (cc only e) each
+items_each P item so (suc count) items rest all more each e =
+    let (x, rest', first, later) = then_parts (item rest) (λ value rest. items_from item (items ++ [ value ]) count rest) (all, more) e in
+    items_each P item so count (items ++ [ x ]) rest' all more (each_both items [ x ] each (so rest x rest' first, tt)) later
+
+list_each : {A : Type 0} (P : A → Type 0) (item : Reader A) (so : (rest : Rest) (x : A) (more : Rest) → item rest ≡ Some (x, more) → P x)
+    (rest : Rest) (all : List A) (more : Rest) → list item rest ≡ Some (all, more) → Each P all
+list_each P item so rest all more e =
+    let (count, rest', _, later) = then_parts (number rest) (items_from item []) (all, more) e in
+    items_each P item so count [] rest' all more tt later
+
+small_bound : (high : ℕ) (rest : Rest) (value : ℕ) (more : Rest) → small high rest ≡ Some (value, more) → value ≤ high
+small_bound high rest value more e =
+    let (x, rest', _, later) = then_parts (wire.byte rest) (λ value rest. cond (leb value high) (Some (value, rest)) None) (value, more) e in
+    go x rest' (leb x high) refl later
+  where
+    go : (x : ℕ) (rest' : Rest) (test : Bool) → leb x high ≡ test → cond {A = Option (ℕ × Rest)} (leb x high) (Some (x, rest')) None ≡ Some (value, more) → value ≤ high
+    go x rest' true is later = let same : x ≡ value = grind_qf only (later, is) in grind only (same, is)
+    go x rest' false is later = absurd (grind_qf only (later, is))
+
+option_small : (rest : Rest) (o : Opt) (more : Rest) → option rest ≡ Some (o, more) → o.effect ≤ 3
+unfolding option
+option_small rest o more e =
+    let (_, r1, _, e) = then_parts (string rest) _ (o, more) e in
+    let (mode, r2, _, e) = then_parts (small 4 r1) _ (o, more) e in
+    let (effect, r3, is, e) = then_parts (small 3 r2) _ (o, more) e in
+    let (_, r4, _, e) = then_parts (small 63 r3) _ (o, more) e in
+    let (_, r5, _, e) = then_parts (string r4) _ (o, more) e in
+    let (_, r6, _, e) = then_parts (strings r5) _ (o, more) e in
+    let (_, r7, _, e) = then_parts (cond (eqb mode 0) (Some (wire.no_arg, r6)) (wire.arg r6)) _ (o, more) e in
+    let same : effect ≡ o.effect = cc only e in
+    subst (λ n. n ≤ 3) same (small_bound 3 r2 effect r3 is)
+
+abbrev SmallNode : Node → Type 0
+SmallNode node = (node.effect ≤ 3) × Each (λ (o : Opt). o.effect ≤ 3) node.options
+
+node_small : (rest : Rest) (it : Node) (more : Rest) → node rest ≡ Some (it, more) → SmallNode it
+unfolding node
+node_small rest it more e =
+    let (path, r1, _, e) = then_parts (strings rest) _ (it, more) e in
+    let (kind, r2, _, e) = then_parts (small 1 r1) _ (it, more) e in
+    let (effect, r3, is_effect, e) = then_parts (small 3 r2) _ (it, more) e in
+    let (flags, r4, _, e) = then_parts (wire.node_flags r3) _ (it, more) e in
+    let (min, r5, _, e) = then_parts (number r4) _ (it, more) e in
+    let (max, r6, _, e) = then_parts (number r5) _ (it, more) e in
+    let (slots, r7, _, e) = then_parts (list wire.arg r6) _ (it, more) e in
+    let (options, r8, is_options, e) = then_parts (list option r7) _ (it, more) e in
+    let bounded = small_bound 3 r2 effect r3 is_effect in
+    let each = list_each (λ (o : Opt). o.effect ≤ 3) option option_small r7 options r8 is_options in
+    let (same_effect, same_options) = go path (record { path = path; kind = kind; effect = effect; flags = flags; min = min; max = max; slots = slots; options = options }) r8 e in
+    (subst (λ n. n ≤ 3) same_effect bounded, subst (Each (λ (o : Opt). o.effect ≤ 3)) same_options each)
+  where
+    go : (path : List (List ℕ)) (built : Node) (last : Rest)
+        → cond {A = Option (Node × Rest)} (eqb (length path) 0) None (Some (built, last)) ≡ Some (it, more)
+        → (built.effect ≡ it.effect) × (built.options ≡ it.options)
+    go path built last e = by (eqb (length path) 0) e
+      where
+        by : (test : Bool) → cond {A = Option (Node × Rest)} test None (Some (built, last)) ≡ Some (it, more)
+            → (built.effect ≡ it.effect) × (built.options ≡ it.options)
+        by true e = absurd (cc only e)
+        by false e = let same : built ≡ it = cc only e in (ap (λ (n : Node). n.effect) same, ap (λ (n : Node). n.options) same)
+
+table_small : (rest : Rest) (it : Table) (more : Rest) → table rest ≡ Some (it, more) → SmallEffects it.nodes
+unfolding table
+table_small rest it more e =
+    let (dirs, r1, _, e) = then_parts (strings rest) _ (it, more) e in
+    let (nodes, r2, is_nodes, e) = then_parts (list node r1) _ (it, more) e in
+    let same : record { dirs = dirs; nodes = nodes } ≡ it = cc only e in
+    subst (λ (t : Table). SmallEffects t.nodes) same (list_each SmallNode node node_small r1 nodes r2 is_nodes)
+
+question_small : (rest : Rest) (it : Question) (more : Rest) → request.question rest ≡ Some (it, more) → SmallEffects it.table.nodes
+unfolding request.question
+question_small rest it more e =
+    let (_, r1, _, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (rows, r2, is_table, e) = then_parts (table r1) _ (it, more) e in
+    let (_, r3, _, e) = then_parts (request.policy r2) _ (it, more) e in
+    let (_, r4, _, e) = then_parts (request.server r3) _ (it, more) e in
+    let (_, r5, _, e) = then_parts (string r4) _ (it, more) e in
+    let (_, r6, _, e) = then_parts (wire.number64 r5) _ (it, more) e in
+    let (_, r7, _, e) = then_parts (list request.ticket r6) _ (it, more) e in
+    let (_, r8, _, e) = then_parts (string r7) _ (it, more) e in
+    let (_, r9, _, e) = then_parts (string r8) _ (it, more) e in
+    let same : rows ≡ it.table = cc only e in
+    subst (λ (t : Table). SmallEffects t.nodes) same (table_small r1 rows r2 is_table)
+
+pub whole_small : (payload : Rest) (it : Question) → whole request.question payload ≡ Some it → SmallEffects it.table.nodes
+whole_small payload it e = go (request.question payload) refl
+  where
+    go : (read : Option (Question × Rest)) → request.question payload ≡ read → SmallEffects it.table.nodes
+    go None is = absurd (grind_qf only (e, is))
+    go (Some (other, rest)) is =
+        let same : other ≡ it = by rest.now refl in
+        subst (λ (q : Question). SmallEffects q.table.nodes) same (question_small payload other rest is)
+      where
+        by : (left : List ℕ) → rest.now ≡ left → other ≡ it
+        by [] none = grind_qf only (e, is, none)
+        by (_ ∷ _) some = absurd (grind_qf only (e, is, some))
+
+pub replies_are_answers : RepliesAreAnswers
+unfolding answer_decide
+replies_are_answers payload rest e = by_whole (whole request.question (record { now = payload })) refl
+  where
+    Result_of : Type 0
+    Result_of = (question : Question) × (whole request.question (record { now = payload }) ≡ Some question) × Accepted question
+      × (rest ≡ question.id ++ answer_bytes (reply question) ++ checks_bytes (checks question))
+    by_tests : (question : Question) → whole request.question (record { now = payload }) ≡ Some question
+        → (a : Bool) → question_within question ≡ a → (b : Bool) → is_bad question.table ≡ b
+        → (c : Bool) → is_bad_policy question.policy ≡ c → (d : Bool) → is_bad_server question.server ≡ d
+        → (question : Question) × (whole request.question (record { now = payload }) ≡ Some question) × Accepted question
+          × (rest ≡ question.id ++ answer_bytes (reply question) ++ checks_bytes (checks question))
+    by_tests question is false a _ _ _ _ _ _ = absurd (grind_qf only (e, is, a))
+    by_tests question is true a true b _ _ _ _ = absurd (grind_qf only (e, is, a, b))
+    by_tests question is true a false b true c _ _ = absurd (grind_qf only (e, is, a, b, c))
+    by_tests question is true a false b false c true d = absurd (grind_qf only (e, is, a, b, c, d))
+    by_tests question is true a false b false c false d =
+        (question, is,
+          record { within = a; good_table = b; good_policy = c; good_server = d; effects = whole_small (record { now = payload }) question is },
+          grind_qf only (e, is, a, b, c, d))
+    by_whole : (read : Option Question) → whole request.question (record { now = payload }) ≡ read
+        → (question : Question) × (whole request.question (record { now = payload }) ≡ Some question) × Accepted question
+          × (rest ≡ question.id ++ answer_bytes (reply question) ++ checks_bytes (checks question))
+    by_whole None is = absurd (grind_qf only (e, is))
+    by_whole (Some question) is =
+        by_tests question is (question_within question) refl (is_bad question.table) refl (is_bad_policy question.policy) refl
+          (is_bad_server question.server) refl

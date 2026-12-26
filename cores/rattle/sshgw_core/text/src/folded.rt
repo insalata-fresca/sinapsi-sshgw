@@ -1,0 +1,85 @@
+//! A string that is folded once, and the keys of its ends and of strings joined with them.
+
+use crate::lower;
+
+/// `KEY` of the string with these scalars
+pub fn fold(scalars: &[u32]) -> Vec<u16>
+    ensures { result ≡ specs.key_of scalars.now }
+{
+    let mut out = Vec::new();
+    for &c in scalars {
+        if c < 0x10000 {
+            out.push(lower(c as u16));
+        } else {
+            let d = c - 0x10000;
+            out.push(lower((0xD800 + d / 1024 % 1024) as u16));
+            out.push(lower((0xDC00 + d % 1024) as u16));
+        }
+    }
+    out
+}
+
+/// A place in a string: how many scalars, bytes and units stand before it
+#[derive(Drop, Clone, Copy)]
+pub struct Place {
+    pub scalar: usize,
+    pub byte: usize,
+    pub unit: usize,
+}
+
+/// Goes on from a place to the first one at `at` or behind it. `s` is the string with these scalars.
+pub fn next_place(s: &[u8], scalars: &[u32], from: Place, at: usize) -> Place
+    requires whole { specs.decode s.now ≡ Some scalars.now }
+    requires byte { from.byte ≡ length (specs.encode (take from.scalar scalars.now)) }
+    requires unit { from.unit ≡ length (specs.units (take from.scalar scalars.now)) }
+    ensures byte { result.byte ≡ length (specs.encode (take result.scalar scalars.now)) }
+    ensures unit { result.unit ≡ length (specs.units (take result.scalar scalars.now)) }
+{
+    let mut place = from;
+    while place.scalar < scalars.len() {
+        if at <= place.byte {
+            return place;
+        }
+        let c = scalars[place.scalar];
+        let bytes = if c < 0x80 {
+            1
+        } else if c < 0x800 {
+            2
+        } else if c < 0x10000 {
+            3
+        } else {
+            4
+        };
+        let units = if c < 0x10000 { 1 } else { 2 };
+        place = Place { scalar: place.scalar + 1, byte: place.byte + bytes, unit: place.unit + units };
+    }
+    place
+}
+
+/// The key of what stands from a place on: a part of the key of the whole string
+pub fn key_from<'a>(s: &[u8], scalars: &[u32], key: &'a [u16], place: Place) -> &'a [u16]
+    requires whole { specs.decode s.now ≡ Some scalars.now }
+    requires key { key.now ≡ specs.key_of scalars.now }
+    requires byte { place.byte ≡ length (specs.encode (take place.scalar scalars.now)) }
+    requires unit { place.unit ≡ length (specs.units (take place.scalar scalars.now)) }
+    ensures value { result.now ≡ specs.key (drop place.byte s.now) }
+    ensures text { specs.is_utf8 (drop place.byte s.now) ≡ true }
+{
+    key.split_at(place.unit).1
+}
+
+/// The key of `a` followed by `b`, from their keys
+pub fn join_keys(a: &[u8], b: &[u8], a_key: &[u16], b_key: &[u16]) -> Vec<u16>
+    requires texts { (specs.is_utf8 a.now ≡ true) × (specs.is_utf8 b.now ≡ true) }
+    requires keys { (a_key.now ≡ specs.key a.now) × (b_key.now ≡ specs.key b.now) }
+    ensures value { result ≡ specs.key (a.now ++ b.now) }
+{
+    let mut out = Vec::new();
+    for &u in a_key {
+        out.push(u);
+    }
+    for &v in b_key {
+        out.push(v);
+    }
+    out
+}

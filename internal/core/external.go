@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	p "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
 // Health is a snapshot. Failure keys contain only operation and category.
@@ -40,25 +40,6 @@ func (d *Decider) Health() *Health {
 	return &h
 }
 
-// Comparing reports whether this operation needs both replies.
-func (d *Decider) Comparing(op p.Op) bool {
-	e := d.external
-	return e != nil && e.compare && slices.Contains(e.hello.Ops, op)
-}
-
-// Alone reports whether an external core answers this operation unchecked.
-func (d *Decider) Alone(op p.Op) bool {
-	e := d.external
-	return e != nil && !e.compare && slices.Contains(e.hello.Ops, op)
-}
-
-func (e *external) route(op p.Op) Core {
-	if slices.Contains(e.hello.Ops, op) {
-		return e
-	}
-	return GoCore{}
-}
-
 func (e *external) Name() string {
 	name := "external:" + e.hello.Name
 	if e.compare {
@@ -68,11 +49,11 @@ func (e *external) Name() string {
 }
 
 func (e *external) Exchange(ctx context.Context, body []byte) ([]byte, error) {
-	if len(body) == 0 || !slices.Contains(e.hello.Ops, p.Op(body[0])) || len(body) > p.FrameLimit(p.Op(body[0])) {
+	if len(body) == 0 || !slices.Contains(e.hello.Ops, body[0]) || len(body) > p.MaxFrame {
 		return nil, ErrRefused
 	}
 	var answer []byte
-	err := e.ask(ctx, body, func(b []byte) error { answer = b; return nil })
+	err := e.ask(ctx, body, func(b []byte) error { answer = b; return validateBody(body, b) })
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +69,7 @@ func (d *Decider) Close() {
 
 type external struct {
 	settings
-	hello  p.Hello
+	hello  p.Response
 	cancel context.CancelFunc
 	done   chan struct{}
 	jobs   chan job
@@ -100,11 +81,11 @@ type external struct {
 	down chan struct{}
 }
 
-func (e *external) failure(op p.Op, kind string) {
+func (e *external) failure(op byte, kind string) {
 	e.mu.Lock()
-	e.health.Failures[op.String()+"."+kind]++
+	e.health.Failures[operation(op)+"."+kind]++
 	e.mu.Unlock()
-	log.Printf("decision core op=%s kind=%s", op, kind)
+	log.Printf("decision core op=%s kind=%s", operation(op), kind)
 }
 
 type disagreement struct{ digest string }
@@ -121,27 +102,27 @@ func QuestionSHA256(err error) string {
 	return ""
 }
 
-func (e *external) disagree(op p.Op, body []byte) error {
+func (e *external) disagree(op byte, body []byte) error {
 	digest := fmt.Sprintf("%x", sha256.Sum256(body))
 	e.mu.Lock()
-	e.health.Failures[op.String()+".disagreement"]++
+	e.health.Failures[operation(op)+".disagreement"]++
 	e.health.Disagreements++
 	e.mu.Unlock()
-	log.Printf("decision core op=%s kind=disagreement question_sha256=%s", op, digest)
+	log.Printf("decision core op=%s kind=disagreement question_sha256=%s", operation(op), digest)
 	return disagreement{digest}
 }
 
 var ErrBusy = errors.New("decision core busy")
 
 // Only the gateway's queue deadline indicates a shortage of slots.
-func (e *external) queueRefusal(caller context.Context, op p.Op) error {
+func (e *external) queueRefusal(caller context.Context, op byte) error {
 	if expired(caller) {
 		return ErrRefused
 	}
 	e.mu.Lock()
 	e.health.Busy++
 	e.mu.Unlock()
-	log.Printf("decision core op=%s kind=busy", op)
+	log.Printf("decision core op=%s kind=busy", operation(op))
 	return ErrBusy
 }
 
@@ -170,7 +151,7 @@ func timeoutKind(ctx context.Context) string {
 func (e *external) ask(parent context.Context, body []byte, check func([]byte) error) error {
 	queue, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	op := p.Op(body[0])
+	op := body[0]
 	e.mu.Lock()
 	down := e.down
 	e.mu.Unlock()
@@ -189,7 +170,7 @@ func (e *external) ask(parent context.Context, body []byte, check func([]byte) e
 		}
 		return err
 	}
-	return ErrRefused
+	return ErrMissing
 }
 
 // Only unsuccessful sessions incur backoff. Keep the rolling budget even

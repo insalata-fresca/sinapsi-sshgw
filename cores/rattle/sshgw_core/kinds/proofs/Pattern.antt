@@ -1,0 +1,25 @@
+-- The goals of the pattern program that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod Pattern ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use drop, length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌++◌
+from Rattle.core_kinds.specs.Sets use fits_pattern
+from native.List use drop_of_length-le
+from std.List use append-nil
+from std.Path use sym, ◌∙◌
+use Rattle.core_kinds.crate.needs as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_kinds.specs.Lemmas.Sound use earlier_back, pattern_complete, pattern_sound, row_is, sets_back
+
+pub pattern-row-ends-preserved {𝓁} : needs.pattern-row-ends-preserved-goal {𝓁}
+pattern-row-ends-preserved known =
+    grind (auto, row_is known.args.part.now known.args.next.now (drop known.ends.at known.args.v.now),
+      earlier_back known.args.part.now known.args.next.now known.at.result known.args.v.now)
+
+pub pattern-fits_pattern-returns-clause-exact {𝓁} : needs.pattern-fits_pattern-returns-clause-exact-goal {𝓁}
+pattern-fits_pattern-returns-clause-exact known =
+    let same : known.read.result ≡ fits_pattern known.args.parts.now known.args.v.now =
+      grind (auto, drop_of_length-le, append-nil) in
+    ( λ is. pattern_sound known.args.parts.now known.args.v.now (sym same ∙ is),
+      λ there. same ∙ pattern_complete known.args.parts.now known.args.v.now there )

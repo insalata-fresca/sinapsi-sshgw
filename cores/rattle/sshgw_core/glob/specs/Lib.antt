@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
+from native.List use replicate, set -- for the helpers at the end
 from std.List use map
 from Rattle.gate_glob.types use DStar, Lit, QMark, Star, Tok
 use Rattle.gate_text.specs as text
@@ -70,6 +71,28 @@ abbrev pub any : List (List ℕ) → List ℕ → Bool
 any [] key = false
 any (glob ∷ globs) key = matches (tokenize (text.key glob)) key || any globs key
 
+-- No prefix matches any more, so the program stops.
+abbrev pub is_dead : List Bool → Bool
+is_dead [] = true
+is_dead (r ∷ row) = not r && is_dead row
+
+-- The program reads each glob once.
+abbrev pub read_all : List (List ℕ) → List (List Tok)
+read_all [] = []
+read_all (glob ∷ globs) = tokenize (text.key glob) ∷ read_all globs
+
+abbrev pub any_read : List (List Tok) → List ℕ → Bool
+any_read [] key = false
+any_read (toks ∷ rest) key = matches toks key || any_read rest key
+
+-- Rule 1 alone.
+abbrev pub covers : List Tok → List ℕ → Bool
+covers toks key = get_or (rows toks key (start key)) (length key) false
+
+-- EXACT (section 8.1 of the text): rule 1, with UNITS in place of KEY on both sides.
+abbrev pub exact : (glob v : List ℕ) → Bool
+exact glob v = covers (tokenize (text.units_of glob)) (text.units_of v)
+
 -- ---- Section 4 as it is written: languages of tokens, and their concatenation
 
 -- No unit is `stop`.
@@ -94,3 +117,114 @@ Match toks key = (word : List ℕ) × (more : List ℕ) × (word ++ more ≡ key
 -- `matches` decides it.
 abbrev pub MatchesMeansMatch : Type 0
 MatchesMeansMatch = (toks : List Tok) (key : List ℕ) → (matches toks key ≡ true) ↔ Match toks key
+
+-- `exact` decides that the units of `v` are a word of the glob's tokens, with no final LF for free.
+abbrev pub ExactMeansTokens : Type 0
+ExactMeansTokens = (glob v : List ℕ) → (exact glob v ≡ true) ↔ Tokens (tokenize (text.units_of glob)) (text.units_of v)
+
+-- ======== For the program's helper functions only
+
+-- What the program does in place of the rows of `matches`: it keeps the places in the key that a match has reached.
+-- Nothing here says more than `matches`, so a reader can leave it out.
+
+-- ---- A matcher that reads tokens and units from the left
+
+-- Whether some first part of the units is a word of the token and `follows` holds of the rest.
+abbrev pub spread : Tok → (follows : List ℕ → Bool) → List ℕ → Bool
+spread tok follows [] = repeats tok && follows []
+spread tok follows (x ∷ xs) =
+  cond (repeats tok) (follows (x ∷ xs) || (allows tok x && spread tok follows xs)) (allows tok x && follows xs)
+
+-- `base` says what may follow the last token's word.
+abbrev pub left_to : (base : List ℕ → Bool) → List Tok → List ℕ → Bool
+left_to base [] = base
+left_to base (tok ∷ toks) = spread tok (left_to base toks)
+
+-- Nothing, or one LF
+abbrev pub ends : List ℕ → Bool
+ends [] = true
+ends (x ∷ []) = eqb x 10
+ends (x ∷ y ∷ rest) = false
+
+abbrev pub stops : List ℕ → Bool
+stops [] = true
+stops (_ ∷ _) = false
+
+-- ---- Places in the key
+
+-- Whether `follows` holds of what is behind one of the places.
+abbrev pub any_at : (follows : List ℕ → Bool) → (key : List ℕ) → (at : List ℕ) → Bool
+any_at follows key [] = false
+any_at follows key (p ∷ at) = follows (drop p key) || any_at follows key at
+
+abbrev pub all_within : (n : ℕ) → List ℕ → Bool
+all_within n [] = true
+all_within n (p ∷ at) = leb p n && all_within n at
+
+-- The one unit that a repeating token doesn't take
+abbrev pub stop_of : Tok → ℕ
+stop_of (Lit _) = 47
+stop_of QMark = 47
+stop_of Star = 47
+stop_of DStar = 10
+
+-- How many tokens at the start take one unit each
+abbrev pub run_length : List Tok → ℕ
+run_length [] = 0
+run_length (tok ∷ toks) = cond (repeats tok) 0 (suc (run_length toks))
+
+-- Whether the tokens, one unit each, match the first units.
+abbrev pub fits : List Tok → List ℕ → Bool
+fits [] key = true
+fits (tok ∷ run) [] = false
+fits (tok ∷ run) (x ∷ xs) = allows tok x && fits run xs
+
+-- The unit with which the run starts, if only one can
+abbrev pub lead_of : List Tok → ℕ
+lead_of [] = 0x10000
+lead_of (Lit u ∷ _) = u
+lead_of (QMark ∷ _) = 0x10000
+lead_of (Star ∷ _) = 0x10000
+lead_of (DStar ∷ _) = 0x10000
+
+-- The ends of `run` behind each place from `at` up to the first `stop`. The list is what stands from `at` on.
+abbrev pub scan : (stop : ℕ) → (run : List Tok) → (at : ℕ) → List ℕ → List ℕ
+scan stop run at [] = cond (fits run []) [ at + length run ] []
+scan stop run at (x ∷ xs) =
+  cond (fits run (x ∷ xs)) [ at + length run ] [] ++ cond (eqb x stop) [] (scan stop run (at + 1) xs)
+
+-- How many units stand before the first `stop`
+abbrev pub reach : (stop : ℕ) → List ℕ → ℕ
+reach stop [] = 0
+reach stop (x ∷ xs) = cond (eqb x stop) 0 (suc (reach stop xs))
+
+-- `scan` from each place, but not from one between `from` and `end`, which were read already
+abbrev pub widen : (stop : ℕ) → (run : List Tok) → (key : List ℕ) → (from end : ℕ) → (at : List ℕ) → List ℕ
+widen stop run key from end [] = []
+widen stop run key from end (p ∷ at) =
+  cond (leb from p && leb p end) (widen stop run key from end at)
+    (scan stop run p (drop p key) ++ widen stop run key p (p + reach stop (drop p key)) at)
+
+-- ---- Pairs of units side by side
+
+abbrev pub mark_of : (a b : ℕ) → ℕ
+mark_of a b = (a * 67 + b) % 4096
+
+abbrev pub pairs_from : (seen : List Bool) → (last : ℕ) → List ℕ → List Bool
+pairs_from seen last [] = seen
+pairs_from seen last (x ∷ xs) = pairs_from (set seen (mark_of last x) true) x xs
+
+abbrev pub pairs_in : List ℕ → List Bool
+pairs_in key = pairs_from (replicate 4096 false) 0 key
+
+abbrev pub is_marked : (seen : List Bool) → (last : Option ℕ) → ℕ → Bool
+is_marked seen None u = true
+is_marked seen (Some a) u = get_or seen (mark_of a u) false
+
+-- Whether each two units side by side in the glob have their mark.
+abbrev pub has_pairs : (seen : List Bool) → (last : Option ℕ) → List Tok → Bool
+has_pairs seen last [] = true
+has_pairs seen last (Lit u ∷ toks) = is_marked seen last u && has_pairs seen (Some u) toks
+has_pairs seen last (QMark ∷ toks) = has_pairs seen None toks
+has_pairs seen last (Star ∷ toks) = has_pairs seen None toks
+has_pairs seen last (DStar ∷ toks) = has_pairs seen None toks

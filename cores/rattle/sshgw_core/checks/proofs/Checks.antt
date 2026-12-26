@@ -1,0 +1,64 @@
+-- The functions whose specifications are opaque elsewhere.
+from RattleGenerated.Prelude use ThisTarget
+mod Checks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+use Rattle.core_checks.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, [], length, ℕ, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core_types.specs use PIPE_STDIN, has
+from Rattle.core_types.types use Link
+from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_checks.specs.Lemmas.LeftOut use rows_left_out
+from Rattle.core_checks.specs.Lemmas.Smaller use smaller_allows_less
+from Rattle.core_checks.specs.Promises use Promised, SameIfSmaller
+from Rattle.core_checks.specs.Rows use RowsLeftOut
+from native.List use get_elem?
+from std.Path use subst, sym
+from Rattle.core_checks.specs.Checks use forbidden_word, problem, read_stage, reads_pipe, walk_problem
+
+reads_at : (chain : List Link) (n : ℕ) (leaf : Link)
+    → get_elem? chain n ≡ Some leaf → suc n ≡ length chain → reads_pipe chain ≡ has leaf.flags PIPE_STDIN
+reads_at [] _ _ there _ = absurd (cc only there)
+reads_at (x ∷ []) zero leaf there _ = grind_qf only there
+reads_at (x ∷ []) (suc _) _ _ size = absurd (omega only size)
+reads_at (_ ∷ _ ∷ _) zero _ _ size = absurd (omega only size)
+reads_at (_ ∷ y ∷ rest) (suc n) leaf there size = reads_at (y ∷ rest) n leaf there (omega only size)
+
+last_reads : (chain : List Link) (leaf : Link)
+    → 0 < length chain → get_elem? chain (length chain - 1) ≡ Some leaf
+    → reads_pipe chain ≡ has leaf.flags PIPE_STDIN
+last_reads chain leaf some there = reads_at chain (length chain - 1) leaf there (omega only some)
+
+pub checks-reads_pipe {𝓁} : needs.checks-reads_pipe-needs {𝓁}
+checks-reads_pipe = grind (auto, last_reads)
+
+pub checks-forbidden_word {𝓁} : needs.checks-forbidden_word-needs {𝓁}
+unfolding forbidden_word
+checks-forbidden_word = grind auto
+
+pub checks-walk_problem {𝓁} : needs.checks-walk_problem-needs {𝓁}
+unfolding walk_problem
+checks-walk_problem = grind auto
+
+pub checks-problem {𝓁} : needs.checks-problem-needs {𝓁}
+unfolding problem
+checks-problem = grind auto
+
+pub checks-read_stage-prove {𝓁} : needs.checks-read_stage-prove-goal {𝓁}
+unfolding read_stage
+checks-read_stage-prove = grind_qf
+
+pub checks-read_stage-returns-clause-promises {𝓁} : needs.checks-read_stage-returns-clause-promises-goal {𝓁}
+checks-read_stage-returns-clause-promises known =
+    subst (Promised known.args.table.now known.args.stage.now known.args.pos known.args.units) (sym known.prove)
+      (kept known.args.table.now known.args.stage.now known.args.pos known.args.units)
+
+pub checks-read_stage-returns-clause-smaller {𝓁} : needs.checks-read_stage-returns-clause-smaller-goal {𝓁}
+checks-read_stage-returns-clause-smaller known =
+    subst (SameIfSmaller known.args.table.now known.args.stage.now known.args.pos known.args.units) (sym known.prove)
+      (smaller_allows_less known.args.table.now known.args.stage.now known.args.pos known.args.units)
+
+-- P4a isn't about one call, so no contract holds it.
+rows : RowsLeftOut
+rows = rows_left_out

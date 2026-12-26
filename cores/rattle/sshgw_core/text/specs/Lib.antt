@@ -53,6 +53,10 @@ key_of scalars = map lower (units scalars)
 abbrev pub key : List ℕ → List ℕ
 key bytes = elim (decode bytes) [ None ↦ [] | Some scalars ↦ key_of scalars ]
 
+-- UNITS of a string's bytes. A string that isn't UTF-8 has no units here, and no key.
+abbrev pub units_of : List ℕ → List ℕ
+units_of bytes = elim (decode bytes) [ None ↦ [] | Some scalars ↦ units scalars ]
+
 abbrev pub is_utf8 : List ℕ → Bool
 is_utf8 bytes = elim (decode bytes) [ None ↦ false | Some _ ↦ true ]
 

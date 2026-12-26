@@ -1,0 +1,202 @@
+-- Statements 1 and 2
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_lex.specs use EndsOutside, Quote, Segments, after_byte, after_bytes, lex, outside, peek
+from Rattle.gate_lex.specs.Lemmas.Closed use accepted_is_closed
+from Rattle.gate_split.specs.Cutting use Cut, Next, cut, cut_from, keep, leave, read
+from Rattle.gate_split.specs.Lemmas.Turns use Fits, Known, Stays, Turn, cuts, does, puts, state, turn_keep, turn_read, Way
+from Rattle.gate_split.specs.Statements use HoldsNoSeparator, IsSeparator, OnePart, PartsStand, Stand
+
+-- The same as `HoldsNoSeparator`, where some quote may be open before the part
+abbrev Holds : Quote → List ℕ → Type 0
+Holds from part =
+  (before sep after : List ℕ) → IsSeparator sep → before ++ sep ++ after ≡ part → (after_bytes from before).0 ≡ 0 → ⊥
+
+-- `first` is the end of a part. The part and the ones after it make up `rest`.
+abbrev pub Follow : Quote → (first : List ℕ) → (later : List (List ℕ)) → (rest : List ℕ) → Type 0
+Follow from first [] rest = (first ≡ rest) × Holds from first
+Follow from first (next ∷ later) rest =
+  (sep : List ℕ) × (after : List ℕ) × IsSeparator sep × (first ++ sep ++ after ≡ rest) × Holds from first
+  × ((after_bytes from first).0 ≡ 0) × Follow outside next later after
+
+abbrev pub Claim : Next → (quote : ℕ) → Cut → (rest : List ℕ) → Type 0
+Claim read quote it rest = Follow (quote, false) it.first it.later rest
+Claim keep quote it rest = Follow (quote, true) it.first it.later rest
+Claim leave quote it rest = (after : List ℕ) × (rest ≡ 38 ∷ after) × Follow outside it.first it.later after
+
+pub claim_stays : (next : Next) (quote : ℕ) (it : Cut) (rest : List ℕ) → Stays next → Claim next quote it rest →
+  Follow (state next quote) it.first it.later rest
+claim_stays read quote it rest stays claim = claim
+claim_stays keep quote it rest stays claim = claim
+claim_stays leave quote it rest stays claim = absurd stays
+
+-- The next byte of a part is the next byte of the text.
+pub same_next : (from : Quote) (first : List ℕ) (later : List (List ℕ)) (rest : List ℕ) (n : ℕ) → Follow from first later rest →
+  n ≢ 0 → eqb (peek first) n ≡ true → eqb (peek rest) n ≡ true
+same_next from [] later rest n follow some is = absurd (some (byte n is))
+  where
+    byte : (n : ℕ) → eqb 0 n ≡ true → n ≡ 0
+    byte n is = grind
+same_next from (x ∷ first) [] rest n follow some is = subst (λ rest. eqb (peek rest) n ≡ true) follow.0 is
+same_next from (x ∷ first) (next ∷ later) rest n follow some is = subst (λ rest. eqb (peek rest) n ≡ true) follow.3 is
+
+holds_nothing : (from : Quote) → Holds from []
+holds_nothing from [] sep after (inl semi) is out = absurd (short (ap length (ap (λ l. l ++ after) (sym semi) ∙ is)))
+  where
+    short : length ([ 59 ] ++ after) ≡ 0 → ⊥
+    short is = omega
+holds_nothing from [] sep after (inr amps) is out = absurd (short (ap length (ap (λ l. l ++ after) (sym amps) ∙ is)))
+  where
+    short : length ([ 38, 38 ] ++ after) ≡ 0 → ⊥
+    short is = omega
+holds_nothing from (x ∷ before) sep after sort is out = absurd (short (ap length is))
+  where
+    short : length (x ∷ before ++ sep ++ after) ≡ 0 → ⊥
+    short is = omega
+
+abbrev Plain : Quote → (b : ℕ) → (next : ℕ) → Type 0
+Plain from b next = from.0 ≡ 0 → (eqb b 59 ≡ false) × ((eqb b 38 && eqb next 38) ≡ false)
+
+holds_byte : (from : Quote) (b : ℕ) (first : List ℕ) → Plain from b (peek first) → Holds (after_byte from b) first → Holds from (b ∷ first)
+holds_byte from b first plain holds [] sep after (inl semi) is out =
+  clash b (ap peek (ap (λ l. l ++ after) (sym semi) ∙ is)) (plain out).0
+  where
+    clash : (b : ℕ) → 59 ≡ b → eqb b 59 ≡ false → ⊥
+    clash b one two = grind
+holds_byte from b first plain holds [] sep after (inr amps) is out =
+  let whole : 38 ∷ 38 ∷ after ≡ b ∷ first = ap (λ l. l ++ after) (sym amps) ∙ is in
+  clash b (peek first) (ap peek whole) (ap (λ l. peek (drop 1 l)) whole) (plain out).1
+  where
+    clash : (b n : ℕ) → 38 ≡ b → 38 ≡ n → (eqb b 38 && eqb n 38) ≡ false → ⊥
+    clash b n one two three = absurd (let x : eqb b 38 ≡ true = grind in let y : eqb n 38 ≡ true = grind in grind_qf)
+holds_byte from b first plain holds (x ∷ before) sep after sort is out =
+  holds before sep after sort (ap (drop 1) is)
+    (subst (λ x. (after_bytes (after_byte from x) before).0 ≡ 0) (ap peek is) out)
+
+follow_byte : (from : Quote) (b : ℕ) (first : List ℕ) (later : List (List ℕ)) (rest : List ℕ) → Plain from b (peek rest) →
+  Follow (after_byte from b) first later rest → Follow from (b ∷ first) later (b ∷ rest)
+follow_byte from b first later rest plain follow = go later follow (λ is. same_next (after_byte from b) first later rest 38 follow (some) is)
+  where
+    some : ◌≢◌ {A = ℕ} 38 0
+    some is = omega
+    plainer : (eqb (peek first) 38 ≡ true → eqb (peek rest) 38 ≡ true) → Plain from b (peek first)
+    plainer next out = ((plain out).0, logic (eqb b 38) (eqb (peek first) 38) (eqb (peek rest) 38) next (plain out).1)
+      where
+        logic : (x y z : Bool) → (y ≡ true → z ≡ true) → (x && z) ≡ false → (x && y) ≡ false
+        logic x y z one two = grind_qf
+    go : (later : List (List ℕ)) → Follow (after_byte from b) first later rest → (eqb (peek first) 38 ≡ true → eqb (peek rest) 38 ≡ true) →
+      Follow from (b ∷ first) later (b ∷ rest)
+    go [] it next = (ap (λ l. b ∷ l) it.0, holds_byte from b first (plainer next) it.1)
+    go (part ∷ later) it next =
+      (it.0, it.1, it.2, ap (λ l. b ∷ l) it.3, holds_byte from b first (plainer next) it.4, it.5, it.6)
+
+abbrev Whole : Quote → Cut → List ℕ → Type 0
+Whole from it rest = Follow from it.first it.later rest
+
+turned : (from : Quote) (two one b : ℕ) (rest : List ℕ) (way : Way) (after : Next) (quote : ℕ) (it : Cut) →
+  state after quote ≡ after_byte from b → Known way from two one b after quote rest → Claim after quote it rest →
+  Whole from (does way b it) (b ∷ rest)
+turned from two one b rest (puts odd) after quote it moves known claim =
+  follow_byte from b it.first it.later rest (λ out. ((known.1 out).0, (known.1 out).1))
+    (subst (λ from. Follow from it.first it.later rest) moves (claim_stays after quote it rest known.0 claim))
+turned from two one b rest cuts after quote it moves (none, settled, inl (semi, kind)) claim =
+  ([ 59 ], rest, inl refl, ap (λ b. b ∷ rest) (sym semi), holds_nothing from, none,
+    subst (λ from. Follow from it.first it.later rest) (sym (ap (λ after. state after quote) kind) ∙ settled)
+      (subst (λ after. Claim after quote it rest) kind claim))
+turned from two one b rest cuts after quote it moves (none, settled, inr (amp, kind)) claim =
+  let it' : (after : List ℕ) × (rest ≡ 38 ∷ after) × Follow outside it.first it.later after
+    = subst (λ after. Claim after quote it rest) kind claim in
+  ([ 38, 38 ], it'.0, inr refl, ap (λ b. b ∷ 38 ∷ it'.0) (sym amp) ∙ ap (λ l. b ∷ l) (sym it'.1), holds_nothing from, none, it'.2)
+
+of_turn : (from : Quote) (whole : Cut) (two one b : ℕ) (rest : List ℕ) (t : Turn from whole two one b rest) →
+  Claim t.after t.quote' (cut_from t.after t.quote' one b rest) rest → Whole from whole (b ∷ rest)
+of_turn from whole two one b rest t claim =
+  subst (λ it. Whole from it (b ∷ rest)) (sym t.is)
+    (turned from two one b rest t.way t.after t.quote' (cut_from t.after t.quote' one b rest) t.moves t.known claim)
+
+pub claims : (rest : List ℕ) (next : Next) (quote two one : ℕ) → Fits next quote rest →
+  Claim next quote (cut_from next quote two one rest) rest
+claims [] read quote two one fits = (refl, holds_nothing (quote, false))
+claims [] keep quote two one fits = (refl, holds_nothing (quote, true))
+claims [] leave quote two one fits = absurd grind
+claims (b ∷ rest) read quote two one fits =
+  let t = turn_read quote two one b rest in
+  of_turn (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest t (claims rest t.after t.quote' one b t.fits)
+claims (b ∷ rest) keep quote two one fits =
+  let t = turn_keep quote two one b rest fits in
+  of_turn (quote, true) (cut_from keep quote two one (b ∷ rest)) two one b rest t (claims rest t.after t.quote' one b t.fits)
+claims (b ∷ rest) leave quote two one fits =
+  (rest, ap (λ b. b ∷ rest) (amp fits.1),
+    subst (λ q. Follow (q, false) (cut_from read quote one b rest).first (cut_from read quote one b rest).later rest) fits.0
+      (claims rest read quote one b tt))
+  where
+    amp : eqb b 38 ≡ true → b ≡ 38
+    amp is = grind
+
+-- ---- From the byte on where a part begins
+
+pub after_both : (from : Quote) (one two : List ℕ) → after_bytes from (one ++ two) ≡ after_bytes (after_bytes from one) two
+after_both from [] two = refl
+after_both from (b ∷ one) two = after_both (after_byte from b) one two
+
+-- Only within quotes a "\" waits for the next byte.
+abbrev Sound : Quote → Type 0
+Sound from = from.0 ≡ 0 → from.1 ≡ false
+
+sound_byte : (quote : ℕ) (passed : Bool) (b : ℕ) → Sound (after_byte (quote, passed) b)
+sound_byte quote true b none = refl
+sound_byte quote false b none = go (eqb quote 0) (eqb b 39 || eqb b 34) (eqb quote 34 && eqb b 92) (eqb b quote) refl refl none
+  where
+    pick : (closed opens slash ends : Bool) → Quote
+    pick closed opens slash ends = cond closed (cond opens (b, false) outside) (cond slash (quote, true) (cond ends outside (quote, false)))
+    go : (closed opens slash ends : Bool) → eqb quote 0 ≡ closed → (eqb quote 34 && eqb b 92) ≡ slash →
+      (pick closed opens slash ends).0 ≡ 0 → (pick closed opens slash ends).1 ≡ false
+    go true true slash ends e1 e2 none = refl
+    go true false slash ends e1 e2 none = refl
+    go false opens true ends e1 e2 none = absurd grind
+    go false opens false true e1 e2 none = refl
+    go false opens false false e1 e2 none = refl
+
+sound_bytes : (from : Quote) (l : List ℕ) → Sound from → Sound (after_bytes from l)
+sound_bytes from [] sound = sound
+sound_bytes from (b ∷ l) sound = sound_bytes (after_byte from b) l (sound_byte from.0 from.1 b)
+
+pub settled : (l : List ℕ) → EndsOutside l → after_bytes outside l ≡ outside
+settled l out = λ i. (out i, sound_bytes outside l (λ none. refl) out i)
+
+stand : (later : List (List ℕ)) (before first rest : List ℕ) → EndsOutside before → Follow outside first later rest →
+  Stand before (first ∷ later) rest
+stand [] before first rest out follow =
+  (follow.0, out, follow.1,
+    λ segments ok. ap (λ (q : Quote). q.0) (after_both outside before first ∙ ap (λ q. after_bytes q first) (settled before out))
+      ∙ accepted_is_closed first segments ok)
+stand (next ∷ later) before first rest out (sep, after, sort, is, holds, ends, more) =
+  let joined : after_bytes outside (before ++ first) ≡ after_bytes outside first =
+    after_both outside before first ∙ ap (λ q. after_bytes q first) (settled before out) in
+  let whole : EndsOutside (before ++ first ++ sep) =
+    ap (λ (q : Quote). q.0) (after_both outside (before ++ first) sep
+      ∙ ap (λ q. after_bytes q sep) (joined ∙ settled first ends)) ∙ quiet sep sort in
+  (sep, after, sort, is, out, holds, ap (λ (q : Quote). q.0) joined ∙ ends,
+    stand later (before ++ first ++ sep) next after whole more)
+  where
+    quiet : (sep : List ℕ) → IsSeparator sep → (after_bytes outside sep).0 ≡ 0
+    quiet sep (inl semi) = ap (λ l. (after_bytes outside l).0) semi
+    quiet sep (inr amps) = ap (λ l. (after_bytes outside l).0) amps
+
+pub parts_stand : PartsStand
+parts_stand command =
+  stand (cut_from read 0 0 0 command).later [] (cut_from read 0 0 0 command).first command refl (claims command read 0 0 0 tt)
+
+pub one_part : OnePart
+one_part command none = go (cut command).0 (parts_stand command)
+  where
+    go : (parts : List (List ℕ)) → Stand [] parts command → parts ≡ [ command ]
+    go [] stands = absurd stands
+    go (part ∷ []) stands = ap (λ part. [ part ]) stands.0
+    go (part ∷ next ∷ later) (sep, after, sort, is, out, holds, ends, more) = absurd (none part sep after sort is ends)

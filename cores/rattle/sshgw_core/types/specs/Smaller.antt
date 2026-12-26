@@ -1,0 +1,41 @@
+-- P4 (section 10): `T'` is `T` after removing any nodes, options, `verbDirs` entries, or strings in `words` of an `Arg`
+-- or a `Part`. Everything else of a row stays: `plain`, flags, counts, slots, parts, classes and `bytes`.
+from RattleGenerated.Prelude use ◌≡◌
+from Rattle.core_types.specs.Lists use Pairwise, Within
+from Rattle.core_types.types use Arg, Node, Opt, Part, Table
+
+pub record SmallerPart (small large : Part) : Type 0 where
+  pub repeat : large.repeat ≡ small.repeat
+  pub lead : large.lead ≡ small.lead
+  pub class : large.class ≡ small.class
+  pub bytes : large.bytes ≡ small.bytes
+  pub words : Within ◌≡◌ small.words large.words
+
+pub record SmallerArg (small large : Arg) : Type 0 where
+  pub kind : large.kind ≡ small.kind
+  pub flags : large.flags ≡ small.flags
+  pub words : Within ◌≡◌ small.words large.words
+  pub parts : Pairwise SmallerPart small.parts large.parts
+
+pub record SmallerOption (small large : Opt) : Type 0 where
+  pub name : large.name ≡ small.name
+  pub mode : large.mode ≡ small.mode
+  pub effect : large.effect ≡ small.effect
+  pub flags : large.flags ≡ small.flags
+  pub needs : large.needs ≡ small.needs
+  pub plain : large.plain ≡ small.plain
+  pub arg : SmallerArg small.arg large.arg
+
+pub record SmallerNode (small large : Node) : Type 0 where
+  pub path : large.path ≡ small.path
+  pub kind : large.kind ≡ small.kind
+  pub effect : large.effect ≡ small.effect
+  pub flags : large.flags ≡ small.flags
+  pub min : large.min ≡ small.min
+  pub max : large.max ≡ small.max
+  pub slots : Pairwise SmallerArg small.slots large.slots
+  pub options : Within SmallerOption small.options large.options
+
+pub record SmallerTable (small large : Table) : Type 0 where
+  pub dirs : Within ◌≡◌ small.dirs large.dirs
+  pub nodes : Within SmallerNode small.nodes large.nodes

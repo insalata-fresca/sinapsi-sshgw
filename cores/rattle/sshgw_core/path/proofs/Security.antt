@@ -1,4 +1,4 @@
--- I1 and I2, from the definition of EVAL alone.
+-- I1, from the definition of EVAL alone.
 from RattleGenerated.Prelude use ThisTarget
 mod Security ⦃this_target : ThisTarget⦄ where
 
@@ -20,14 +20,6 @@ use Rattle.gate_path.specs as specs
 use Rattle.gate_glob.specs as glob
 use Rattle.gate_text.specs as text
 
-any-append : (xs ys : List (List ℕ)) (key : List ℕ) → glob.any (xs ++ ys) key ≡ (glob.any xs key || glob.any ys key)
-any-append [] ys key = refl
-any-append (x ∷ xs) ys key = or_assoc _ _ _ (any-append xs ys key)
-  where
-    or_assoc : (a b c : Bool) {d : Bool} → d ≡ (b || c) → (a || d) ≡ ((a || b) || c)
-    or_assoc true b c is = refl
-    or_assoc false b c is = is
-
 -- `decide` on what it asks of the lists.
 abbrev choose : (safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused : Bool) → ℕ
 choose safe_c safe_raw prot_c prot_raw no_allow allowed denied globally excused =
@@ -38,25 +30,11 @@ choose_unprotected : (sc sr pc pr na al dn gl ex : Bool) → choose sc sr pc pr 
   ((not sr && pr) ≡ false) × ((not sc && pc) ≡ false)
 choose_unprotected sc sr pc pr na al dn gl ex is = (grind_qf, grind_qf)
 
-choose_monotone : (sc sr pc pr na al dn gl ex pc' pr' dn' gl' : Bool) →
-  choose sc sr (pc || pc') (pr || pr') na al (dn || dn') (gl || gl') ex ≡ 0 → choose sc sr pc pr na al dn gl ex ≡ 0
-choose_monotone sc sr pc pr na al dn gl ex pc' pr' dn' gl' is = grind_qf
-
 decide_is : (raw c : List ℕ) (policy : Policy) → specs.decide raw c policy
   ≡ choose (specs.is_safe policy.safe c) (specs.is_safe policy.safe raw) (glob.any policy.protected c) (glob.any policy.protected raw)
     (eqb (length policy.allow) 0) (glob.any policy.allow c) (glob.any policy.deny c) (glob.any policy.global_deny c)
     (glob.any policy.global_allow c)
 decide_is raw c policy = refl
-
-decide_monotone : (raw c : List ℕ) (policy : Policy) (protected global_deny deny : List (List ℕ)) →
-  specs.decide raw c (specs.restricted policy protected global_deny deny) ≡ 0 → specs.decide raw c policy ≡ 0
-decide_monotone raw c policy protected global_deny deny is =
-  choose_monotone (specs.is_safe policy.safe c) (specs.is_safe policy.safe raw) (glob.any policy.protected c)
-    (glob.any policy.protected raw) (eqb (length policy.allow) 0) (glob.any policy.allow c) (glob.any policy.deny c)
-    (glob.any policy.global_deny c) (glob.any policy.global_allow c)
-    (glob.any protected c) (glob.any protected raw) (glob.any deny c) (glob.any global_deny c)
-    (rw (any-append policy.protected protected c, any-append policy.protected protected raw, any-append policy.deny deny c,
-      any-append policy.global_deny global_deny c) at is)
 
 abbrev staged : (bad_start bad_text wild : Bool) → (stack : Option (List (List ℕ))) → (raw : List ℕ) → Policy → ℕ × List ℕ
 staged bad_start bad_text wild stack raw policy =
@@ -77,22 +55,7 @@ staged_unprotected false false false (Some it) raw policy is =
     (glob.any policy.deny (text.key (specs.canonical it))) (glob.any policy.global_deny (text.key (specs.canonical it)))
     (glob.any policy.global_allow (text.key (specs.canonical it))) is
 
-staged_monotone : (s t w : Bool) (stack : Option (List (List ℕ))) (raw : List ℕ) (policy : Policy)
-  (protected global_deny deny : List (List ℕ)) →
-  (staged s t w stack raw (specs.restricted policy protected global_deny deny)).0 ≡ 0 → (staged s t w stack raw policy).0 ≡ 0
-staged_monotone true t w stack raw policy a b c is = is
-staged_monotone false true w stack raw policy a b c is = is
-staged_monotone false false true stack raw policy a b c is = is
-staged_monotone false false false None raw policy a b c is = is
-staged_monotone false false false (Some it) raw policy a b c is =
-  decide_monotone raw (text.key (specs.canonical it)) policy a b c is
-
 pub protected_dominance : specs.ProtectedDominance
 protected_dominance p policy is =
   staged_unprotected (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (not (text.is_utf8 p)) (specs.has_wildcard p)
     (specs.resolve [] (specs.split [] p)) (text.key p) policy is
-
-pub deny_monotonicity : specs.DenyMonotonicity
-deny_monotonicity p policy protected global_deny deny is =
-  staged_monotone (eqb (length p) 0 || not (eqb (get_or p 0 0) 47)) (not (text.is_utf8 p)) (specs.has_wildcard p)
-    (specs.resolve [] (specs.split [] p)) (text.key p) policy protected global_deny deny is
