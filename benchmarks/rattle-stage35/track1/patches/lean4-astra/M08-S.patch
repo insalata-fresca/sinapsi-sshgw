@@ -1,0 +1,14 @@
+--- a/Gate/Language.lean
++++ b/Gate/Language.lean
+@@ -118,8 +118,9 @@
+     if fd && xs.tail.head?.any digit && boundary rest then some rest else none
+   else
+     let ys := (if xs.head? == some 62 then xs.tail else xs).dropWhile space
+-    if ys.take 9 == [47,100,101,118,47,110,117,108,108] && boundary (ys.drop 9)
+-    then some (ys.drop 9) else none
++    if ys.take 9 == [47,100,101,118,47,110,117,108,108] then
++      if boundary (ys.drop 9) then some (ys.drop 9) else none
++    else some ys
+ 
+ abbrev Scan := Except (B × B) (Cursor × Bytes)
+ 

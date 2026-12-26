@@ -1,0 +1,22 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -423,9 +423,18 @@
+ def hi (n : Nat) : UInt8 := UInt8.ofNat (n / 256)
+ def lo (n : Nat) : UInt8 := UInt8.ofNat (n % 256)
+ 
++/-- Index of the first secret that is not skipped, counting from `k`; `dec` is the decision so far
++(2 allow, 1 approval, 0 deny), and a secret is skipped while it is an approval. -/
++def firstSecret (k : Nat) (dec : UInt8) : Bytes → Option Nat
++  | [] => none
++  | c :: cs =>
++    if c == 5 && dec != 1 then some k
++    else firstSecret (k + 1)
++      (if c == 3 || c == 4 then 0 else if (c == 1 || c == 2) && dec != 0 then 1 else dec) cs
++
+ /-- The verdict over the classes, one rule after the other: secret, then deny, then approval. -/
+ def judge (cls : Bytes) : Bytes :=
+-  match cls.findIdx? (· == 5) with
++  match firstSecret 0 2 cls with
+   | some k => [0, 0, 3, 1, 0, 0, hi k, lo k]
+   | none => match cls.findIdx? (fun c => c == 3 || c == 4) with
+     | some k => [0, 0, 3, 2, 0, 0, hi k, lo k]

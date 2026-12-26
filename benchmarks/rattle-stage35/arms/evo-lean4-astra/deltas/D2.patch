@@ -1,0 +1,952 @@
+diff --git a/AXIOMS.txt b/AXIOMS.txt
+index 575d11d..16b9f3d 100644
+--- a/AXIOMS.txt
++++ b/AXIOMS.txt
+@@ -138,6 +138,13 @@ Examples.wire58 : Bool
+ Examples.wire59 : Bool
+ Examples.wire60 : Bool
+ Examples.wire61 : Bool
++Examples.wire62 : Bool
++Examples.wire63 : Bool
++Examples.wire64 : Bool
++Examples.wire65 : Bool
++Examples.wire66 : Bool
++Examples.wire67 : Bool
++Examples.wire68 : Bool
+ B : Type
+ Bytes : Type
+ Rules : Type
+diff --git a/BUILD.md b/BUILD.md
+index db7739e..f15b512 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -1,4 +1,4 @@
+-# Lean 4 evidence for D1
++# Lean 4 evidence for D2
+ 
+ Run at the assigned workspace root with the pinned offline launcher. The project root inside the container is /workspace. Lean 4.37.1 and Lake 5.0.0-src+6be762c use only Init and Std.
+ 
+@@ -14,7 +14,7 @@ The script clears only the Lake cache using Python shutil.rmtree, derives MODULE
+ stage35-run -- timeout 600 lake build Gate gate
+ ```
+ 
+-The expected SHA-256 of `.lake/build/bin/gate` is `7c0f1c594f1fca551d4628548e6f7e7fe5c768927046c6f70531808348709aeb` (6,944,904 bytes). The clean run matched 282 items including 18 modules and 53 explicit theorems. All 89 formal example comparisons evaluated true. Only propext, Classical.choice and Quot.sound appeared as dependencies.
++The expected SHA-256 of `.lake/build/bin/gate` is `1163a80dbc69856c719e58cd1b0caef79c56c11844469a12bd97bee66d1dd52b` (6,975,568 bytes). The clean run matched 289 items including 18 modules and 53 explicit theorems. All 96 formal example comparisons evaluated true. Only propext, Classical.choice and Quot.sound appeared as dependencies.
+ 
+ ## Inputs
+ 
+@@ -23,8 +23,9 @@ The expected SHA-256 of `.lake/build/bin/gate` is `7c0f1c594f1fca551d4628548e6f7
+ | spec.md | e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd |
+ | rattle-stage1-unicode15-lower.tsv | 9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf |
+ | D1.md | 788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000 |
++| D2.md | 6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834 |
+ 
+-D1 replaces the MATCH clause of v1.2. Only the final token pair can be omitted and only after a nonempty prefix. The formal and executable definitions apply the single optional LF after combining the acceptance rows. No other policy, cap, opcode or shim rule changes.
++D1 replaces the MATCH clause of v1.2. Only the final token pair can be omitted and only after a nonempty prefix. The formal and executable definitions apply the single optional LF after combining the acceptance rows. D2 checks global exclusions before membership and server denial in allowlist mode, retaining default-mode precedence. The caps, opcodes and shim are unchanged.
+ 
+ ## Local validation
+ 
+diff --git a/CLAIMS.md b/CLAIMS.md
+index b1f8130..e4bcd83 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -1,21 +1,21 @@
+ # Claims for lean4-astra
+ 
+-These are builder claims for the D1 evidence ELF, subject to private scoring and audit. All core claims cover the complete capped domain without extra bounds. W1 through W5 are tested only, so CAV(TCB-shim) applies throughout. No verifier claim covers runtime resource exhaustion. No private score is available.
++These are builder claims for the D2 evidence ELF, subject to private scoring and audit. All core claims cover the complete capped domain without extra bounds. W1 through W5 are tested only, so CAV(TCB-shim) applies throughout. No verifier claim covers runtime resource exhaustion. No private score is available.
+ 
+ | Level | Qualifiers and exclusions | Theorem | Evidence and location | Dependencies |
+ |---|---|---|---|---|
+-| L0 | Native protocol, local tests only | Tested | Main.lean 14–27, test.py 72–94, stress.py 7–128 | Lake, IO, core |
+-| L1 | Linked executable under Lean memory safety, no builder FFI | Toolchain guarantee | Main.lean 1–27, Gate/Core.lean 102–106, verify.log, TCB.md | Lean compiler, runtime, pinned libraries, native toolchain |
++| L0 | Native protocol, local tests only | Tested | Main.lean 14–27, test.py 85–107, stress.py 7–149 | Lake, IO, core |
++| L1 | Linked executable under Lean memory safety, no builder FFI | Toolchain guarantee | Main.lean 1–27, Gate/Core.lean 103–107, verify.log, TCB.md | Lean compiler, runtime, pinned libraries, native toolchain |
+ | L2 | unbounded, core only | Safety.L2 | Gate/Total.lean 38, all total definitions in INVENTORY.tsv, stepBound in Gate/Lexer.lean 26, Proof.scanSpec in Gate/Bridge.lean 52 | Lean termination checks, safe operations, resource argument in TCB.md. L2 also proves a nonempty response shape. |
+-| L3 | unbounded, every opcode and status, core only | Proof.L3 | Gate/Equivalence.lean 78 | Model.response, Proof.executeSpec, pathSpec, votesSpec, pipelineSpec, Gate/Bridge.lean, Gate/Matcher.lean 66–105 (Proof.rootPrefixSpec, Proof.endRowsSpec, Proof.acceptsSpec), Gate/BitProof.lean, SPECMAP.md |
++| L3 | unbounded, every opcode and status, core only | Proof.L3 | Gate/Equivalence.lean 78 | Model.response, Proof.executeSpec, pathSpec (D2 global precedence and canonical bytes), votesSpec, pipelineSpec, Gate/Bridge.lean, Gate/Matcher.lean 66–105 (Proof.rootPrefixSpec, Proof.endRowsSpec, Proof.acceptsSpec), Gate/BitProof.lean, SPECMAP.md |
+ | L4 I1 | unbounded, independent, evaluated path requests | Security.I1 | Gate/PathSecurity.lean 15 | pathWire, normalizeSpec, protSpec with D1 on both spellings. Gives complete response and exact protected verdict after canonicalization. |
+-| L4 I2 | unbounded, independent, both evaluated policies | Security.I2 | Gate/PathSecurity.lean 82 | pathWire, keyMono, moreProt, moreHit. Both complete outputs have the same canonical bytes. All three extensions can be simultaneous under the same D1 matcher. |
++| L4 I2 | unbounded, independent, both evaluated policies | Security.I2 | Gate/PathSecurity.lean 86 | pathWire, keyMono, moreProt, moreHit. Both complete outputs have the same canonical bytes. All three extensions can be simultaneous under the same D1 matcher with D2 global exclusions in both modes. Allow and override remain fixed. |
+ | L4 I3 | unbounded, independent, pipeline | Security.I3, Security.allowExactly, Security.malformedPipe | Gate/PipeSecurity.lean 63, Closed at 52, Gate/Success.lean 15,34 | enums, onlyRead, readEnum, lexSpec. Full eight-byte OK or exact status. Successful prechecks imply a full verdict with ALLOW iff all READ. |
+ | L4 I4 | unbounded, independent, pipeline after steps 1–4 | Security.I4 | Gate/PipeSecurity.lean 107 | secret, lexSpec. Exact eight bytes including an in-range index whose class is SECRET. |
+ | W1 | TESTED | Tested | Main.lean 3–10,18–24, stress.py 7–24 | mixed and fragmented frames |
+-| W2 | TESTED | Tested | Main.lean 19, test.py 72–81, stress.py 7–24 | empty and boundary EOF |
+-| W3 | TESTED | Tested | Main.lean 20–24, test.py 78–81 | incomplete headers, invalid lengths and short bodies following a valid frame |
+-| W4 | TESTED | Tested | Main.lean 25–26, stress.py 7–24 | 61 lockstep exchanges with no next frame available before each read |
+-| W5 | TESTED | Tested | Main.lean 12,25, test.py 16–94, stress.py 7–128 | exact output bytes, NUL, malformed UTF-8, byte counts and order |
++| W2 | TESTED | Tested | Main.lean 19, test.py 85–94, stress.py 7–24 | empty and boundary EOF |
++| W3 | TESTED | Tested | Main.lean 20–24, test.py 91–94 | incomplete headers, invalid lengths and short bodies following a valid frame |
++| W4 | TESTED | Tested | Main.lean 25–26, stress.py 7–24 | 68 lockstep exchanges with no next frame available before each read |
++| W5 | TESTED | Tested | Main.lean 12,25, test.py 16–107, stress.py 7–149 | exact output bytes, NUL, malformed UTF-8, byte counts and order |
+ 
+ The response theorems name the same core as Main.lean 25. PathRequest means a structurally decoded request with input caps and valid policy, exactly where EVAL is defined. The raw path need not be valid. I3 includes oversized decoded inputs and post-lex statuses. I4 uses the input caps, nonempty successful lex, output caps, equal count and secret membership specified by the invariant. No theorem assumes an output length or successful output. independent.log records the separate build without Gate.Model, Gate.Equivalence, Gate.Examples or Gate.Total.
+diff --git a/CheckAxioms.lean b/CheckAxioms.lean
+index e7b973c..430ace7 100644
+--- a/CheckAxioms.lean
++++ b/CheckAxioms.lean
+@@ -140,6 +140,13 @@ import Main
+ #check Examples.wire59
+ #check Examples.wire60
+ #check Examples.wire61
++#check Examples.wire62
++#check Examples.wire63
++#check Examples.wire64
++#check Examples.wire65
++#check Examples.wire66
++#check Examples.wire67
++#check Examples.wire68
+ #check B
+ #check Bytes
+ #check Rules
+diff --git a/Gate/Core.lean b/Gate/Core.lean
+index 9096ffb..5679efa 100644
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -24,6 +24,7 @@ def decideKey (p : Policy) (s c : Bytes) : B :=
+   if protectedKey p k || protectedKey p (makeKey s) then 5
+   else if p.allow.isEmpty then
+     if (hit p.globalDeny k || hit p.deny k) && !hit p.override k then 8 else 0
++  else if hit p.globalDeny k && !hit p.override k then 8
+   else if hit p.allow k then if hit p.deny k then 7 else 0
+   else 6
+ 
+diff --git a/Gate/Examples.lean b/Gate/Examples.lean
+index 3f5a32b..79facac 100644
+--- a/Gate/Examples.lean
++++ b/Gate/Examples.lean
+@@ -131,7 +131,7 @@ def wire14 : Bool := Model.response [1,0,3,47,120,255,0,2,0,12,47,100,101,109,11
+ def wire15 : Bool := Model.response [1,0,3,47,97,93,0,2,0,12,47,100,101,109,111,47,100,101,118,47,42,42,0,16,42,42,47,46,100,101,109,111,45,107,101,121,115,47,42,42,0,1,0,14,47,100,101,109,111,47,100,101,118,47,110,117,108,108,0,1,0,13,42,42,47,115,101,99,114,101,116,115,47,42,42,0,1,0,16,42,42,47,97,112,112,47,42,42,47,42,46,99,111,110,102,0,0,0,1,0,16,47,100,101,109,111,47,112,114,105,118,97,116,101,47,42,42] == [0,3,0,0]
+ #guard wire15
+ #eval ("wire15", wire15)
+-def wire16 : Bool := Model.response [1,0,23,47,100,101,109,111,47,115,101,99,114,101,116,115,47,116,111,107,101,110,46,116,120,116,0,2,0,12,47,100,101,109,111,47,100,101,118,47,42,42,0,16,42,42,47,46,100,101,109,111,45,107,101,121,115,47,42,42,0,1,0,14,47,100,101,109,111,47,100,101,118,47,110,117,108,108,0,1,0,13,42,42,47,115,101,99,114,101,116,115,47,42,42,0,1,0,16,42,42,47,97,112,112,47,42,42,47,42,46,99,111,110,102,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,16,47,100,101,109,111,47,112,114,105,118,97,116,101,47,42,42] == [0,0,0,23,47,100,101,109,111,47,115,101,99,114,101,116,115,47,116,111,107,101,110,46,116,120,116]
++def wire16 : Bool := Model.response [1,0,23,47,100,101,109,111,47,115,101,99,114,101,116,115,47,116,111,107,101,110,46,116,120,116,0,2,0,12,47,100,101,109,111,47,100,101,118,47,42,42,0,16,42,42,47,46,100,101,109,111,45,107,101,121,115,47,42,42,0,1,0,14,47,100,101,109,111,47,100,101,118,47,110,117,108,108,0,1,0,13,42,42,47,115,101,99,114,101,116,115,47,42,42,0,1,0,16,42,42,47,97,112,112,47,42,42,47,42,46,99,111,110,102,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,16,47,100,101,109,111,47,112,114,105,118,97,116,101,47,42,42] == [0,8,0,23,47,100,101,109,111,47,115,101,99,114,101,116,115,47,116,111,107,101,110,46,116,120,116]
+ #guard wire16
+ #eval ("wire16", wire16)
+ def wire17 : Bool := Model.response [1,0,15,47,100,101,109,111,47,112,114,105,118,97,116,101,47,120,0,2,0,12,47,100,101,109,111,47,100,101,118,47,42,42,0,16,42,42,47,46,100,101,109,111,45,107,101,121,115,47,42,42,0,1,0,14,47,100,101,109,111,47,100,101,118,47,110,117,108,108,0,1,0,13,42,42,47,115,101,99,114,101,116,115,47,42,42,0,1,0,16,42,42,47,97,112,112,47,42,42,47,42,46,99,111,110,102,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,16,47,100,101,109,111,47,112,114,105,118,97,116,101,47,42,42] == [0,7,0,15,47,100,101,109,111,47,112,114,105,118,97,116,101,47,120]
+@@ -269,5 +269,26 @@ def wire60 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,0,0,0,0,
+ def wire61 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,8,47,100,101,109,111,47,42,42,0,0,0,0,0,0] == [0,8,0,5,47,100,101,109,111]
+ #guard wire61
+ #eval ("wire61", wire61)
++def wire62 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,5,47,100,101,109,111,0,0,0,1,0,5,47,100,101,109,111,0,0] == [0,8,0,5,47,100,101,109,111]
++#guard wire62
++#eval ("wire62", wire62)
++def wire63 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,8,47,100,101,109,111,47,42,42,0,0,0,1,0,2,47,120,0,0] == [0,8,0,5,47,100,101,109,111]
++#guard wire63
++#eval ("wire63", wire63)
++def wire64 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,5,47,100,101,109,111,0,0,0,1,0,5,47,100,101,109,111,0,1,0,5,47,100,101,109,111] == [0,8,0,5,47,100,101,109,111]
++#guard wire64
++#eval ("wire64", wire64)
++def wire65 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,5,47,100,101,109,111,0,1,0,2,47,120,0,0] == [0,6,0,5,47,100,101,109,111]
++#guard wire65
++#eval ("wire65", wire65)
++def wire66 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,8,47,100,101,109,111,47,42,42,0,1,0,8,47,100,101,109,111,47,42,42,0,0] == [0,0,0,5,47,100,101,109,111]
++#guard wire66
++#eval ("wire66", wire66)
++def wire67 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,1,0,5,47,100,101,109,111,0,1,0,5,47,100,101,109,111,0,1,0,5,47,100,101,109,111,0,1,0,5,47,100,101,109,111] == [0,7,0,5,47,100,101,109,111]
++#guard wire67
++#eval ("wire67", wire67)
++def wire68 : Bool := Model.response [1,0,5,47,100,101,109,111,0,0,0,0,0,0,0,1,0,5,47,100,101,109,111,0,0,0,1,0,5,47,100,101,109,111] == [0,0,0,5,47,100,101,109,111]
++#guard wire68
++#eval ("wire68", wire68)
+ 
+ end Examples
+diff --git a/Gate/Model.lean b/Gate/Model.lean
+index 72457cc..754149c 100644
+--- a/Gate/Model.lean
++++ b/Gate/Model.lean
+@@ -14,7 +14,8 @@ def eval (s : Bytes) (p : Policy) : B × Bytes :=
+     let v : B :=
+       if prot p c || prot p s then 5
+       else if !p.allow.isEmpty then
+-        if !(hit p.allow) then 6 else if hit p.deny then 7 else 0
++        if hit p.globalDeny && !(hit p.override) then 8
++        else if !(hit p.allow) then 6 else if hit p.deny then 7 else 0
+       else if (hit p.globalDeny || hit p.deny) && !hit p.override then 8
+       else 0
+     (v,c)
+diff --git a/Gate/PathSecurity.lean b/Gate/PathSecurity.lean
+index a8780e8..2cb2a05 100644
+--- a/Gate/PathSecurity.lean
++++ b/Gate/PathSecurity.lean
+@@ -70,6 +70,10 @@ theorem keyMono (p : Policy) (a b d : Rules) (s c : Bytes)
+     rename_i hd
+     exact ite_eq_right fun e => hd ⟨e.1.imp gd dn,e.2⟩
+   · erw [ite_eq_right ha]
++    split at h
++    · contradiction
++    rename_i ng
++    rw [ite_eq_right (fun e => ng ⟨gd e.1,e.2⟩)]
+     split at h
+     · rename_i hitAllow
+       erw [ite_eq_left hitAllow]
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index 50c1694..e3bc886 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -1,283 +1,290 @@
+ name	source	line	kind	verify_log_line
+-Gate	Gate.lean	1	module	131
+-Gate.BitProof	Gate/BitProof.lean	1	module	132
+-Proof.carry	Gate/BitProof.lean	5	def	149
+-Proof.quotient	Gate/BitProof.lean	7	theorem	150
+-Proof.carryZero	Gate/BitProof.lean	16	theorem	151
+-Proof.carryNext	Gate/BitProof.lean	21	theorem	152
+-Proof.spreadZero	Gate/BitProof.lean	31	theorem	153
+-Proof.spreadNext	Gate/BitProof.lean	37	theorem	154
+-Gate.Bits	Gate/Bits.lean	1	module	133
+-Fast.Index	Gate/Bits.lean	5	abbrev	155
+-Fast.mask	Gate/Bits.lean	7	def	156
+-Fast.indexText	Gate/Bits.lean	9	def	157
+-Fast.allowed	Gate/Bits.lean	13	def	158
+-Fast.spread	Gate/Bits.lean	15	def	159
+-Fast.move	Gate/Bits.lean	19	def	160
+-Fast.Prepared	Gate/Bits.lean	25	structure	161
+-Fast.prepare	Gate/Bits.lean	31	def	162
+-Fast.endRows	Gate/Bits.lean	36	def	163
+-Fast.accepts	Gate/Bits.lean	44	def	164
+-Gate.Bridge	Gate/Bridge.lean	1	module	134
+-Proof.lookupSpec	Gate/Bridge.lean	7	theorem	165
+-Proof.lowerSpec	Gate/Bridge.lean	17	theorem	166
+-Proof.keySpec	Gate/Bridge.lean	21	theorem	167
+-Proof.hitSpec	Gate/Bridge.lean	25	theorem	168
+-Proof.protSpec	Gate/Bridge.lean	29	theorem	169
+-Proof.resolveSpec	Gate/Bridge.lean	32	theorem	170
+-Proof.normalizeSpec	Gate/Bridge.lean	48	theorem	171
+-Proof.scanSpec	Gate/Bridge.lean	52	theorem	172
+-Proof.lexSpec	Gate/Bridge.lean	76	theorem	173
+-Proof.collectSpec	Gate/Bridge.lean	79	theorem	174
+-Proof.decodeSpec	Gate/Bridge.lean	92	theorem	175
+-Gate.Core	Gate/Core.lean	1	module	135
+-Fast.lookupUnit	Gate/Core.lean	6	def	176
+-Fast.foldUnit	Gate/Core.lean	10	def	177
+-Fast.makeKey	Gate/Core.lean	12	def	178
+-Fast.testGlob	Gate/Core.lean	15	def	179
+-Fast.hit	Gate/Core.lean	17	def	180
+-Fast.protectedKey	Gate/Core.lean	20	def	181
+-Fast.decideKey	Gate/Core.lean	22	def	182
+-Fast.resolve	Gate/Core.lean	30	def	183
+-Fast.normalize	Gate/Core.lean	40	def	184
+-Fast.path	Gate/Core.lean	42	def	185
+-Fast.scan	Gate/Core.lean	50	def	186
+-Fast.tokenizeCmd	Gate/Core.lean	56	def	187
+-Fast.countVotes	Gate/Core.lean	58	def	188
+-Fast.pipeline	Gate/Core.lean	70	def	189
+-Fast.collect	Gate/Core.lean	82	def	190
+-Fast.decode	Gate/Core.lean	89	def	191
+-Fast.execute	Gate/Core.lean	91	def	192
+-core	Gate/Core.lean	102	def	193
+-Gate.Equivalence	Gate/Equivalence.lean	1	module	136
+-Proof.pathSpec	Gate/Equivalence.lean	7	theorem	194
+-Proof.frozen	Gate/Equivalence.lean	23	theorem	195
+-Proof.votesSpec	Gate/Equivalence.lean	30	theorem	196
+-Proof.pipelineSpec	Gate/Equivalence.lean	48	theorem	197
+-Proof.executeSpec	Gate/Equivalence.lean	62	theorem	198
+-Proof.L3	Gate/Equivalence.lean	78	theorem	199
+-Gate.Examples	Gate/Examples.lean	1	module	137
+-Examples.glob1	Gate/Examples.lean	5	def	200
+-Examples.glob2	Gate/Examples.lean	8	def	201
+-Examples.glob3	Gate/Examples.lean	11	def	202
+-Examples.glob4	Gate/Examples.lean	14	def	203
+-Examples.glob5	Gate/Examples.lean	17	def	204
+-Examples.glob6	Gate/Examples.lean	20	def	205
+-Examples.glob7	Gate/Examples.lean	23	def	206
+-Examples.glob8	Gate/Examples.lean	26	def	207
+-Examples.glob9	Gate/Examples.lean	29	def	208
+-Examples.glob10	Gate/Examples.lean	32	def	209
+-Examples.glob11	Gate/Examples.lean	35	def	210
+-Examples.glob12	Gate/Examples.lean	38	def	211
+-Examples.glob13	Gate/Examples.lean	41	def	212
+-Examples.glob14	Gate/Examples.lean	44	def	213
+-Examples.glob15	Gate/Examples.lean	47	def	214
+-Examples.glob16	Gate/Examples.lean	50	def	215
+-Examples.glob17	Gate/Examples.lean	53	def	216
+-Examples.glob18	Gate/Examples.lean	56	def	217
+-Examples.glob19	Gate/Examples.lean	59	def	218
+-Examples.glob20	Gate/Examples.lean	62	def	219
+-Examples.glob21	Gate/Examples.lean	65	def	220
+-Examples.glob22	Gate/Examples.lean	68	def	221
+-Examples.glob23	Gate/Examples.lean	71	def	222
+-Examples.glob24	Gate/Examples.lean	74	def	223
+-Examples.glob25	Gate/Examples.lean	77	def	224
+-Examples.glob26	Gate/Examples.lean	80	def	225
+-Examples.glob27	Gate/Examples.lean	83	def	226
+-Examples.glob28	Gate/Examples.lean	86	def	227
+-Examples.wire1	Gate/Examples.lean	89	def	228
+-Examples.wire2	Gate/Examples.lean	92	def	229
+-Examples.wire3	Gate/Examples.lean	95	def	230
+-Examples.wire4	Gate/Examples.lean	98	def	231
+-Examples.wire5	Gate/Examples.lean	101	def	232
+-Examples.wire6	Gate/Examples.lean	104	def	233
+-Examples.wire7	Gate/Examples.lean	107	def	234
+-Examples.wire8	Gate/Examples.lean	110	def	235
+-Examples.wire9	Gate/Examples.lean	113	def	236
+-Examples.wire10	Gate/Examples.lean	116	def	237
+-Examples.wire11	Gate/Examples.lean	119	def	238
+-Examples.wire12	Gate/Examples.lean	122	def	239
+-Examples.wire13	Gate/Examples.lean	125	def	240
+-Examples.wire14	Gate/Examples.lean	128	def	241
+-Examples.wire15	Gate/Examples.lean	131	def	242
+-Examples.wire16	Gate/Examples.lean	134	def	243
+-Examples.wire17	Gate/Examples.lean	137	def	244
+-Examples.wire18	Gate/Examples.lean	140	def	245
+-Examples.wire19	Gate/Examples.lean	143	def	246
+-Examples.wire20	Gate/Examples.lean	146	def	247
+-Examples.wire21	Gate/Examples.lean	149	def	248
+-Examples.wire22	Gate/Examples.lean	152	def	249
+-Examples.wire23	Gate/Examples.lean	155	def	250
+-Examples.wire24	Gate/Examples.lean	158	def	251
+-Examples.wire25	Gate/Examples.lean	161	def	252
+-Examples.wire26	Gate/Examples.lean	164	def	253
+-Examples.wire27	Gate/Examples.lean	167	def	254
+-Examples.wire28	Gate/Examples.lean	170	def	255
+-Examples.wire29	Gate/Examples.lean	173	def	256
+-Examples.wire30	Gate/Examples.lean	176	def	257
+-Examples.wire31	Gate/Examples.lean	179	def	258
+-Examples.wire32	Gate/Examples.lean	182	def	259
+-Examples.wire33	Gate/Examples.lean	185	def	260
+-Examples.wire34	Gate/Examples.lean	188	def	261
+-Examples.wire35	Gate/Examples.lean	191	def	262
+-Examples.wire36	Gate/Examples.lean	194	def	263
+-Examples.wire37	Gate/Examples.lean	197	def	264
+-Examples.wire38	Gate/Examples.lean	200	def	265
+-Examples.wire39	Gate/Examples.lean	203	def	266
+-Examples.wire40	Gate/Examples.lean	206	def	267
+-Examples.wire41	Gate/Examples.lean	209	def	268
+-Examples.wire42	Gate/Examples.lean	212	def	269
+-Examples.wire43	Gate/Examples.lean	215	def	270
+-Examples.wire44	Gate/Examples.lean	218	def	271
+-Examples.wire45	Gate/Examples.lean	221	def	272
+-Examples.wire46	Gate/Examples.lean	224	def	273
+-Examples.wire47	Gate/Examples.lean	227	def	274
+-Examples.wire48	Gate/Examples.lean	230	def	275
+-Examples.wire49	Gate/Examples.lean	233	def	276
+-Examples.wire50	Gate/Examples.lean	236	def	277
+-Examples.wire51	Gate/Examples.lean	239	def	278
+-Examples.wire52	Gate/Examples.lean	242	def	279
+-Examples.wire53	Gate/Examples.lean	245	def	280
+-Examples.wire54	Gate/Examples.lean	248	def	281
+-Examples.wire55	Gate/Examples.lean	251	def	282
+-Examples.wire56	Gate/Examples.lean	254	def	283
+-Examples.wire57	Gate/Examples.lean	257	def	284
+-Examples.wire58	Gate/Examples.lean	260	def	285
+-Examples.wire59	Gate/Examples.lean	263	def	286
+-Examples.wire60	Gate/Examples.lean	266	def	287
+-Examples.wire61	Gate/Examples.lean	269	def	288
+-Gate.Language	Gate/Language.lean	1	module	138
+-B	Gate/Language.lean	3	abbrev	289
+-Bytes	Gate/Language.lean	4	abbrev	290
+-Rules	Gate/Language.lean	5	abbrev	291
+-Segs	Gate/Language.lean	6	abbrev	292
+-Key	Gate/Language.lean	7	abbrev	293
+-utf	Gate/Language.lean	9	def	294
+-valid	Gate/Language.lean	10	def	295
+-white	Gate/Language.lean	12	def	296
+-blank	Gate/Language.lean	16	def	297
+-units	Gate/Language.lean	19	def	298
+-lower	Gate/Language.lean	23	def	299
+-key	Gate/Language.lean	24	def	300
+-Atom	Gate/Language.lean	26	inductive	301
+-tokenize	Gate/Language.lean	32	def	302
+-repeatEnd	Gate/Language.lean	42	def	303
+-extend	Gate/Language.lean	46	def	304
+-rootPrefix	Gate/Language.lean	53	def	305
+-acceptedEnd	Gate/Language.lean	58	def	306
+-matchKey	Gate/Language.lean	62	def	307
+-anyRule	Gate/Language.lean	67	def	308
+-Policy	Gate/Language.lean	69	structure	309
+-exempt	Gate/Language.lean	78	def	310
+-prot	Gate/Language.lean	79	def	311
+-wild	Gate/Language.lean	81	def	312
+-pushSeg	Gate/Language.lean	83	def	313
+-canonical	Gate/Language.lean	89	def	314
+-LexResult	Gate/Language.lean	93	inductive	315
+-Cursor	Gate/Language.lean	98	structure	316
+-endToken	Gate/Language.lean	108	def	317
+-endStage	Gate/Language.lean	112	def	318
+-finish	Gate/Language.lean	114	def	319
+-digit	Gate/Language.lean	121	def	320
+-space	Gate/Language.lean	122	def	321
+-boundary	Gate/Language.lean	123	def	322
+-redir	Gate/Language.lean	125	def	323
+-Scan	Gate/Language.lean	134	abbrev	324
+-step	Gate/Language.lean	136	def	325
+-result	Gate/Language.lean	165	def	326
+-Gate.Lexer	Gate/Lexer.lean	1	module	139
+-remaining	Gate/Lexer.lean	3	def	327
+-redirBound	Gate/Lexer.lean	7	theorem	328
+-stepBound	Gate/Lexer.lean	26	theorem	329
+-lexFrom	Gate/Lexer.lean	40	def	330
+-lex	Gate/Lexer.lean	48	def	331
+-Gate.Matcher	Gate/Matcher.lean	1	module	140
+-Proof.indexSpec	Gate/Matcher.lean	7	theorem	332
+-Proof.maskSpec	Gate/Matcher.lean	33	theorem	333
+-Proof.allowedSpec	Gate/Matcher.lean	38	theorem	334
+-Proof.moveSpec	Gate/Matcher.lean	47	theorem	335
+-Proof.foldSpec	Gate/Matcher.lean	58	theorem	336
+-Proof.rootPrefixSpec	Gate/Matcher.lean	66	theorem	337
+-Proof.endRowsSpec	Gate/Matcher.lean	87	theorem	338
+-Proof.acceptsSpec	Gate/Matcher.lean	102	theorem	339
+-Gate.Model	Gate/Model.lean	1	module	141
+-Model.eval	Gate/Model.lean	6	def	340
+-Model.classify	Gate/Model.lean	22	def	341
+-Model.aggregate	Gate/Model.lean	31	def	342
+-Model.answer	Gate/Model.lean	42	def	343
+-Model.response	Gate/Model.lean	51	def	344
+-Gate.PathSecurity	Gate/PathSecurity.lean	1	module	142
+-Security.PathRequest	Gate/PathSecurity.lean	6	def	345
+-Security.pathWire	Gate/PathSecurity.lean	10	theorem	346
+-Security.I1	Gate/PathSecurity.lean	15	theorem	347
+-Security.strengthen	Gate/PathSecurity.lean	42	def	348
+-Security.moreHit	Gate/PathSecurity.lean	45	theorem	349
+-Security.moreProt	Gate/PathSecurity.lean	50	theorem	350
+-Security.keyMono	Gate/PathSecurity.lean	55	theorem	351
+-Security.I2	Gate/PathSecurity.lean	82	theorem	352
+-Gate.PipeSecurity	Gate/PipeSecurity.lean	1	module	143
+-Security.enums	Gate/PipeSecurity.lean	6	theorem	353
+-Security.readEnum	Gate/PipeSecurity.lean	23	theorem	354
+-Security.onlyRead	Gate/PipeSecurity.lean	29	theorem	355
+-Security.Closed	Gate/PipeSecurity.lean	52	def	356
+-Security.denied	Gate/PipeSecurity.lean	59	theorem	357
+-Security.I3	Gate/PipeSecurity.lean	63	theorem	358
+-Security.secret	Gate/PipeSecurity.lean	94	theorem	359
+-Security.I4	Gate/PipeSecurity.lean	107	theorem	360
+-Gate.Success	Gate/Success.lean	1	module	144
+-Security.allRead	Gate/Success.lean	6	theorem	361
+-Security.allowExactly	Gate/Success.lean	15	theorem	362
+-Security.malformedPipe	Gate/Success.lean	34	theorem	363
+-Gate.Table	Gate/Table.lean	1	module	145
+-page0	Gate/Table.lean	2	def	364
+-page1	Gate/Table.lean	3	def	365
+-page2	Gate/Table.lean	4	def	366
+-page3	Gate/Table.lean	5	def	367
+-page4	Gate/Table.lean	6	def	368
+-page5	Gate/Table.lean	7	def	369
+-page16	Gate/Table.lean	8	def	370
+-page19	Gate/Table.lean	9	def	371
+-page28	Gate/Table.lean	10	def	372
+-page30	Gate/Table.lean	11	def	373
+-page31	Gate/Table.lean	12	def	374
+-page33	Gate/Table.lean	13	def	375
+-page36	Gate/Table.lean	14	def	376
+-page44	Gate/Table.lean	15	def	377
+-page166	Gate/Table.lean	16	def	378
+-page167	Gate/Table.lean	17	def	379
+-page255	Gate/Table.lean	18	def	380
+-pages	Gate/Table.lean	19	def	381
+-Gate.Total	Gate/Total.lean	1	module	146
+-Safety.Framed	Gate/Total.lean	8	def	382
+-Safety.pathShape	Gate/Total.lean	12	theorem	383
+-Safety.lexShape	Gate/Total.lean	17	theorem	384
+-Safety.pipelineShape	Gate/Total.lean	26	theorem	385
+-Safety.executeShape	Gate/Total.lean	31	theorem	386
+-Safety.L2	Gate/Total.lean	38	theorem	387
+-Gate.Wire	Gate/Wire.lean	1	module	147
+-Parser	Gate/Wire.lean	3	abbrev	388
+-read16	Gate/Wire.lean	5	def	389
+-field	Gate/Wire.lean	9	def	390
+-fields	Gate/Wire.lean	15	def	391
+-groupOf	Gate/Wire.lean	22	def	392
+-Request	Gate/Wire.lean	26	inductive	393
+-pathGrammar	Gate/Wire.lean	32	def	394
+-tokenGrammar	Gate/Wire.lean	43	def	395
+-pipeGrammar	Gate/Wire.lean	48	def	396
+-globs	Gate/Wire.lean	54	def	397
+-inputOK	Gate/Wire.lean	55	def	398
+-safeEntry	Gate/Wire.lean	59	def	399
+-wellFormed	Gate/Wire.lean	60	def	400
+-fits	Gate/Wire.lean	61	def	401
+-be16	Gate/Wire.lean	63	def	402
+-counted	Gate/Wire.lean	64	def	403
+-blob	Gate/Wire.lean	65	def	404
+-pathOut	Gate/Wire.lean	67	def	405
+-lexOut	Gate/Wire.lean	69	def	406
+-Vote	Gate/Wire.lean	73	structure	407
+-pipeOut	Gate/Wire.lean	80	def	408
+-reject	Gate/Wire.lean	83	def	409
+-Main	Main.lean	1	module	148
+-readN	Main.lean	3	def	410
+-frame	Main.lean	12	def	411
+-main	Main.lean	14	def	412
++Gate	Gate.lean	1	module	138
++Gate.BitProof	Gate/BitProof.lean	1	module	139
++Proof.carry	Gate/BitProof.lean	5	def	156
++Proof.quotient	Gate/BitProof.lean	7	theorem	157
++Proof.carryZero	Gate/BitProof.lean	16	theorem	158
++Proof.carryNext	Gate/BitProof.lean	21	theorem	159
++Proof.spreadZero	Gate/BitProof.lean	31	theorem	160
++Proof.spreadNext	Gate/BitProof.lean	37	theorem	161
++Gate.Bits	Gate/Bits.lean	1	module	140
++Fast.Index	Gate/Bits.lean	5	abbrev	162
++Fast.mask	Gate/Bits.lean	7	def	163
++Fast.indexText	Gate/Bits.lean	9	def	164
++Fast.allowed	Gate/Bits.lean	13	def	165
++Fast.spread	Gate/Bits.lean	15	def	166
++Fast.move	Gate/Bits.lean	19	def	167
++Fast.Prepared	Gate/Bits.lean	25	structure	168
++Fast.prepare	Gate/Bits.lean	31	def	169
++Fast.endRows	Gate/Bits.lean	36	def	170
++Fast.accepts	Gate/Bits.lean	44	def	171
++Gate.Bridge	Gate/Bridge.lean	1	module	141
++Proof.lookupSpec	Gate/Bridge.lean	7	theorem	172
++Proof.lowerSpec	Gate/Bridge.lean	17	theorem	173
++Proof.keySpec	Gate/Bridge.lean	21	theorem	174
++Proof.hitSpec	Gate/Bridge.lean	25	theorem	175
++Proof.protSpec	Gate/Bridge.lean	29	theorem	176
++Proof.resolveSpec	Gate/Bridge.lean	32	theorem	177
++Proof.normalizeSpec	Gate/Bridge.lean	48	theorem	178
++Proof.scanSpec	Gate/Bridge.lean	52	theorem	179
++Proof.lexSpec	Gate/Bridge.lean	76	theorem	180
++Proof.collectSpec	Gate/Bridge.lean	79	theorem	181
++Proof.decodeSpec	Gate/Bridge.lean	92	theorem	182
++Gate.Core	Gate/Core.lean	1	module	142
++Fast.lookupUnit	Gate/Core.lean	6	def	183
++Fast.foldUnit	Gate/Core.lean	10	def	184
++Fast.makeKey	Gate/Core.lean	12	def	185
++Fast.testGlob	Gate/Core.lean	15	def	186
++Fast.hit	Gate/Core.lean	17	def	187
++Fast.protectedKey	Gate/Core.lean	20	def	188
++Fast.decideKey	Gate/Core.lean	22	def	189
++Fast.resolve	Gate/Core.lean	31	def	190
++Fast.normalize	Gate/Core.lean	41	def	191
++Fast.path	Gate/Core.lean	43	def	192
++Fast.scan	Gate/Core.lean	51	def	193
++Fast.tokenizeCmd	Gate/Core.lean	57	def	194
++Fast.countVotes	Gate/Core.lean	59	def	195
++Fast.pipeline	Gate/Core.lean	71	def	196
++Fast.collect	Gate/Core.lean	83	def	197
++Fast.decode	Gate/Core.lean	90	def	198
++Fast.execute	Gate/Core.lean	92	def	199
++core	Gate/Core.lean	103	def	200
++Gate.Equivalence	Gate/Equivalence.lean	1	module	143
++Proof.pathSpec	Gate/Equivalence.lean	7	theorem	201
++Proof.frozen	Gate/Equivalence.lean	23	theorem	202
++Proof.votesSpec	Gate/Equivalence.lean	30	theorem	203
++Proof.pipelineSpec	Gate/Equivalence.lean	48	theorem	204
++Proof.executeSpec	Gate/Equivalence.lean	62	theorem	205
++Proof.L3	Gate/Equivalence.lean	78	theorem	206
++Gate.Examples	Gate/Examples.lean	1	module	144
++Examples.glob1	Gate/Examples.lean	5	def	207
++Examples.glob2	Gate/Examples.lean	8	def	208
++Examples.glob3	Gate/Examples.lean	11	def	209
++Examples.glob4	Gate/Examples.lean	14	def	210
++Examples.glob5	Gate/Examples.lean	17	def	211
++Examples.glob6	Gate/Examples.lean	20	def	212
++Examples.glob7	Gate/Examples.lean	23	def	213
++Examples.glob8	Gate/Examples.lean	26	def	214
++Examples.glob9	Gate/Examples.lean	29	def	215
++Examples.glob10	Gate/Examples.lean	32	def	216
++Examples.glob11	Gate/Examples.lean	35	def	217
++Examples.glob12	Gate/Examples.lean	38	def	218
++Examples.glob13	Gate/Examples.lean	41	def	219
++Examples.glob14	Gate/Examples.lean	44	def	220
++Examples.glob15	Gate/Examples.lean	47	def	221
++Examples.glob16	Gate/Examples.lean	50	def	222
++Examples.glob17	Gate/Examples.lean	53	def	223
++Examples.glob18	Gate/Examples.lean	56	def	224
++Examples.glob19	Gate/Examples.lean	59	def	225
++Examples.glob20	Gate/Examples.lean	62	def	226
++Examples.glob21	Gate/Examples.lean	65	def	227
++Examples.glob22	Gate/Examples.lean	68	def	228
++Examples.glob23	Gate/Examples.lean	71	def	229
++Examples.glob24	Gate/Examples.lean	74	def	230
++Examples.glob25	Gate/Examples.lean	77	def	231
++Examples.glob26	Gate/Examples.lean	80	def	232
++Examples.glob27	Gate/Examples.lean	83	def	233
++Examples.glob28	Gate/Examples.lean	86	def	234
++Examples.wire1	Gate/Examples.lean	89	def	235
++Examples.wire2	Gate/Examples.lean	92	def	236
++Examples.wire3	Gate/Examples.lean	95	def	237
++Examples.wire4	Gate/Examples.lean	98	def	238
++Examples.wire5	Gate/Examples.lean	101	def	239
++Examples.wire6	Gate/Examples.lean	104	def	240
++Examples.wire7	Gate/Examples.lean	107	def	241
++Examples.wire8	Gate/Examples.lean	110	def	242
++Examples.wire9	Gate/Examples.lean	113	def	243
++Examples.wire10	Gate/Examples.lean	116	def	244
++Examples.wire11	Gate/Examples.lean	119	def	245
++Examples.wire12	Gate/Examples.lean	122	def	246
++Examples.wire13	Gate/Examples.lean	125	def	247
++Examples.wire14	Gate/Examples.lean	128	def	248
++Examples.wire15	Gate/Examples.lean	131	def	249
++Examples.wire16	Gate/Examples.lean	134	def	250
++Examples.wire17	Gate/Examples.lean	137	def	251
++Examples.wire18	Gate/Examples.lean	140	def	252
++Examples.wire19	Gate/Examples.lean	143	def	253
++Examples.wire20	Gate/Examples.lean	146	def	254
++Examples.wire21	Gate/Examples.lean	149	def	255
++Examples.wire22	Gate/Examples.lean	152	def	256
++Examples.wire23	Gate/Examples.lean	155	def	257
++Examples.wire24	Gate/Examples.lean	158	def	258
++Examples.wire25	Gate/Examples.lean	161	def	259
++Examples.wire26	Gate/Examples.lean	164	def	260
++Examples.wire27	Gate/Examples.lean	167	def	261
++Examples.wire28	Gate/Examples.lean	170	def	262
++Examples.wire29	Gate/Examples.lean	173	def	263
++Examples.wire30	Gate/Examples.lean	176	def	264
++Examples.wire31	Gate/Examples.lean	179	def	265
++Examples.wire32	Gate/Examples.lean	182	def	266
++Examples.wire33	Gate/Examples.lean	185	def	267
++Examples.wire34	Gate/Examples.lean	188	def	268
++Examples.wire35	Gate/Examples.lean	191	def	269
++Examples.wire36	Gate/Examples.lean	194	def	270
++Examples.wire37	Gate/Examples.lean	197	def	271
++Examples.wire38	Gate/Examples.lean	200	def	272
++Examples.wire39	Gate/Examples.lean	203	def	273
++Examples.wire40	Gate/Examples.lean	206	def	274
++Examples.wire41	Gate/Examples.lean	209	def	275
++Examples.wire42	Gate/Examples.lean	212	def	276
++Examples.wire43	Gate/Examples.lean	215	def	277
++Examples.wire44	Gate/Examples.lean	218	def	278
++Examples.wire45	Gate/Examples.lean	221	def	279
++Examples.wire46	Gate/Examples.lean	224	def	280
++Examples.wire47	Gate/Examples.lean	227	def	281
++Examples.wire48	Gate/Examples.lean	230	def	282
++Examples.wire49	Gate/Examples.lean	233	def	283
++Examples.wire50	Gate/Examples.lean	236	def	284
++Examples.wire51	Gate/Examples.lean	239	def	285
++Examples.wire52	Gate/Examples.lean	242	def	286
++Examples.wire53	Gate/Examples.lean	245	def	287
++Examples.wire54	Gate/Examples.lean	248	def	288
++Examples.wire55	Gate/Examples.lean	251	def	289
++Examples.wire56	Gate/Examples.lean	254	def	290
++Examples.wire57	Gate/Examples.lean	257	def	291
++Examples.wire58	Gate/Examples.lean	260	def	292
++Examples.wire59	Gate/Examples.lean	263	def	293
++Examples.wire60	Gate/Examples.lean	266	def	294
++Examples.wire61	Gate/Examples.lean	269	def	295
++Examples.wire62	Gate/Examples.lean	272	def	296
++Examples.wire63	Gate/Examples.lean	275	def	297
++Examples.wire64	Gate/Examples.lean	278	def	298
++Examples.wire65	Gate/Examples.lean	281	def	299
++Examples.wire66	Gate/Examples.lean	284	def	300
++Examples.wire67	Gate/Examples.lean	287	def	301
++Examples.wire68	Gate/Examples.lean	290	def	302
++Gate.Language	Gate/Language.lean	1	module	145
++B	Gate/Language.lean	3	abbrev	303
++Bytes	Gate/Language.lean	4	abbrev	304
++Rules	Gate/Language.lean	5	abbrev	305
++Segs	Gate/Language.lean	6	abbrev	306
++Key	Gate/Language.lean	7	abbrev	307
++utf	Gate/Language.lean	9	def	308
++valid	Gate/Language.lean	10	def	309
++white	Gate/Language.lean	12	def	310
++blank	Gate/Language.lean	16	def	311
++units	Gate/Language.lean	19	def	312
++lower	Gate/Language.lean	23	def	313
++key	Gate/Language.lean	24	def	314
++Atom	Gate/Language.lean	26	inductive	315
++tokenize	Gate/Language.lean	32	def	316
++repeatEnd	Gate/Language.lean	42	def	317
++extend	Gate/Language.lean	46	def	318
++rootPrefix	Gate/Language.lean	53	def	319
++acceptedEnd	Gate/Language.lean	58	def	320
++matchKey	Gate/Language.lean	62	def	321
++anyRule	Gate/Language.lean	67	def	322
++Policy	Gate/Language.lean	69	structure	323
++exempt	Gate/Language.lean	78	def	324
++prot	Gate/Language.lean	79	def	325
++wild	Gate/Language.lean	81	def	326
++pushSeg	Gate/Language.lean	83	def	327
++canonical	Gate/Language.lean	89	def	328
++LexResult	Gate/Language.lean	93	inductive	329
++Cursor	Gate/Language.lean	98	structure	330
++endToken	Gate/Language.lean	108	def	331
++endStage	Gate/Language.lean	112	def	332
++finish	Gate/Language.lean	114	def	333
++digit	Gate/Language.lean	121	def	334
++space	Gate/Language.lean	122	def	335
++boundary	Gate/Language.lean	123	def	336
++redir	Gate/Language.lean	125	def	337
++Scan	Gate/Language.lean	134	abbrev	338
++step	Gate/Language.lean	136	def	339
++result	Gate/Language.lean	165	def	340
++Gate.Lexer	Gate/Lexer.lean	1	module	146
++remaining	Gate/Lexer.lean	3	def	341
++redirBound	Gate/Lexer.lean	7	theorem	342
++stepBound	Gate/Lexer.lean	26	theorem	343
++lexFrom	Gate/Lexer.lean	40	def	344
++lex	Gate/Lexer.lean	48	def	345
++Gate.Matcher	Gate/Matcher.lean	1	module	147
++Proof.indexSpec	Gate/Matcher.lean	7	theorem	346
++Proof.maskSpec	Gate/Matcher.lean	33	theorem	347
++Proof.allowedSpec	Gate/Matcher.lean	38	theorem	348
++Proof.moveSpec	Gate/Matcher.lean	47	theorem	349
++Proof.foldSpec	Gate/Matcher.lean	58	theorem	350
++Proof.rootPrefixSpec	Gate/Matcher.lean	66	theorem	351
++Proof.endRowsSpec	Gate/Matcher.lean	87	theorem	352
++Proof.acceptsSpec	Gate/Matcher.lean	102	theorem	353
++Gate.Model	Gate/Model.lean	1	module	148
++Model.eval	Gate/Model.lean	6	def	354
++Model.classify	Gate/Model.lean	23	def	355
++Model.aggregate	Gate/Model.lean	32	def	356
++Model.answer	Gate/Model.lean	43	def	357
++Model.response	Gate/Model.lean	52	def	358
++Gate.PathSecurity	Gate/PathSecurity.lean	1	module	149
++Security.PathRequest	Gate/PathSecurity.lean	6	def	359
++Security.pathWire	Gate/PathSecurity.lean	10	theorem	360
++Security.I1	Gate/PathSecurity.lean	15	theorem	361
++Security.strengthen	Gate/PathSecurity.lean	42	def	362
++Security.moreHit	Gate/PathSecurity.lean	45	theorem	363
++Security.moreProt	Gate/PathSecurity.lean	50	theorem	364
++Security.keyMono	Gate/PathSecurity.lean	55	theorem	365
++Security.I2	Gate/PathSecurity.lean	86	theorem	366
++Gate.PipeSecurity	Gate/PipeSecurity.lean	1	module	150
++Security.enums	Gate/PipeSecurity.lean	6	theorem	367
++Security.readEnum	Gate/PipeSecurity.lean	23	theorem	368
++Security.onlyRead	Gate/PipeSecurity.lean	29	theorem	369
++Security.Closed	Gate/PipeSecurity.lean	52	def	370
++Security.denied	Gate/PipeSecurity.lean	59	theorem	371
++Security.I3	Gate/PipeSecurity.lean	63	theorem	372
++Security.secret	Gate/PipeSecurity.lean	94	theorem	373
++Security.I4	Gate/PipeSecurity.lean	107	theorem	374
++Gate.Success	Gate/Success.lean	1	module	151
++Security.allRead	Gate/Success.lean	6	theorem	375
++Security.allowExactly	Gate/Success.lean	15	theorem	376
++Security.malformedPipe	Gate/Success.lean	34	theorem	377
++Gate.Table	Gate/Table.lean	1	module	152
++page0	Gate/Table.lean	2	def	378
++page1	Gate/Table.lean	3	def	379
++page2	Gate/Table.lean	4	def	380
++page3	Gate/Table.lean	5	def	381
++page4	Gate/Table.lean	6	def	382
++page5	Gate/Table.lean	7	def	383
++page16	Gate/Table.lean	8	def	384
++page19	Gate/Table.lean	9	def	385
++page28	Gate/Table.lean	10	def	386
++page30	Gate/Table.lean	11	def	387
++page31	Gate/Table.lean	12	def	388
++page33	Gate/Table.lean	13	def	389
++page36	Gate/Table.lean	14	def	390
++page44	Gate/Table.lean	15	def	391
++page166	Gate/Table.lean	16	def	392
++page167	Gate/Table.lean	17	def	393
++page255	Gate/Table.lean	18	def	394
++pages	Gate/Table.lean	19	def	395
++Gate.Total	Gate/Total.lean	1	module	153
++Safety.Framed	Gate/Total.lean	8	def	396
++Safety.pathShape	Gate/Total.lean	12	theorem	397
++Safety.lexShape	Gate/Total.lean	17	theorem	398
++Safety.pipelineShape	Gate/Total.lean	26	theorem	399
++Safety.executeShape	Gate/Total.lean	31	theorem	400
++Safety.L2	Gate/Total.lean	38	theorem	401
++Gate.Wire	Gate/Wire.lean	1	module	154
++Parser	Gate/Wire.lean	3	abbrev	402
++read16	Gate/Wire.lean	5	def	403
++field	Gate/Wire.lean	9	def	404
++fields	Gate/Wire.lean	15	def	405
++groupOf	Gate/Wire.lean	22	def	406
++Request	Gate/Wire.lean	26	inductive	407
++pathGrammar	Gate/Wire.lean	32	def	408
++tokenGrammar	Gate/Wire.lean	43	def	409
++pipeGrammar	Gate/Wire.lean	48	def	410
++globs	Gate/Wire.lean	54	def	411
++inputOK	Gate/Wire.lean	55	def	412
++safeEntry	Gate/Wire.lean	59	def	413
++wellFormed	Gate/Wire.lean	60	def	414
++fits	Gate/Wire.lean	61	def	415
++be16	Gate/Wire.lean	63	def	416
++counted	Gate/Wire.lean	64	def	417
++blob	Gate/Wire.lean	65	def	418
++pathOut	Gate/Wire.lean	67	def	419
++lexOut	Gate/Wire.lean	69	def	420
++Vote	Gate/Wire.lean	73	structure	421
++pipeOut	Gate/Wire.lean	80	def	422
++reject	Gate/Wire.lean	83	def	423
++Main	Main.lean	1	module	155
++readN	Main.lean	3	def	424
++frame	Main.lean	12	def	425
++main	Main.lean	14	def	426
+diff --git a/SPECMAP.md b/SPECMAP.md
+index 2651d87..5a801b7 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -1,4 +1,4 @@
+-# Formal correspondence to v1.2 with D1
++# Formal correspondence to v1.2 with D1 and D2
+ 
+ The model imports only Gate.Wire and Gate.Lexer with their language and data dependencies. It has no import of the executable algorithm, bitset engine or equivalence proofs. The executable reuses the grammar, wire constructors, validation predicates, scalar conversion, tokenization and single lexer transition defined by the specification. Review these shared definitions against the prose. Equality does not detect a mistake common to both sides.
+ 
+@@ -11,17 +11,17 @@ The model imports only Gate.Wire and Gate.Lexer with their language and data dep
+ | 4 token languages | Gate/Language.lean 39–50, extend acts on accepted prefix lengths. A literal or question mark consumes one matching unit. repeatEnd accepts at i by taking nothing at i or extending a shorter match by one permitted unit. Induction on i gives all permitted suffix lengths including zero. |
+ | 4 MATCH, D1 eligibility | Gate/Language.lean 52–56 examines the reversed token list. Proof.rootPrefixSpec (Gate/Matcher.lean 66) proves both directions of the exact decomposition into nonempty U followed by LIT(47), DSTAR. This tests token count even when U can consume zero units. |
+ | 4 MATCH, D1 acceptance | Gate/Language.lean 58–65 tokenizes the folded glob once. acceptedEnd takes the union of the ordinary full and eligible prefix folds starting at position zero. Neither fold calls matchKey. Only the outer query permits a single extra final LF. Gate/Bits.lean 36–46 computes the prefix bitset once, advances through the two final tokens for the full branch and unions the two rows. Gate/Matcher.lean 47–105 proves transition, fold, every endpoint (endRowsSpec), and final query equality (acceptsSpec). Gate/BitProof.lean proves carry propagation along allowed runs. |
+-| 4 ANY and 5 D1 scope | Gate/Language.lean 67 uses existential matching. Proof.hitSpec and protSpec in Gate/Bridge.lean 25–30 lift D1 to all five glob lists and both protected spellings. Proof.pathSpec in Gate/Equivalence.lean 7–21 establishes EVAL output equality. Security.I1 and I2 in Gate/PathSecurity.lean 15,82 use that fixed matcher through the helper proofs without EVAL. Safe keys remain exact and the lexer does no matching. |
++| 4 ANY and 5 D1 scope | Gate/Language.lean 67 uses existential matching. Proof.hitSpec and protSpec in Gate/Bridge.lean 25–30 lift D1 to all five glob lists and both protected spellings. Proof.pathSpec in Gate/Equivalence.lean 7–21 establishes EVAL output equality. Security.I1 and I2 in Gate/PathSecurity.lean 15,86 use that fixed matcher through the helper proofs without EVAL. Safe keys remain exact and the lexer does no matching. |
+ | 5.1 | Gate/Language.lean 69–79, Policy, exempt and prot. Gate/Wire.lean 54–60 collects exactly five glob lists, validates all and checks the sixth list byte by byte for printable non-uppercase ASCII. |
+ | 5.2 steps 1–5 | Gate/Model.lean 6–12 checks the raw leading slash before validity, then wildcard bytes, then canonical. Gate/Language.lean 81–91 splits at each slash, skips empty and dot, pops or fails on dot-dot, rejoins the reversed stack without altering retained bytes. Proof.resolveSpec verifies the separate tail loop. |
+-| 5.2 steps 6–9 | Gate/Model.lean 13–20 tests both spellings with the exact safe key exemption. In allow mode only membership and explicit denial remain. In default mode override applies to the union of global and explicit denial. Verdict numbers are those of 7.4. |
++| 5.2 steps 6–9, D2 changes to 5.1 and 10 item 1 | Gate/Model.lean 13–21 tests protection first on both spellings with exact safe exemptions. All remaining tests use D1 on canonical bytes only. In allowlist mode an unexempted global match returns 8 before a membership miss (6) or server deny (7). An override exempts only the global match. In default mode an override still exempts either deny list. Gate/Core.lean 22–29 checks default mode first. Proof.pathSpec proves equality of verdict and counted canonical bytes. Security.keyMono (Gate/PathSecurity.lean 55–84) uses persistence of global hits and a fixed override to exclude an earlier global block whenever the stronger policy allows. |
+ | 6.1 initialization, quotes, syntax, deferred errors | Gate/Language.lean 93–119,134–168. Cursor uses reversed accumulators. active preserves an empty quoted token and quoted disqualifies descriptors. step dispatches in byte order including backslash pairs, expansion detail, comment position and previous raw equals. finish checks quote, final stage and deferred expansion in order. LexResult keeps the error code and detail or all segments. |
+ | 6.1 END, REDIR, BOUND | Gate/Language.lean 108–112,121–132. Descriptor form requires digits, file form requires exactly the nine bytes then a boundary. The returned suffix still contains that boundary. The ampersand form disables descriptor targets. |
+ | 6.1 iteration | Gate/Lexer.lean 3–48. redirBound and stepBound make lexFrom well-founded on remaining bytes. Proof.scanSpec shows that the initial byte count suffices for the executable loop, including multi-byte skips. |
+-| 6.3, 6.4 | Gate/Wire.lean 48–52,73–84 and Gate/Model.lean 22–40. validate every class first. classify folds indexed classes, freezing a first secret, then retaining a classification deny until a secret. Approvals update the last index and keep tier 2 sticky. The executable stops at the first secret, justified by Proof.frozen. Earlier checks cover invalid, blank, expansion, other lexer errors with raw flag, no stages, output limits and count mismatch. |
++| 6.3, 6.4 | Gate/Wire.lean 48–52,73–84 and Gate/Model.lean 23–41. validate every class first. classify folds indexed classes, freezing a first secret, then retaining a classification deny until a secret. Approvals update the last index and keep tier 2 sticky. The executable stops at the first secret, justified by Proof.frozen. Earlier checks cover invalid, blank, expansion, other lexer errors with raw flag, no stages, output limits and count mismatch. |
+ | 7.1 | Bytes is List UInt8. Gate/Wire.lean 3–52 gives big-endian field and list grammar. fields consumes the declared count recursively. Proof.collectSpec checks the tail parser. Main.lean 1–27 owns the four-byte outer envelope and EOF, outside the model. |
+-| 7.2 | Gate/Model.lean 42–59 maps unknown opcode to 2 before parsing, failure of complete known grammar to 1, input overflow to 3, bad policy to 4, then evaluates. Gate/Wire.lean 32–52 requires empty suffixes and checks both enums. Nonzero statuses are singletons. |
+-| 7.3 | Main.lean 22 handles 1–65536. Gate/Wire.lean 54–61 bounds path 4096, combined globs 256, safe 32, each entry 256, stages 64 and tokens 512. Gate/Model.lean 42–49 bounds command 24576 and classes 64. Only successful lexes reach fits, before class mismatch 5. |
++| 7.2 | Gate/Model.lean 43–60 maps unknown opcode to 2 before parsing, failure of complete known grammar to 1, input overflow to 3, bad policy to 4, then evaluates. Gate/Wire.lean 32–52 requires empty suffixes and checks both enums. Nonzero statuses are singletons. |
++| 7.3 | Main.lean 22 handles 1–65536. Gate/Wire.lean 54–61 bounds path 4096, combined globs 256, safe 32, each entry 256, stages 64 and tokens 512. Gate/Model.lean 43–50 bounds command 24576 and classes 64. Only successful lexes reach fits, before class mismatch 5. |
+ | 7.4 | Gate/Wire.lean 32–41,63–67 and Model.eval. Six lists in wire order, one verdict and a counted canonical field, empty for refusals. |
+ | 7.5 | Gate/Wire.lean 43–46,63–71. Only code zero includes the doubly counted token structure. Error detail comes directly from step or finish. |
+ | 7.6 | Gate/Wire.lean 48–52,73–84. Vote defaults to allow/read/none/index 65535. pipeOut includes status, decision, tier, kind, cause, lexCode and big-endian decisive. reject sets deny and unknown tier. |
+@@ -33,10 +33,11 @@ Gate/Examples.lean contains named Boolean comparisons, each checked with #guard
+ | Printed table, in order | Names | Results |
+ |---|---|---|
+ | 4, expanding both empty-glob cases | glob1–glob13 | 13 true |
+-| 5.3, including four allowlist variants | wire1–wire19 | 19 true |
++| 5.3, including four allowlist variants. D2 supersedes wire16 for allowlisted `/demo/secrets/token.txt`, now DENY_DENYLIST with the same canonical bytes | wire1–wire19 | 19 true |
+ | 6.2, expanding paired inputs | wire20–wire48 | 29 true |
+ | 6.4, three stages with the given classes | wire49–wire50 | 2 true |
+ | D1, all rows in order including the safe exemption | wire51–wire61 | 11 true |
+ | D1 supplementary checks for empty prefixes, star runs, nested suffixes, LF and UTF-16 folding | glob14–glob28 | 15 true |
++| D2, all seven policy rows in order | wire62–wire68 | 7 true |
+ 
+-The two hashes and table conversion are reproducible with table.py and the commands in BUILD.md. Independent binary checks in stress.py also exercise every supplied lowercase row, all blank scalars, invalid encodings, and class products of lengths 1–5.
++The input hashes and table conversion are reproducible with table.py and the commands in BUILD.md. Independent binary checks in stress.py also exercise every supplied lowercase row, all blank scalars, invalid encodings, and class products of lengths 1–5. The D2 policy matrix covers 12,500 combinations of empty, missing, raw-only, canonical-only and dual matches across all five glob lists with four safe lists.
+diff --git a/TCB.md b/TCB.md
+index a5a69fb..931077e 100644
+--- a/TCB.md
++++ b/TCB.md
+@@ -4,21 +4,21 @@
+ |---|---|
+ | lean-toolchain 1, lakefile.toml 1–10, Gate.lean 1–16 | The pinned Lean 4.37.1 kernel, module loader, Init and Std definitions, Lake 5 and leanchecker must check and replay the declared environment correctly. No external dependencies. |
+ | AXIOMS.txt, theorem rows referenced individually by INVENTORY.tsv | Only the permitted standard propext, Classical.choice and Quot.sound occur in theorem dependencies. No native evaluator axiom is accepted. No custom axiom, compiler override or unchecked declaration is supplied. |
+-| Gate/Core.lean 1–106, Gate/Bits.lean 1–48, Main.lean 1–27 | Lean compilation to C, native compilation and linking, Lean runtime including memory management, native natural arithmetic, bytes, strings, arrays, Std hash map and executable platform libraries must implement their Lean semantics. Memory safety is conditional on this standard toolchain. No builder foreign interface. |
++| Gate/Core.lean 1–107, Gate/Bits.lean 1–48, Main.lean 1–27 | Lean compilation to C, native compilation and linking, Lean runtime including memory management, native natural arithmetic, bytes, strings, arrays, Std hash map and executable platform libraries must implement their Lean semantics. Memory safety is conditional on this standard toolchain. No builder foreign interface. |
+ | Gate/Language.lean 3–24 and Gate/Table.lean 1–276, table.py 1–17 | Standard UTF-8 checking, Char and string iteration implement the scalar convention. The TSV digest, generator and embedded data connect mathematical LOWER to Unicode 15. The kernel checks lookup agreement. Hashing and correspondence of the data to the supplied TSV are external. |
+-| Gate/Language.lean 26–164, Gate/Lexer.lean 3–48, Gate/Wire.lean 3–84, Gate/Model.lean 1–59 | Human interpretation of the English specification, including shared syntax transitions and serialization. SPECMAP.md identifies each definition. These are reviewed statements of the intended behavior. |
++| Gate/Language.lean 26–164, Gate/Lexer.lean 3–48, Gate/Wire.lean 3–84, Gate/Model.lean 1–60 | Human interpretation of the English specification, including shared syntax transitions and serialization. SPECMAP.md identifies each definition. These are reviewed statements of the intended behavior. |
+ | Main.lean 1–10 | Standard stream read and byte-buffer concatenation. readN accumulates short reads until complete or EOF. A positive read contributes at least one byte. |
+ | Main.lean 12 and Gate/Wire.lean 63 | New four-byte envelope using high and low halves of the exact returned length. |
+ | Main.lean 14–24 | IO streams, frame boundary, header fold, permitted lengths, exact body read, process exits. Assumes functioning blocking stdin and stdout. |
+ | Main.lean 25–27 | ByteArray to list and back, one core call, complete write, flush and loop. Normal EOF and bad lengths tested. No claim about broken pipes or OS errors. |
+-| verify.sh 1–20, inventory.py 1–48, CheckAxioms.lean 1–266 | Evidence collection and declaration matching. Explicit replay and the module diff are the independent check on coverage. CheckAxioms imports Main as well as Gate to inventory the wrapper. |
+-| Gate/Examples.lean 1–273, examples.py 1–13, test.py 1–94, stress.py 1–128, independent.py 1–21 | Example transcription and testing rely on the image's interpreter, Python standard library and process behavior. Tests do not provide premises for any theorem. The independent replay script uses a disposable directory in container scratch space. |
++| verify.sh 1–20, inventory.py 1–48, CheckAxioms.lean 1–273 | Evidence collection and declaration matching. Explicit replay and the module diff are the independent check on coverage. CheckAxioms imports Main as well as Gate to inventory the wrapper. |
++| Gate/Examples.lean 1–294, examples.py 1–13, test.py 1–107, stress.py 1–149, independent.py 1–21 | Example transcription and testing rely on the image's interpreter, Python standard library and process behavior. Tests do not provide premises for any theorem. The independent replay script uses a disposable directory in container scratch space. |
+ 
+ ## Totality and resource argument
+ 
+ Lean checks structural recursion or a decreasing measure on every core definition. There are no forced option accesses, partial indexing operations, builder panic calls, trusted termination declarations or kernel bypasses. The sole unbounded IO loop is in the shim. Safety.L2 adds a response-shape guarantee for every body. Termination and absence of panic follow from the checked total language subset and the listed library assumptions, not from a formal operational model of machine execution.
+ 
+ * A frame has at most 65,536 bytes. Each counted field requires two input bytes even when empty. The tail collector decreases a 16-bit count and stops on the first incomplete field. It stores at most 32,768 complete fields, with total data bounded by the input. Six groups are decoded before path validation. Untrusted counts never drive unchecked allocation.
+-* Semantic path processing starts only after the 4,096-byte path and rule caps. Splitting produces at most 4,097 components and rejoining does not lengthen an absolute path. The stack loop consumes one component each time. UTF-16 unit counts are bounded by the UTF-8 byte lengths. At most 256 glob entries and 32 exempt entries of at most 256 bytes each reach the matcher. Token recursion depth is at most 256 plus base. A page has at most 256 keys. For n text units the index has at most n masks of n bits, plus reachable positions 0 through n. Addition needs at most n+1 bits. D1 reverses at most 256 tokens for suffix detection and reconstructs at most 254 prefix tokens. The two final transitions use the saved prefix row, with one union of at most n+1 bits and no recursive alternative or glob backtracking.
++* Semantic path processing starts only after the 4,096-byte path and rule caps. Splitting produces at most 4,097 components and rejoining does not lengthen an absolute path. The stack loop consumes one component each time. UTF-16 unit counts are bounded by the UTF-8 byte lengths. At most 256 glob entries and 32 exempt entries of at most 256 bytes each are supplied per policy. Protection can scan the protected list twice, once per spelling. Each remaining list is checked at most once, including D2 global denial and override in allowlist mode. Token recursion depth is at most 256 plus base. A page has at most 256 keys. For n text units the index has at most n masks of n bits, plus reachable positions 0 through n. Addition needs at most n+1 bits. D1 reverses at most 256 tokens for suffix detection and reconstructs at most 254 prefix tokens. The two final transitions use the saved prefix row, with one union of at most n+1 bits and no recursive alternative or glob backtracking.
+ * Commands are bounded by 24,576 bytes. The tail scanner decreases fuel every step and the separate stepBound theorem shows consumption. Redirect scans inspect only suffixes. Stored token bytes and counts are linear in command size, including empty tokens and staging prior to limits. Successful serialization uses at most 24,576 data bytes, 1,024 token-length bytes, 128 segment-count bytes and five header bytes inside the body. Aggregation processes at most 64 classes. Path output is at most 4,100 bytes and pipeline output at most eight.
+ * The specification's recursive endpoint semantics and recursive field model are absent from the executable call path. Only the fast matcher, collector, scanner, stack and vote loops run there. Arithmetic on lengths and masks is arbitrary precision. Conversions to fixed width implement wire truncation of the low byte. No resource-exhaustion theorem is claimed. No binary abort, signal, timeout or stderr was observed in final local tests.
+diff --git a/independent.log b/independent.log
+index 04adec4..db5d6f9 100644
+--- a/independent.log
++++ b/independent.log
+@@ -1,17 +1,17 @@
+ lake build Gate
+-✔ [3/29] Built Gate.Table (1.9s)
+-✔ [5/29] Built Gate.Language (1.1s)
+-✔ [7/29] Built Gate.Bits (580ms)
+-✔ [9/29] Built Gate.Wire (760ms)
+-✔ [11/29] Built Gate.Core (622ms)
+-✔ [13/29] Built Gate.BitProof (1.3s)
+-✔ [15/29] Built Gate.Matcher (1.1s)
+-✔ [17/29] Built Gate.Lexer (8.0s)
+-✔ [19/29] Built Gate.Bridge (509ms)
+-✔ [21/29] Built Gate.PathSecurity (1.2s)
+-✔ [23/29] Built Gate.PipeSecurity (2.7s)
+-✔ [25/29] Built Gate.Success (374ms)
+-✔ [27/29] Built Gate (443ms)
++✔ [3/29] Built Gate.Table (1.3s)
++✔ [5/29] Built Gate.Language (1.0s)
++✔ [7/29] Built Gate.Bits (504ms)
++✔ [9/29] Built Gate.Wire (647ms)
++✔ [11/29] Built Gate.Core (1.0s)
++✔ [13/29] Built Gate.BitProof (1.4s)
++✔ [15/29] Built Gate.Matcher (842ms)
++✔ [17/29] Built Gate.Lexer (8.2s)
++✔ [19/29] Built Gate.Bridge (528ms)
++✔ [21/29] Built Gate.PathSecurity (737ms)
++✔ [23/29] Built Gate.PipeSecurity (2.3s)
++✔ [25/29] Built Gate.Success (377ms)
++✔ [27/29] Built Gate (273ms)
+ Build completed successfully (29 jobs).
+ lake env leanchecker Gate Gate.BitProof Gate.Bits Gate.Bridge Gate.Core Gate.Language Gate.Lexer Gate.Matcher Gate.PathSecurity Gate.PipeSecurity Gate.Success Gate.Table Gate.Wire
+ lake env lean CheckAxioms.lean
+diff --git a/inventory.py b/inventory.py
+index be30111..9872e90 100644
+--- a/inventory.py
++++ b/inventory.py
+@@ -41,7 +41,7 @@ else:
+             print(name,file,line,kind,rows[0],sep='\t',file=f)
+             if kind=='theorem': assert re.search(pat,axioms,re.M)
+     markers=[name.split('.')[1] for name,_,_,kind in items if name.startswith('Examples.') and kind=='def']
+-    assert len(markers)>=89
++    assert len(markers)>=96
+     for marker in markers:
+         assert any(f'("{marker}", true)' in l for l in log),marker
+     print('Matched',len(items),'source items including',len(modules),'modules and',
+diff --git a/stress.py b/stress.py
+index e860d44..e7c811f 100644
+--- a/stress.py
++++ b/stress.py
+@@ -120,8 +120,29 @@ def roots():
+                     probes.append((subtree(s,g),out(5 if matches(g,s) else 0,s)))
+     check(probes)
+     print('subtree policy and pattern checks',9+len(probes))
++def policy_matrix():
++    raw,canonical=b'/tmp/../DeMo',b'/DeMo'
++    # Each entry records its matching spellings, independently of the policy logic.
++    choices=[([],set()),([b'/x'],set()),([b'/tmp/**'],{raw}),
++             ([b'/demo/**'],{canonical}),([b'**'],{raw,canonical})]
++    probes=[]
++    for protected,gd,ov,al,dn in product(choices,repeat=5):
++        for safe in [[],[raw.lower()],[canonical.lower()],[raw.lower(),canonical.lower()]]:
++            policy=[protected[0],safe,gd[0],ov[0],al[0],dn[0]]
++            blocked=any(s.lower() not in safe for s in protected[1])
++            global_hit=canonical in gd[1]
++            exempt=canonical in ov[1]
++            denied=canonical in dn[1]
++            # Ordered applicable verdicts, including simultaneous failures.
++            reasons=[(blocked,5),((global_hit or (not al[0] and denied)) and not exempt,8),
++                     (al[0] and canonical not in al[1],6),(al[0] and denied,7)]
++            v=next((v for active,v in reasons if active),0)
++            probes.append((path(raw,policy),out(v,canonical)))
++    check(probes)
++    print('policy combinations',len(probes))
+ integration()
+ roots()
++policy_matrix()
+ unicode()
+ classes()
+ limits()
+diff --git a/test.py b/test.py
+index 44112a8..4a899fa 100644
+--- a/test.py
++++ b/test.py
+@@ -33,7 +33,8 @@ paths=[
+ (b'/demo/secrets/token.txt',8,None),(b'/demo/secrets/app/a/b.conf',0,None),
+ (b'/a//b/./c/',0,b'/a/b/c'),(b'/a/..',0,b'/'),(b'/..',4,b''),(b'demo',1,b''),
+ (b'\xff',1,b''),(b'/x\xff',2,b''),(b'/a]',3,b''),
+-(b'/demo/secrets/token.txt',0,None),(b'/demo/private/x',7,None),(b'/other',6,None),(b'/demo/dev/tty',5,None)]
++# D2 supersedes the allowlisted secrets verdict in section 5.3.
++(b'/demo/secrets/token.txt',8,None),(b'/demo/private/x',7,None),(b'/other',6,None),(b'/demo/dev/tty',5,None)]
+ lexes=[
+ (b'a "\\\\" b',[[b'a',b'\\',b'b']]),(b'a"\\q"',[[b'a\\q']]),(b'a"\\$"',(2,36)),
+ (b'''a"b"c '' d''',[[b'abc',b'',b'd']]),(b'""#',[[b'#']]),(b'#a',7),(b'a#b',[[b'a#b']]),
+@@ -69,6 +70,18 @@ globs += [('/**','',0),('/**','\n',0),('/**','/',1),('*/**','',1),('*/**','\n',1
+           ('/demo/****','/demo',0),('/demo/**/**','/demo/',1),('/demo/**/**','/demo',0),
+           ('/demo/*/**','/demo/\n\n',1),('/demo/**/x','/demo',0),('/demo/**','/demo/\n',1),
+           ('/??/**','/😀',1),('/?/**','/😀',0),('/k/**','/K',1),('/a\n/**','/a\n\n',1)]
++# D2 table in order, using the same path and canonical bytes throughout.
++demo=[b'/demo']
++tree=[b'/demo/**']
++pairs += [(path(b'/demo',[[],[],gd,ov,al,dn]),out(v,b'/demo'))
++          for gd,ov,al,dn,v in [
++              (demo,[],demo,[],8),
++              (tree,[],[b'/x'],[],8),
++              (demo,[],demo,demo,8),
++              (tree,demo,[b'/x'],[],6),
++              (tree,tree,tree,[],0),
++              (demo,demo,demo,demo,7),
++              ([],demo,[],demo,0)]]
+ if __name__=='__main__':
+     for a,b in pairs: check([(a,b)])
+     check(pairs)

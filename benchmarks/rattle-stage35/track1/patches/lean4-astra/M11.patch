@@ -1,0 +1,10 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -102,5 +102,5 @@
+ def core : Bytes → Bytes
+   | 1::xs => Fast.execute (pathGrammar (groupOf Fast.decode) xs)
+   | 2::xs => Fast.execute (tokenGrammar xs)
+-  | 3::xs => Fast.execute (pipeGrammar xs)
+-  | _ => [2]
++  | 0::_ | [] => [2]
++  | _::xs => Fast.execute (pipeGrammar xs)

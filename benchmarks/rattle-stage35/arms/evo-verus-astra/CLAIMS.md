@@ -1,0 +1,23 @@
+# verus-astra claims
+
+All line numbers refer to the submitted sources. The claims apply to the D5 binary in BUILD.md. The automatic gate is separate from these local checks.
+
+|Level|Qualifier|Exclusions|Theorem or harness and location|Dependencies|
+|---|---|---|---|---|
+|L0|native ELF, locally tested|automatic gate pending|shim/main.rs 5–32, tests.rs 1–109 and its included cases|clean build and Rust runtime|
+|L1|safe Rust, CAV(TCB-shim)|allocator and toolchain trusted|gate at core/lib.rs 3075, all core functions in INVENTORY.tsv, shim/main.rs 1–32|safe std and vstd, Rust type and borrow checking, no builder FFI or unsafe|
+|L2|unbounded|resource exhaustion as in §8|gate at core/lib.rs 3075 and every transitive exec call|whole-crate arithmetic, indexing, call precondition and decreases checks|
+|L3|unbounded, all three operations|none within frame domain, framing separate|gate at core/lib.rs 3075–3094 ensures r@ == s_gate(a@), model at 3057|all helper refinements including globscan 2463, suffix_shape 3445, row_end_columns 3438, both_rows 3452, d2_allowlist_order 4127, d3_immediate 3469, d3_redir 3512, d3_pipeline_error 4181, d4_preserve 4280 and d5_default_order 4345, §3–7 mapping and prover examples in SPECMAP.md|
+|L4 I1|unbounded, independent|none within §8|gate ensures security at 3075–3078, i1_protected 3256|path_safe, justified, s_prot, s_key, s_canon, policy decoder|
+|L4 I2|unbounded, independent|none within §8|gate 3075, i2_monotone 3264 and i2_server_priority 3275|security, path_safe, server_priority, justified, path_extension 3238, any_extension 3217, prefix 3212|
+|L4 I3|unbounded, independent|none within §8|gate 3075, i3_fail_closed 3302|raw flag at endpoint, wire_safe, pipeline_safe, original_safe, aggregate loop at 852, s_key, s_lex, class bytes|
+|L4 I4|unbounded, independent|none within §8|gate 3075, i4_raw_dominance 3312 and i4_secret_dominance 3320|same helpers as I3, decisive, least_secret, no_secret invariant, ready predicate for steps 1–4|
+|W1|TESTED|no wrapper proof|shim/main.rs 9–19, tests.rs check and finish|framed multi-request tests|
+|W2|TESTED|no wrapper proof|shim/main.rs 10–12,27–32|empty input, boundary EOF after responses|
+|W3|TESTED|no wrapper proof|shim/main.rs 13–19,27–32|short headers and bodies, zero, 65537, u32 max, prior response preserved|
+|W4|TESTED|no wrapper proof|shim/main.rs 20–23|interactive check reads each complete response before sending next request|
+|W5|TESTED|no wrapper proof|shim/main.rs 18–23|exact body assertions, binary data, EOF and stderr checks|
+
+The core has no input precondition. L3 equality uses the complete byte sequence including status. It covers malformed and oversized payloads inside the framing cap, bad policies, unknown opcodes and every evaluation result. The class-loop precondition of at most 64 classes and starting index zero is discharged at the call. The 256-entry prefix condition in I2 is the per-list consequence of the aggregate glob cap. Both compared policies must be valid as in §8. Prechecks and malformed inputs cannot manufacture a pipeline allow.
+
+For independence, the second postcondition on gate constrains the actual return vector. The six invariant lemmas are universal consequences of this postcondition, used twice for append monotonicity. The justification relation excludes blockers for a grant and requires an applicable blocker for a denial on an evaluable path. A separate clause fixes the exact verdict on a canonical server hit after steps 1–6. Neither predicate specifies the canonical payload. The class-loop invariants say no secret has been passed and an allow state has seen only READ. The stripped check removed the eight whole-operation models, all their equality contracts, associated loop facts and all example proofs. All six invariant lemmas and the direct gate contract still passed. See strip.py and the replay command in BUILD.md. I1 uses D1 protection on both raw and canonical keys. I2 compares policies under the fixed D1 matcher with D2 global exclusions in both modes. Allow, override and safe stay fixed in the append comparison. D5 adds the single-frame I2 clause. After steps 1–6 a canonical server match always yields 7 with a nonempty allow list and 8 otherwise, including on an override or membership miss. The independent justification treats an unexempted global match as a blocker even when allow is nonempty. I3 additionally requires the raw flag to be zero on ALLOW. I4 proves DENY and SECRET_PATH on every OK raw hit, and the least SECRET index for either raw flag when steps 1–4 pass and SECRET occurs. Early raw hits and raw hits without a SECRET have index FFFF. The replay removes both the original and final pipeline models and the dependent D3 and D4 characterizations.

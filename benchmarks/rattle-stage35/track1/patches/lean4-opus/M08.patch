@@ -1,0 +1,31 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -192,11 +192,11 @@
+ /-- The redirection target after `>` and an optional second `>`. -/
+ def redirFile (r : Bytes) : Option Bytes :=
+   let r := r.dropWhile isSpTab
+-  if r.take 9 = devNull then bound (r.drop 9) else none
++  if r.take 9 = devNull then bound (r.drop 9) else some r
+ 
+ /-- Reads a redirection after its first `>`; returns the input from the boundary on. -/
+ def redir (allowFD : Bool) : Bytes → Option Bytes
+-  | [] => none
++  | [] => some []
+   | b :: r =>
+     if b = 0x26 then
+       match allowFD, r with
+@@ -220,12 +220,12 @@
+   · have := bound_eq h
+     have h2 := length_dropWhile_le isSpTab r
+     subst this; simp only [List.length_drop]; omega
+-  · simp at h
++  · rw [← Option.some.inj h]; exact length_dropWhile_le isSpTab r
+ 
+ theorem redir_length {a : Bool} {r r' : Bytes} (h : redir a r = some r') : r'.length ≤ r.length := by
+   unfold redir at h
+   split at h
+-  · simp at h
++  · rw [← Option.some.inj h]; exact Nat.le_refl _
+   · split at h
+     · split at h
+       · split at h

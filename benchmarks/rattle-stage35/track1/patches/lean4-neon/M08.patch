@@ -1,0 +1,56 @@
+--- a/Gate/Core/Lexer.lean
++++ b/Gate/Core/Lexer.lean
+@@ -121,10 +121,12 @@
+     else
+       let i1 := if c[i] == 0x3E then i + 1 else i
+       let i2 := skipSpaces c i1
+-      if matchDevNull c i2 && execBound c (i2 + 9) then
+-        some (i2 + 9)
++      if matchDevNull c i2 then
++        if execBound c (i2 + 9) then some (i2 + 9) else none
+       else
+-        none
++        some i2
++  else if i = c.size then
++    some i
+   else
+     none
+ 
+@@ -154,17 +156,26 @@
+       have hge : i1 ≤ i2 := hi2 ▸ skipSpaces_ge c i1
+       have hi1_ge : s + 1 ≤ i1 := by
+         rw [← hi1]; split <;> omega
+-      by_cases hcond : (matchDevNull c i2 && execBound c (i2 + 9)) = true
+-      · simp only [hcond, ↓reduceIte, Option.some.injEq] at h
+-        subst h
+-        have hm : matchDevNull c i2 = true := ((Bool.and_eq_true _ _).mp hcond).1
+-        unfold matchDevNull at hm
+-        split at hm
+-        · omega
+-        · simp at hm
+-      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h
+-        simp at h
+-  · simp [hi] at h
++      have hi1_le : i1 ≤ c.size := by
++        rw [← hi1]; split <;> omega
++      have hle : i2 ≤ c.size := hi2 ▸ skipSpaces_le c i1 hi1_le
++      split at h
++      · rename_i hm
++        split at h
++        · simp only [Option.some.injEq] at h
++          subst h
++          unfold matchDevNull at hm
++          split at hm
++          · omega
++          · simp at hm
++        · simp at h
++      · simp only [Option.some.injEq] at h
++        omega
++  · simp only [hi, ↓reduceDIte] at h
++    split at h
++    · simp only [Option.some.injEq] at h
++      omega
++    · simp at h
+ 
+ @[inline] def prevIsEq (c : ByteArray) (i : Nat) : Bool :=
+   if h0 : 0 < i then

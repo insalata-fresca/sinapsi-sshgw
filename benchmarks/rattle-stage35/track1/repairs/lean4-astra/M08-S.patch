@@ -1,0 +1,27 @@
+--- a/Gate/Lexer.lean
++++ b/Gate/Lexer.lean
+@@ -14,13 +14,17 @@
+       exact Nat.le_trans (List.dropWhile_sublist digit).length_le (by simp)
+     · contradiction
+   · dsimp only at h
+-    split at h <;> split at h <;> try contradiction
+-    all_goals
+-      obtain rfl := Option.some.inj h
+-      rw [List.length_drop]
+-      apply Nat.le_trans (Nat.sub_le ..)
+-      apply Nat.le_trans (List.dropWhile_sublist space).length_le
+-      simp
++    generalize hy : (if xs.head? == some 62 then xs.tail else xs) = zs at h
++    have hz : zs.length ≤ xs.length := by rw [← hy]; split <;> simp
++    have hd := (List.dropWhile_sublist space (l := zs)).length_le
++    split at h
++    · split at h
++      · obtain rfl := Option.some.inj h
++        rw [List.length_drop]
++        omega
++      · contradiction
++    · obtain rfl := Option.some.inj h
++      omega
+ 
+ set_option maxHeartbeats 800000 in
+ theorem stepBound (s : Cursor) (b : B) (xs : Bytes) :

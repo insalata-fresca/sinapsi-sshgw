@@ -1,0 +1,11 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -103,7 +103,7 @@
+       | v :: vs =>
+         if v = 0x2A then runGlob s (flood r s.notLF) vs
+         else runGlob s (flood r s.notSlash) (v :: vs)
+-    else if u = 0x3F then runGlob s ((r &&& s.notSlash) <<< 1) us
++    else if u = 0x3F then runGlob s ((r &&& s.masks.getD u 0) <<< 1) us
+     else runGlob s ((r &&& s.masks.getD u 0) <<< 1) us
+ 
+ def Subject.matches (s : Subject) (globKey : List Nat) : Bool :=

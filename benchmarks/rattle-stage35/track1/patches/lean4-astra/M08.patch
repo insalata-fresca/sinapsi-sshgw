@@ -1,0 +1,56 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -47,11 +47,52 @@
+   | none => pathOut 4 []
+   | some c => pathOut (decideKey p s c) c
+ 
++/-- Private copy of the lexer's `redir` (used by `coreStep` only). -/
++def coreRedir (xs : Bytes) (fd : Bool) : Option Bytes :=
++  if xs.head? == some 38 then
++    let rest := xs.tail.dropWhile digit
++    if fd && xs.tail.head?.any digit && boundary rest then some rest else none
++  else
++    let ys := (if xs.head? == some 62 then xs.tail else xs).dropWhile space
++    if ys.take 9 == [47,100,101,118,47,110,117,108,108] then
++      if boundary (ys.drop 9) then some (ys.drop 9) else none
++    else some ys
++
++/-- Private copy of the lexer's `step`; it calls `coreRedir`. -/
++def coreStep (s : Cursor) (b : B) (xs : Bytes) : Scan :=
++  let t := {s with prev := b}
++  let add := {t with tok := b::s.tok, active := true}
++  if s.quote != 0 then
++    if s.quote == 34 && b == 92 && xs.head? == some 34 then .error (1,0)
++    else if s.quote == 34 && b == 92 && xs.head? == some 92 then .ok (add,xs.tail)
++    else if s.quote == b then .ok ({t with quote := 0},xs)
++    else if s.quote == 34 && (b == 36 || b == 96) then .error (2,b)
++    else .ok (add,xs)
++  else if b == 39 || b == 34 then .ok ({t with quote := b, active := true, quoted := true},xs)
++  else if space b then .ok (endToken t,xs)
++  else if b == 38 then
++    match if xs.head? == some 62 then coreRedir xs.tail false else none with
++    | some rest => .ok (endToken t,rest)
++    | none => .error (3,0)
++  else if b == 59 then .error (4,0)
++  else if b == 124 then
++    let y := endToken t
++    if y.seg.isEmpty then .error (5,0) else .ok (endStage y,xs)
++  else if b == 62 then
++    match if !s.quoted && s.tok.all digit then coreRedir xs true else none with
++    | some rest => .ok ({t with tok := [], active := false},rest)
++    | none => .error (6,0)
++  else if b == 35 then if s.active then .ok (add,xs) else .error (7,0)
++  else if [60,40,41,123,125,96,36,92,10,13].contains b then .error (8,b)
++  else
++    let expand := s.expand || [42,63,91].contains b || (b == 126 && (!s.active || s.prev == 61))
++    .ok ({add with expand},xs)
++
+ def scan : Nat → Scan → LexResult
+   | 0, st => result st
+   | _+1, .error e => .err e.1 e.2
+   | _+1, .ok (s,[]) => finish s
+-  | n+1, .ok (s,b::bs) => scan n (step s b bs)
++  | n+1, .ok (s,b::bs) => scan n (coreStep s b bs)
+ 
+ def tokenizeCmd (cmd : Bytes) := scan cmd.length (.ok ({},cmd))
+ 

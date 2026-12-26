@@ -1,0 +1,19 @@
+// M07.inv: K-level probe, see gen_kprobes.py. NOT part of the build.
+use vstd::prelude::*;
+use crate::defs::*;
+use crate::invariants::*;
+verus! {
+spec fn k_w() -> Seq<u8> { seq![1u8, 0u8, 3u8, 47u8, 196u8, 176u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, 42u8, 42u8, 0u8, 1u8, 0u8, 2u8, 47u8, 105u8, 0u8, 0u8, 0u8, 0u8] }
+spec fn k_b() -> Seq<u8> { seq![0u8, 8u8, 0u8, 3u8, 47u8, 196u8, 176u8] }
+spec fn k_m() -> Seq<u8> { seq![0u8, 0u8, 0u8, 3u8, 47u8, 196u8, 176u8] }
+spec fn k_p() -> Seq<u8> { seq![47u8, 196u8, 176u8] }
+spec fn k_c() -> Seq<u8> { seq![47u8, 196u8, 176u8] }
+spec fn k_pol() -> Policy { Policy { protected: Seq::<Seq<u8>>::empty(), safe: Seq::<Seq<u8>>::empty(), global_deny: seq![seq![42u8, 42u8]], global_allow_override: seq![seq![47u8, 105u8]], allow: Seq::<Seq<u8>>::empty(), deny: Seq::<Seq<u8>>::empty() } }
+proof fn k_ALLOW_char()
+{
+    assert(parse_path(k_w()) =~= Some(PathReq { path: k_p(), pol: k_pol() })) by (compute_only);
+    assert(canon(k_p()) =~= Some(k_c())) by (compute_only);
+    assert(!lists_pass(k_c(), k_pol())) by (compute_only);
+    assert(!allow_condition(k_w(), k_m()));
+}
+} // verus!

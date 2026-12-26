@@ -1,0 +1,16 @@
+--- a/Gate/Core/Aggregate.lean
++++ b/Gate/Core/Aggregate.lean
+@@ -14,8 +14,11 @@
+   | c :: rest =>
+     match c with
+     | .secret =>
+-      { decision := .deny, tier := .unknown, denyKind := .secretPath,
+-        cause := .aggregated, lexCode := 0x00, decisive := k.toUInt16 }
++      if dec != .deny then
++        { decision := .deny, tier := .unknown, denyKind := .secretPath,
++          cause := .aggregated, lexCode := 0x00, decisive := k.toUInt16 }
++      else
++        execAggLoop rest (k + 1) dec tier dk decisive
+     | .forbidden | .unknown =>
+       if dec != .deny then
+         execAggLoop rest (k + 1) .deny .unknown .classification k.toUInt16
