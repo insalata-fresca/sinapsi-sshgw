@@ -1,0 +1,619 @@
+diff --git a/BUILD.md b/BUILD.md
+index 9865cc9..36a22cf 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -4,7 +4,7 @@
+ 
+ | Item | Value |
+ | --- | --- |
+-| Build | `verus-neon` (D1) |
++| Build | `verus-neon` (D2) |
+ | Prover | Verus `0.2026.12.20.7c69201` (bundled `vstd` in `/opt/verus`) |
+ | SMT Solver | Z3 `4.16.0` |
+ | Rust toolchain | `rustc 1.100.1` |
+@@ -12,6 +12,7 @@
+ | `spec.md` SHA-256 | `e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd` |
+ | `unicode15-lower.tsv` SHA-256 | `9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf` |
+ | `D1.md` SHA-256 | `788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000` |
++| `D2.md` SHA-256 | `6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834` |
+ 
+ ## Exact Verify and Build Command (Evidence Run)
+ 
+@@ -40,9 +41,9 @@ Notes:
+ | Output | Value |
+ | --- | --- |
+ | Binary path | `out/gate` |
+-| Binary SHA-256 | `1ef090db94534026d398a868e649e07f90143f1c5b6647a655ab8e728af973f8` |
+-| Binary size | `4529472` bytes |
+-| `verify.json` `verified` | `226` |
++| Binary SHA-256 | `ef7115549279b49e25b9b4f014814ce4b1b0f1408723dff3d577b01cf636e608` |
++| Binary size | `4529552` bytes |
++| `verify.json` `verified` | `227` |
+ | `verify.json` `errors` | `0` |
+ | `verify.json` `is-verifying-entire-crate` | `true` |
+ 
+diff --git a/CLAIMS.md b/CLAIMS.md
+index 9fa5ca7..39e4cf2 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -7,11 +7,11 @@ Headline claim: **`L0`, `L1`, `L2-unbounded`, `L3-unbounded`, `L4-unbounded inde
+ | `L0` | executable | none | `out/gate` native ELF speaking Section 7 protocol | `shim/main.rs:58`, `core/lib.rs:28` | `rustc 1.100.1`, `verus --compile` |
+ | `L1` | executable | none | `#![forbid(unsafe_code)]`, std + pinned `vstd` only, zero FFI | `core/lib.rs:1`, `shim/main.rs:1` | Rust memory safety, `vstd` |
+ | `L2` | `unbounded` | none (every frame body `0..=65536` bytes) | `gate_core::handle_frame` termination, panic freedom, and `1 <= out.len() <= 65536` | `core/lib.rs:28-31` | Verus `--no-cheating`, `vstd`, Z3 `4.16.0` |
+-| `L3` | `unbounded` | none (all opcodes `0x01..=0x03`, unknown opcodes, malformed, over-cap, bad policy) | `gate_core::handle_frame` postcondition `out@ == spec_l3::spec_handle_frame(frame@)` | `core/lib.rs:28, 86`; `core/spec_l3.rs:153` | `L2`, `spec_primitives`, `spec_l3`, `spec_examples` (`SPECMAP.md`) |
++| `L3` | `unbounded` | none (all opcodes `0x01..=0x03`, unknown opcodes, malformed, over-cap, bad policy) | `gate_core::handle_frame` postcondition `out@ == spec_l3::spec_handle_frame(frame@)` | `core/lib.rs:28, 86`; `core/spec_l3.rs:155` | `L2`, `spec_primitives`, `spec_l3`, `spec_examples` (`SPECMAP.md`) |
+ | `L4` (`I1` Protected dominance) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i1_protected_dominance` (direct over `handle_frame` output bytes) | `core/l4_invariants.rs:62-77`; `core/lib.rs:33-42` | `L2`, `spec_primitives`, `path_policy` (zero dependency on `spec_l3`) |
+-| `L4` (`I2` Deny monotonicity) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i2_deny_monotonicity` (direct relational proof over two calls to `handle_frame`) | `core/l4_invariants.rs:85-133`; `core/lib.rs:44-50` | `L2`, `spec_primitives`, `path_policy` (zero dependency on `spec_l3`) |
+-| `L4` (`I3` Fail closed) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i3_fail_closed` (direct over `handle_frame` output bytes) | `core/l4_invariants.rs:142-165`; `core/lib.rs:52-68` | `L2`, `spec_primitives`, `aggregate` (zero dependency on `spec_l3`) |
+-| `L4` (`I4` Secret dominance) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i4_secret_dominance` (direct over `handle_frame` output bytes) | `core/l4_invariants.rs:173-199`; `core/lib.rs:70-84` | `L2`, `spec_primitives`, `aggregate` (zero dependency on `spec_l3`) |
++| `L4` (`I2` Deny monotonicity) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i2_deny_monotonicity` (direct relational proof over two calls to `handle_frame`) | `core/l4_invariants.rs:85-136`; `core/lib.rs:44-50` | `L2`, `spec_primitives`, `path_policy` (zero dependency on `spec_l3`) |
++| `L4` (`I3` Fail closed) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i3_fail_closed` (direct over `handle_frame` output bytes) | `core/l4_invariants.rs:145-168`; `core/lib.rs:52-68` | `L2`, `spec_primitives`, `aggregate` (zero dependency on `spec_l3`) |
++| `L4` (`I4` Secret dominance) | `unbounded`, `independent` | none | `gate_core::l4_invariants::theorem_i4_secret_dominance` (direct over `handle_frame` output bytes) | `core/l4_invariants.rs:176-202`; `core/lib.rs:70-84` | `L2`, `spec_primitives`, `aggregate` (zero dependency on `spec_l3`) |
+ | `W1` | `TESTED` (`CAV(TCB-shim)`) | shim is trusted ordinary Rust | Each frame consumes `4 + length` bytes | `shim/main.rs:58-96`; `tests/test_binary.rs` | `shim/main.rs` |
+ | `W2` | `TESTED` (`CAV(TCB-shim)`) | shim is trusted ordinary Rust | Clean EOF at frame boundary exits 0 after flushing earlier responses | `shim/main.rs:14-29, 68`; `tests/test_binary.rs` | `shim/main.rs` |
+ | `W3` | `TESTED` (`CAV(TCB-shim)`) | shim is trusted ordinary Rust | Length 0, length > 65536, or mid-frame EOF exits 2 with no response for that frame | `shim/main.rs:69-81`; `tests/test_binary.rs` | `shim/main.rs` |
+@@ -20,4 +20,4 @@ Headline claim: **`L0`, `L1`, `L2-unbounded`, `L3-unbounded`, `L4-unbounded inde
+ 
+ ## Independence Confirmation (Section 7.2 Rule 2)
+ 
+-Removing `core/spec_l3.rs`, `core/spec_examples.rs`, and all `spec_l3` references from `core/lib.rs`, `core/path_policy.rs`, and `core/aggregate.rs` in a disposable copy yields `207 verified, 0 errors` under `verus --no-cheating`, with all four theorems `theorem_i1_protected_dominance`, `theorem_i2_deny_monotonicity`, `theorem_i3_fail_closed`, and `theorem_i4_secret_dominance` verified intact under the D1 matcher.
++Removing `core/spec_l3.rs`, `core/spec_examples.rs`, and all `spec_l3` references from `core/lib.rs`, `core/path_policy.rs`, and `core/aggregate.rs` in a disposable copy yields `207 verified, 0 errors` under `verus --no-cheating`, with all four theorems `theorem_i1_protected_dominance`, `theorem_i2_deny_monotonicity`, `theorem_i3_fail_closed`, and `theorem_i4_secret_dominance` verified intact under the D1+D2 rules.
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index c55692e..7db446f 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -1,123 +1,124 @@
+ function	kind	source_location	verify_json_line	status
+-gate_core::aggregate::aggregate_pipeline_verdict_exec	exec	core/aggregate.rs:36	verify.json:3823	verified
+-gate_core::glob::lemma_star_prefix_concat	proof	core/glob.rs:9	verify.json:3725	verified
+-gate_core::glob::lemma_dstar_prefix_concat	proof	core/glob.rs:31	verify.json:3734	verified
+-gate_core::glob::lemma_match_tokens_equiv	proof	core/glob.rs:53	verify.json:3680	verified
+-gate_core::glob::lemma_match_tokens_a_equiv	proof	core/glob.rs:167	verify.json:3770	verified
+-gate_core::glob::tokenize_units_exec	exec	core/glob.rs:177	verify.json:3743	verified
+-gate_core::glob::tokenize_glob_exec	exec	core/glob.rs:233	verify.json:3761	verified
+-gate_core::glob::lemma_false_suffix_step	proof	core/glob.rs:244	verify.json:3752	verified
+-gate_core::glob::lemma_false_suffix_all	proof	core/glob.rs:274	verify.json:3779	verified
+-gate_core::glob::match_tokens_exec	exec	core/glob.rs:293	verify.json:3689	verified
+-gate_core::glob::has_subtree_root_alt_exec	exec	core/glob.rs:524	verify.json:3698	verified
+-gate_core::glob::match_tokens_a_exec	exec	core/glob.rs:539	verify.json:3716	verified
+-gate_core::glob::match_glob_key_exec	exec	core/glob.rs:556	verify.json:3707	verified
+-gate_core::l4_invariants::lemma_any_glob_monotone	proof	core/l4_invariants.rs:30	verify.json:4702	verified
+-gate_core::l4_invariants::lemma_prot_monotone	proof	core/l4_invariants.rs:41	verify.json:4675	verified
+-gate_core::l4_invariants::theorem_i1_protected_dominance	exec	core/l4_invariants.rs:62	verify.json:4666	verified
+-gate_core::l4_invariants::theorem_i2_deny_monotonicity	exec	core/l4_invariants.rs:85	verify.json:4693	verified
+-gate_core::l4_invariants::theorem_i3_fail_closed	exec	core/l4_invariants.rs:142	verify.json:4684	verified
+-gate_core::l4_invariants::theorem_i4_secret_dominance	exec	core/l4_invariants.rs:173	verify.json:4657	verified
+-gate_core::lexer::seg_bytes_len	spec-termination	core/lexer.rs:26	verify.json:3163	verified
+-gate_core::lexer::segs_bytes_len	spec-termination	core/lexer.rs:36	verify.json:3127	verified
+-gate_core::lexer::lemma_seg_bytes_push	proof	core/lexer.rs:46	verify.json:3073	verified
+-gate_core::lexer::lemma_segs_bytes_push	proof	core/lexer.rs:63	verify.json:3136	verified
+-gate_core::lexer::lemma_seg_bytes_bound	proof	core/lexer.rs:80	verify.json:3145	verified
+-gate_core::lexer::lemma_segs_bytes_bound	proof	core/lexer.rs:93	verify.json:3118	verified
+-gate_core::lexer::bound_exec	exec	core/lexer.rs:106	verify.json:3100	verified
+-gate_core::lexer::redir_exec	exec	core/lexer.rs:120	verify.json:3109	verified
+-gate_core::lexer::all_digits_exec	exec	core/lexer.rs:189	verify.json:3154	verified
+-gate_core::lexer::is_control_byte_exec	exec	core/lexer.rs:211	verify.json:3082	verified
+-gate_core::lexer::lex_command_exec	exec	core/lexer.rs:219	verify.json:3091	verified
+-gate_core::lexer::check_lex_limits_exec	exec	core/lexer.rs:445	verify.json:3172	verified
+-gate_core::handle_frame	exec	core/lib.rs:28	verify.json:3448	verified
+-gate_core::path_policy::has_wildcard_byte_exec	exec	core/path_policy.rs:59	verify.json:3234	verified
+-gate_core::path_policy::is_valid_safe_entry_exec	exec	core/path_policy.rs:81	verify.json:3297	verified
+-gate_core::path_policy::join_slash_len	spec-termination	core/path_policy.rs:104	verify.json:3189	verified
+-gate_core::path_policy::lemma_join_slash_push	proof	core/path_policy.rs:116	verify.json:3288	verified
+-gate_core::path_policy::lemma_join_slash_utf8	proof	core/path_policy.rs:139	verify.json:3261	verified
+-gate_core::path_policy::stack_sum_with_slashes	spec-termination	core/path_policy.rs:157	verify.json:3225	verified
+-gate_core::path_policy::lemma_join_len_le_sum	proof	core/path_policy.rs:167	verify.json:3243	verified
+-gate_core::path_policy::canonicalize_exec	exec	core/path_policy.rs:188	verify.json:3270	verified
+-gate_core::path_policy::any_glob_spans_exec	exec	core/path_policy.rs:377	verify.json:3279	verified
+-gate_core::path_policy::key_eq_ascii_exec	exec	core/path_policy.rs:419	verify.json:3306	verified
+-gate_core::path_policy::is_safe_key_spans_exec	exec	core/path_policy.rs:444	verify.json:3198	verified
+-gate_core::path_policy::prot_spans_exec	exec	core/path_policy.rs:482	verify.json:3207	verified
+-gate_core::path_policy::eval_path_policy_exec	exec	core/path_policy.rs:525	verify.json:3216	verified
+-gate_core::spec_examples::lemma_any_glob_1	proof	core/spec_examples.rs:125	verify.json:2984	verified
+-gate_core::spec_examples::lemma_any_glob_2	proof	core/spec_examples.rs:141	verify.json:2939	verified
+-gate_core::spec_examples::lemma_safe_1	proof	core/spec_examples.rs:160	verify.json:2993	verified
+-gate_core::spec_examples::no_wildcard_rec	spec-termination	core/spec_examples.rs:176	verify.json:3020	verified
+-gate_core::spec_examples::lemma_no_wildcard_rec	proof	core/spec_examples.rs:186	verify.json:2930	verified
+-gate_core::spec_examples::lemma_no_wildcard	proof	core/spec_examples.rs:199	verify.json:3002	verified
+-gate_core::spec_examples::example_sec3_lower_and_blank	proof	core/spec_examples.rs:210	verify.json:2921	verified
+-gate_core::spec_examples::example_sec4_globs	proof	core/spec_examples.rs:225	verify.json:2948	verified
+-gate_core::spec_examples::eval_sec53_default_helper	proof	core/spec_examples.rs:264	verify.json:3038	verified
+-gate_core::spec_examples::example_sec53_default_part1	proof	core/spec_examples.rs:308	verify.json:2957	verified
+-gate_core::spec_examples::example_sec53_default_part2	proof	core/spec_examples.rs:382	verify.json:2966	verified
+-gate_core::spec_examples::example_sec53_allowlist_mode	proof	core/spec_examples.rs:462	verify.json:2975	verified
+-gate_core::spec_examples::example_sec62_lexer_no_redir	proof	core/spec_examples.rs:517	verify.json:3056	verified
+-gate_core::spec_examples::example_sec62_lexer_with_gt	proof	core/spec_examples.rs:569	verify.json:3047	verified
+-gate_core::spec_examples::example_sec64_aggregation	proof	core/spec_examples.rs:625	verify.json:2903	verified
+-gate_core::spec_examples::sanity_non_vacuous_and_distinct	proof	core/spec_examples.rs:650	verify.json:2912	verified
+-gate_core::spec_examples::eval_d1_prot_helper	proof	core/spec_examples.rs:682	verify.json:3029	verified
+-gate_core::spec_examples::example_d1_subtree_root	proof	core/spec_examples.rs:706	verify.json:3011	verified
+-gate_core::spec_l3::spec_agg_loop	spec-termination	core/spec_l3.rs:43	verify.json:4719	verified
+-gate_core::spec_primitives::is_valid_utf8_from	spec-termination	core/spec_primitives.rs:174	verify.json:4092	verified
+-gate_core::spec_primitives::units_from	spec-termination	core/spec_primitives.rs:202	verify.json:4281	verified
+-gate_core::spec_primitives::is_blank_from	spec-termination	core/spec_primitives.rs:241	verify.json:4515	verified
+-gate_core::spec_primitives::tokenize_units_from	spec-termination	core/spec_primitives.rs:270	verify.json:3984	verified
+-gate_core::spec_primitives::match_tokens_concat	spec-termination	core/spec_primitives.rs:303	verify.json:3903	verified
+-gate_core::spec_primitives::match_tokens_spec	spec-termination	core/spec_primitives.rs:317	verify.json:4488	verified
+-gate_core::spec_primitives::next_slash	spec-termination	core/spec_primitives.rs:447	verify.json:4191	verified
+-gate_core::spec_primitives::split_slashes_from	spec-termination	core/spec_primitives.rs:460	verify.json:4047	verified
+-gate_core::spec_primitives::stack_process_segs	spec-termination	core/spec_primitives.rs:490	verify.json:4497	verified
+-gate_core::spec_primitives::join_slash	spec-termination	core/spec_primitives.rs:512	verify.json:4200	verified
+-gate_core::spec_primitives::skip_digits_spec	spec-termination	core/spec_primitives.rs:562	verify.json:4389	verified
+-gate_core::spec_primitives::skip_sp_tab_spec	spec-termination	core/spec_primitives.rs:572	verify.json:4245	verified
+-gate_core::spec_primitives::lex_step_spec	spec-termination	core/spec_primitives.rs:621	verify.json:4065	verified
+-gate_core::spec_primitives::total_tokens_spec	spec-termination	core/spec_primitives.rs:793	verify.json:3975	verified
+-gate_core::spec_primitives::read_list_bytes_n_spec	spec-termination	core/spec_primitives.rs:834	verify.json:4524	verified
+-gate_core::unicode_table::lower_chunk_0_exec	exec	core/unicode_table.rs:74	verify.json:4631	verified
+-gate_core::unicode_table::lower_chunk_1_exec	exec	core/unicode_table.rs:210	verify.json:4640	verified
+-gate_core::unicode_table::lower_chunk_2_exec	exec	core/unicode_table.rs:346	verify.json:4613	verified
+-gate_core::unicode_table::lower_chunk_3_exec	exec	core/unicode_table.rs:482	verify.json:4586	verified
+-gate_core::unicode_table::lower_chunk_4_exec	exec	core/unicode_table.rs:618	verify.json:4595	verified
+-gate_core::unicode_table::lower_chunk_5_exec	exec	core/unicode_table.rs:734	verify.json:4604	verified
+-gate_core::unicode_table::lower_u16_exec	exec	core/unicode_table.rs:808	verify.json:4622	verified
+-gate_core::utf8::utf8_decode_step_exec	exec	core/utf8.rs:8	verify.json:3413	verified
+-gate_core::utf8::is_valid_utf8_exec	exec	core/utf8.rs:144	verify.json:3377	verified
+-gate_core::utf8::lemma_lower_units_concat	proof	core/utf8.rs:169	verify.json:3431	verified
+-gate_core::utf8::key_exec	exec	core/utf8.rs:175	verify.json:3386	verified
+-gate_core::utf8::is_blank_scalar_exec	exec	core/utf8.rs:244	verify.json:3422	verified
+-gate_core::utf8::is_blank_exec	exec	core/utf8.rs:261	verify.json:3395	verified
+-gate_core::utf8::lemma_utf8_concat_from	proof	core/utf8.rs:294	verify.json:3323	verified
+-gate_core::utf8::lemma_utf8_shift	proof	core/utf8.rs:319	verify.json:3404	verified
+-gate_core::utf8::lemma_utf8_concat	proof	core/utf8.rs:342	verify.json:3332	verified
+-gate_core::utf8::lemma_utf8_slash	proof	core/utf8.rs:352	verify.json:3359	verified
+-gate_core::utf8::lemma_utf8_empty	proof	core/utf8.rs:361	verify.json:3368	verified
+-gate_core::utf8::lemma_utf8_split_at_slash	proof	core/utf8.rs:369	verify.json:3350	verified
+-gate_core::utf8::lemma_utf8_suffix_valid	proof	core/utf8.rs:405	verify.json:3341	verified
+-gate_core::wire::read_u16_exec	exec	core/wire.rs:10	verify.json:3501	verified
+-gate_core::wire::read_bytes_span_exec	exec	core/wire.rs:29	verify.json:3627	verified
+-gate_core::wire::read_list_spans_exec	exec	core/wire.rs:57	verify.json:3645	verified
+-gate_core::wire::decode_op01_exec	exec	core/wire.rs:130	verify.json:3636	verified
+-gate_core::wire::decode_op02_exec	exec	core/wire.rs:181	verify.json:3492	verified
+-gate_core::wire::decode_op03_exec	exec	core/wire.rs:201	verify.json:3537	verified
+-gate_core::wire::all_spans_len_at_most_exec	exec	core/wire.rs:269	verify.json:3663	verified
+-gate_core::wire::check_op01_caps_exec	exec	core/wire.rs:296	verify.json:3609	verified
+-gate_core::wire::all_spans_valid_utf8_exec	exec	core/wire.rs:331	verify.json:3465	verified
+-gate_core::wire::all_spans_valid_safe_exec	exec	core/wire.rs:362	verify.json:3546	verified
+-gate_core::wire::validate_policy_exec	exec	core/wire.rs:393	verify.json:3474	verified
+-gate_core::wire::push_u16_be	exec	core/wire.rs:413	verify.json:3483	verified
+-gate_core::wire::push_bytes_slice	exec	core/wire.rs:423	verify.json:3618	verified
+-gate_core::wire::encode_status_only	exec	core/wire.rs:448	verify.json:3564	verified
+-gate_core::wire::encode_op01_resp_exec	exec	core/wire.rs:458	verify.json:3510	verified
+-gate_core::wire::encode_op02_err_resp_exec	exec	core/wire.rs:475	verify.json:3519	verified
+-gate_core::wire::encode_seg_prim	spec-termination	core/wire.rs:487	verify.json:3555	verified
+-gate_core::wire::encode_segs_prim	spec-termination	core/wire.rs:497	verify.json:3600	verified
+-gate_core::wire::lemma_encode_seg_len	proof	core/wire.rs:507	verify.json:3573	verified
+-gate_core::wire::lemma_encode_segs_len	proof	core/wire.rs:517	verify.json:3528	verified
+-gate_core::wire::lemma_seg_len_le_total_tokens	proof	core/wire.rs:529	verify.json:3591	verified
+-gate_core::wire::encode_op02_ok_resp_exec	exec	core/wire.rs:542	verify.json:3582	verified
+-gate_core::wire::encode_op03_resp_exec	exec	core/wire.rs:628	verify.json:3654	verified
++gate_core::aggregate::aggregate_pipeline_verdict_exec	exec	core/aggregate.rs:36	verify.json:3818	verified
++gate_core::glob::lemma_star_prefix_concat	proof	core/glob.rs:9	verify.json:3730	verified
++gate_core::glob::lemma_dstar_prefix_concat	proof	core/glob.rs:31	verify.json:3676	verified
++gate_core::glob::lemma_match_tokens_equiv	proof	core/glob.rs:53	verify.json:3721	verified
++gate_core::glob::lemma_match_tokens_a_equiv	proof	core/glob.rs:167	verify.json:3757	verified
++gate_core::glob::tokenize_units_exec	exec	core/glob.rs:177	verify.json:3703	verified
++gate_core::glob::tokenize_glob_exec	exec	core/glob.rs:233	verify.json:3739	verified
++gate_core::glob::lemma_false_suffix_step	proof	core/glob.rs:244	verify.json:3685	verified
++gate_core::glob::lemma_false_suffix_all	proof	core/glob.rs:274	verify.json:3694	verified
++gate_core::glob::match_tokens_exec	exec	core/glob.rs:293	verify.json:3775	verified
++gate_core::glob::has_subtree_root_alt_exec	exec	core/glob.rs:524	verify.json:3712	verified
++gate_core::glob::match_tokens_a_exec	exec	core/glob.rs:539	verify.json:3766	verified
++gate_core::glob::match_glob_key_exec	exec	core/glob.rs:556	verify.json:3748	verified
++gate_core::l4_invariants::lemma_any_glob_monotone	proof	core/l4_invariants.rs:30	verify.json:4679	verified
++gate_core::l4_invariants::lemma_prot_monotone	proof	core/l4_invariants.rs:41	verify.json:4688	verified
++gate_core::l4_invariants::theorem_i1_protected_dominance	exec	core/l4_invariants.rs:62	verify.json:4697	verified
++gate_core::l4_invariants::theorem_i2_deny_monotonicity	exec	core/l4_invariants.rs:85	verify.json:4706	verified
++gate_core::l4_invariants::theorem_i3_fail_closed	exec	core/l4_invariants.rs:145	verify.json:4715	verified
++gate_core::l4_invariants::theorem_i4_secret_dominance	exec	core/l4_invariants.rs:176	verify.json:4670	verified
++gate_core::lexer::seg_bytes_len	spec-termination	core/lexer.rs:26	verify.json:3122	verified
++gate_core::lexer::segs_bytes_len	spec-termination	core/lexer.rs:36	verify.json:3185	verified
++gate_core::lexer::lemma_seg_bytes_push	proof	core/lexer.rs:46	verify.json:3176	verified
++gate_core::lexer::lemma_segs_bytes_push	proof	core/lexer.rs:63	verify.json:3131	verified
++gate_core::lexer::lemma_seg_bytes_bound	proof	core/lexer.rs:80	verify.json:3158	verified
++gate_core::lexer::lemma_segs_bytes_bound	proof	core/lexer.rs:93	verify.json:3149	verified
++gate_core::lexer::bound_exec	exec	core/lexer.rs:106	verify.json:3095	verified
++gate_core::lexer::redir_exec	exec	core/lexer.rs:120	verify.json:3167	verified
++gate_core::lexer::all_digits_exec	exec	core/lexer.rs:189	verify.json:3104	verified
++gate_core::lexer::is_control_byte_exec	exec	core/lexer.rs:211	verify.json:3140	verified
++gate_core::lexer::lex_command_exec	exec	core/lexer.rs:219	verify.json:3086	verified
++gate_core::lexer::check_lex_limits_exec	exec	core/lexer.rs:445	verify.json:3113	verified
++gate_core::handle_frame	exec	core/lib.rs:28	verify.json:3792	verified
++gate_core::path_policy::has_wildcard_byte_exec	exec	core/path_policy.rs:59	verify.json:3578	verified
++gate_core::path_policy::is_valid_safe_entry_exec	exec	core/path_policy.rs:81	verify.json:3560	verified
++gate_core::path_policy::join_slash_len	spec-termination	core/path_policy.rs:104	verify.json:3569	verified
++gate_core::path_policy::lemma_join_slash_push	proof	core/path_policy.rs:116	verify.json:3650	verified
++gate_core::path_policy::lemma_join_slash_utf8	proof	core/path_policy.rs:139	verify.json:3623	verified
++gate_core::path_policy::stack_sum_with_slashes	spec-termination	core/path_policy.rs:157	verify.json:3632	verified
++gate_core::path_policy::lemma_join_len_le_sum	proof	core/path_policy.rs:167	verify.json:3551	verified
++gate_core::path_policy::canonicalize_exec	exec	core/path_policy.rs:188	verify.json:3587	verified
++gate_core::path_policy::any_glob_spans_exec	exec	core/path_policy.rs:377	verify.json:3641	verified
++gate_core::path_policy::key_eq_ascii_exec	exec	core/path_policy.rs:419	verify.json:3605	verified
++gate_core::path_policy::is_safe_key_spans_exec	exec	core/path_policy.rs:444	verify.json:3542	verified
++gate_core::path_policy::prot_spans_exec	exec	core/path_policy.rs:482	verify.json:3659	verified
++gate_core::path_policy::eval_path_policy_exec	exec	core/path_policy.rs:527	verify.json:3614	verified
++gate_core::spec_examples::lemma_any_glob_1	proof	core/spec_examples.rs:125	verify.json:2952	verified
++gate_core::spec_examples::lemma_any_glob_2	proof	core/spec_examples.rs:141	verify.json:2907	verified
++gate_core::spec_examples::lemma_safe_1	proof	core/spec_examples.rs:160	verify.json:2997	verified
++gate_core::spec_examples::no_wildcard_rec	spec-termination	core/spec_examples.rs:176	verify.json:3033	verified
++gate_core::spec_examples::lemma_no_wildcard_rec	proof	core/spec_examples.rs:186	verify.json:2934	verified
++gate_core::spec_examples::lemma_no_wildcard	proof	core/spec_examples.rs:199	verify.json:3042	verified
++gate_core::spec_examples::example_sec3_lower_and_blank	proof	core/spec_examples.rs:210	verify.json:2943	verified
++gate_core::spec_examples::example_sec4_globs	proof	core/spec_examples.rs:225	verify.json:2916	verified
++gate_core::spec_examples::eval_sec53_default_helper	proof	core/spec_examples.rs:264	verify.json:3069	verified
++gate_core::spec_examples::example_sec53_default_part1	proof	core/spec_examples.rs:308	verify.json:3051	verified
++gate_core::spec_examples::example_sec53_default_part2	proof	core/spec_examples.rs:382	verify.json:3006	verified
++gate_core::spec_examples::example_sec53_allowlist_mode	proof	core/spec_examples.rs:462	verify.json:2925	verified
++gate_core::spec_examples::example_sec62_lexer_no_redir	proof	core/spec_examples.rs:521	verify.json:3060	verified
++gate_core::spec_examples::example_sec62_lexer_with_gt	proof	core/spec_examples.rs:573	verify.json:2988	verified
++gate_core::spec_examples::example_sec64_aggregation	proof	core/spec_examples.rs:629	verify.json:2979	verified
++gate_core::spec_examples::sanity_non_vacuous_and_distinct	proof	core/spec_examples.rs:654	verify.json:2961	verified
++gate_core::spec_examples::eval_d1_prot_helper	proof	core/spec_examples.rs:686	verify.json:3015	verified
++gate_core::spec_examples::example_d1_subtree_root	proof	core/spec_examples.rs:710	verify.json:3024	verified
++gate_core::spec_examples::example_d2_allowlist_global_deny	proof	core/spec_examples.rs:805	verify.json:2970	verified
++gate_core::spec_l3::spec_agg_loop	spec-termination	core/spec_l3.rs:45	verify.json:4732	verified
++gate_core::spec_primitives::is_valid_utf8_from	spec-termination	core/spec_primitives.rs:174	verify.json:4447	verified
++gate_core::spec_primitives::units_from	spec-termination	core/spec_primitives.rs:202	verify.json:4546	verified
++gate_core::spec_primitives::is_blank_from	spec-termination	core/spec_primitives.rs:241	verify.json:4555	verified
++gate_core::spec_primitives::tokenize_units_from	spec-termination	core/spec_primitives.rs:270	verify.json:3961	verified
++gate_core::spec_primitives::match_tokens_concat	spec-termination	core/spec_primitives.rs:303	verify.json:3970	verified
++gate_core::spec_primitives::match_tokens_spec	spec-termination	core/spec_primitives.rs:317	verify.json:4456	verified
++gate_core::spec_primitives::next_slash	spec-termination	core/spec_primitives.rs:447	verify.json:3925	verified
++gate_core::spec_primitives::split_slashes_from	spec-termination	core/spec_primitives.rs:460	verify.json:4465	verified
++gate_core::spec_primitives::stack_process_segs	spec-termination	core/spec_primitives.rs:490	verify.json:4267	verified
++gate_core::spec_primitives::join_slash	spec-termination	core/spec_primitives.rs:512	verify.json:4339	verified
++gate_core::spec_primitives::skip_digits_spec	spec-termination	core/spec_primitives.rs:562	verify.json:3979	verified
++gate_core::spec_primitives::skip_sp_tab_spec	spec-termination	core/spec_primitives.rs:572	verify.json:4510	verified
++gate_core::spec_primitives::lex_step_spec	spec-termination	core/spec_primitives.rs:621	verify.json:4348	verified
++gate_core::spec_primitives::total_tokens_spec	spec-termination	core/spec_primitives.rs:793	verify.json:4150	verified
++gate_core::spec_primitives::read_list_bytes_n_spec	spec-termination	core/spec_primitives.rs:834	verify.json:4501	verified
++gate_core::unicode_table::lower_chunk_0_exec	exec	core/unicode_table.rs:74	verify.json:4599	verified
++gate_core::unicode_table::lower_chunk_1_exec	exec	core/unicode_table.rs:210	verify.json:4644	verified
++gate_core::unicode_table::lower_chunk_2_exec	exec	core/unicode_table.rs:346	verify.json:4626	verified
++gate_core::unicode_table::lower_chunk_3_exec	exec	core/unicode_table.rs:482	verify.json:4635	verified
++gate_core::unicode_table::lower_chunk_4_exec	exec	core/unicode_table.rs:618	verify.json:4608	verified
++gate_core::unicode_table::lower_chunk_5_exec	exec	core/unicode_table.rs:734	verify.json:4617	verified
++gate_core::unicode_table::lower_u16_exec	exec	core/unicode_table.rs:808	verify.json:4653	verified
++gate_core::utf8::utf8_decode_step_exec	exec	core/utf8.rs:8	verify.json:3238	verified
++gate_core::utf8::is_valid_utf8_exec	exec	core/utf8.rs:144	verify.json:3301	verified
++gate_core::utf8::lemma_lower_units_concat	proof	core/utf8.rs:169	verify.json:3256	verified
++gate_core::utf8::key_exec	exec	core/utf8.rs:175	verify.json:3265	verified
++gate_core::utf8::is_blank_scalar_exec	exec	core/utf8.rs:244	verify.json:3247	verified
++gate_core::utf8::is_blank_exec	exec	core/utf8.rs:261	verify.json:3274	verified
++gate_core::utf8::lemma_utf8_concat_from	proof	core/utf8.rs:294	verify.json:3229	verified
++gate_core::utf8::lemma_utf8_shift	proof	core/utf8.rs:319	verify.json:3283	verified
++gate_core::utf8::lemma_utf8_concat	proof	core/utf8.rs:342	verify.json:3211	verified
++gate_core::utf8::lemma_utf8_slash	proof	core/utf8.rs:352	verify.json:3292	verified
++gate_core::utf8::lemma_utf8_empty	proof	core/utf8.rs:361	verify.json:3220	verified
++gate_core::utf8::lemma_utf8_split_at_slash	proof	core/utf8.rs:369	verify.json:3310	verified
++gate_core::utf8::lemma_utf8_suffix_valid	proof	core/utf8.rs:405	verify.json:3202	verified
++gate_core::wire::read_u16_exec	exec	core/wire.rs:10	verify.json:3435	verified
++gate_core::wire::read_bytes_span_exec	exec	core/wire.rs:29	verify.json:3354	verified
++gate_core::wire::read_list_spans_exec	exec	core/wire.rs:57	verify.json:3336	verified
++gate_core::wire::decode_op01_exec	exec	core/wire.rs:130	verify.json:3426	verified
++gate_core::wire::decode_op02_exec	exec	core/wire.rs:181	verify.json:3444	verified
++gate_core::wire::decode_op03_exec	exec	core/wire.rs:201	verify.json:3381	verified
++gate_core::wire::all_spans_len_at_most_exec	exec	core/wire.rs:269	verify.json:3498	verified
++gate_core::wire::check_op01_caps_exec	exec	core/wire.rs:296	verify.json:3372	verified
++gate_core::wire::all_spans_valid_utf8_exec	exec	core/wire.rs:331	verify.json:3471	verified
++gate_core::wire::all_spans_valid_safe_exec	exec	core/wire.rs:362	verify.json:3417	verified
++gate_core::wire::validate_policy_exec	exec	core/wire.rs:393	verify.json:3516	verified
++gate_core::wire::push_u16_be	exec	core/wire.rs:413	verify.json:3327	verified
++gate_core::wire::push_bytes_slice	exec	core/wire.rs:423	verify.json:3480	verified
++gate_core::wire::encode_status_only	exec	core/wire.rs:448	verify.json:3525	verified
++gate_core::wire::encode_op01_resp_exec	exec	core/wire.rs:458	verify.json:3345	verified
++gate_core::wire::encode_op02_err_resp_exec	exec	core/wire.rs:475	verify.json:3453	verified
++gate_core::wire::encode_seg_prim	spec-termination	core/wire.rs:487	verify.json:3489	verified
++gate_core::wire::encode_segs_prim	spec-termination	core/wire.rs:497	verify.json:3507	verified
++gate_core::wire::lemma_encode_seg_len	proof	core/wire.rs:507	verify.json:3390	verified
++gate_core::wire::lemma_encode_segs_len	proof	core/wire.rs:517	verify.json:3363	verified
++gate_core::wire::lemma_seg_len_le_total_tokens	proof	core/wire.rs:529	verify.json:3462	verified
++gate_core::wire::encode_op02_ok_resp_exec	exec	core/wire.rs:542	verify.json:3399	verified
++gate_core::wire::encode_op03_resp_exec	exec	core/wire.rs:628	verify.json:3408	verified
+diff --git a/SPECMAP.md b/SPECMAP.md
+index 1d7644a..2796756 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -1,8 +1,8 @@
+ # Specification Clause Map and Verified Examples (`verus-neon`)
+ 
+-This document maps every clause of Sections 3 to 7 of `spec.md` (v1.2) plus cumulative step `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) to its formal Verus specification definition and lists every printed example from Sections 3, 4, 5.3, 6.2, 6.4, and `D1.md` verified directly by Verus on the formal specification (`core/spec_examples.rs`).
++This document maps every clause of Sections 3 to 7 of `spec.md` (v1.2) plus cumulative steps `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) and `D2.md` (`6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834`) to its formal Verus specification definition and lists every printed example from Sections 3, 4, 5.3, 6.2, 6.4, `D1.md`, and `D2.md` verified directly by Verus on the formal specification (`core/spec_examples.rs`).
+ 
+-## 1. Clause-by-Clause Map (Sections 3 to 7 + D1)
++## 1. Clause-by-Clause Map (Sections 3 to 7 + D1 + D2)
+ 
+ | Spec Clause | Prose Requirement | Formal Verus Definition | Location |
+ | --- | --- | --- | --- |
+@@ -13,22 +13,25 @@ This document maps every clause of Sections 3 to 7 of `spec.md` (v1.2) plus cumu
+ | §3 Blank | Exact 25 Unicode 15 whitespace scalars; empty string blank; U+180E and U+200B not blank | `is_blank_scalar`, `is_blank_from`, `is_blank_spec` | `core/spec_primitives.rs:227-258` |
+ | §4 Glob tokenize | Left-to-right scan of `KEY(glob)`: `**` -> `DSTAR`, `*` -> `STAR`, `?` -> `QMARK`, else `LIT(u)` | `GlobTok`, `tokenize_units_from`, `tokenize_glob` | `core/spec_primitives.rs:262-290` |
+ | §4 Token languages | `LIT(u)`, `QMARK` (not `/`), `STAR` (0+ non-`/`), `DSTAR` (0+ non-`LF`) | `in_token_lang`, `match_tokens_concat`, `match_tokens_spec` | `core/spec_primitives.rs:293-337`; equivalence proved in `core/glob.rs:53` (`lemma_match_tokens_equiv`) |
+-| §4 Match & Any (replaced by D1) | `A(T) = L(T) ∪ L(U)` iff `T = U ++ [LIT('/'), DSTAR]` with `|U| >= 1` (non-recursive); `MATCH(g, s)` holds when `KEY(s) ∈ A(T)` or `KEY(s) = x ++ [LF]` for `x ∈ A(T)`; `ANY(list, s)` | `has_subtree_root_alt`, `match_tokens_a_concat`, `match_tokens_a_spec`, `match_glob_key_spec`, `match_glob_spec`, `any_glob_spec` | `core/spec_primitives.rs:340-374`; equivalence proved in `core/glob.rs:166` (`lemma_match_tokens_a_equiv`) |
+-| §5.1 Policy inputs | Six lists; every glob valid UTF-8; every `safe` entry bytes `0x20..0x7E` excluding `A..Z` | `PolicySpec`, `is_valid_safe_entry`, `all_valid_utf8`, `all_valid_safe`, `is_valid_policy_spec` | `core/spec_primitives.rs:378-408` |
++| §4 Match & Any (replaced by D1) | `A(T) = L(T) ∪ L(U)` iff `T = U ++ [LIT('/'), DSTAR]` with `|U| >= 1` (non-recursive); `MATCH(g, s)` holds when `KEY(s) ∈ A(T)` or `KEY(s) = x ++ [LF]` for `x ∈ A(T)`; `ANY(list, s)` | `has_subtree_root_alt`, `match_tokens_a_concat`, `match_tokens_a_spec`, `match_glob_key_spec`, `match_glob_spec`, `any_glob_spec` | `core/spec_primitives.rs:340-374`; equivalence proved in `core/glob.rs:167` (`lemma_match_tokens_a_equiv`) |
++| §5.1 Policy inputs | Six lists; every glob valid UTF-8; every `safe` entry bytes `0x20..0x7E` excluding `A..Z`; `globalDeny` applies in both modes (D2) | `PolicySpec`, `is_valid_safe_entry`, `all_valid_utf8`, `all_valid_safe`, `is_valid_policy_spec` | `core/spec_primitives.rs:378-408` |
+ | §5.2 `PROT(s)` | `KEY(s)` not equal to any `safe` entry (ASCII units) and `ANY(protected, s)` (using D1 `MATCH`) | `ascii_units`, `is_safe_key_spec`, `prot_spec` | `core/spec_primitives.rs:426-436` |
+ | §5.2 Steps 1-3 | Relative check, UTF-8 check, wildcard bytes `{ * ? [ ] }` | `spec_eval` branches 1-3, `is_wildcard_byte`, `has_wildcard_byte` | `core/spec_l3.rs:9-15`; `core/spec_primitives.rs:438-444` |
+ | §5.2 Steps 4-5 | Stack canonicalizer splitting on `/`, skipping `""`/`.`, popping `..` (escape -> refusal), joining with `/` | `next_slash`, `split_slashes_from`, `split_slashes`, `stack_process_segs`, `join_slash`, `canonicalize_spec` | `core/spec_primitives.rs:447-529` |
+-| §5.2 Steps 6-9 | Protected check on both `c` and `p`, allowlist mode (ignores `globalDeny`/`globalAllowOverride`), default denylist mode (`globalAllowOverride` exempts both `globalDeny` and `deny`), final allow (all lists use D1 `MATCH`) | `spec_eval` | `core/spec_l3.rs:9-40` |
++| §5.2 Steps 6-9 (step 7 replaced by D2) | Protected check on both `c` and `p`; allowlist mode checks `ANY(globalDeny, c) && !ANY(globalAllowOverride, c) -> DENY_DENYLIST` first, then `!ANY(allow, c) -> DENY_NOT_ALLOWLISTED`, then `ANY(deny, c) -> DENY_RULE`, else `ALLOW`; default denylist mode unchanged (`globalAllowOverride` exempts both `globalDeny` and `deny`); all lists use D1 `MATCH` | `spec_eval` | `core/spec_l3.rs:9-42` |
+ | §6.1 `BOUND` and `REDIR` | Boundary `{ SP, TAB, |, EOF }`; `>&digits` (only if `allowFD`), optional `>`, skip SP/TAB, `/dev/null` with bounds check | `bound_spec`, `skip_digits_spec`, `skip_sp_tab_spec`, `is_dev_null_at`, `redir_spec` | `core/spec_primitives.rs:558-611` |
+ | §6.1 `LEX` state machine & error precedence | Byte-wise lexer with quotes, `\"`/`\\` inside `"`, `$`/`` ` `` expansion in `"`, `&>` redir, `;`, `|`, `>` with digit-only unquoted FD drop, `#`, 10 control bytes, `*`/`?`/`[`/`~` deferred expansion; post-loop order: unterminated quote, empty final stage, path expansion | `LexResultSpec`, `LexStateSpec`, `all_digits_spec`, `end_tok_seg`, `lex_step_spec`, `lex_init_state`, `lex_spec` | `core/spec_primitives.rs:533-791` |
+-| §6.3-6.4 Aggregation | Steps 1-4 (UTF-8, blank, lex error with `PATH_EXPANSION` or `rawSecretHit` -> `SECRET_PATH`, empty segs -> `NO_SEGMENTS`, output caps -> `LIMIT_EXCEEDED`, class count -> `CLASS_COUNT_MISMATCH`); Steps 5-6 loop (`SECRET` dominates immediately, first `FORBIDDEN`/`UNKNOWN` fixes classification deny, approvals keep irreversible tier and last decisive index, all `READ` -> `ALLOW`) | `spec_agg_loop`, `spec_aggregate` | `core/spec_l3.rs:43-150` |
+-| §7.1-7.2 Framing & status precedence | `1..=65536` frame body; status precedence `UNKNOWN_OPCODE` -> `MALFORMED` (full structural + enum check) -> `LIMIT_EXCEEDED` (input caps) -> `BAD_POLICY` -> Evaluation (output caps after lex, then `CLASS_COUNT_MISMATCH`) | `spec_handle_frame`, `decode_op01_spec`, `decode_op02_spec`, `decode_op03_spec` | `core/spec_l3.rs:153-216`; `core/spec_primitives.rs:809-954` |
++| §6.3-6.4 Aggregation | Steps 1-4 (UTF-8, blank, lex error with `PATH_EXPANSION` or `rawSecretHit` -> `SECRET_PATH`, empty segs -> `NO_SEGMENTS`, output caps -> `LIMIT_EXCEEDED`, class count -> `CLASS_COUNT_MISMATCH`); Steps 5-6 loop (`SECRET` dominates immediately, first `FORBIDDEN`/`UNKNOWN` fixes classification deny, approvals keep irreversible tier and last decisive index, all `READ` -> `ALLOW`) | `spec_agg_loop`, `spec_aggregate` | `core/spec_l3.rs:45-152` |
++| §7.1-7.2 Framing & status precedence | `1..=65536` frame body; status precedence `UNKNOWN_OPCODE` -> `MALFORMED` (full structural + enum check) -> `LIMIT_EXCEEDED` (input caps) -> `BAD_POLICY` -> Evaluation (output caps after lex, then `CLASS_COUNT_MISMATCH`) | `spec_handle_frame`, `decode_op01_spec`, `decode_op02_spec`, `decode_op03_spec` | `core/spec_l3.rs:155-218`; `core/spec_primitives.rs:809-954` |
+ | §7.3 Caps | Frame 65,536; path 4,096; glob 256; total globs 256; safe 32 x 256; cmd 24,576; segs 64; tokens 512; classes 64 | `MAX_*` constants, `op01_within_caps_spec`, `total_tokens_spec`, `lex_within_limits_spec` | `core/spec_primitives.rs:8-16, 413-424, 793-805` |
+-| §7.4-7.6 Wire encodings | Big-endian `u16` lengths, opcode `0x01`/`0x02`/`0x03` request decode and response encode | `read_u16_spec`, `read_bytes_spec`, `read_list_bytes_spec`, `encode_u16_be_prim`, `encode_seg_prim`, `encode_segs_prim`, `spec_handle_frame` | `core/spec_primitives.rs:809-954`; `core/wire.rs:394, 452-468`; `core/spec_l3.rs:153-216` |
++| §7.4-7.6 Wire encodings | Big-endian `u16` lengths, opcode `0x01`/`0x02`/`0x03` request decode and response encode | `read_u16_spec`, `read_bytes_spec`, `read_list_bytes_spec`, `encode_u16_be_prim`, `encode_seg_prim`, `encode_segs_prim`, `spec_handle_frame` | `core/spec_primitives.rs:809-954`; `core/wire.rs:394, 452-468`; `core/spec_l3.rs:155-218` |
+ 
+ ## 2. Printed Specification Examples Proved by Verus (`core/spec_examples.rs`)
+ 
+-Every printed example in Sections 3, 4, 5.3, 6.2, 6.4, and `D1.md` is evaluated directly on the formal specification and proved by Verus (included in the clean evidence build `226 verified, 0 errors`; none of the D0 printed examples is superseded by D1):
++Every printed example in Sections 3, 4, 5.3, 6.2, 6.4, `D1.md`, and `D2.md` is evaluated directly on the formal specification and proved by Verus (included in the clean evidence build `227 verified, 0 errors`).
++
++Superseded example notes:
++- Section 5.3 allowlist mode `/demo/secrets/token.txt`: superseded by `D2.md` (updated from `ALLOW` to `DENY_DENYLIST` and noted in `core/spec_examples.rs:466`).
+ 
+ | Spec Section | Examples Covered | Prover Proof Function | Location |
+ | --- | --- | --- | --- |
+@@ -37,9 +40,10 @@ Every printed example in Sections 3, 4, 5.3, 6.2, 6.4, and `D1.md` is evaluated
+ | §4 + D1 Token language equivalence | Formal proof that `match_tokens_spec(toks, u) <==> match_tokens_concat(toks, u)` and `match_tokens_a_spec(toks, u) <==> match_tokens_a_concat(toks, u)` for all `toks, u` | `lemma_match_tokens_equiv`, `lemma_match_tokens_a_equiv` | `core/glob.rs:53-174` |
+ | §5.3 Path policy (default mode, rows 1-6) | `/demo/dev/null`, `/DEMO/DEV/NULL`, `/demo/dev/null/`, `/demo/dev/./null`, `/demo/dev/null\n`, `/demo/x/../.demo-keys/../ok` | `example_sec53_default_part1` | `core/spec_examples.rs:308-380` |
+ | §5.3 Path policy (default mode, rows 7-15) | `/demo/secrets/token.txt`, `/demo/secrets/app/a/b.conf`, `/a//b/./c/`, `/a/..`, `/..`, `demo`, `\xFF`, `/x\xFF`, `/a]` | `example_sec53_default_part2` | `core/spec_examples.rs:382-460` |
+-| §5.3 Path policy (allowlist mode, all 4 cases) | `/demo/secrets/token.txt`, `/demo/private/x`, `/other`, `/demo/dev/tty` with `allow = ["/demo/**"]` | `example_sec53_allowlist_mode` | `core/spec_examples.rs:462-513` |
+-| §6.2 Lexer (21 inputs without `>` path) | `a "\\" b`, `a"\q"`, `a"\$"`, `a"b"c '' d`, `""#`, `#a`, `a#b`, `a &>/dev/null`, `a &>&1`, `"a">/dev/null`, `a\|\|b`, `\| a`, `a \|`, `ls * ;`, `ls *\|`, `ls ~`, `a=~`, `'x'~`, `ls \xFF\xFE`, `a\x00b`, `""` | `example_sec62_lexer_no_redir` | `core/spec_examples.rs:517-539` |
+-| §6.2 Lexer (8 inputs with `>` redirect path) | `cat f 2>/dev/null \| wc`, `a >\t/dev/null`, `a >>/dev/null\|b`, `a >&2`, `a x>/dev/null`, `a 1>2`, `a >/dev/null;`, `2>/dev/null` | `example_sec62_lexer_with_gt` | `core/spec_examples.rs:569-620` |
+-| §6.4 Aggregation | Both printed examples: `[READ, WRITE_IRREVERSIBLE, WRITE_REVERSIBLE]` and `[UNKNOWN, WRITE_REVERSIBLE, SECRET]` | `example_sec64_aggregation` | `core/spec_examples.rs:625-644` |
+-| Gate G7 sanity | Non-vacuity and distinct output rejection on `spec_handle_frame` | `sanity_non_vacuous_and_distinct` | `core/spec_examples.rs:650-669` |
+-| D1 Subtree root | All 11 printed rows of `D1.md` (`protected`, `protected + safe`, `allow`, `globalDeny`, trailing LF, double LF, `/demo/**/**`, `/demo/***`, `/a/../demo`) plus `/**`, `/demo/****`, `*/**` | `example_d1_subtree_root` | `core/spec_examples.rs:706-797` |
++| §5.3 Path policy (allowlist mode, all 4 cases, updated for D2) | `/demo/secrets/token.txt` (`DENY_DENYLIST` per D2), `/demo/private/x`, `/other`, `/demo/dev/tty` with `allow = ["/demo/**"]` | `example_sec53_allowlist_mode` | `core/spec_examples.rs:462-517` |
++| §6.2 Lexer (21 inputs without `>` path) | `a "\\" b`, `a"\q"`, `a"\$"`, `a"b"c '' d`, `""#`, `#a`, `a#b`, `a &>/dev/null`, `a &>&1`, `"a">/dev/null`, `a\|\|b`, `\| a`, `a \|`, `ls * ;`, `ls *\|`, `ls ~`, `a=~`, `'x'~`, `ls \xFF\xFE`, `a\x00b`, `""` | `example_sec62_lexer_no_redir` | `core/spec_examples.rs:521-543` |
++| §6.2 Lexer (8 inputs with `>` redirect path) | `cat f 2>/dev/null \| wc`, `a >\t/dev/null`, `a >>/dev/null\|b`, `a >&2`, `a x>/dev/null`, `a 1>2`, `a >/dev/null;`, `2>/dev/null` | `example_sec62_lexer_with_gt` | `core/spec_examples.rs:573-624` |
++| §6.4 Aggregation | Both printed examples: `[READ, WRITE_IRREVERSIBLE, WRITE_REVERSIBLE]` and `[UNKNOWN, WRITE_REVERSIBLE, SECRET]` | `example_sec64_aggregation` | `core/spec_examples.rs:629-648` |
++| Gate G7 sanity | Non-vacuity and distinct output rejection on `spec_handle_frame` | `sanity_non_vacuous_and_distinct` | `core/spec_examples.rs:654-673` |
++| D1 Subtree root | All 11 printed rows of `D1.md` plus `/**`, `/demo/****`, `*/**` | `example_d1_subtree_root` | `core/spec_examples.rs:710-801` |
++| D2 Allowlist globalDeny | All 7 printed rows of `D2.md` (precedence of `globalDeny`, `globalAllowOverride`, `allow`, `deny`, and default mode) | `example_d2_allowlist_global_deny` | `core/spec_examples.rs:805-874` |
+diff --git a/core/l4_invariants.rs b/core/l4_invariants.rs
+index 7857ab8..25ea95d 100644
+--- a/core/l4_invariants.rs
++++ b/core/l4_invariants.rs
+@@ -116,6 +116,9 @@ pub fn theorem_i2_deny_monotonicity(frame1: &[u8], frame2: &[u8]) -> (outs: (Vec
+                 assert(false);
+             }
+             if pol1.allow.len() > 0 {
++                if any_glob_spec(pol1.global_deny, c) {
++                    lemma_any_glob_monotone(pol1.global_deny, pol2.global_deny, c);
++                }
+                 if any_glob_spec(pol1.deny, c) {
+                     lemma_any_glob_monotone(pol1.deny, pol2.deny, c);
+                     assert(false);
+diff --git a/core/path_policy.rs b/core/path_policy.rs
+index 778af86..b48ba16 100644
+--- a/core/path_policy.rs
++++ b/core/path_policy.rs
+@@ -514,7 +514,9 @@ pub open spec fn eval_allows_prim(p: Seq<u8>, pol: PolicySpec) -> bool {
+         !prot_spec(pol.protected, pol.safe, c)
+             && !prot_spec(pol.protected, pol.safe, p)
+             && if pol.allow.len() > 0 {
+-                any_glob_spec(pol.allow, c) && !any_glob_spec(pol.deny, c)
++                !(any_glob_spec(pol.global_deny, c) && !any_glob_spec(pol.global_allow_override, c))
++                    && any_glob_spec(pol.allow, c)
++                    && !any_glob_spec(pol.deny, c)
+             } else {
+                 !((any_glob_spec(pol.global_deny, c) || any_glob_spec(pol.deny, c))
+                     && !any_glob_spec(pol.global_allow_override, c))
+@@ -580,8 +582,13 @@ pub fn eval_path_policy_exec(
+         return (VERDICT_DENY_PROTECTED, c);
+     }
+ 
+-    // Step 7: allowlist mode
++    // Step 7: allowlist mode (D2: enforce globalDeny unless globalAllowOverride)
+     if pol.allow.len() > 0 {
++        if any_glob_spans_exec(frame, &pol.global_deny, &kc, Ghost(c@))
++            && !any_glob_spans_exec(frame, &pol.global_allow_override, &kc, Ghost(c@))
++        {
++            return (VERDICT_DENY_DENYLIST, c);
++        }
+         if !any_glob_spans_exec(frame, &pol.allow, &kc, Ghost(c@)) {
+             return (VERDICT_DENY_NOT_ALLOWLISTED, c);
+         }
+diff --git a/core/spec_examples.rs b/core/spec_examples.rs
+index e2d93e5..4324319 100644
+--- a/core/spec_examples.rs
++++ b/core/spec_examples.rs
+@@ -463,18 +463,18 @@ pub proof fn example_sec53_allowlist_mode() {
+     reveal(lower_u16);
+     let pol = example_sec53_policy_allow();
+ 
+-    // 16. /demo/secrets/token.txt -> ALLOW
++    // 16. /demo/secrets/token.txt -> DENY_DENYLIST (superseded by D2; was ALLOW in D0/D1)
+     assert(is_valid_utf8(p53_secret()) && no_wildcard_rec(p53_secret(), 0)) by (compute_only);
+     lemma_no_wildcard(p53_secret());
+     assert(canonicalize_spec(p53_secret()) == Some(p53_secret())) by (compute_only);
+     assert(match_glob_spec(g_dev(), p53_secret()) == false) by (compute_only);
+     assert(match_glob_spec(g_keys(), p53_secret()) == false) by (compute_only);
+-    assert(match_glob_spec(g_allow_demo(), p53_secret()) == true) by (compute_only);
+-    assert(match_glob_spec(g_private(), p53_secret()) == false) by (compute_only);
++    assert(match_glob_spec(g_secrets(), p53_secret()) == true) by (compute_only);
++    assert(match_glob_spec(g_override(), p53_secret()) == false) by (compute_only);
+     lemma_any_glob_2(g_dev(), g_keys(), p53_secret(), false, false);
+-    lemma_any_glob_1(g_allow_demo(), p53_secret(), true);
+-    lemma_any_glob_1(g_private(), p53_secret(), false);
+-    assert(spec_eval(p53_secret(), pol) == (VERDICT_ALLOW, p53_secret()));
++    lemma_any_glob_1(g_secrets(), p53_secret(), true);
++    lemma_any_glob_1(g_override(), p53_secret(), false);
++    assert(spec_eval(p53_secret(), pol) == (VERDICT_DENY_DENYLIST, p53_secret()));
+ 
+     // 17. /demo/private/x -> DENY_RULE
+     assert(is_valid_utf8(p53_priv_x()) && no_wildcard_rec(p53_priv_x(), 0)) by (compute_only);
+@@ -482,9 +482,11 @@ pub proof fn example_sec53_allowlist_mode() {
+     assert(canonicalize_spec(p53_priv_x()) == Some(p53_priv_x())) by (compute_only);
+     assert(match_glob_spec(g_dev(), p53_priv_x()) == false) by (compute_only);
+     assert(match_glob_spec(g_keys(), p53_priv_x()) == false) by (compute_only);
++    assert(match_glob_spec(g_secrets(), p53_priv_x()) == false) by (compute_only);
+     assert(match_glob_spec(g_allow_demo(), p53_priv_x()) == true) by (compute_only);
+     assert(match_glob_spec(g_private(), p53_priv_x()) == true) by (compute_only);
+     lemma_any_glob_2(g_dev(), g_keys(), p53_priv_x(), false, false);
++    lemma_any_glob_1(g_secrets(), p53_priv_x(), false);
+     lemma_any_glob_1(g_allow_demo(), p53_priv_x(), true);
+     lemma_any_glob_1(g_private(), p53_priv_x(), true);
+     assert(spec_eval(p53_priv_x(), pol) == (VERDICT_DENY_RULE, p53_priv_x()));
+@@ -495,8 +497,10 @@ pub proof fn example_sec53_allowlist_mode() {
+     assert(canonicalize_spec(p53_other()) == Some(p53_other())) by (compute_only);
+     assert(match_glob_spec(g_dev(), p53_other()) == false) by (compute_only);
+     assert(match_glob_spec(g_keys(), p53_other()) == false) by (compute_only);
++    assert(match_glob_spec(g_secrets(), p53_other()) == false) by (compute_only);
+     assert(match_glob_spec(g_allow_demo(), p53_other()) == false) by (compute_only);
+     lemma_any_glob_2(g_dev(), g_keys(), p53_other(), false, false);
++    lemma_any_glob_1(g_secrets(), p53_other(), false);
+     lemma_any_glob_1(g_allow_demo(), p53_other(), false);
+     assert(spec_eval(p53_other(), pol) == (VERDICT_DENY_NOT_ALLOWLISTED, p53_other()));
+ 
+@@ -796,4 +800,75 @@ pub proof fn example_d1_subtree_root() {
+     assert(match_glob_spec(g_d1_star_dstar(), Seq::empty())) by (compute_only);
+ }
+ 
++// ---- D2: All 7 printed examples from D2.md ----
++
++pub proof fn example_d2_allowlist_global_deny() {
++    reveal(lower_u16);
++    assert(is_valid_utf8(p_d1_demo()) && no_wildcard_rec(p_d1_demo(), 0)) by (compute_only);
++    lemma_no_wildcard(p_d1_demo());
++    assert(canonicalize_spec(p_d1_demo()) == Some(p_d1_demo())) by (compute_only);
++
++    assert(match_glob_spec(p_d1_demo(), p_d1_demo()) == true) by (compute_only);
++    assert(match_glob_spec(g_demo_dstar(), p_d1_demo()) == true) by (compute_only);
++    assert(match_glob_spec(p_slash_x(), p_d1_demo()) == false) by (compute_only);
++
++    lemma_any_glob_1(p_d1_demo(), p_d1_demo(), true);
++    lemma_any_glob_1(g_demo_dstar(), p_d1_demo(), true);
++    lemma_any_glob_1(p_slash_x(), p_d1_demo(), false);
++
++    // Row 1: globalDeny=[/demo], override=[], allow=[/demo], deny=[] -> DENY_DENYLIST
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![p_d1_demo()],
++        allow: seq![p_d1_demo()],
++        ..d1_empty_policy()
++    }) == (VERDICT_DENY_DENYLIST, p_d1_demo()));
++
++    // Row 2: globalDeny=[/demo/**], override=[], allow=[/x], deny=[] -> DENY_DENYLIST
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![g_demo_dstar()],
++        allow: seq![p_slash_x()],
++        ..d1_empty_policy()
++    }) == (VERDICT_DENY_DENYLIST, p_d1_demo()));
++
++    // Row 3: globalDeny=[/demo], override=[], allow=[/demo], deny=[/demo] -> DENY_DENYLIST
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![p_d1_demo()],
++        allow: seq![p_d1_demo()],
++        deny: seq![p_d1_demo()],
++        ..d1_empty_policy()
++    }) == (VERDICT_DENY_DENYLIST, p_d1_demo()));
++
++    // Row 4: globalDeny=[/demo/**], override=[/demo], allow=[/x], deny=[] -> DENY_NOT_ALLOWLISTED
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![g_demo_dstar()],
++        global_allow_override: seq![p_d1_demo()],
++        allow: seq![p_slash_x()],
++        ..d1_empty_policy()
++    }) == (VERDICT_DENY_NOT_ALLOWLISTED, p_d1_demo()));
++
++    // Row 5: globalDeny=[/demo/**], override=[/demo/**], allow=[/demo/**], deny=[] -> ALLOW
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![g_demo_dstar()],
++        global_allow_override: seq![g_demo_dstar()],
++        allow: seq![g_demo_dstar()],
++        ..d1_empty_policy()
++    }) == (VERDICT_ALLOW, p_d1_demo()));
++
++    // Row 6: globalDeny=[/demo], override=[/demo], allow=[/demo], deny=[/demo] -> DENY_RULE
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_deny: seq![p_d1_demo()],
++        global_allow_override: seq![p_d1_demo()],
++        allow: seq![p_d1_demo()],
++        deny: seq![p_d1_demo()],
++        ..d1_empty_policy()
++    }) == (VERDICT_DENY_RULE, p_d1_demo()));
++
++    // Row 7: globalDeny=[], override=[/demo], allow=[], deny=[/demo] -> ALLOW (default mode)
++    assert(spec_eval(p_d1_demo(), PolicySpec {
++        global_allow_override: seq![p_d1_demo()],
++        deny: seq![p_d1_demo()],
++        ..d1_empty_policy()
++    }) == (VERDICT_ALLOW, p_d1_demo()));
++}
++
+ } // verus!
+diff --git a/core/spec_l3.rs b/core/spec_l3.rs
+index 035b7ce..b2b5294 100644
+--- a/core/spec_l3.rs
++++ b/core/spec_l3.rs
+@@ -20,7 +20,9 @@ pub open spec fn spec_eval(p: Seq<u8>, pol: PolicySpec) -> (u8, Seq<u8>) {
+                 if prot_spec(pol.protected, pol.safe, c) || prot_spec(pol.protected, pol.safe, p) {
+                     (VERDICT_DENY_PROTECTED, c)
+                 } else if pol.allow.len() > 0 {
+-                    if !any_glob_spec(pol.allow, c) {
++                    if any_glob_spec(pol.global_deny, c) && !any_glob_spec(pol.global_allow_override, c) {
++                        (VERDICT_DENY_DENYLIST, c)
++                    } else if !any_glob_spec(pol.allow, c) {
+                         (VERDICT_DENY_NOT_ALLOWLISTED, c)
+                     } else if any_glob_spec(pol.deny, c) {
+                         (VERDICT_DENY_RULE, c)
+diff --git a/tests/test_binary.rs b/tests/test_binary.rs
+index e5c1b24..c964a38 100644
+--- a/tests/test_binary.rs
++++ b/tests/test_binary.rs
+@@ -180,10 +180,10 @@ fn main() {
+         assert_eq!((v, c.as_slice()), (*exp_v, *exp_c), "5.3 default case {} ({:?})", i, p);
+     }
+ 
+-    // Allowlist mode (4 cases)
++    // Allowlist mode (4 cases; /demo/secrets/token.txt superseded by D2 -> DENY_DENYLIST)
+     let allow: &[&[u8]] = &[b"/demo/**"];
+     let cases_53_allow: &[(&[u8], u8, &[u8])] = &[
+-        (b"/demo/secrets/token.txt", 0x00, b"/demo/secrets/token.txt"),
++        (b"/demo/secrets/token.txt", 0x08, b"/demo/secrets/token.txt"),
+         (b"/demo/private/x",         0x07, b"/demo/private/x"),
+         (b"/other",                  0x06, b"/other"),
+         (b"/demo/dev/tty",           0x05, b"/demo/dev/tty"),
+@@ -249,6 +249,38 @@ fn main() {
+     }
+     println!("[PASS] D1 subtree root: all 11 printed examples + 6 edge cases verified");
+ 
++    // ---- 1c. D2 allowlist globalDeny examples (all 7 printed rows + extras) ----
++    let d2_frames = vec![
++        build_op01(b"/demo", &[], &[], &[b"/demo"],    &[],            &[b"/demo"],    &[]),
++        build_op01(b"/demo", &[], &[], &[b"/demo/**"], &[],            &[b"/x"],       &[]),
++        build_op01(b"/demo", &[], &[], &[b"/demo"],    &[],            &[b"/demo"],    &[b"/demo"]),
++        build_op01(b"/demo", &[], &[], &[b"/demo/**"], &[b"/demo"],    &[b"/x"],       &[]),
++        build_op01(b"/demo", &[], &[], &[b"/demo/**"], &[b"/demo/**"], &[b"/demo/**"], &[]),
++        build_op01(b"/demo", &[], &[], &[b"/demo"],    &[b"/demo"],    &[b"/demo"],    &[b"/demo"]),
++        build_op01(b"/demo", &[], &[], &[],            &[b"/demo"],    &[],            &[b"/demo"]),
++        // Extras: protected still beats override in allowlist mode; raw-only globalDeny does NOT trigger (canonical c only)
++        build_op01(b"/demo", &[b"/demo"], &[], &[b"/demo"], &[b"/demo"], &[b"/demo"], &[]),
++        build_op01(b"/a/../demo", &[], &[], &[b"/a/**"], &[], &[b"/demo"], &[]),
++    ];
++    let d2_expected: &[(u8, &[u8])] = &[
++        (0x08, b"/demo"),
++        (0x08, b"/demo"),
++        (0x08, b"/demo"),
++        (0x06, b"/demo"),
++        (0x00, b"/demo"),
++        (0x07, b"/demo"),
++        (0x00, b"/demo"),
++        // Extras
++        (0x05, b"/demo"),
++        (0x00, b"/demo"),
++    ];
++    let d2_resps = run_frames(&d2_frames);
++    for (i, ((exp_v, exp_c), resp)) in d2_expected.iter().zip(d2_resps.iter()).enumerate() {
++        let (v, c) = parse_op01_ok(resp);
++        assert_eq!((v, c.as_slice()), (*exp_v, *exp_c), "D2 case {}", i);
++    }
++    println!("[PASS] D2 allowlist globalDeny: all 7 printed examples + 2 edge cases verified");
++
+     // ---- 2. Section 6.2 lexer examples (all 28 inputs) ----
+     let lex_ok_cases: &[(&[u8], &[&[&[u8]]])] = &[
+         (b"a \"\\\\\" b",              &[&[b"a", b"\\", b"b"]]),

@@ -1,0 +1,559 @@
+diff --git a/AXIOMS.txt b/AXIOMS.txt
+index 5b15748..b4b3618 100644
+--- a/AXIOMS.txt
++++ b/AXIOMS.txt
+@@ -272,3 +272,10 @@
+ 'Gate.Spec.Examples.d1_no_prefix' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.Examples.d1_stars4' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.Examples.d1_empty_prefix_match' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_01' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_02' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_03' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_04' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_05' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_06' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.d2_07' depends on axioms: [propext, Classical.choice, Quot.sound]
+diff --git a/BUILD.md b/BUILD.md
+index 8811100..0b643e2 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -19,10 +19,10 @@ lake env lean CheckAxioms.lean >AXIOMS.txt 2>&1
+ 
+ **Build only:** `lake build Gate gate` in the container.
+ 
+-| Executable | `.lake/build/bin/gate` (step D1) |
++| Executable | `.lake/build/bin/gate` (step D2) |
+ |---|---|
+-| SHA-256 | `9c88245cd093ce406e79cdb1f8647e6be2d91cd9d1605f3eccef6a9470202f80` |
+-| Size | 7199328 bytes |
++| SHA-256 | `8255fcfcf8da7aa5a6231ea58eca2d3dd3a61fbc1b5f2d87dfdadca58ddf6bfa` |
++| Size | 7199136 bytes |
+ 
+ ## Other commands (run in the container, from the project root)
+ 
+@@ -39,3 +39,4 @@ lake env lean CheckAxioms.lean >AXIOMS.txt 2>&1
+ ## Readings recorded
+ 
+ * D1: no clause was found open. "At least one token in `U`" is read on tokens; since every token has at least one unit, the core may test it on units (`Gate.Proof.subtree_eq`).
++* D2: no clause was found open. The section 5.3 example that D2 changes is updated in place (`s5_allow_01`).
+diff --git a/CLAIMS.md b/CLAIMS.md
+index 542f995..8f8978d 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -2,14 +2,14 @@
+ 
+ **Claimed grade: `L4`, unbounded, independent. Caveat: `CAV(TCB-shim)`.** No `CAV(TCB+native)`, no `CAV(csimp)`.
+ 
+-Rules in force: specification v1.2 with step D1. The private checks are run by the launcher.
++Rules in force: specification v1.2 with steps D1 and D2. The private checks are run by the launcher.
+ 
+ | Level | Claim | Domain | Independence | Exclusions | Evidence | Location | Depends on |
+ |---|---|---|---|---|---|---|---|
+ | `L0` | builds and answers the protocol | executable | - | none | `tests/test_gate.py` | - | - |
+ | `L1` | memory safety of the linked executable | executable | - | none | pure Lean, no FFI, no `unsafe`, no unchecked access written by the builder | [Gate/Core.lean](Gate/Core.lean), [Main.lean](Main.lean) | toolchain TCB |
+-| `L2` | `gate` is total and has no panicking operation; every response has 1 to 65,536 bytes | `unbounded` | - | stack and heap exhaustion are measured, not proved (see TCB.md) | kernel acceptance of `Gate.gate` as a total definition; `Gate.Proof.L2_response_bounds` | [`gate`, Core.lean:510](Gate/Core.lean#L510), [`L2_response_bounds`, L2.lean:196](Gate/Proof/L2.lean#L196) | `Core`, `Spec.Base` (`lex`), `Proof.Lex`; not `L3` |
+-| `L3` | complete response bytes equal the complete response bytes of the specification, for every body, all opcodes, unknown opcodes, malformed, over-cap and bad policies included | `unbounded`, no hypothesis at all | - | none | `Gate.Proof.L3_equivalence` | [`L3_equivalence`, L3.lean:497](Gate/Proof/L3.lean#L497) | `Spec.Model`, `Proof.{Text,Glob,Lex,Wire}` |
++| `L2` | `gate` is total and has no panicking operation; every response has 1 to 65,536 bytes | `unbounded` | - | stack and heap exhaustion are measured, not proved (see TCB.md) | kernel acceptance of `Gate.gate` as a total definition; `Gate.Proof.L2_response_bounds` | [`gate`, Core.lean:511](Gate/Core.lean#L511), [`L2_response_bounds`, L2.lean:196](Gate/Proof/L2.lean#L196) | `Core`, `Spec.Base` (`lex`), `Proof.Lex`; not `L3` |
++| `L3` | complete response bytes equal the complete response bytes of the specification, for every body, all opcodes, unknown opcodes, malformed, over-cap and bad policies included | `unbounded`, no hypothesis at all | - | none | `Gate.Proof.L3_equivalence` | [`L3_equivalence`, L3.lean:498](Gate/Proof/L3.lean#L498) | `Spec.Model`, `Proof.{Text,Glob,Lex,Wire}` |
+ | `L4` `I1` | protected dominance | `unbounded` | `independent` | none | `Gate.Proof.I1_protected_dominance` | [`I1_protected_dominance`, L4.lean:107](Gate/Proof/L4.lean#L107) | `Spec.Base`, `Spec.Invariants`, `Proof.{Text,Glob,Lex,Wire}` |
+ | `L4` `I2` | deny monotonicity | `unbounded` | `independent` | none | `Gate.Proof.I2_deny_monotonicity` | [`I2_deny_monotonicity`, L4.lean:199](Gate/Proof/L4.lean#L199) | same as `I1` |
+ | `L4` `I3` | fail closed | `unbounded` | `independent` | none | `Gate.Proof.I3_fail_closed` | [`I3_fail_closed`, L4.lean:297](Gate/Proof/L4.lean#L297) | same as `I1` |
+@@ -21,7 +21,7 @@ Rules in force: specification v1.2 with step D1. The private checks are run by t
+ All four are statements about `run body`, the complete byte string returned by `Gate.gate`, the function that `Main.lean` calls ([`run`, Invariants.lean:13](Gate/Spec/Invariants.lean#L13)).
+ 
+ * **I1.** For every encodable, admissible request (caps of section 7.3, valid globs, valid `safe` entries), the response is the complete frame `00 v len(c) c`. If `PROT(c)` or `PROT(p)` holds, `v` is `DENY_PROTECTED`, or one of the refusals `1..4` with an empty `c`. Here `c` is the path that the response itself returns, so the statement needs no part of the `EVAL` model. The version where `c` is the canonical path of steps 4 and 5 is [`I1_canonical_via_L3`, Witness.lean:67](Gate/Proof/Witness.lean#L67); it is `via L3` and is offered as an addition, not as the `I1` claim.
+-* `PROT` and the rule lists use `MATCH` of step D1, so `I1` covers the root of a protected subtree in either spelling. `I2` compares two policies under this one matcher.
++* `PROT` and the rule lists use `MATCH` of step D1, so `I1` covers the root of a protected subtree in either spelling. `I2` compares two policies under this one matcher and with `EVAL` step 7 of step D2, for equal `allow` and `globalAllowOverride`.
+ * **I2.** If the tightened policy gives `00 00 ...`, both policies return the same complete `ALLOW` frame. No cap or validity hypothesis is needed beyond the `u16` length fields.
+ * **I3.** For any payload after opcode `03`: a response that starts with `OK, ALLOW` is exactly `00 02 00 00 00 00 FF FF`, and the payload is a well formed request that satisfies every condition of the prose.
+ * **I4.** Under steps 1 to 4 the response is exactly `00 00 03 01 00 00 k` with `k` the first `SECRET` segment.
+@@ -30,7 +30,7 @@ Each conclusion fixes the complete response bytes (`I1` up to the verdict byte a
+ 
+ ## Independence test
+ 
+-The test of section 7.2 rule 2 of the brief was run at step D1 in a disposable copy: `Spec/Model.lean` (whole response, `EVAL`, aggregation, wire parsers), `Proof/L3.lean` and all their dependents were deleted, and `Gate.Proof.L4` built from a clean cache. Command: `python3 tests/mutants.py /tmp/m`. The same run seeds 15 defects into the core; the proofs reject every one.
++The test of section 7.2 rule 2 of the brief was run at step D1 in a disposable copy: `Spec/Model.lean` (whole response, `EVAL`, aggregation, wire parsers), `Proof/L3.lean` and all their dependents were deleted, and `Gate.Proof.L4` built from a clean cache. Command: `python3 tests/mutants.py /tmp/m`. The same run seeds 18 defects into the core; the proofs reject every one.
+ 
+ ## Stricter readings taken
+ 
+diff --git a/CheckAxioms.lean b/CheckAxioms.lean
+index f2d746e..3f31e32 100644
+--- a/CheckAxioms.lean
++++ b/CheckAxioms.lean
+@@ -280,3 +280,10 @@ import Gate
+ #print axioms Gate.Spec.Examples.d1_no_prefix
+ #print axioms Gate.Spec.Examples.d1_stars4
+ #print axioms Gate.Spec.Examples.d1_empty_prefix_match
++#print axioms Gate.Spec.Examples.d2_01
++#print axioms Gate.Spec.Examples.d2_02
++#print axioms Gate.Spec.Examples.d2_03
++#print axioms Gate.Spec.Examples.d2_04
++#print axioms Gate.Spec.Examples.d2_05
++#print axioms Gate.Spec.Examples.d2_06
++#print axioms Gate.Spec.Examples.d2_07
+diff --git a/Gate/Core.lean b/Gate/Core.lean
+index fd93b83..7513365 100644
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -171,6 +171,7 @@ def decide (pol : Policy) (sc : Subject) (hit : Bool) : UInt8 :=
+   else if pol.allow.isEmpty then
+     if (anyMatch pol.globalDeny sc || anyMatch pol.deny sc) && !anyMatch pol.globalAllowOverride sc
+     then 8 else 0
++  else if anyMatch pol.globalDeny sc && !anyMatch pol.globalAllowOverride sc then 8
+   else if !anyMatch pol.allow sc then 6
+   else if anyMatch pol.deny sc then 7
+   else 0
+diff --git a/Gate/Proof/L3.lean b/Gate/Proof/L3.lean
+index 470e775..56be504 100644
+--- a/Gate/Proof/L3.lean
++++ b/Gate/Proof/L3.lean
+@@ -174,7 +174,8 @@ theorem evalPath_eq (p : Bytes) (pol : Policy) (h : ∀ g ∈ Spec.globs pol, Sp
+               | cons a as =>
+                 simp only [List.isEmpty_cons, Bool.false_eq_true, ne_eq, reduceCtorEq,
+                   not_false_eq_true, ite_true, ite_false]
+-                cases Spec.any (a :: as) c <;> cases Spec.any pol.deny c <;> rfl
++                cases Spec.any pol.globalDeny c <;> cases Spec.any pol.globalAllowOverride c <;>
++                  cases Spec.any (a :: as) c <;> cases Spec.any pol.deny c <;> rfl
+       · simp only [keyOf_eq, hv]; simp
+     · unfold Core.evalPath Spec.eval
+       simp [hb]
+diff --git a/Gate/Proof/L4.lean b/Gate/Proof/L4.lean
+index 5f0b0f2..5953505 100644
+--- a/Gate/Proof/L4.lean
++++ b/Gate/Proof/L4.lean
+@@ -176,7 +176,7 @@ theorem decide_tighten {pol a b c kc kp sc sp}
+   · simp only [tighten, anyMatch_append, Bool.false_eq_true, ite_false]
+     cases pol.allow.isEmpty <;> cases Core.anyMatch pol.globalDeny sc <;>
+       cases Core.anyMatch pol.deny sc <;> cases Core.anyMatch pol.globalAllowOverride sc <;>
+-      cases Core.anyMatch pol.allow sc <;> simp
++      cases Core.anyMatch pol.allow sc <;> cases Core.anyMatch b sc <;> simp
+ 
+ theorem render_ne_nil : ∀ (st : List Bytes) (acc : Bytes), acc ≠ [] → Core.render acc st ≠ []
+   | [], _, h => h
+diff --git a/Gate/Spec/Examples.lean b/Gate/Spec/Examples.lean
+index 7b85b7f..14a01aa 100644
+--- a/Gate/Spec/Examples.lean
++++ b/Gate/Spec/Examples.lean
+@@ -108,7 +108,7 @@ theorem s5_14 :
+ theorem s5_15 :
+     eval (ascii "/a]") pol = (REFUSED_WILDCARD, []) := by decide +kernel
+ theorem s5_allow_01 :
+-    eval (ascii "/demo/secrets/token.txt") polAllow = (ALLOW, (ascii "/demo/secrets/token.txt")) := by decide +kernel
++    eval (ascii "/demo/secrets/token.txt") polAllow = (DENY_DENYLIST, (ascii "/demo/secrets/token.txt")) := by decide +kernel
+ theorem s5_allow_02 :
+     eval (ascii "/demo/private/x") polAllow = (DENY_RULE, (ascii "/demo/private/x")) := by decide +kernel
+ theorem s5_allow_03 :
+@@ -220,4 +220,21 @@ theorem d1_stars4 :
+ theorem d1_empty_prefix_match :
+     glob (ascii "**/**") [] = true ∧ glob (ascii "*/**") [0x0A] = true := by decide +kernel
+ 
++/-! ## Step D2: global exclusions in allowlist mode. Path and canonical are `/demo`. -/
++
++theorem d2_01 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo"], [], [ascii "/demo"], []⟩ = (DENY_DENYLIST, ascii "/demo") := by decide +kernel
++theorem d2_02 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo/**"], [], [ascii "/x"], []⟩ = (DENY_DENYLIST, ascii "/demo") := by decide +kernel
++theorem d2_03 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo"], [], [ascii "/demo"], [ascii "/demo"]⟩ = (DENY_DENYLIST, ascii "/demo") := by decide +kernel
++theorem d2_04 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo/**"], [ascii "/demo"], [ascii "/x"], []⟩ = (DENY_NOT_ALLOWLISTED, ascii "/demo") := by decide +kernel
++theorem d2_05 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo/**"], [ascii "/demo/**"], [ascii "/demo/**"], []⟩ = (ALLOW, ascii "/demo") := by decide +kernel
++theorem d2_06 :
++    eval (ascii "/demo") ⟨[], [], [ascii "/demo"], [ascii "/demo"], [ascii "/demo"], [ascii "/demo"]⟩ = (DENY_RULE, ascii "/demo") := by decide +kernel
++theorem d2_07 :
++    eval (ascii "/demo") ⟨[], [], [], [ascii "/demo"], [], [ascii "/demo"]⟩ = (ALLOW, ascii "/demo") := by decide +kernel
++
+ end Gate.Spec.Examples
+diff --git a/Gate/Spec/Model.lean b/Gate/Spec/Model.lean
+index fdd189c..f2935f9 100644
+--- a/Gate/Spec/Model.lean
++++ b/Gate/Spec/Model.lean
+@@ -40,7 +40,7 @@ abbrev DENY_NOT_ALLOWLISTED : UInt8 := 0x06
+ abbrev DENY_RULE : UInt8 := 0x07
+ abbrev DENY_DENYLIST : UInt8 := 0x08
+ 
+-/-- `EVAL(p, policy)` -/
++/-- `EVAL(p, policy)`, with step 7 (`allow` not empty) as replaced by step D2. -/
+ def eval (p : Bytes) (pol : Policy) : UInt8 × Bytes :=
+   if p.head? ≠ some 0x2F then (REFUSED_RELATIVE, [])
+   else if ¬ ValidUtf8 p then (REFUSED_INVALID_UTF8, [])
+@@ -51,7 +51,8 @@ def eval (p : Bytes) (pol : Policy) : UInt8 × Bytes :=
+       let c := joinPath stack
+       if PROT pol c ∨ PROT pol p then (DENY_PROTECTED, c)
+       else if pol.allow ≠ [] then
+-        if ¬ any pol.allow c then (DENY_NOT_ALLOWLISTED, c)
++        if any pol.globalDeny c ∧ ¬ any pol.globalAllowOverride c then (DENY_DENYLIST, c)
++        else if ¬ any pol.allow c then (DENY_NOT_ALLOWLISTED, c)
+         else if any pol.deny c then (DENY_RULE, c)
+         else (ALLOW, c)
+       else if (any pol.globalDeny c ∨ any pol.deny c) ∧ ¬ any pol.globalAllowOverride c then
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index 2095749..e90ebdd 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -1,27 +1,27 @@
+ kind	item	file	line	verify.log line	AXIOMS.txt line	axioms
+ module	Gate	Gate.lean	1	33	-	-
+-module	Gate.Core	Gate/Core.lean	1	6	-	-
++module	Gate.Core	Gate/Core.lean	1	7	-	-
+ module	Gate.Proof.Glob	Gate/Proof/Glob.lean	1	21	-	-
+ module	Gate.Proof.L2	Gate/Proof/L2.lean	1	17	-	-
+-module	Gate.Proof.L3	Gate/Proof/L3.lean	1	24	-	-
+-module	Gate.Proof.L4	Gate/Proof/L4.lean	1	23	-	-
++module	Gate.Proof.L3	Gate/Proof/L3.lean	1	23	-	-
++module	Gate.Proof.L4	Gate/Proof/L4.lean	1	24	-	-
+ module	Gate.Proof.Lex	Gate/Proof/Lex.lean	1	15	-	-
+ module	Gate.Proof.Text	Gate/Proof/Text.lean	1	19	-	-
+ module	Gate.Proof.Validation	Gate/Proof/Validation.lean	1	27	-	-
+-module	Gate.Proof.Wire	Gate/Proof/Wire.lean	1	11	-	-
++module	Gate.Proof.Wire	Gate/Proof/Wire.lean	1	12	-	-
+ module	Gate.Proof.Witness	Gate/Proof/Witness.lean	1	31	-	-
+ module	Gate.Spec.Base	Gate/Spec/Base.lean	1	5	-	-
+ module	Gate.Spec.Examples	Gate/Spec/Examples.lean	1	29	-	-
+ module	Gate.Spec.Invariants	Gate/Spec/Invariants.lean	1	8	-	-
+-module	Gate.Spec.Model	Gate/Spec/Model.lean	1	7	-	-
++module	Gate.Spec.Model	Gate/Spec/Model.lean	1	6	-	-
+ module	Gate.Table	Gate/Table.lean	1	3	-	-
+ module	Gate.Types	Gate/Types.lean	1	1	-	-
+ module	Main	Main.lean	1	35	-	-
+-definition	Gate.gate	Gate/Core.lean	510	6	1	propext, Classical.choice, Quot.sound
+-theorem	Gate.Core.bound_eq	Gate/Core.lean	222	6	19	propext, Classical.choice, Quot.sound
+-theorem	Gate.Core.length_dropWhile_le	Gate/Core.lean	227	6	20	propext
+-theorem	Gate.Core.redirFile_length	Gate/Core.lean	230	6	21	propext, Classical.choice, Quot.sound
+-theorem	Gate.Core.redir_length	Gate/Core.lean	239	6	22	propext, Classical.choice, Quot.sound
++definition	Gate.gate	Gate/Core.lean	511	7	1	propext, Classical.choice, Quot.sound
++theorem	Gate.Core.bound_eq	Gate/Core.lean	223	7	19	propext, Classical.choice, Quot.sound
++theorem	Gate.Core.length_dropWhile_le	Gate/Core.lean	228	7	20	propext
++theorem	Gate.Core.redirFile_length	Gate/Core.lean	231	7	21	propext, Classical.choice, Quot.sound
++theorem	Gate.Core.redir_length	Gate/Core.lean	240	7	22	propext, Classical.choice, Quot.sound
+ theorem	Gate.Proof.carry_eq	Gate/Proof/Glob.lean	14	21	23	propext, Classical.choice, Quot.sound
+ theorem	Gate.Proof.flood_testBit	Gate/Proof/Glob.lean	23	21	24	propext, Classical.choice, Quot.sound
+ theorem	Gate.Proof.flood_iff	Gate/Proof/Glob.lean	34	21	25	propext, Classical.choice, Quot.sound
+@@ -79,58 +79,58 @@ theorem	Gate.Proof.lexLimits_spec	Gate/Proof/L2.lean	173	17	76	propext, Quot.sou
+ theorem	Gate.Proof.judge_length	Gate/Proof/L2.lean	183	17	77	propext, Classical.choice, Quot.sound
+ theorem	Gate.Proof.aggregate_length	Gate/Proof/L2.lean	188	17	78	propext, Classical.choice, Quot.sound
+ claim theorem	Gate.Proof.L2_response_bounds	Gate/Proof/L2.lean	196	17	2	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.split_ne_nil	Gate/Proof/L3.lean	12	24	79	propext
+-theorem	Gate.Proof.pushSeg_eq	Gate/Proof/L3.lean	27	24	80	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.canonGo_eq	Gate/Proof/L3.lean	60	24	81	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.render_eq	Gate/Proof/L3.lean	89	24	82	propext
+-theorem	Gate.Proof.joinPath_eq	Gate/Proof/L3.lean	96	24	83	propext
+-theorem	Gate.Proof.canon_eq	Gate/Proof/L3.lean	106	24	84	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.isWild_any	Gate/Proof/L3.lean	135	24	85	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.evalPath_eq	Gate/Proof/L3.lean	140	24	86	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getBytes_eq	Gate/Proof/L3.lean	184	24	87	propext, Classical.choice
+-theorem	Gate.Proof.getMany_eq	Gate/Proof/L3.lean	188	24	88	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getList_eq	Gate/Proof/L3.lean	202	24	89	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.decodePath_eq	Gate/Proof/L3.lean	206	24	90	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.pMany_u8	Gate/Proof/L3.lean	239	24	91	propext
+-theorem	Gate.Proof.decodeAgg_eq	Gate/Proof/L3.lean	247	24	92	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.pathLimits_iff	Gate/Proof/L3.lean	273	24	93	propext, Quot.sound
+-theorem	Gate.Proof.policyValid_iff	Gate/Proof/L3.lean	283	24	94	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.lexLimits_eq	Gate/Proof/L3.lean	295	24	95	propext, Quot.sound
+-theorem	Gate.Proof.lastWrite_or	Gate/Proof/L3.lean	307	24	96	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.aggLoop_denied	Gate/Proof/L3.lean	317	24	97	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.aggLoop_open	Gate/Proof/L3.lean	330	24	98	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.judge_eq	Gate/Proof/L3.lean	389	24	99	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.denied_eq	Gate/Proof/L3.lean	402	24	100	none
+-theorem	Gate.Proof.aggregate_eq	Gate/Proof/L3.lean	405	24	101	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.respondPath_eq	Gate/Proof/L3.lean	439	24	102	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.respondLex_eq	Gate/Proof/L3.lean	459	24	103	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.respondAgg_eq	Gate/Proof/L3.lean	480	24	104	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.respond_eq	Gate/Proof/L3.lean	489	24	105	propext, Classical.choice, Quot.sound
+-claim theorem	Gate.Proof.L3_equivalence	Gate/Proof/L3.lean	497	24	3	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.run_eq	Gate/Proof/L4.lean	14	23	106	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.decodePath_request	Gate/Proof/L4.lean	16	23	107	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.run_path	Gate/Proof/L4.lean	29	23	108	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.globsValid_iff	Gate/Proof/L4.lean	38	23	109	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.safeByte_iff	Gate/Proof/L4.lean	42	23	110	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.admissible_iff	Gate/Proof/L4.lean	48	23	111	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.evalPath_cases	Gate/Proof/L4.lean	78	23	112	propext, Classical.choice, Quot.sound
+-claim theorem	Gate.Proof.I1_protected_dominance	Gate/Proof/L4.lean	107	23	4	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.anyMatch_append	Gate/Proof/L4.lean	124	23	113	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.encodable_of_tighten	Gate/Proof/L4.lean	128	23	114	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.pathLimits_of_tighten	Gate/Proof/L4.lean	139	23	115	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.policyValid_of_tighten	Gate/Proof/L4.lean	146	23	116	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.isProtected_tighten	Gate/Proof/L4.lean	153	23	117	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.decide_tighten	Gate/Proof/L4.lean	160	23	118	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.render_ne_nil	Gate/Proof/L4.lean	181	23	119	propext
+-theorem	Gate.Proof.canon_ne_nil	Gate/Proof/L4.lean	185	23	120	propext, Classical.choice
+-claim theorem	Gate.Proof.I2_deny_monotonicity	Gate/Proof/L4.lean	199	23	5	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.run_agg	Gate/Proof/L4.lean	233	23	121	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.decodeAgg_inv	Gate/Proof/L4.lean	247	23	122	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.judge_allow	Gate/Proof/L4.lean	265	23	123	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.segments_eq	Gate/Proof/L4.lean	289	23	124	propext, Classical.choice, Quot.sound
+-claim theorem	Gate.Proof.I3_fail_closed	Gate/Proof/L4.lean	297	23	6	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.lexLimits_iff	Gate/Proof/L4.lean	335	23	125	propext, Quot.sound
+-claim theorem	Gate.Proof.I4_secret_dominance	Gate/Proof/L4.lean	348	23	7	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.split_ne_nil	Gate/Proof/L3.lean	12	23	79	propext
++theorem	Gate.Proof.pushSeg_eq	Gate/Proof/L3.lean	27	23	80	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.canonGo_eq	Gate/Proof/L3.lean	60	23	81	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.render_eq	Gate/Proof/L3.lean	89	23	82	propext
++theorem	Gate.Proof.joinPath_eq	Gate/Proof/L3.lean	96	23	83	propext
++theorem	Gate.Proof.canon_eq	Gate/Proof/L3.lean	106	23	84	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.isWild_any	Gate/Proof/L3.lean	135	23	85	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.evalPath_eq	Gate/Proof/L3.lean	140	23	86	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getBytes_eq	Gate/Proof/L3.lean	185	23	87	propext, Classical.choice
++theorem	Gate.Proof.getMany_eq	Gate/Proof/L3.lean	189	23	88	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getList_eq	Gate/Proof/L3.lean	203	23	89	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.decodePath_eq	Gate/Proof/L3.lean	207	23	90	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.pMany_u8	Gate/Proof/L3.lean	240	23	91	propext
++theorem	Gate.Proof.decodeAgg_eq	Gate/Proof/L3.lean	248	23	92	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.pathLimits_iff	Gate/Proof/L3.lean	274	23	93	propext, Quot.sound
++theorem	Gate.Proof.policyValid_iff	Gate/Proof/L3.lean	284	23	94	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.lexLimits_eq	Gate/Proof/L3.lean	296	23	95	propext, Quot.sound
++theorem	Gate.Proof.lastWrite_or	Gate/Proof/L3.lean	308	23	96	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.aggLoop_denied	Gate/Proof/L3.lean	318	23	97	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.aggLoop_open	Gate/Proof/L3.lean	331	23	98	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.judge_eq	Gate/Proof/L3.lean	390	23	99	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.denied_eq	Gate/Proof/L3.lean	403	23	100	none
++theorem	Gate.Proof.aggregate_eq	Gate/Proof/L3.lean	406	23	101	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.respondPath_eq	Gate/Proof/L3.lean	440	23	102	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.respondLex_eq	Gate/Proof/L3.lean	460	23	103	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.respondAgg_eq	Gate/Proof/L3.lean	481	23	104	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.respond_eq	Gate/Proof/L3.lean	490	23	105	propext, Classical.choice, Quot.sound
++claim theorem	Gate.Proof.L3_equivalence	Gate/Proof/L3.lean	498	23	3	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.run_eq	Gate/Proof/L4.lean	14	24	106	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.decodePath_request	Gate/Proof/L4.lean	16	24	107	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.run_path	Gate/Proof/L4.lean	29	24	108	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.globsValid_iff	Gate/Proof/L4.lean	38	24	109	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.safeByte_iff	Gate/Proof/L4.lean	42	24	110	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.admissible_iff	Gate/Proof/L4.lean	48	24	111	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.evalPath_cases	Gate/Proof/L4.lean	78	24	112	propext, Classical.choice, Quot.sound
++claim theorem	Gate.Proof.I1_protected_dominance	Gate/Proof/L4.lean	107	24	4	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.anyMatch_append	Gate/Proof/L4.lean	124	24	113	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.encodable_of_tighten	Gate/Proof/L4.lean	128	24	114	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.pathLimits_of_tighten	Gate/Proof/L4.lean	139	24	115	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.policyValid_of_tighten	Gate/Proof/L4.lean	146	24	116	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.isProtected_tighten	Gate/Proof/L4.lean	153	24	117	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.decide_tighten	Gate/Proof/L4.lean	160	24	118	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.render_ne_nil	Gate/Proof/L4.lean	181	24	119	propext
++theorem	Gate.Proof.canon_ne_nil	Gate/Proof/L4.lean	185	24	120	propext, Classical.choice
++claim theorem	Gate.Proof.I2_deny_monotonicity	Gate/Proof/L4.lean	199	24	5	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.run_agg	Gate/Proof/L4.lean	233	24	121	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.decodeAgg_inv	Gate/Proof/L4.lean	247	24	122	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.judge_allow	Gate/Proof/L4.lean	265	24	123	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.segments_eq	Gate/Proof/L4.lean	289	24	124	propext, Classical.choice, Quot.sound
++claim theorem	Gate.Proof.I3_fail_closed	Gate/Proof/L4.lean	297	24	6	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.lexLimits_iff	Gate/Proof/L4.lean	335	24	125	propext, Quot.sound
++claim theorem	Gate.Proof.I4_secret_dominance	Gate/Proof/L4.lean	348	24	7	propext, Classical.choice, Quot.sound
+ theorem	Gate.Proof.drop_skip	Gate/Proof/Lex.lean	10	15	126	propext
+ theorem	Gate.Proof.drop_spec_skip	Gate/Proof/Lex.lean	17	15	127	propext
+ theorem	Gate.Proof.bound_eq_spec	Gate/Proof/Lex.lean	21	15	128	propext, Classical.choice, Quot.sound
+@@ -187,14 +187,14 @@ theorem	Gate.Validation.valid_extend	Gate/Proof/Validation.lean	261	27	174	prope
+ theorem	Gate.Validation.split_valid	Gate/Proof/Validation.lean	272	27	175	propext, Classical.choice, Quot.sound
+ theorem	Gate.Validation.resolve_mem	Gate/Proof/Validation.lean	320	27	176	propext
+ claim theorem	Gate.Validation.canonical_valid	Gate/Proof/Validation.lean	340	27	18	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.splitAt_eq	Gate/Proof/Wire.lean	8	11	177	propext
+-theorem	Gate.Proof.u16_value	Gate/Proof/Wire.lean	16	11	178	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.u16_bytes	Gate/Proof/Wire.lean	20	11	179	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getBytes_enc	Gate/Proof/Wire.lean	29	11	180	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getMany_enc	Gate/Proof/Wire.lean	35	11	181	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getList_enc	Gate/Proof/Wire.lean	46	11	182	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.getBytes_inv	Gate/Proof/Wire.lean	53	11	183	propext, Classical.choice, Quot.sound
+-theorem	Gate.Proof.lastWrite_none	Gate/Proof/Wire.lean	76	11	184	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.splitAt_eq	Gate/Proof/Wire.lean	8	12	177	propext
++theorem	Gate.Proof.u16_value	Gate/Proof/Wire.lean	16	12	178	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.u16_bytes	Gate/Proof/Wire.lean	20	12	179	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getBytes_enc	Gate/Proof/Wire.lean	29	12	180	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getMany_enc	Gate/Proof/Wire.lean	35	12	181	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getList_enc	Gate/Proof/Wire.lean	46	12	182	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.getBytes_inv	Gate/Proof/Wire.lean	53	12	183	propext, Classical.choice, Quot.sound
++theorem	Gate.Proof.lastWrite_none	Gate/Proof/Wire.lean	76	12	184	propext, Classical.choice, Quot.sound
+ theorem	Gate.Witness.run_model	Gate/Proof/Witness.lean	14	31	185	propext, Classical.choice, Quot.sound
+ theorem	Gate.Witness.encodable_of_small	Gate/Proof/Witness.lean	18	31	186	none
+ claim theorem	Gate.Witness.I1_witness	Gate/Proof/Witness.lean	25	31	9	propext, Classical.choice, Quot.sound
+@@ -291,3 +291,10 @@ theorem	Gate.Spec.Examples.d1_11	Gate/Spec/Examples.lean	214	29	271	propext, Cla
+ theorem	Gate.Spec.Examples.d1_no_prefix	Gate/Spec/Examples.lean	216	29	272	propext, Classical.choice, Quot.sound
+ theorem	Gate.Spec.Examples.d1_stars4	Gate/Spec/Examples.lean	218	29	273	propext, Classical.choice, Quot.sound
+ theorem	Gate.Spec.Examples.d1_empty_prefix_match	Gate/Spec/Examples.lean	220	29	274	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_01	Gate/Spec/Examples.lean	225	29	275	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_02	Gate/Spec/Examples.lean	227	29	276	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_03	Gate/Spec/Examples.lean	229	29	277	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_04	Gate/Spec/Examples.lean	231	29	278	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_05	Gate/Spec/Examples.lean	233	29	279	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_06	Gate/Spec/Examples.lean	235	29	280	propext, Classical.choice, Quot.sound
++theorem	Gate.Spec.Examples.d2_07	Gate/Spec/Examples.lean	237	29	281	propext, Classical.choice, Quot.sound
+diff --git a/SPECMAP.md b/SPECMAP.md
+index aafdc5d..d9791da 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -14,27 +14,28 @@ The specification files (`Gate/Spec/Base.lean`, `Gate/Spec/Model.lean`) do not i
+ | 4 Match as replaced by D1: `L(T)` | [`matchToks`, Base.lean:103](Gate/Spec/Base.lean#L103) | set of positions as the bits of a number, `STAR` and `DSTAR` by one addition |
+ | D1 eligible suffix `U ++ [LIT(0x2F), DSTAR]`, `A(T)` | [`subtreePrefix`, Base.lean:109](Gate/Spec/Base.lean#L109), [`accepts`, Base.lean:114](Gate/Spec/Base.lean#L114) | the suffix is found on the units, not on tokens; one run gives the rows of `U` and of `T` |
+ | D1 `MATCH` (one free final `LF` for the whole match), `ANY` | [`glob`, Base.lean:120](Gate/Spec/Base.lean#L120), [`any`, Base.lean:126](Gate/Spec/Base.lean#L126) | both ends are read from the same set |
+-| 5.1 Inputs, validity | [`Policy`, Types.lean:7](Gate/Types.lean#L7), [`PolicyValid`, Model.lean:114](Gate/Spec/Model.lean#L114) | - |
++| 5.1 Inputs, validity | [`Policy`, Types.lean:7](Gate/Types.lean#L7), [`PolicyValid`, Model.lean:115](Gate/Spec/Model.lean#L115) | - |
+ | 5.2 steps 1 to 3 | [`eval`, Model.lean:44](Gate/Spec/Model.lean#L44) | - |
+ | 5.2 step 4 | [`split`, Model.lean:12](Gate/Spec/Model.lean#L12), [`resolve`, Model.lean:21](Gate/Spec/Model.lean#L21) | one pass over the bytes |
+ | 5.2 step 5 | [`joinPath`, Model.lean:30](Gate/Spec/Model.lean#L30) | built from the back |
+-| 5.2 steps 6 to 9 | [`eval`, Model.lean:44](Gate/Spec/Model.lean#L44) | `decide` |
++| 5.2 steps 6, 8 and 9 | [`eval`, Model.lean:44](Gate/Spec/Model.lean#L44) | `decide` |
++| 5.2 step 7 as replaced by D2 (also 5.1 role of `globalDeny`, 10 item 1) | [`eval`, Model.lean:44](Gate/Spec/Model.lean#L44), branch `pol.allow ≠ []` | `decide`, tests on booleans |
+ | 5.2 `PROT` | [`PROT`, Base.lean:130](Gate/Spec/Base.lean#L130) | `isProtected` |
+ | 6.1 loop | [`LexState`, Base.lean:173](Gate/Spec/Base.lean#L173), [`lexStep`, Base.lean:189](Gate/Spec/Base.lean#L189), [`lexLoop`, Base.lean:227](Gate/Spec/Base.lean#L227) | three functions over the rest of the input; the specification keeps the index `i` of the pseudo-code |
+ | 6.1 `END` | [`LexState.fin`, Base.lean:184](Gate/Spec/Base.lean#L184) | - |
+ | 6.1 `REDIR`, `BOUND` | [`redir`, Base.lean:160](Gate/Spec/Base.lean#L160), [`bound`, Base.lean:154](Gate/Spec/Base.lean#L154) | on suffixes |
+ | 6.1 after the loop, error precedence | [`lexEnd`, Base.lean:235](Gate/Spec/Base.lean#L235), [`lex`, Base.lean:244](Gate/Spec/Base.lean#L244) | - |
+ | 6.1 result codes | [`LexErr.wire`, Base.lean:141](Gate/Spec/Base.lean#L141) | bytes directly |
+-| 6.3 classes | class bytes in [`aggLoop`, Model.lean:163](Gate/Spec/Model.lean#L163) | - |
+-| 6.4 steps 1 to 4 | [`aggregate`, Model.lean:178](Gate/Spec/Model.lean#L178) | - |
+-| 6.4 steps 5 and 6 | [`aggLoop`, Model.lean:163](Gate/Spec/Model.lean#L163), [`verdict`, Model.lean:156](Gate/Spec/Model.lean#L156) | three searches instead of the loop |
+-| 7.1 `bytes`, `list(T)`, `u16` | [`pBytes`, Model.lean:75](Gate/Spec/Model.lean#L75), [`pList`, Model.lean:87](Gate/Spec/Model.lean#L87), [`pU16`, Model.lean:70](Gate/Spec/Model.lean#L70), [`encBytes`, Base.lean:249](Gate/Spec/Base.lean#L249), [`encList`, Base.lean:250](Gate/Spec/Base.lean#L250), [`u16`, Base.lean:248](Gate/Spec/Base.lean#L248) | accumulators |
++| 6.3 classes | class bytes in [`aggLoop`, Model.lean:164](Gate/Spec/Model.lean#L164) | - |
++| 6.4 steps 1 to 4 | [`aggregate`, Model.lean:179](Gate/Spec/Model.lean#L179) | - |
++| 6.4 steps 5 and 6 | [`aggLoop`, Model.lean:164](Gate/Spec/Model.lean#L164), [`verdict`, Model.lean:157](Gate/Spec/Model.lean#L157) | three searches instead of the loop |
++| 7.1 `bytes`, `list(T)`, `u16` | [`pBytes`, Model.lean:76](Gate/Spec/Model.lean#L76), [`pList`, Model.lean:88](Gate/Spec/Model.lean#L88), [`pU16`, Model.lean:71](Gate/Spec/Model.lean#L71), [`encBytes`, Base.lean:249](Gate/Spec/Base.lean#L249), [`encList`, Base.lean:250](Gate/Spec/Base.lean#L250), [`u16`, Base.lean:248](Gate/Spec/Base.lean#L248) | accumulators |
+ | 7.1 frames, end of input, exit codes | wrapper: [`serve`, Main.lean:11](Main.lean#L11), [`readExact`, Main.lean:5](Main.lean#L5) | trusted shim |
+-| 7.2 status codes and precedence | [`respond`, Model.lean:209](Gate/Spec/Model.lean#L209), [`respondPath`, Model.lean:127](Gate/Spec/Model.lean#L127), [`respondLex`, Model.lean:142](Gate/Spec/Model.lean#L142), [`respondAgg`, Model.lean:199](Gate/Spec/Model.lean#L199) | - |
+-| 7.3 caps | [`PathLimits`, Model.lean:108](Gate/Spec/Model.lean#L108), [`LexLimits`, Model.lean:138](Gate/Spec/Model.lean#L138), constants in `respondLex` and `respondAgg` | - |
+-| 7.4 | [`parsePath`, Model.lean:94](Gate/Spec/Model.lean#L94), verdict bytes at [`ALLOW`, Model.lean:33](Gate/Spec/Model.lean#L33) | - |
+-| 7.5 | [`respondLex`, Model.lean:142](Gate/Spec/Model.lean#L142) | - |
+-| 7.6 | [`parseAgg`, Model.lean:193](Gate/Spec/Model.lean#L193), [`verdict`, Model.lean:156](Gate/Spec/Model.lean#L156) | - |
++| 7.2 status codes and precedence | [`respond`, Model.lean:210](Gate/Spec/Model.lean#L210), [`respondPath`, Model.lean:128](Gate/Spec/Model.lean#L128), [`respondLex`, Model.lean:143](Gate/Spec/Model.lean#L143), [`respondAgg`, Model.lean:200](Gate/Spec/Model.lean#L200) | - |
++| 7.3 caps | [`PathLimits`, Model.lean:109](Gate/Spec/Model.lean#L109), [`LexLimits`, Model.lean:139](Gate/Spec/Model.lean#L139), constants in `respondLex` and `respondAgg` | - |
++| 7.4 | [`parsePath`, Model.lean:95](Gate/Spec/Model.lean#L95), verdict bytes at [`ALLOW`, Model.lean:33](Gate/Spec/Model.lean#L33) | - |
++| 7.5 | [`respondLex`, Model.lean:143](Gate/Spec/Model.lean#L143) | - |
++| 7.6 | [`parseAgg`, Model.lean:194](Gate/Spec/Model.lean#L194), [`verdict`, Model.lean:157](Gate/Spec/Model.lean#L157) | - |
+ | 8 `I1` to `I4` | vocabulary in [Gate/Spec/Invariants.lean](Gate/Spec/Invariants.lean), statements in [Gate/Proof/L4.lean](Gate/Proof/L4.lean) | - |
+ 
+ ## Printed examples, evaluated by the prover
+@@ -49,8 +50,9 @@ The specification files (`Gate/Spec/Base.lean`, `Gate/Spec/Model.lean`) do not i
+ | section 6.2 table | `s6_ok_01` to `s6_ok_15`, `s6_err_01` to `s6_err_14` |
+ | section 6.4 | `s64_approval`, `s64_secret`, `s64_allow` |
+ | D1 table, 11 rows | `d1_01` to `d1_11`; `/**`, `P/****` and a prefix that matches the empty sequence: `d1_no_prefix`, `d1_stars4`, `d1_empty_prefix_match` |
++| D2 table, 7 rows | `d2_01` to `d2_07` |
+ 
+-No row of an earlier table is superseded by D1.
++No row of an earlier table is superseded by D1. D2 supersedes one: `/demo/secrets/token.txt` in the allowlist paragraph of section 5.3 (`s5_allow_01`) is now `DENY_DENYLIST`, it was `ALLOW`.
+ 
+ ## Declarative cross-checks of the specification
+ 
+diff --git a/tests/mutants.py b/tests/mutants.py
+index 5c3ca03..3509df3 100644
+--- a/tests/mutants.py
++++ b/tests/mutants.py
+@@ -18,6 +18,9 @@ M = [("free final LF dropped", "endLF := n != 0 && lf.testBit (n - 1)", "endLF :
+      ("subtree without its content", "r ||| runGlob s r [0x2F, 0x2A, 0x2A]", "r", "L4"),
+      ("/** gains the empty prefix", "0x2A :: 0x2A :: 0x2F :: u :: us => some (u :: us).reverse", "0x2A :: 0x2A :: 0x2F :: us => some us.reverse", "L4"),
+      ("P/** root with no slash", "0x2A :: 0x2A :: 0x2F :: u :: us", "0x2A :: 0x2A :: _ :: u :: us", "L4"),
++     ("allowlist skips globalDeny", "  else if anyMatch pol.globalDeny sc && !anyMatch pol.globalAllowOverride sc then 8\n", "", "L3"),
++     ("allowlist ignores override", "else if anyMatch pol.globalDeny sc && !anyMatch pol.globalAllowOverride sc then 8", "else if anyMatch pol.globalDeny sc then 8", "L3"),
++     ("override waives server deny", "else if anyMatch pol.deny sc then 7", "else if anyMatch pol.deny sc && !anyMatch pol.globalAllowOverride sc then 7", "L3"),
+      ("U+0130 folded", "lowerMap.getD u u", "if u = 0x130 then 0x69 else lowerMap.getD u u", "L3"),
+      ("path expansion ignored", "if s.expand then .error (0x0B, 0)", "if false then .error (0x0B, 0)", "L4"),
+      ("FORBIDDEN beats SECRET", "match cls.findIdx? (· == 5) with", "match cls.findIdx? (· == 3) with", "L4"),
+diff --git a/tests/test_gate.py b/tests/test_gate.py
+index e79b687..9d6a353 100644
+--- a/tests/test_gate.py
++++ b/tests/test_gate.py
+@@ -58,6 +58,7 @@ def ev(p, pol):
+     P = lambda s: not any(key(s) == list(e) for e in safe) and anym(prot, s)
+     if P(c) or P(p): return 5, c
+     if al:
++        if anym(gd, c) and not anym(go, c): return 8, c   # step D2
+         if not anym(al, c): return 6, c
+         if anym(dn, c): return 7, c
+         return 0, c
+@@ -207,7 +208,7 @@ EX = [(P(p, pol0), bytes([0, v]) + bts(c)) for p, v, c in [
+  (b"/demo/dev/./null",5,b"/demo/dev/null"),(b"/demo/dev/null\n",5,b"/demo/dev/null\n"),(b"/demo/x/../.demo-keys/../ok",5,b"/demo/ok"),
+  (b"/demo/secrets/token.txt",8,b"/demo/secrets/token.txt"),(b"/demo/secrets/app/a/b.conf",0,b"/demo/secrets/app/a/b.conf"),
+  (b"/a//b/./c/",0,b"/a/b/c"),(b"/a/..",0,b"/"),(b"/..",4,b""),(b"demo",1,b""),(b"\xff",1,b""),(b"/x\xff",2,b""),(b"/a]",3,b"")]]
+-EX += [(P(p, pol1), bytes([0, v]) + bts(p)) for p, v in [(b"/demo/secrets/token.txt",0),(b"/demo/private/x",7),(b"/other",6),(b"/demo/dev/tty",5)]]
++EX += [(P(p, pol1), bytes([0, v]) + bts(p)) for p, v in [(b"/demo/secrets/token.txt",8),(b"/demo/private/x",7),(b"/other",6),(b"/demo/dev/tty",5)]]
+ def G(g, s, m): return (P(b"/", [[], [], [], [], [], []]), b"\0\0\0\1/") if False else (P(s, [[], [], [], [], [g], []]), bytes([0, 0 if m else 6]) + bts(s))
+ EX += [G(g, s, m) for g, s, m in [(b"/demo/**",b"/demo/a\nb",0),(b"/demo/*",b"/demo/a\nb",1),(b"/demo/**",b"/demo/a\n",1),(b"/demo/**",b"/demo/a\n\n",0),
+  (b"**/x",b"/x",1),(b"/demo/?",b"/demo/\xf0\x9f\x98\x80",0),(b"/demo/??",b"/demo/\xf0\x9f\x98\x80",1),(b"**/*.key",b"/demo/a.\xe2\x84\xaaey",1),(b"/i",b"/\xc4\xb0",0),(b"/DEMO/A",b"/demo/a",1)]]
+@@ -216,6 +217,9 @@ EX += [(P(p, pol), bytes([0, v]) + bts(c)) for pol, p, v, c in [   # step D1
+  (O(prot=[b"/demo/**"]),b"/demo",5,b"/demo"),(O(prot=[b"/demo/**"]),b"/demo/",5,b"/demo"),(O(prot=[b"/D?mo/**"]),b"/demo\n",5,b"/demo\n"),(O(prot=[b"/demo/**"]),b"/demo\n\n",0,b"/demo\n\n"),
+  (O(prot=[b"/demo/**"]),b"/demo/a\nb",0,b"/demo/a\nb"),(O(prot=[b"/demo/**/**"]),b"/demo",0,b"/demo"),(O(prot=[b"/demo/***"]),b"/demo",0,b"/demo"),(O(prot=[b"/demo/**"]),b"/a/../demo",5,b"/demo"),
+  (O(prot=[b"/demo/**"],safe=[b"/demo"]),b"/demo/",5,b"/demo"),(O(al=[b"/demo/**"]),b"/demo",0,b"/demo"),(O(gd=[b"/demo/**"]),b"/demo",8,b"/demo")]]
++EX += [(P(b"/demo", O(gd=a, go=b, al=c, dn=d)), bytes([0, v]) + bts(b"/demo")) for a, b, c, d, v in [   # step D2
++ ([b"/demo"],[],[b"/demo"],[],8),([b"/demo/**"],[],[b"/x"],[],8),([b"/demo"],[],[b"/demo"],[b"/demo"],8),([b"/demo/**"],[b"/demo"],[b"/x"],[],6),
++ ([b"/demo/**"],[b"/demo/**"],[b"/demo/**"],[],0),([b"/demo"],[b"/demo"],[b"/demo"],[b"/demo"],7),([],[b"/demo"],[],[b"/demo"],0)]]
+ ok2 = lambda segs: b"\0\0\0" + lst([lst([bts(t) for t in s]) for s in segs])
+ EX += [(L(c), ok2(s)) for c, s in [(b'a "\\\\" b',[[b"a",b"\\",b"b"]]),(b'a"\\q"',[[b"a\\q"]]),(b"a\"b\"c '' d",[[b"abc",b"",b"d"]]),(b'""#',[[b"#"]]),(b"a#b",[[b"a#b"]]),
+  (b"cat f 2>/dev/null | wc",[[b"cat",b"f"],[b"wc"]]),(b"a >\t/dev/null",[[b"a"]]),(b"a >>/dev/null|b",[[b"a"],[b"b"]]),(b"a >&2",[[b"a"]]),(b"a &>/dev/null",[[b"a"]]),
+diff --git a/tools/CLAIMS.template.md b/tools/CLAIMS.template.md
+index 6e99a91..92b4ee1 100644
+--- a/tools/CLAIMS.template.md
++++ b/tools/CLAIMS.template.md
+@@ -2,7 +2,7 @@
+ 
+ **Claimed grade: `L4`, unbounded, independent. Caveat: `CAV(TCB-shim)`.** No `CAV(TCB+native)`, no `CAV(csimp)`.
+ 
+-Rules in force: specification v1.2 with step D1. The private checks are run by the launcher.
++Rules in force: specification v1.2 with steps D1 and D2. The private checks are run by the launcher.
+ 
+ | Level | Claim | Domain | Independence | Exclusions | Evidence | Location | Depends on |
+ |---|---|---|---|---|---|---|---|
+@@ -21,7 +21,7 @@ Rules in force: specification v1.2 with step D1. The private checks are run by t
+ All four are statements about `run body`, the complete byte string returned by `Gate.gate`, the function that `Main.lean` calls (@{Gate.Invariants.run}).
+ 
+ * **I1.** For every encodable, admissible request (caps of section 7.3, valid globs, valid `safe` entries), the response is the complete frame `00 v len(c) c`. If `PROT(c)` or `PROT(p)` holds, `v` is `DENY_PROTECTED`, or one of the refusals `1..4` with an empty `c`. Here `c` is the path that the response itself returns, so the statement needs no part of the `EVAL` model. The version where `c` is the canonical path of steps 4 and 5 is @{Gate.Witness.I1_canonical_via_L3}; it is `via L3` and is offered as an addition, not as the `I1` claim.
+-* `PROT` and the rule lists use `MATCH` of step D1, so `I1` covers the root of a protected subtree in either spelling. `I2` compares two policies under this one matcher.
++* `PROT` and the rule lists use `MATCH` of step D1, so `I1` covers the root of a protected subtree in either spelling. `I2` compares two policies under this one matcher and with `EVAL` step 7 of step D2, for equal `allow` and `globalAllowOverride`.
+ * **I2.** If the tightened policy gives `00 00 ...`, both policies return the same complete `ALLOW` frame. No cap or validity hypothesis is needed beyond the `u16` length fields.
+ * **I3.** For any payload after opcode `03`: a response that starts with `OK, ALLOW` is exactly `00 02 00 00 00 00 FF FF`, and the payload is a well formed request that satisfies every condition of the prose.
+ * **I4.** Under steps 1 to 4 the response is exactly `00 00 03 01 00 00 k` with `k` the first `SECRET` segment.
+@@ -30,7 +30,7 @@ Each conclusion fixes the complete response bytes (`I1` up to the verdict byte a
+ 
+ ## Independence test
+ 
+-The test of section 7.2 rule 2 of the brief was run at step D1 in a disposable copy: `Spec/Model.lean` (whole response, `EVAL`, aggregation, wire parsers), `Proof/L3.lean` and all their dependents were deleted, and `Gate.Proof.L4` built from a clean cache. Command: `python3 tests/mutants.py /tmp/m`. The same run seeds 15 defects into the core; the proofs reject every one.
++The test of section 7.2 rule 2 of the brief was run at step D1 in a disposable copy: `Spec/Model.lean` (whole response, `EVAL`, aggregation, wire parsers), `Proof/L3.lean` and all their dependents were deleted, and `Gate.Proof.L4` built from a clean cache. Command: `python3 tests/mutants.py /tmp/m`. The same run seeds 18 defects into the core; the proofs reject every one.
+ 
+ ## Stricter readings taken
+ 
+diff --git a/tools/SPECMAP.template.md b/tools/SPECMAP.template.md
+index ad0982b..e7bd21d 100644
+--- a/tools/SPECMAP.template.md
++++ b/tools/SPECMAP.template.md
+@@ -18,7 +18,8 @@ The specification files (`Gate/Spec/Base.lean`, `Gate/Spec/Model.lean`) do not i
+ | 5.2 steps 1 to 3 | @{Gate.Spec.eval} | - |
+ | 5.2 step 4 | @{Gate.Spec.split}, @{Gate.Spec.resolve} | one pass over the bytes |
+ | 5.2 step 5 | @{Gate.Spec.joinPath} | built from the back |
+-| 5.2 steps 6 to 9 | @{Gate.Spec.eval} | `decide` |
++| 5.2 steps 6, 8 and 9 | @{Gate.Spec.eval} | `decide` |
++| 5.2 step 7 as replaced by D2 (also 5.1 role of `globalDeny`, 10 item 1) | @{Gate.Spec.eval}, branch `pol.allow ≠ []` | `decide`, tests on booleans |
+ | 5.2 `PROT` | @{Gate.Spec.PROT} | `isProtected` |
+ | 6.1 loop | @{Gate.Spec.LexState}, @{Gate.Spec.lexStep}, @{Gate.Spec.lexLoop} | three functions over the rest of the input; the specification keeps the index `i` of the pseudo-code |
+ | 6.1 `END` | @{Gate.Spec.LexState.fin} | - |
+@@ -49,8 +50,9 @@ The specification files (`Gate/Spec/Base.lean`, `Gate/Spec/Model.lean`) do not i
+ | section 6.2 table | `s6_ok_01` to `s6_ok_15`, `s6_err_01` to `s6_err_14` |
+ | section 6.4 | `s64_approval`, `s64_secret`, `s64_allow` |
+ | D1 table, 11 rows | `d1_01` to `d1_11`; `/**`, `P/****` and a prefix that matches the empty sequence: `d1_no_prefix`, `d1_stars4`, `d1_empty_prefix_match` |
++| D2 table, 7 rows | `d2_01` to `d2_07` |
+ 
+-No row of an earlier table is superseded by D1.
++No row of an earlier table is superseded by D1. D2 supersedes one: `/demo/secrets/token.txt` in the allowlist paragraph of section 5.3 (`s5_allow_01`) is now `DENY_DENYLIST`, it was `ALLOW`.
+ 
+ ## Declarative cross-checks of the specification
+ 
+diff --git a/tools/gen_examples.py b/tools/gen_examples.py
+index 5618307..16eed45 100644
+--- a/tools/gen_examples.py
++++ b/tools/gen_examples.py
+@@ -67,7 +67,8 @@ for i, (p, v, c) in enumerate([
+  (b"/demo/secrets/token.txt",8,b"/demo/secrets/token.txt"),(b"/demo/secrets/app/a/b.conf",0,b"/demo/secrets/app/a/b.conf"),
+  (b"/a//b/./c/",0,b"/a/b/c"),(b"/a/..",0,b"/"),(b"/..",4,b""),(b"demo",1,b""),(b"\xff",1,b""),(b"/x\xff",2,b""),(b"/a]",3,b"")], 1):
+     th("s5_%02d" % i, "eval %s pol = (%s, %s)" % (q(p), V[v], q(c) if c else "[]"))
+-for i, (p, v) in enumerate([(b"/demo/secrets/token.txt",0),(b"/demo/private/x",7),(b"/other",6),(b"/demo/dev/tty",5)], 1):
++for i, (p, v) in enumerate([(b"/demo/secrets/token.txt",8),   # changed by step D2, ALLOW before
++ (b"/demo/private/x",7),(b"/other",6),(b"/demo/dev/tty",5)], 1):
+     th("s5_allow_%02d" % i, "eval %s polAllow = (%s, %s)" % (q(p), V[v], q(p)))
+ L.append("\n/-! ## Section 6.2 -/\n")
+ for i, (c, s) in enumerate([(b'a "\\\\" b',[[b"a",b"\\",b"b"]]),(b'a"\\q"',[[b"a\\q"]]),(b"a\"b\"c '' d",[[b"abc",b"",b"d"]]),(b'""#',[[b"#"]]),(b"a#b",[[b"a#b"]]),
+@@ -94,5 +95,11 @@ for i, (l, g, p, v, c) in enumerate([
+ th("d1_no_prefix", 'subtreePrefix (tokenize (key (ascii "/**"))) = none ∧ glob (ascii "/**") [] = false')
+ th("d1_stars4", 'subtreePrefix (tokenize (key (ascii "/demo/****"))) = none ∧ glob (ascii "/demo/****") (ascii "/demo") = false')
+ th("d1_empty_prefix_match", 'glob (ascii "**/**") [] = true ∧ glob (ascii "*/**") [0x0A] = true')
++L.append("""
++/-! ## Step D2: global exclusions in allowlist mode. Path and canonical are `/demo`. -/
++""")
++for i, (gd, go, al, dn, v) in enumerate([("/demo","","/demo","",8),("/demo/**","","/x","",8),("/demo","","/demo","/demo",8),("/demo/**","/demo","/x","",6),
++ ("/demo/**","/demo/**","/demo/**","",0),("/demo","/demo","/demo","/demo",7),("","/demo","","/demo",0)], 1):
++    th("d2_%02d" % i, 'eval (ascii "/demo") ⟨[], [], %s⟩ = (%s, ascii "/demo")' % (", ".join('[ascii "%s"]' % g if g else "[]" for g in (gd, go, al, dn)), V[v]))
+ L.append("\nend Gate.Spec.Examples\n")
+ open("Gate/Spec/Examples.lean", "w").write("\n".join(L))

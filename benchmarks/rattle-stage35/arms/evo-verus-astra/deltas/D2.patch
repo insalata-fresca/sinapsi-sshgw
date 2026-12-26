@@ -1,0 +1,1163 @@
+diff --git a/BUILD.md b/BUILD.md
+index 81ab305..9b9e2fb 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -1,12 +1,13 @@
+-# Verus filter, D1
++# Verus filter, D2
+ 
+-Run at the assigned workspace root. The frozen v1.2 text in `spec.md` is read with the replacement Match clause in `D1.md`. No other clause changes. The specification, Unicode table and D1 hashes were checked against the packet.
++Run at the assigned workspace root. The frozen v1.2 text in `spec.md` is read with the replacement Match clause in `D1.md` and allowlist precedence in `D2.md`. The specification, Unicode table and step hashes were checked against the packet.
+ 
+ |Input|SHA-256|
+ |---|---|
+ |spec.md|e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd|
+ |unicode15-lower.tsv and rattle-stage1-unicode15-lower.tsv|9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf|
+ |D1.md|788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000|
++|D2.md|6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834|
+ 
+ ## Clean evidence build
+ 
+@@ -24,7 +25,7 @@ rustc --edition=2021 -O --crate-name gate shim/main.rs \
+ '
+ ```
+ 
+-The expected SHA-256 of `out/gate` (4,520,192 bytes) is `21e94b4c81a709607ccc916d882fa7925c2f006965c44dac7c6f534b5599bcb1`. The complete crate passed with 268 verified, zero errors and empty verifier stderr. Root `verify.log` contains the commands, stderr and successful exit codes. Root `verify.json` is identical to `out/verify.json`.
++The expected SHA-256 of `out/gate` (4,520,432 bytes) is `afed7cd084673117250267ef44fa56176e1567c5595a84f862a85e1f8a16a064`. The complete crate passed with 276 verified, zero errors and empty verifier stderr. Root `verify.log` contains the commands, stderr and successful exit codes. Root `verify.json` is identical to `out/verify.json`.
+ 
+ ## Inventory and executable tests
+ 
+@@ -37,7 +38,7 @@ timeout 60 out/tests
+ '
+ ```
+ 
+-The inventory maps all 95 executable, 158 proof and 15 recursive specification functions to the function breakdown and 107 other specification definitions to func-details. JSON line numbers refer to this run and may change on replay. The test driver sends one frame at a time with a separate writer thread and checks exact response bodies. It passed the original cases, all 1,172 Unicode rows, stress and framing checks, and the D1 cases in `d1.inc`. No filter abort was observed.
++The inventory maps all 95 executable, 166 proof and 15 recursive specification functions to the function breakdown and 107 other specification definitions to func-details. JSON line numbers refer to this run and may change on replay. The test driver sends one frame at a time with a separate writer thread and checks exact response bodies. It passed the updated §5.3 case and remaining original cases, all 1,172 Unicode rows, stress and framing checks, and cumulative tests in `d1.inc` and `d2.inc`. No filter abort was observed.
+ 
+ ## Independence replay
+ 
+@@ -46,8 +47,8 @@ python3 strip.py
+ stage35-run -- timeout 600 verus --no-cheating --crate-type=lib --crate-name gate_core scratch/independent.rs
+ ```
+ 
+-The editing script creates a disposable source copy without the seven L3 operation models, their equality clauses and loop facts, or the concrete example proofs. The gate security clause and I1 through I4 remain. This supplementary check passed with 122 verified and zero errors. The clean evidence build above uses the complete source.
++The editing script creates a disposable source copy without the seven L3 operation models, their equality clauses and loop facts, the D2 verdict characterization or the concrete example proofs. The gate security clause and I1 through I4 remain. This supplementary check passed with 122 verified and zero errors. The clean evidence build above uses the complete source.
+ 
+ ## Interpretation
+ 
+-A final slash and two stars qualify only at a token boundary after at least one token. The prefix can consume zero units. The prefix row is an ordinary DP row, so the rule never applies recursively. Both eligible rows use the same end-column check. Exact safe comparisons still require the entire folded key. All D0 examples remain in force.
++A final slash and two stars qualify only at a token boundary after at least one token. The prefix can consume zero units. The prefix row is an ordinary DP row, so the rule never applies recursively. Both eligible rows use the same end-column check. Exact safe comparisons still require the entire folded key. D2 applies global exclusions to canonical paths in both modes after protection. An override in allowlist mode leaves membership and server denies in force. The updated §5.3 case and an extra D1 regression are documented in SPECMAP.md. All D1 table rows remain in force.
+diff --git a/CLAIMS.md b/CLAIMS.md
+index 4dd5e0d..6b37d86 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -1,17 +1,17 @@
+ # verus-astra claims
+ 
+-All line numbers refer to the submitted sources. The claims apply to the D1 binary in BUILD.md. The automatic gate is separate from these local checks.
++All line numbers refer to the submitted sources. The claims apply to the D2 binary in BUILD.md. The automatic gate is separate from these local checks.
+ 
+ |Level|Qualifier|Exclusions|Theorem or harness and location|Dependencies|
+ |---|---|---|---|---|
+-|L0|native ELF, locally tested|automatic gate pending|shim/main.rs 5–32, tests.rs 1–104 and its included cases|clean build and Rust runtime|
+-|L1|safe Rust, CAV(TCB-shim)|allocator and toolchain trusted|gate at core/lib.rs 3031, all core functions in INVENTORY.tsv, shim/main.rs 1–32|safe std and vstd, Rust type and borrow checking, no builder FFI or unsafe|
+-|L2|unbounded|resource exhaustion as in §8|gate at core/lib.rs 3031 and every transitive exec call|whole-crate arithmetic, indexing, call precondition and decreases checks|
+-|L3|unbounded, all three operations|none within frame domain, framing separate|gate at core/lib.rs 3031–3050 ensures r@ == s_gate(a@), model at 3013|all helper refinements including globscan 2412, suffix_shape 3349, row_end_columns 3342 and both_rows 3356, §3–7 mapping and prover examples in SPECMAP.md|
+-|L4 I1|unbounded, independent|none within §8|gate ensures security at 3031–3034, i1_protected 3184|path_safe, justified, s_prot, s_key, s_canon, policy decoder|
+-|L4 I2|unbounded, independent|none within §8|gate 3031, i2_monotone 3192|two instances of security, path_extension 3166, any_extension 3145, prefix 3140|
+-|L4 I3|unbounded, independent|none within §8|gate 3031, i3_fail_closed 3215|wire_safe, pipeline_safe, aggregate loop at 834, s_key, s_lex, class bytes|
+-|L4 I4|unbounded, independent|none within §8|gate 3031, i4_secret_dominance 3225|same helpers as I3, no_secret invariant, ready predicate for steps 1–4|
++|L0|native ELF, locally tested|automatic gate pending|shim/main.rs 5–32, tests.rs 1–105 and its included cases|clean build and Rust runtime|
++|L1|safe Rust, CAV(TCB-shim)|allocator and toolchain trusted|gate at core/lib.rs 3035, all core functions in INVENTORY.tsv, shim/main.rs 1–32|safe std and vstd, Rust type and borrow checking, no builder FFI or unsafe|
++|L2|unbounded|resource exhaustion as in §8|gate at core/lib.rs 3035 and every transitive exec call|whole-crate arithmetic, indexing, call precondition and decreases checks|
++|L3|unbounded, all three operations|none within frame domain, framing separate|gate at core/lib.rs 3035–3054 ensures r@ == s_gate(a@), model at 3017|all helper refinements including globscan 2412, suffix_shape 3354, row_end_columns 3347, both_rows 3361 and d2_allowlist_order 3975, §3–7 mapping and prover examples in SPECMAP.md|
++|L4 I1|unbounded, independent|none within §8|gate ensures security at 3035–3038, i1_protected 3189|path_safe, justified, s_prot, s_key, s_canon, policy decoder|
++|L4 I2|unbounded, independent|none within §8|gate 3035, i2_monotone 3197|two instances of security, path_extension 3171, any_extension 3150, prefix 3145|
++|L4 I3|unbounded, independent|none within §8|gate 3035, i3_fail_closed 3220|wire_safe, pipeline_safe, aggregate loop at 834, s_key, s_lex, class bytes|
++|L4 I4|unbounded, independent|none within §8|gate 3035, i4_secret_dominance 3230|same helpers as I3, no_secret invariant, ready predicate for steps 1–4|
+ |W1|TESTED|no wrapper proof|shim/main.rs 9–19, tests.rs check and finish|framed multi-request tests|
+ |W2|TESTED|no wrapper proof|shim/main.rs 10–12,27–32|empty input, boundary EOF after responses|
+ |W3|TESTED|no wrapper proof|shim/main.rs 13–19,27–32|short headers and bodies, zero, 65537, u32 max, prior response preserved|
+@@ -20,4 +20,4 @@ All line numbers refer to the submitted sources. The claims apply to the D1 bina
+ 
+ The core has no input precondition. L3 equality uses the complete byte sequence including status. It covers malformed and oversized payloads inside the framing cap, bad policies, unknown opcodes and every evaluation result. The class-loop precondition of at most 64 classes and starting index zero is discharged at the call. The 256-entry prefix condition in I2 is the per-list consequence of the aggregate glob cap. Both compared policies must be valid as in §8. Prechecks and malformed inputs cannot manufacture a pipeline allow.
+ 
+-For independence, the second postcondition on gate constrains the actual return vector. The four lemmas are universal consequences of this postcondition, used twice in I2. The justification relation excludes blockers for a grant and requires an applicable blocker for a denial on an evaluable path. It specifies neither the exact denial verdict nor any canonical payload. The class-loop invariants say no secret has been passed and an allow state has seen only READ. The stripped check removed the seven whole-operation models, all their equality contracts, associated loop facts and all example proofs. All four lemmas and the direct gate contract still passed. See strip.py and the replay command in BUILD.md. I1 uses D1 protection on both raw and canonical keys. I2 compares policies under a single fixed D1 matcher. I3 and I4 retain their original statements.
++For independence, the second postcondition on gate constrains the actual return vector. The four lemmas are universal consequences of this postcondition, used twice in I2. The justification relation excludes blockers for a grant and requires an applicable blocker for a denial on an evaluable path. It specifies neither the exact denial verdict nor any canonical payload. The class-loop invariants say no secret has been passed and an allow state has seen only READ. The stripped check removed the seven whole-operation models, all their equality contracts, associated loop facts and all example proofs. All four lemmas and the direct gate contract still passed. See strip.py and the replay command in BUILD.md. I1 uses D1 protection on both raw and canonical keys. I2 compares policies under the fixed D1 matcher with D2 global exclusions in both modes. Allow and override stay fixed. The independent justification treats an unexempted global match as a blocker even when allow is nonempty. I3 and I4 retain their original statements.
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index c87a9e0..8695cbd 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -1,376 +1,384 @@
+ file	line	mode	item	verify.json_lines	section
+-core/lib.rs	4	spec	gate_core::s_n	975	func-details
+-core/lib.rs	5	exec	gate_core::n	2860	function
+-core/lib.rs	7	spec	gate_core::s_b	663	func-details
+-core/lib.rs	10	exec	gate_core::b	2950	function
+-core/lib.rs	14	spec	gate_core::s_put	1587	func-details
+-core/lib.rs	15	exec	gate_core::put	3490	function
+-core/lib.rs	20	spec	gate_core::s_empty	991	func-details
+-core/lib.rs	21	exec	gate_core::empty	2221	function
+-core/lib.rs	24	spec	gate_core::s_nu	415	func-details
+-core/lib.rs	25	exec	gate_core::nu	2329	function
+-core/lib.rs	27	spec	gate_core::s_u	1267	func-details
+-core/lib.rs	30	exec	gate_core::u	3940	function
+-core/lib.rs	34	spec	gate_core::s_pushu	1087	func-details
+-core/lib.rs	35	exec	gate_core::pushu	3949	function
+-core/lib.rs	40	spec	gate_core::s_units	1235	func-details
+-core/lib.rs	41	exec	gate_core::units	3688	function
+-core/lib.rs	43	spec	gate_core::s_setb	655	func-details
+-core/lib.rs	46	exec	gate_core::setb	3823	function
+-core/lib.rs	51	spec	gate_core::s_cut	1211	func-details
+-core/lib.rs	54	exec	gate_core::cut	3859	function
+-core/lib.rs	59	spec	gate_core::s_nil	715	func-details
+-core/lib.rs	60	exec	gate_core::nil	2662	function
+-core/lib.rs	65	spec	gate_core::s_insert	215	func-details
+-core/lib.rs	66	exec	gate_core::insert	3058	function
+-core/lib.rs	80	spec	gate_core::s_size	691	func-details
+-core/lib.rs	81	exec	gate_core::size	4102	function
+-core/lib.rs	84	spec	gate_core::s_entry	375	func-details
+-core/lib.rs	87	exec	gate_core::entry	2248	function
+-core/lib.rs	91	spec	gate_core::s_add	1691	func-details
+-core/lib.rs	100	exec	gate_core::add	4039	function
+-core/lib.rs	113	spec	gate_core::s_skip	2095	function
+-core/lib.rs	129	exec	gate_core::skip	3103	function
+-core/lib.rs	157	spec	gate_core::s_sub	795	func-details
+-core/lib.rs	166	exec	gate_core::sub	3112	function
+-core/lib.rs	178	spec	gate_core::s_word	1939	func-details
+-core/lib.rs	183	exec	gate_core::word	2464	function
+-core/lib.rs	191	spec	gate_core::s_pair	1003	func-details
+-core/lib.rs	196	exec	gate_core::pair	2068	function
+-core/lib.rs	205	spec	gate_core::s_patch	1035	func-details
+-core/lib.rs	210	exec	gate_core::patch	3049	function
+-core/lib.rs	218	spec	gate_core::s_one	1723	func-details
+-core/lib.rs	223	exec	gate_core::one	2338	function
+-core/lib.rs	232	spec	gate_core::s_copy	2050	function
+-core/lib.rs	244	exec	gate_core::copy	3175	function
+-core/lib.rs	270	spec	gate_core::s_bound	1615	func-details
+-core/lib.rs	275	exec	gate_core::bound	3886	function
+-core/lib.rs	283	spec	gate_core::s_nullstr	979	func-details
+-core/lib.rs	288	exec	gate_core::nullstr	3634	function
+-core/lib.rs	296	spec	gate_core::s_redir	1279	func-details
+-core/lib.rs	319	exec	gate_core::redir	2734	function
+-core/lib.rs	345	spec	gate_core::s_control	63	func-details
+-core/lib.rs	350	exec	gate_core::control	3274	function
+-core/lib.rs	358	spec	gate_core::s_exp	1415	func-details
+-core/lib.rs	363	exec	gate_core::exp	3868	function
+-core/lib.rs	371	spec	gate_core::s_err	311	func-details
+-core/lib.rs	376	exec	gate_core::err	4444	function
+-core/lib.rs	384	spec	gate_core::s_finish	303	func-details
+-core/lib.rs	394	exec	gate_core::finish	2059	function
+-core/lib.rs	407	spec	gate_core::s_lexscan	2617	function
+-core/lib.rs	483	exec	gate_core::lexscan	2572	function
+-core/lib.rs	619	spec	gate_core::s_lex	727	func-details
+-core/lib.rs	625	exec	gate_core::lex	4354	function
+-core/lib.rs	634	spec	gate_core::s_white	1191	func-details
+-core/lib.rs	639	exec	gate_core::white	4381	function
+-core/lib.rs	646	spec	gate_core::s_cont	883	func-details
+-core/lib.rs	651	exec	gate_core::cont	2833	function
+-core/lib.rs	659	spec	gate_core::s_decode	1727	func-details
+-core/lib.rs	682	exec	gate_core::decode	4165	function
+-core/lib.rs	708	spec	gate_core::s_fold	239	func-details
+-core/lib.rs	719	exec	gate_core::fold	3499	function
+-core/lib.rs	733	spec	gate_core::s_keyscan	3967	function
+-core/lib.rs	751	exec	gate_core::keyscan	4408	function
+-core/lib.rs	782	spec	gate_core::s_key	331	func-details
+-core/lib.rs	787	exec	gate_core::key	2761	function
+-core/lib.rs	795	spec	gate_core::s_reply	287	func-details
+-core/lib.rs	801	exec	gate_core::reply	3787	function
+-core/lib.rs	812	spec	gate_core::s_aggregate	2770	function
+-core/lib.rs	834	exec	gate_core::aggregate	3346	function
+-core/lib.rs	884	spec	gate_core::s_pipeline	1239	func-details
+-core/lib.rs	908	exec	gate_core::pipeline	4282	function
+-core/lib.rs	936	spec	gate_core::s_classes	2545	function
+-core/lib.rs	949	exec	gate_core::classes	2878	function
+-core/lib.rs	972	spec	gate_core::s_command	171	func-details
+-core/lib.rs	1002	exec	gate_core::command	2446	function
+-core/lib.rs	1036	spec	gate_core::s_loweraaaa	1655	func-details
+-core/lib.rs	1063	exec	gate_core::loweraaaa	3301	function
+-core/lib.rs	1093	spec	gate_core::s_loweraaab	155	func-details
+-core/lib.rs	1122	exec	gate_core::loweraaab	2995	function
+-core/lib.rs	1154	spec	gate_core::s_loweraaa	635	func-details
+-core/lib.rs	1163	exec	gate_core::loweraaa	3661	function
+-core/lib.rs	1175	spec	gate_core::s_loweraaba	35	func-details
+-core/lib.rs	1202	exec	gate_core::loweraaba	3877	function
+-core/lib.rs	1232	spec	gate_core::s_loweraabb	1907	func-details
+-core/lib.rs	1261	exec	gate_core::loweraabb	3814	function
+-core/lib.rs	1293	spec	gate_core::s_loweraab	1155	func-details
+-core/lib.rs	1302	exec	gate_core::loweraab	2626	function
+-core/lib.rs	1314	spec	gate_core::s_loweraa	219	func-details
+-core/lib.rs	1323	exec	gate_core::loweraa	4120	function
+-core/lib.rs	1335	spec	gate_core::s_lowerabaa	1923	func-details
+-core/lib.rs	1362	exec	gate_core::lowerabaa	3427	function
+-core/lib.rs	1392	spec	gate_core::s_lowerabab	1159	func-details
+-core/lib.rs	1421	exec	gate_core::lowerabab	4390	function
+-core/lib.rs	1453	spec	gate_core::s_loweraba	519	func-details
+-core/lib.rs	1462	exec	gate_core::loweraba	3733	function
+-core/lib.rs	1474	spec	gate_core::s_lowerabba	1243	func-details
+-core/lib.rs	1503	exec	gate_core::lowerabba	2356	function
+-core/lib.rs	1535	spec	gate_core::s_lowerabbb	279	func-details
+-core/lib.rs	1564	exec	gate_core::lowerabbb	3598	function
+-core/lib.rs	1596	spec	gate_core::s_lowerabb	1299	func-details
+-core/lib.rs	1605	exec	gate_core::lowerabb	3832	function
+-core/lib.rs	1617	spec	gate_core::s_lowerab	1595	func-details
+-core/lib.rs	1626	exec	gate_core::lowerab	2671	function
+-core/lib.rs	1638	spec	gate_core::s_lowera	1343	func-details
+-core/lib.rs	1647	exec	gate_core::lowera	2365	function
+-core/lib.rs	1659	spec	gate_core::s_lowerbaaa	559	func-details
+-core/lib.rs	1686	exec	gate_core::lowerbaaa	2527	function
+-core/lib.rs	1716	spec	gate_core::s_lowerbaab	911	func-details
+-core/lib.rs	1745	exec	gate_core::lowerbaab	3769	function
+-core/lib.rs	1777	spec	gate_core::s_lowerbaa	1447	func-details
+-core/lib.rs	1786	exec	gate_core::lowerbaa	3355	function
+-core/lib.rs	1798	spec	gate_core::s_lowerbaba	51	func-details
+-core/lib.rs	1827	exec	gate_core::lowerbaba	3589	function
+-core/lib.rs	1859	spec	gate_core::s_lowerbabb	775	func-details
+-core/lib.rs	1888	exec	gate_core::lowerbabb	3265	function
+-core/lib.rs	1920	spec	gate_core::s_lowerbab	487	func-details
+-core/lib.rs	1929	exec	gate_core::lowerbab	4426	function
+-core/lib.rs	1941	spec	gate_core::s_lowerba	1359	func-details
+-core/lib.rs	1950	exec	gate_core::lowerba	3715	function
+-core/lib.rs	1962	spec	gate_core::s_lowerbbaa	1303	func-details
+-core/lib.rs	1989	exec	gate_core::lowerbbaa	2824	function
+-core/lib.rs	2019	spec	gate_core::s_lowerbbab	659	func-details
+-core/lib.rs	2048	exec	gate_core::lowerbbab	4210	function
+-core/lib.rs	2080	spec	gate_core::s_lowerbba	683	func-details
+-core/lib.rs	2089	exec	gate_core::lowerbba	2302	function
+-core/lib.rs	2101	spec	gate_core::s_lowerbbba	599	func-details
+-core/lib.rs	2130	exec	gate_core::lowerbbba	3031	function
+-core/lib.rs	2162	spec	gate_core::s_lowerbbbb	1711	func-details
+-core/lib.rs	2191	exec	gate_core::lowerbbbb	2680	function
+-core/lib.rs	2223	spec	gate_core::s_lowerbbb	1747	func-details
+-core/lib.rs	2232	exec	gate_core::lowerbbb	3742	function
+-core/lib.rs	2244	spec	gate_core::s_lowerbb	955	func-details
+-core/lib.rs	2253	exec	gate_core::lowerbb	2077	function
+-core/lib.rs	2265	spec	gate_core::s_lowerb	455	func-details
+-core/lib.rs	2274	exec	gate_core::lowerb	2869	function
+-core/lib.rs	2286	spec	gate_core::s_lower	1471	func-details
+-core/lib.rs	2295	exec	gate_core::lower	3652	function
+-core/lib.rs	2307	spec	gate_core::s_row	3454	function
+-core/lib.rs	2322	exec	gate_core::row	2563	function
+-core/lib.rs	2347	spec	gate_core::s_row_end	1095	func-details
+-core/lib.rs	2352	exec	gate_core::row_end	2977	function
+-core/lib.rs	2361	spec	gate_core::s_root_suffix	183	func-details
+-core/lib.rs	2366	exec	gate_core::root_suffix	2347	function
+-core/lib.rs	2374	spec	gate_core::s_tokens	787	func-details
+-core/lib.rs	2383	exec	gate_core::tokens	3544	function
+-core/lib.rs	2395	spec	gate_core::s_globscan	3922	function
+-core/lib.rs	2412	exec	gate_core::globscan	3328	function
+-core/lib.rs	2440	spec	gate_core::s_matches	319	func-details
+-core/lib.rs	2446	exec	gate_core::matches	3067	function
+-core/lib.rs	2455	spec	gate_core::s_any	2455	function
+-core/lib.rs	2472	exec	gate_core::any	3418	function
+-core/lib.rs	2499	spec	gate_core::s_exact	711	func-details
+-core/lib.rs	2505	exec	gate_core::exact	2986	function
+-core/lib.rs	2514	spec	gate_core::s_same	2842	function
+-core/lib.rs	2529	exec	gate_core::same	2482	function
+-core/lib.rs	2554	spec	gate_core::s_safeentry	2212	function
+-core/lib.rs	2570	exec	gate_core::safeentry	3508	function
+-core/lib.rs	2596	spec	gate_core::s_validrule	1215	func-details
+-core/lib.rs	2606	exec	gate_core::validrule	2311	function
+-core/lib.rs	2619	spec	gate_core::s_readlist	2968	function
+-core/lib.rs	2642	exec	gate_core::readlist	2374	function
+-core/lib.rs	2679	spec	gate_core::s_listat	915	func-details
+-core/lib.rs	2689	exec	gate_core::listat	3409	function
+-core/lib.rs	2702	spec	gate_core::s_slash	4264	function
+-core/lib.rs	2713	exec	gate_core::slash	3643	function
+-core/lib.rs	2734	spec	gate_core::s_popstart	4084	function
+-core/lib.rs	2745	exec	gate_core::popstart	3463	function
+-core/lib.rs	2766	spec	gate_core::s_canon	2320	function
+-core/lib.rs	2799	exec	gate_core::canon	2140	function
+-core/lib.rs	2848	spec	gate_core::s_prot	1407	func-details
+-core/lib.rs	2853	exec	gate_core::prot	4192	function
+-core/lib.rs	2861	spec	gate_core::s_verdict	467	func-details
+-core/lib.rs	2880	exec	gate_core::verdict	3220	function
+-core/lib.rs	2903	spec	gate_core::s_refusal	163	func-details
+-core/lib.rs	2908	exec	gate_core::refusal	3022	function
+-core/lib.rs	2917	spec	gate_core::s_evaluate	491	func-details
+-core/lib.rs	2941	exec	gate_core::evaluate	4030	function
+-core/lib.rs	2969	spec	gate_core::s_policy	575	func-details
+-core/lib.rs	2989	exec	gate_core::policy	3076	function
+-core/lib.rs	3013	spec	gate_core::s_gate	947	func-details
+-core/lib.rs	3031	exec	gate_core::gate	2599	function
+-core/lib.rs	3058	spec	gate_core::status	1847	func-details
+-core/lib.rs	3059	spec	gate_core::grants	803	func-details
+-core/lib.rs	3060	spec	gate_core::reads	759	func-details
+-core/lib.rs	3061	spec	gate_core::secret_deny	387	func-details
+-core/lib.rs	3064	spec	gate_core::all_read	7	func-details
+-core/lib.rs	3067	spec	gate_core::no_secret	351	func-details
+-core/lib.rs	3070	spec	gate_core::ready	447	func-details
+-core/lib.rs	3074	spec	gate_core::pipeline_safe	1015	func-details
+-core/lib.rs	3078	spec	gate_core::wire_safe	823	func-details
+-core/lib.rs	3091	spec	gate_core::justified	771	func-details
+-core/lib.rs	3105	spec	gate_core::path_safe	1955	func-details
+-core/lib.rs	3115	spec	gate_core::rules	647	func-details
+-core/lib.rs	3127	spec	gate_core::policy_safe	1859	func-details
+-core/lib.rs	3131	spec	gate_core::endpoint	679	func-details
+-core/lib.rs	3132	spec	gate_core::payload	847	func-details
+-core/lib.rs	3133	spec	gate_core::security	1915	func-details
+-core/lib.rs	3140	spec	gate_core::prefix	1659	func-details
+-core/lib.rs	3145	proof	gate_core::any_extension	2608	function
+-core/lib.rs	3157	spec	gate_core::extended	1047	func-details
+-core/lib.rs	3166	proof	gate_core::path_extension	4003	function
+-core/lib.rs	3179	spec	gate_core::valid_path_frame	1351	func-details
+-core/lib.rs	3182	spec	gate_core::lists	695	func-details
+-core/lib.rs	3184	proof	gate_core::i1_protected	4300	function
+-core/lib.rs	3192	proof	gate_core::i2_monotone	2104	function
+-core/lib.rs	3203	spec	gate_core::class_bytes	1075	func-details
+-core/lib.rs	3207	spec	gate_core::valid_pipeline_frame	515	func-details
+-core/lib.rs	3215	proof	gate_core::i3_fail_closed	4012	function
+-core/lib.rs	3225	proof	gate_core::i4_secret_dominance	3040	function
+-core/lib.rs	3234	proof	gate_core::copy_slice	4111	function
+-core/lib.rs	3250	proof	gate_core::actual_class_bytes	3310	function
+-core/lib.rs	3267	spec	gate_core::at	55	func-details
+-core/lib.rs	3270	spec	gate_core::legal	523	func-details
+-core/lib.rs	3273	spec	gate_core::accepts	935	func-details
+-core/lib.rs	3280	proof	gate_core::star_split	3256	function
+-core/lib.rs	3300	spec	gate_core::row_ok	91	func-details
+-core/lib.rs	3304	proof	gate_core::row_language	2779	function
+-core/lib.rs	3338	spec	gate_core::end_column	1879	func-details
+-core/lib.rs	3342	proof	gate_core::row_end_columns	3283	function
+-core/lib.rs	3349	proof	gate_core::suffix_shape	3760	function
+-core/lib.rs	3356	proof	gate_core::both_rows	2725	function
+-core/lib.rs	3372	proof	gate_core::example_glob_0	2275	function
+-core/lib.rs	3376	proof	gate_core::example_glob_1	3931	function
+-core/lib.rs	3380	proof	gate_core::example_glob_2	2932	function
+-core/lib.rs	3384	proof	gate_core::example_glob_3	3292	function
+-core/lib.rs	3388	proof	gate_core::example_glob_4	2689	function
+-core/lib.rs	3392	proof	gate_core::example_glob_5	2653	function
+-core/lib.rs	3396	proof	gate_core::example_glob_6	2257	function
+-core/lib.rs	3400	proof	gate_core::example_glob_7	3805	function
+-core/lib.rs	3404	proof	gate_core::example_glob_8	2419	function
+-core/lib.rs	3408	proof	gate_core::example_glob_9	3157	function
+-core/lib.rs	3412	proof	gate_core::example_glob_10	2905	function
+-core/lib.rs	3416	proof	gate_core::example_glob_11	3571	function
+-core/lib.rs	3420	proof	gate_core::example_glob_12	2887	function
+-core/lib.rs	3424	proof	gate_core::example_path_13	3445	function
+-core/lib.rs	3428	proof	gate_core::example_path_14	2752	function
+-core/lib.rs	3432	proof	gate_core::example_path_15	2518	function
+-core/lib.rs	3436	proof	gate_core::example_path_16	2473	function
+-core/lib.rs	3440	proof	gate_core::example_path_17	3697	function
+-core/lib.rs	3444	proof	gate_core::example_path_18	2788	function
+-core/lib.rs	3448	proof	gate_core::example_path_19	2149	function
+-core/lib.rs	3452	proof	gate_core::example_path_20	2644	function
+-core/lib.rs	3456	proof	gate_core::example_path_21	2815	function
+-core/lib.rs	3460	proof	gate_core::example_path_22	2131	function
+-core/lib.rs	3464	proof	gate_core::example_path_23	2041	function
+-core/lib.rs	3468	proof	gate_core::example_path_24	3373	function
+-core/lib.rs	3472	proof	gate_core::example_path_25	2797	function
+-core/lib.rs	3476	proof	gate_core::example_path_26	2959	function
+-core/lib.rs	3480	proof	gate_core::example_path_27	3211	function
+-core/lib.rs	3484	proof	gate_core::example_path_28	2554	function
+-core/lib.rs	3488	proof	gate_core::example_path_29	3976	function
+-core/lib.rs	3492	proof	gate_core::example_path_30	2086	function
+-core/lib.rs	3496	proof	gate_core::example_path_31	3706	function
+-core/lib.rs	3500	proof	gate_core::example_lex_32	3841	function
+-core/lib.rs	3504	proof	gate_core::example_lex_33	4156	function
+-core/lib.rs	3508	proof	gate_core::example_lex_34	2491	function
+-core/lib.rs	3512	proof	gate_core::example_lex_35	3436	function
+-core/lib.rs	3516	proof	gate_core::example_lex_36	3517	function
+-core/lib.rs	3520	proof	gate_core::example_lex_37	4057	function
+-core/lib.rs	3524	proof	gate_core::example_lex_38	2581	function
+-core/lib.rs	3528	proof	gate_core::example_lex_39	4219	function
+-core/lib.rs	3532	proof	gate_core::example_lex_40	2383	function
+-core/lib.rs	3536	proof	gate_core::example_lex_41	2113	function
+-core/lib.rs	3540	proof	gate_core::example_lex_42	3553	function
+-core/lib.rs	3544	proof	gate_core::example_lex_43	4399	function
+-core/lib.rs	3548	proof	gate_core::example_lex_44	3121	function
+-core/lib.rs	3552	proof	gate_core::example_lex_45	4021	function
+-core/lib.rs	3556	proof	gate_core::example_lex_46	3913	function
+-core/lib.rs	3560	proof	gate_core::example_lex_47	2167	function
+-core/lib.rs	3564	proof	gate_core::example_lex_48	2437	function
+-core/lib.rs	3568	proof	gate_core::example_lex_49	3895	function
+-core/lib.rs	3572	proof	gate_core::example_lex_50	3724	function
+-core/lib.rs	3576	proof	gate_core::example_lex_51	4201	function
+-core/lib.rs	3580	proof	gate_core::example_lex_52	3535	function
+-core/lib.rs	3584	proof	gate_core::example_lex_53	2158	function
+-core/lib.rs	3588	proof	gate_core::example_lex_54	2401	function
+-core/lib.rs	3592	proof	gate_core::example_lex_55	3193	function
+-core/lib.rs	3596	proof	gate_core::example_lex_56	2536	function
+-core/lib.rs	3600	proof	gate_core::example_lex_57	3850	function
+-core/lib.rs	3604	proof	gate_core::example_lex_58	3472	function
+-core/lib.rs	3608	proof	gate_core::example_lex_59	3778	function
+-core/lib.rs	3612	proof	gate_core::example_lex_60	4327	function
+-core/lib.rs	3616	proof	gate_core::example_agg_61	2698	function
+-core/lib.rs	3620	proof	gate_core::example_agg_62	3202	function
+-core/lib.rs	3624	proof	gate_core::wire_glob_0	2896	function
+-core/lib.rs	3628	proof	gate_core::wire_glob_1	2914	function
+-core/lib.rs	3632	proof	gate_core::wire_glob_2	4435	function
+-core/lib.rs	3636	proof	gate_core::wire_glob_3	3337	function
+-core/lib.rs	3640	proof	gate_core::wire_glob_4	2293	function
+-core/lib.rs	3644	proof	gate_core::wire_glob_5	2392	function
+-core/lib.rs	3648	proof	gate_core::wire_glob_6	3481	function
+-core/lib.rs	3652	proof	gate_core::wire_glob_7	3238	function
+-core/lib.rs	3656	proof	gate_core::wire_glob_8	3562	function
+-core/lib.rs	3660	proof	gate_core::wire_glob_9	4363	function
+-core/lib.rs	3664	proof	gate_core::wire_glob_10	4066	function
+-core/lib.rs	3668	proof	gate_core::wire_glob_11	3580	function
+-core/lib.rs	3672	proof	gate_core::wire_glob_12	4237	function
+-core/lib.rs	3676	proof	gate_core::wire_path_13	4228	function
+-core/lib.rs	3680	proof	gate_core::wire_path_14	4273	function
+-core/lib.rs	3684	proof	gate_core::wire_path_15	4129	function
+-core/lib.rs	3688	proof	gate_core::wire_path_16	2122	function
+-core/lib.rs	3692	proof	gate_core::wire_path_17	3013	function
+-core/lib.rs	3696	proof	gate_core::wire_path_18	3994	function
+-core/lib.rs	3700	proof	gate_core::wire_path_19	4246	function
+-core/lib.rs	3704	proof	gate_core::wire_path_20	3130	function
+-core/lib.rs	3708	proof	gate_core::wire_path_21	4417	function
+-core/lib.rs	3712	proof	gate_core::wire_path_22	4291	function
+-core/lib.rs	3716	proof	gate_core::wire_path_23	3094	function
+-core/lib.rs	3720	proof	gate_core::wire_path_24	4048	function
+-core/lib.rs	3724	proof	gate_core::wire_path_25	3796	function
+-core/lib.rs	3728	proof	gate_core::wire_path_26	4138	function
+-core/lib.rs	3732	proof	gate_core::wire_path_27	2194	function
+-core/lib.rs	3736	proof	gate_core::wire_path_28	3670	function
+-core/lib.rs	3740	proof	gate_core::wire_path_29	2239	function
+-core/lib.rs	3744	proof	gate_core::wire_path_30	3751	function
+-core/lib.rs	3748	proof	gate_core::wire_path_31	2707	function
+-core/lib.rs	3752	proof	gate_core::wire_lex_32	3904	function
+-core/lib.rs	3756	proof	gate_core::wire_lex_33	3958	function
+-core/lib.rs	3760	proof	gate_core::wire_lex_34	3607	function
+-core/lib.rs	3764	proof	gate_core::wire_lex_35	2176	function
+-core/lib.rs	3768	proof	gate_core::wire_lex_36	2635	function
+-core/lib.rs	3772	proof	gate_core::wire_lex_37	3616	function
+-core/lib.rs	3776	proof	gate_core::wire_lex_38	4093	function
+-core/lib.rs	3780	proof	gate_core::wire_lex_39	2230	function
+-core/lib.rs	3784	proof	gate_core::wire_lex_40	4345	function
+-core/lib.rs	3788	proof	gate_core::wire_lex_41	4075	function
+-core/lib.rs	3792	proof	gate_core::wire_lex_42	2203	function
+-core/lib.rs	3796	proof	gate_core::wire_lex_43	4309	function
+-core/lib.rs	3800	proof	gate_core::wire_lex_44	2410	function
+-core/lib.rs	3804	proof	gate_core::wire_lex_45	3184	function
+-core/lib.rs	3808	proof	gate_core::wire_lex_46	3139	function
+-core/lib.rs	3812	proof	gate_core::wire_lex_47	2923	function
+-core/lib.rs	3816	proof	gate_core::wire_lex_48	3391	function
+-core/lib.rs	3820	proof	gate_core::wire_lex_49	4318	function
+-core/lib.rs	3824	proof	gate_core::wire_lex_50	2500	function
+-core/lib.rs	3828	proof	gate_core::wire_lex_51	2428	function
+-core/lib.rs	3832	proof	gate_core::wire_lex_52	4372	function
+-core/lib.rs	3836	proof	gate_core::wire_lex_53	2941	function
+-core/lib.rs	3840	proof	gate_core::wire_lex_54	3985	function
+-core/lib.rs	3844	proof	gate_core::wire_lex_55	2266	function
+-core/lib.rs	3848	proof	gate_core::wire_lex_56	2590	function
+-core/lib.rs	3852	proof	gate_core::wire_lex_57	2284	function
+-core/lib.rs	3856	proof	gate_core::wire_lex_58	3526	function
+-core/lib.rs	3860	proof	gate_core::wire_lex_59	4174	function
+-core/lib.rs	3864	proof	gate_core::wire_lex_60	3247	function
+-core/lib.rs	3868	proof	gate_core::wire_agg_61	3148	function
+-core/lib.rs	3872	proof	gate_core::wire_agg_62	3166	function
+-core/lib.rs	3876	proof	gate_core::sanity_0	2716	function
+-core/lib.rs	3880	proof	gate_core::sanity_1	2743	function
+-core/lib.rs	3884	proof	gate_core::sanity_2	3679	function
+-core/lib.rs	3888	proof	gate_core::sanity_3	4147	function
+-core/lib.rs	3892	proof	gate_core::sanity_4	3004	function
+-core/lib.rs	3896	proof	gate_core::sanity_5	3319	function
+-core/lib.rs	3899	proof	gate_core::adjacent_stars	3625	function
+-core/lib.rs	3905	proof	gate_core::d1_example_1	2185	function
+-core/lib.rs	3910	proof	gate_core::d1_example_2	2851	function
+-core/lib.rs	3915	proof	gate_core::d1_example_3	2509	function
+-core/lib.rs	3920	proof	gate_core::d1_example_4	3382	function
+-core/lib.rs	3925	proof	gate_core::d1_example_5	4183	function
+-core/lib.rs	3930	proof	gate_core::d1_example_6	3364	function
+-core/lib.rs	3935	proof	gate_core::d1_example_7	2806	function
+-core/lib.rs	3940	proof	gate_core::d1_example_8	4255	function
+-core/lib.rs	3945	proof	gate_core::d1_example_9	4336	function
+-core/lib.rs	3950	proof	gate_core::d1_example_10	3400	function
+-core/lib.rs	3955	proof	gate_core::d1_example_11	3229	function
+-core/lib.rs	3960	proof	gate_core::d1_suffix_edges	3085	function
++core/lib.rs	4	spec	gate_core::s_n	771	func-details
++core/lib.rs	5	exec	gate_core::n	3216	function
++core/lib.rs	7	spec	gate_core::s_b	1919	func-details
++core/lib.rs	10	exec	gate_core::b	2136	function
++core/lib.rs	14	spec	gate_core::s_put	911	func-details
++core/lib.rs	15	exec	gate_core::put	3234	function
++core/lib.rs	20	spec	gate_core::s_empty	1295	func-details
++core/lib.rs	21	exec	gate_core::empty	4017	function
++core/lib.rs	24	spec	gate_core::s_nu	715	func-details
++core/lib.rs	25	exec	gate_core::nu	3567	function
++core/lib.rs	27	spec	gate_core::s_u	95	func-details
++core/lib.rs	30	exec	gate_core::u	2073	function
++core/lib.rs	34	spec	gate_core::s_pushu	355	func-details
++core/lib.rs	35	exec	gate_core::pushu	4503	function
++core/lib.rs	40	spec	gate_core::s_units	1175	func-details
++core/lib.rs	41	exec	gate_core::units	3477	function
++core/lib.rs	43	spec	gate_core::s_setb	551	func-details
++core/lib.rs	46	exec	gate_core::setb	4143	function
++core/lib.rs	51	spec	gate_core::s_cut	1943	func-details
++core/lib.rs	54	exec	gate_core::cut	3765	function
++core/lib.rs	59	spec	gate_core::s_nil	763	func-details
++core/lib.rs	60	exec	gate_core::nil	3837	function
++core/lib.rs	65	spec	gate_core::s_insert	803	func-details
++core/lib.rs	66	exec	gate_core::insert	2478	function
++core/lib.rs	80	spec	gate_core::s_size	1815	func-details
++core/lib.rs	81	exec	gate_core::size	2757	function
++core/lib.rs	84	spec	gate_core::s_entry	1819	func-details
++core/lib.rs	87	exec	gate_core::entry	2307	function
++core/lib.rs	91	spec	gate_core::s_add	947	func-details
++core/lib.rs	100	exec	gate_core::add	3918	function
++core/lib.rs	113	spec	gate_core::s_skip	2550	function
++core/lib.rs	129	exec	gate_core::skip	2586	function
++core/lib.rs	157	spec	gate_core::s_sub	575	func-details
++core/lib.rs	166	exec	gate_core::sub	3189	function
++core/lib.rs	178	spec	gate_core::s_word	619	func-details
++core/lib.rs	183	exec	gate_core::word	3963	function
++core/lib.rs	191	spec	gate_core::s_pair	3	func-details
++core/lib.rs	196	exec	gate_core::pair	2370	function
++core/lib.rs	205	spec	gate_core::s_patch	459	func-details
++core/lib.rs	210	exec	gate_core::patch	4485	function
++core/lib.rs	218	spec	gate_core::s_one	443	func-details
++core/lib.rs	223	exec	gate_core::one	3324	function
++core/lib.rs	232	spec	gate_core::s_copy	3387	function
++core/lib.rs	244	exec	gate_core::copy	4458	function
++core/lib.rs	270	spec	gate_core::s_bound	1811	func-details
++core/lib.rs	275	exec	gate_core::bound	4053	function
++core/lib.rs	283	spec	gate_core::s_nullstr	51	func-details
++core/lib.rs	288	exec	gate_core::nullstr	2568	function
++core/lib.rs	296	spec	gate_core::s_redir	1227	func-details
++core/lib.rs	319	exec	gate_core::redir	2109	function
++core/lib.rs	345	spec	gate_core::s_control	811	func-details
++core/lib.rs	350	exec	gate_core::control	2082	function
++core/lib.rs	358	spec	gate_core::s_exp	1867	func-details
++core/lib.rs	363	exec	gate_core::exp	3441	function
++core/lib.rs	371	spec	gate_core::s_err	1183	func-details
++core/lib.rs	376	exec	gate_core::err	3180	function
++core/lib.rs	384	spec	gate_core::s_finish	999	func-details
++core/lib.rs	394	exec	gate_core::finish	3360	function
++core/lib.rs	407	spec	gate_core::s_lexscan	2280	function
++core/lib.rs	483	exec	gate_core::lexscan	3684	function
++core/lib.rs	619	spec	gate_core::s_lex	767	func-details
++core/lib.rs	625	exec	gate_core::lex	4044	function
++core/lib.rs	634	spec	gate_core::s_white	159	func-details
++core/lib.rs	639	exec	gate_core::white	3873	function
++core/lib.rs	646	spec	gate_core::s_cont	1863	func-details
++core/lib.rs	651	exec	gate_core::cont	2892	function
++core/lib.rs	659	spec	gate_core::s_decode	571	func-details
++core/lib.rs	682	exec	gate_core::decode	2811	function
++core/lib.rs	708	spec	gate_core::s_fold	1591	func-details
++core/lib.rs	719	exec	gate_core::fold	4197	function
++core/lib.rs	733	spec	gate_core::s_keyscan	3585	function
++core/lib.rs	751	exec	gate_core::keyscan	3315	function
++core/lib.rs	782	spec	gate_core::s_key	271	func-details
++core/lib.rs	787	exec	gate_core::key	2532	function
++core/lib.rs	795	spec	gate_core::s_reply	1675	func-details
++core/lib.rs	801	exec	gate_core::reply	4548	function
++core/lib.rs	812	spec	gate_core::s_aggregate	2748	function
++core/lib.rs	834	exec	gate_core::aggregate	2982	function
++core/lib.rs	884	spec	gate_core::s_pipeline	1455	func-details
++core/lib.rs	908	exec	gate_core::pipeline	2091	function
++core/lib.rs	936	spec	gate_core::s_classes	2253	function
++core/lib.rs	949	exec	gate_core::classes	4422	function
++core/lib.rs	972	spec	gate_core::s_command	787	func-details
++core/lib.rs	1002	exec	gate_core::command	2676	function
++core/lib.rs	1036	spec	gate_core::s_loweraaaa	267	func-details
++core/lib.rs	1063	exec	gate_core::loweraaaa	4260	function
++core/lib.rs	1093	spec	gate_core::s_loweraaab	1471	func-details
++core/lib.rs	1122	exec	gate_core::loweraaab	3072	function
++core/lib.rs	1154	spec	gate_core::s_loweraaa	371	func-details
++core/lib.rs	1163	exec	gate_core::loweraaa	2595	function
++core/lib.rs	1175	spec	gate_core::s_loweraaba	1187	func-details
++core/lib.rs	1202	exec	gate_core::loweraaba	4305	function
++core/lib.rs	1232	spec	gate_core::s_loweraabb	1027	func-details
++core/lib.rs	1261	exec	gate_core::loweraabb	2379	function
++core/lib.rs	1293	spec	gate_core::s_loweraab	263	func-details
++core/lib.rs	1302	exec	gate_core::loweraab	2145	function
++core/lib.rs	1314	spec	gate_core::s_loweraa	535	func-details
++core/lib.rs	1323	exec	gate_core::loweraa	3279	function
++core/lib.rs	1335	spec	gate_core::s_lowerabaa	1575	func-details
++core/lib.rs	1362	exec	gate_core::lowerabaa	3486	function
++core/lib.rs	1392	spec	gate_core::s_lowerabab	467	func-details
++core/lib.rs	1421	exec	gate_core::lowerabab	4098	function
++core/lib.rs	1453	spec	gate_core::s_loweraba	1907	func-details
++core/lib.rs	1462	exec	gate_core::loweraba	3846	function
++core/lib.rs	1474	spec	gate_core::s_lowerabba	1127	func-details
++core/lib.rs	1503	exec	gate_core::lowerabba	2865	function
++core/lib.rs	1535	spec	gate_core::s_lowerabbb	1075	func-details
++core/lib.rs	1564	exec	gate_core::lowerabbb	3513	function
++core/lib.rs	1596	spec	gate_core::s_lowerabb	663	func-details
++core/lib.rs	1605	exec	gate_core::lowerabb	3027	function
++core/lib.rs	1617	spec	gate_core::s_lowerab	31	func-details
++core/lib.rs	1626	exec	gate_core::lowerab	3414	function
++core/lib.rs	1638	spec	gate_core::s_lowera	775	func-details
++core/lib.rs	1647	exec	gate_core::lowera	4242	function
++core/lib.rs	1659	spec	gate_core::s_lowerbaaa	1015	func-details
++core/lib.rs	1686	exec	gate_core::lowerbaaa	2703	function
++core/lib.rs	1716	spec	gate_core::s_lowerbaab	239	func-details
++core/lib.rs	1745	exec	gate_core::lowerbaab	3450	function
++core/lib.rs	1777	spec	gate_core::s_lowerbaa	1647	func-details
++core/lib.rs	1786	exec	gate_core::lowerbaa	3378	function
++core/lib.rs	1798	spec	gate_core::s_lowerbaba	323	func-details
++core/lib.rs	1827	exec	gate_core::lowerbaba	4323	function
++core/lib.rs	1859	spec	gate_core::s_lowerbabb	895	func-details
++core/lib.rs	1888	exec	gate_core::lowerbabb	2775	function
++core/lib.rs	1920	spec	gate_core::s_lowerbab	1551	func-details
++core/lib.rs	1929	exec	gate_core::lowerbab	3144	function
++core/lib.rs	1941	spec	gate_core::s_lowerba	1159	func-details
++core/lib.rs	1950	exec	gate_core::lowerba	3945	function
++core/lib.rs	1962	spec	gate_core::s_lowerbbaa	491	func-details
++core/lib.rs	1989	exec	gate_core::lowerbbaa	2613	function
++core/lib.rs	2019	spec	gate_core::s_lowerbbab	1243	func-details
++core/lib.rs	2048	exec	gate_core::lowerbbab	3612	function
++core/lib.rs	2080	spec	gate_core::s_lowerbba	1767	func-details
++core/lib.rs	2089	exec	gate_core::lowerbba	4179	function
++core/lib.rs	2101	spec	gate_core::s_lowerbbba	1823	func-details
++core/lib.rs	2130	exec	gate_core::lowerbbba	3243	function
++core/lib.rs	2162	spec	gate_core::s_lowerbbbb	1855	func-details
++core/lib.rs	2191	exec	gate_core::lowerbbbb	3756	function
++core/lib.rs	2223	spec	gate_core::s_lowerbbb	103	func-details
++core/lib.rs	2232	exec	gate_core::lowerbbb	4494	function
++core/lib.rs	2244	spec	gate_core::s_lowerbb	327	func-details
++core/lib.rs	2253	exec	gate_core::lowerbb	4368	function
++core/lib.rs	2265	spec	gate_core::s_lowerb	1763	func-details
++core/lib.rs	2274	exec	gate_core::lowerb	2901	function
++core/lib.rs	2286	spec	gate_core::s_lower	1651	func-details
++core/lib.rs	2295	exec	gate_core::lower	3540	function
++core/lib.rs	2307	spec	gate_core::s_row	2433	function
++core/lib.rs	2322	exec	gate_core::row	2154	function
++core/lib.rs	2347	spec	gate_core::s_row_end	523	func-details
++core/lib.rs	2352	exec	gate_core::row_end	3990	function
++core/lib.rs	2361	spec	gate_core::s_root_suffix	759	func-details
++core/lib.rs	2366	exec	gate_core::root_suffix	2505	function
++core/lib.rs	2374	spec	gate_core::s_tokens	1971	func-details
++core/lib.rs	2383	exec	gate_core::tokens	3081	function
++core/lib.rs	2395	spec	gate_core::s_globscan	3369	function
++core/lib.rs	2412	exec	gate_core::globscan	4089	function
++core/lib.rs	2440	spec	gate_core::s_matches	1611	func-details
++core/lib.rs	2446	exec	gate_core::matches	2928	function
++core/lib.rs	2455	spec	gate_core::s_any	3018	function
++core/lib.rs	2472	exec	gate_core::any	3405	function
++core/lib.rs	2499	spec	gate_core::s_exact	1875	func-details
++core/lib.rs	2505	exec	gate_core::exact	2199	function
++core/lib.rs	2514	spec	gate_core::s_same	2712	function
++core/lib.rs	2529	exec	gate_core::same	3531	function
++core/lib.rs	2554	spec	gate_core::s_safeentry	3729	function
++core/lib.rs	2570	exec	gate_core::safeentry	4332	function
++core/lib.rs	2596	spec	gate_core::s_validrule	123	func-details
++core/lib.rs	2606	exec	gate_core::validrule	3432	function
++core/lib.rs	2619	spec	gate_core::s_readlist	4359	function
++core/lib.rs	2642	exec	gate_core::readlist	3738	function
++core/lib.rs	2679	spec	gate_core::s_listat	1635	func-details
++core/lib.rs	2689	exec	gate_core::listat	2622	function
++core/lib.rs	2702	spec	gate_core::s_slash	4026	function
++core/lib.rs	2713	exec	gate_core::slash	3810	function
++core/lib.rs	2734	spec	gate_core::s_popstart	3882	function
++core/lib.rs	2745	exec	gate_core::popstart	4188	function
++core/lib.rs	2766	spec	gate_core::s_canon	4062	function
++core/lib.rs	2799	exec	gate_core::canon	2991	function
++core/lib.rs	2848	spec	gate_core::s_prot	1043	func-details
++core/lib.rs	2853	exec	gate_core::prot	2730	function
++core/lib.rs	2861	spec	gate_core::s_verdict	1459	func-details
++core/lib.rs	2882	exec	gate_core::verdict	4161	function
++core/lib.rs	2907	spec	gate_core::s_refusal	1555	func-details
++core/lib.rs	2912	exec	gate_core::refusal	2100	function
++core/lib.rs	2921	spec	gate_core::s_evaluate	367	func-details
++core/lib.rs	2945	exec	gate_core::evaluate	4449	function
++core/lib.rs	2973	spec	gate_core::s_policy	1239	func-details
++core/lib.rs	2993	exec	gate_core::policy	3972	function
++core/lib.rs	3017	spec	gate_core::s_gate	871	func-details
++core/lib.rs	3035	exec	gate_core::gate	3936	function
++core/lib.rs	3062	spec	gate_core::status	839	func-details
++core/lib.rs	3063	spec	gate_core::grants	351	func-details
++core/lib.rs	3064	spec	gate_core::reads	907	func-details
++core/lib.rs	3065	spec	gate_core::secret_deny	779	func-details
++core/lib.rs	3068	spec	gate_core::all_read	379	func-details
++core/lib.rs	3071	spec	gate_core::no_secret	1007	func-details
++core/lib.rs	3074	spec	gate_core::ready	1931	func-details
++core/lib.rs	3078	spec	gate_core::pipeline_safe	375	func-details
++core/lib.rs	3082	spec	gate_core::wire_safe	227	func-details
++core/lib.rs	3095	spec	gate_core::justified	359	func-details
++core/lib.rs	3110	spec	gate_core::path_safe	995	func-details
++core/lib.rs	3120	spec	gate_core::rules	403	func-details
++core/lib.rs	3132	spec	gate_core::policy_safe	395	func-details
++core/lib.rs	3136	spec	gate_core::endpoint	743	func-details
++core/lib.rs	3137	spec	gate_core::payload	1067	func-details
++core/lib.rs	3138	spec	gate_core::security	1095	func-details
++core/lib.rs	3145	spec	gate_core::prefix	487	func-details
++core/lib.rs	3150	proof	gate_core::any_extension	4107	function
++core/lib.rs	3162	spec	gate_core::extended	275	func-details
++core/lib.rs	3171	proof	gate_core::path_extension	3999	function
++core/lib.rs	3184	spec	gate_core::valid_path_frame	127	func-details
++core/lib.rs	3187	spec	gate_core::lists	1999	func-details
++core/lib.rs	3189	proof	gate_core::i1_protected	2523	function
++core/lib.rs	3197	proof	gate_core::i2_monotone	4215	function
++core/lib.rs	3208	spec	gate_core::class_bytes	1379	func-details
++core/lib.rs	3212	spec	gate_core::valid_pipeline_frame	1275	func-details
++core/lib.rs	3220	proof	gate_core::i3_fail_closed	2937	function
++core/lib.rs	3230	proof	gate_core::i4_secret_dominance	2244	function
++core/lib.rs	3239	proof	gate_core::copy_slice	3396	function
++core/lib.rs	3255	proof	gate_core::actual_class_bytes	2388	function
++core/lib.rs	3272	spec	gate_core::at	1523	func-details
++core/lib.rs	3275	spec	gate_core::legal	823	func-details
++core/lib.rs	3278	spec	gate_core::accepts	1803	func-details
++core/lib.rs	3285	proof	gate_core::star_split	2469	function
++core/lib.rs	3305	spec	gate_core::row_ok	131	func-details
++core/lib.rs	3309	proof	gate_core::row_language	3774	function
++core/lib.rs	3343	spec	gate_core::end_column	143	func-details
++core/lib.rs	3347	proof	gate_core::row_end_columns	4116	function
++core/lib.rs	3354	proof	gate_core::suffix_shape	2127	function
++core/lib.rs	3361	proof	gate_core::both_rows	3855	function
++core/lib.rs	3377	proof	gate_core::example_glob_0	4314	function
++core/lib.rs	3381	proof	gate_core::example_glob_1	4170	function
++core/lib.rs	3385	proof	gate_core::example_glob_2	2802	function
++core/lib.rs	3389	proof	gate_core::example_glob_3	3288	function
++core/lib.rs	3393	proof	gate_core::example_glob_4	4269	function
++core/lib.rs	3397	proof	gate_core::example_glob_5	3225	function
++core/lib.rs	3401	proof	gate_core::example_glob_6	2820	function
++core/lib.rs	3405	proof	gate_core::example_glob_7	4035	function
++core/lib.rs	3409	proof	gate_core::example_glob_8	2118	function
++core/lib.rs	3413	proof	gate_core::example_glob_9	2226	function
++core/lib.rs	3417	proof	gate_core::example_glob_10	3747	function
++core/lib.rs	3421	proof	gate_core::example_glob_11	2541	function
++core/lib.rs	3425	proof	gate_core::example_glob_12	3468	function
++core/lib.rs	3429	proof	gate_core::example_path_13	3495	function
++core/lib.rs	3433	proof	gate_core::example_path_14	2415	function
++core/lib.rs	3437	proof	gate_core::example_path_15	2316	function
++core/lib.rs	3441	proof	gate_core::example_path_16	4476	function
++core/lib.rs	3445	proof	gate_core::example_path_17	4512	function
++core/lib.rs	3449	proof	gate_core::example_path_18	3333	function
++core/lib.rs	3453	proof	gate_core::example_path_19	4440	function
++core/lib.rs	3457	proof	gate_core::example_path_20	3162	function
++core/lib.rs	3461	proof	gate_core::example_path_21	4467	function
++core/lib.rs	3465	proof	gate_core::example_path_22	2559	function
++core/lib.rs	3469	proof	gate_core::example_path_23	2883	function
++core/lib.rs	3473	proof	gate_core::example_path_24	2181	function
++core/lib.rs	3477	proof	gate_core::example_path_25	3054	function
++core/lib.rs	3481	proof	gate_core::example_path_26	4377	function
++core/lib.rs	3485	proof	gate_core::example_path_27	2856	function
++core/lib.rs	3489	proof	gate_core::example_path_28	2784	function
++core/lib.rs	3493	proof	gate_core::example_path_29	3099	function
++core/lib.rs	3497	proof	gate_core::example_path_30	2721	function
++core/lib.rs	3501	proof	gate_core::example_path_31	2190	function
++core/lib.rs	3505	proof	gate_core::example_lex_32	4521	function
++core/lib.rs	3509	proof	gate_core::example_lex_33	3783	function
++core/lib.rs	3513	proof	gate_core::example_lex_34	2955	function
++core/lib.rs	3517	proof	gate_core::example_lex_35	4278	function
++core/lib.rs	3521	proof	gate_core::example_lex_36	3036	function
++core/lib.rs	3525	proof	gate_core::example_lex_37	4296	function
++core/lib.rs	3529	proof	gate_core::example_lex_38	4233	function
++core/lib.rs	3533	proof	gate_core::example_lex_39	4206	function
++core/lib.rs	3537	proof	gate_core::example_lex_40	3261	function
++core/lib.rs	3541	proof	gate_core::example_lex_41	2325	function
++core/lib.rs	3545	proof	gate_core::example_lex_42	2910	function
++core/lib.rs	3549	proof	gate_core::example_lex_43	3828	function
++core/lib.rs	3553	proof	gate_core::example_lex_44	2658	function
++core/lib.rs	3557	proof	gate_core::example_lex_45	4152	function
++core/lib.rs	3561	proof	gate_core::example_lex_46	3909	function
++core/lib.rs	3565	proof	gate_core::example_lex_47	4125	function
++core/lib.rs	3569	proof	gate_core::example_lex_48	4395	function
++core/lib.rs	3573	proof	gate_core::example_lex_49	2334	function
++core/lib.rs	3577	proof	gate_core::example_lex_50	3927	function
++core/lib.rs	3581	proof	gate_core::example_lex_51	4530	function
++core/lib.rs	3585	proof	gate_core::example_lex_52	2838	function
++core/lib.rs	3589	proof	gate_core::example_lex_53	3693	function
++core/lib.rs	3593	proof	gate_core::example_lex_54	2208	function
++core/lib.rs	3597	proof	gate_core::example_lex_55	3666	function
++core/lib.rs	3601	proof	gate_core::example_lex_56	3297	function
++core/lib.rs	3605	proof	gate_core::example_lex_57	2163	function
++core/lib.rs	3609	proof	gate_core::example_lex_58	3702	function
++core/lib.rs	3613	proof	gate_core::example_lex_59	2352	function
++core/lib.rs	3617	proof	gate_core::example_lex_60	3117	function
++core/lib.rs	3621	proof	gate_core::example_agg_61	2217	function
++core/lib.rs	3625	proof	gate_core::example_agg_62	2667	function
++core/lib.rs	3629	proof	gate_core::wire_glob_0	4341	function
++core/lib.rs	3633	proof	gate_core::wire_glob_1	3864	function
++core/lib.rs	3637	proof	gate_core::wire_glob_2	3045	function
++core/lib.rs	3641	proof	gate_core::wire_glob_3	4251	function
++core/lib.rs	3645	proof	gate_core::wire_glob_4	2577	function
++core/lib.rs	3649	proof	gate_core::wire_glob_5	2946	function
++core/lib.rs	3653	proof	gate_core::wire_glob_6	2766	function
++core/lib.rs	3657	proof	gate_core::wire_glob_7	3000	function
++core/lib.rs	3661	proof	gate_core::wire_glob_8	3819	function
++core/lib.rs	3665	proof	gate_core::wire_glob_9	3954	function
++core/lib.rs	3669	proof	gate_core::wire_glob_10	3009	function
++core/lib.rs	3673	proof	gate_core::wire_glob_11	2631	function
++core/lib.rs	3677	proof	gate_core::wire_glob_12	3351	function
++core/lib.rs	3681	proof	gate_core::wire_path_13	2262	function
++core/lib.rs	3685	proof	gate_core::wire_path_14	2640	function
++core/lib.rs	3689	proof	gate_core::wire_path_15	3711	function
++core/lib.rs	3693	proof	gate_core::wire_path_16	3558	function
++core/lib.rs	3697	proof	gate_core::wire_path_17	4413	function
++core/lib.rs	3701	proof	gate_core::wire_path_18	3792	function
++core/lib.rs	3705	proof	gate_core::wire_path_19	4431	function
++core/lib.rs	3709	proof	gate_core::wire_path_20	2172	function
++core/lib.rs	3713	proof	gate_core::wire_path_21	2685	function
++core/lib.rs	3717	proof	gate_core::wire_path_22	3270	function
++core/lib.rs	3721	proof	gate_core::wire_path_23	4386	function
++core/lib.rs	3725	proof	gate_core::wire_path_24	2739	function
++core/lib.rs	3729	proof	gate_core::wire_path_25	2793	function
++core/lib.rs	3733	proof	gate_core::wire_path_26	2343	function
++core/lib.rs	3737	proof	gate_core::wire_path_27	3549	function
++core/lib.rs	3741	proof	gate_core::wire_path_28	3153	function
++core/lib.rs	3745	proof	gate_core::wire_path_29	3342	function
++core/lib.rs	3749	proof	gate_core::wire_path_30	2604	function
++core/lib.rs	3753	proof	gate_core::wire_path_31	2235	function
++core/lib.rs	3757	proof	gate_core::wire_lex_32	2874	function
++core/lib.rs	3761	proof	gate_core::wire_lex_33	3675	function
++core/lib.rs	3765	proof	gate_core::wire_lex_34	2451	function
++core/lib.rs	3769	proof	gate_core::wire_lex_35	3900	function
++core/lib.rs	3773	proof	gate_core::wire_lex_36	2496	function
++core/lib.rs	3777	proof	gate_core::wire_lex_37	3108	function
++core/lib.rs	3781	proof	gate_core::wire_lex_38	2298	function
++core/lib.rs	3785	proof	gate_core::wire_lex_39	2964	function
++core/lib.rs	3789	proof	gate_core::wire_lex_40	3090	function
++core/lib.rs	3793	proof	gate_core::wire_lex_41	3594	function
++core/lib.rs	3797	proof	gate_core::wire_lex_42	3657	function
++core/lib.rs	3801	proof	gate_core::wire_lex_43	3459	function
++core/lib.rs	3805	proof	gate_core::wire_lex_44	2649	function
++core/lib.rs	3809	proof	gate_core::wire_lex_45	3171	function
++core/lib.rs	3813	proof	gate_core::wire_lex_46	2460	function
++core/lib.rs	3817	proof	gate_core::wire_lex_47	3135	function
++core/lib.rs	3821	proof	gate_core::wire_lex_48	3981	function
++core/lib.rs	3825	proof	gate_core::wire_lex_49	3621	function
++core/lib.rs	3829	proof	gate_core::wire_lex_50	2973	function
++core/lib.rs	3833	proof	gate_core::wire_lex_51	4539	function
++core/lib.rs	3837	proof	gate_core::wire_lex_52	2424	function
++core/lib.rs	3841	proof	gate_core::wire_lex_53	4008	function
++core/lib.rs	3845	proof	gate_core::wire_lex_54	2919	function
++core/lib.rs	3849	proof	gate_core::wire_lex_55	4134	function
++core/lib.rs	3853	proof	gate_core::wire_lex_56	3207	function
++core/lib.rs	3857	proof	gate_core::wire_lex_57	2829	function
++core/lib.rs	3861	proof	gate_core::wire_lex_58	4071	function
++core/lib.rs	3865	proof	gate_core::wire_lex_59	2514	function
++core/lib.rs	3869	proof	gate_core::wire_lex_60	3603	function
++core/lib.rs	3873	proof	gate_core::wire_agg_61	2289	function
++core/lib.rs	3877	proof	gate_core::wire_agg_62	3198	function
++core/lib.rs	3881	proof	gate_core::sanity_0	3423	function
++core/lib.rs	3885	proof	gate_core::sanity_1	4350	function
++core/lib.rs	3889	proof	gate_core::sanity_2	3720	function
++core/lib.rs	3893	proof	gate_core::sanity_3	3639	function
++core/lib.rs	3897	proof	gate_core::sanity_4	2487	function
++core/lib.rs	3901	proof	gate_core::sanity_5	3306	function
++core/lib.rs	3904	proof	gate_core::adjacent_stars	3891	function
++core/lib.rs	3910	proof	gate_core::d1_example_1	4080	function
++core/lib.rs	3915	proof	gate_core::d1_example_2	3630	function
++core/lib.rs	3920	proof	gate_core::d1_example_3	2397	function
++core/lib.rs	3925	proof	gate_core::d1_example_4	2694	function
++core/lib.rs	3930	proof	gate_core::d1_example_5	4287	function
++core/lib.rs	3935	proof	gate_core::d1_example_6	2442	function
++core/lib.rs	3940	proof	gate_core::d1_example_7	3648	function
++core/lib.rs	3945	proof	gate_core::d1_example_8	2271	function
++core/lib.rs	3950	proof	gate_core::d1_example_9	3252	function
++core/lib.rs	3955	proof	gate_core::d1_example_10	2361	function
++core/lib.rs	3960	proof	gate_core::d1_example_11	2847	function
++core/lib.rs	3965	proof	gate_core::d1_suffix_edges	3801	function
++core/lib.rs	3975	proof	gate_core::d2_allowlist_order	3504	function
++core/lib.rs	3994	proof	gate_core::d2_example_1	4404	function
++core/lib.rs	3999	proof	gate_core::d2_example_2	3576	function
++core/lib.rs	4004	proof	gate_core::d2_example_3	3522	function
++core/lib.rs	4009	proof	gate_core::d2_example_4	2406	function
++core/lib.rs	4014	proof	gate_core::d2_example_5	3063	function
++core/lib.rs	4019	proof	gate_core::d2_example_6	4224	function
++core/lib.rs	4024	proof	gate_core::d2_example_7	3126	function
+diff --git a/SPECMAP.md b/SPECMAP.md
+index aea1313..646798e 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -5,23 +5,23 @@ References are to core/lib.rs unless otherwise stated. The formal object is a re
+ |Clause|Definitions and validation|
+ |---|---|
+ |3 UTF-8|s_cont 646, s_decode 659 and s_keyscan 733. ASCII consumes one. Leading bytes C2–DF, E0–EF and F0–F4 require 1, 2 and 3 continuations. E0/A0 and F0/90 lower bounds exclude overlongs. ED/A0 excludes surrogates, F4/90 excludes values above 10FFFF. Absent lookahead is zero, never a continuation. Width zero fails.|
+-|3 UNITS, LOWER, KEY|s_fold 708, s_key 782, s_lower 2286 and generated split tree 1035–2305. Scalars above FFFF use D800 plus quotient and DC00 plus remainder of the adjusted scalar by 1024. They bypass BMP folding. The checked TSV is compressed into contiguous or stride-two equal-delta ranges and singletons, with identity elsewhere including 0130 and surrogates. All 1,172 rows were exercised through the binary.|
++|3 UNITS, LOWER, KEY|s_fold 708, s_key 782, s_lower 2286 and generated split tree 1035–2305. Scalars above FFFF use D800 plus quotient and DC00 plus remainder of the adjusted scalar by 1024. They bypass BMP folding. The checked TSV is compressed into contiguous or stride-two equal-delta ranges and singletons, with identity elsewhere including 130 and surrogates. All 1,172 rows were exercised through the binary.|
+ |3 blank|s_white 634 enumerates exactly the listed ranges and singletons. s_keyscan starts true and takes conjunction, so empty is blank. extra.inc covers 180E and 200B.|
+-|4 tokenize|s_matches 2440 and s_globscan 2395 consume folded units. Two consecutive 42s consume two, otherwise one. Only 42 and 63 are special. adjacent_stars 3899 checks three and four stars plus literal brackets and backslash.|
+-|4 token languages|s_row 2307 computes reachable prefix lengths. Initial row [1] accepts only length zero. A literal or question mark advances from the preceding column by one, excluding slash only for question mark. A star inherits the same column from the old row or extends its own preceding column by a legal unit. accepts 3273 instead quantifies over all splits and requires every unit of the suffix to be legal. star_split 3280 and row_language 3304 prove this transition for arbitrary rows and every key length through 4096, including empty.|
+-|4 Match, D1 suffix|s_root_suffix 2361 and suffix_shape 3349 characterize the final three folded units as slash, star, star at a positive cursor. s_globscan 2395 starts at zero and advances by one or two units per token. A slash cannot be inside a two-unit token. Thus a positive cursor at this slash is equivalent to a nonempty token prefix. Neither a bare `/**` nor a run of three or four trailing stars qualifies.|
+-|4 Match, D1 acceptance|s_row_end 2347, s_tokens 2374, end_column 3338 and row_end_columns 3342 test the whole key or the column before one terminal LF. At the eligible slash, both_rows 3356 proves equality to the union of that test on the current row and on the ordinary slash then DSTAR rows. The proof covers arbitrary prefix rows, patterns through 256 units and keys through 4096 units. UTF-16 unit counts cannot exceed UTF-8 byte counts. The prefix row contains only ordinary transitions because the suffix test is terminal and never updates a cell. A prefix may accept at column zero. A successful prefix test short-circuits the full branch.|
+-|4 ANY and 5 propagation|globscan 2412 refines s_globscan. matches 2446 and any 2472 refine s_matches 2440 and s_any 2455. Search is existential and false on an empty list. All five glob lists use this matcher. Only safe uses exact comparison. prot 2853 and evaluate 2941 retain equality to their respective formal results.|
+-|5.1 inputs|s_listat 2679, s_readlist 2619, s_validrule 2596, s_safeentry 2554 and s_policy 2969. Six lists in wire order. Safe admits only 32–126 excluding 65–90. Other lists require UTF-8. Validation flags accumulate even for unused rules.|
+-|5.2 steps 1–5|s_evaluate 2917 tests leading slash before validity before wildcard (42,63,91,93). s_slash 2702, s_popstart 2734 and s_canon 2766 represent each stacked segment by slash plus original bytes. Empty and dot skip. Dot-dot drops the last such suffix or refuses an empty stack. Empty final stack yields one slash. s_refusal encodes empty canonical data.|
++|4 tokenize|s_matches 2440 and s_globscan 2395 consume folded units. Two consecutive 42s consume two, otherwise one. Only 42 and 63 are special. adjacent_stars 3904 checks three and four stars plus literal brackets and backslash.|
++|4 token languages|s_row 2307 computes reachable prefix lengths. Initial row [1] accepts only length zero. A literal or question mark advances from the preceding column by one, excluding slash only for question mark. A star inherits the same column from the old row or extends its own preceding column by a legal unit. accepts 3278 instead quantifies over all splits and requires every unit of the suffix to be legal. star_split 3285 and row_language 3309 prove this transition for arbitrary rows and every key length through 4096, including empty.|
++|4 Match, D1 suffix|s_root_suffix 2361 and suffix_shape 3354 characterize the final three folded units as slash, star, star at a positive cursor. s_globscan 2395 starts at zero and advances by one or two units per token. A slash cannot be inside a two-unit token. Thus a positive cursor at this slash is equivalent to a nonempty token prefix. Neither a bare `/**` nor a run of three or four trailing stars qualifies.|
++|4 Match, D1 acceptance|s_row_end 2347, s_tokens 2374, end_column 3343 and row_end_columns 3347 test the whole key or the column before one terminal LF. At the eligible slash, both_rows 3361 proves equality to the union of that test on the current row and on the ordinary slash then DSTAR rows. The proof covers arbitrary prefix rows, patterns through 256 units and keys through 4096 units. UTF-16 unit counts cannot exceed UTF-8 byte counts. The prefix row contains only ordinary transitions because the suffix test is terminal and never updates a cell. A prefix may accept at column zero. A successful prefix test short-circuits the full branch.|
++|4 ANY and 5 propagation|globscan 2412 refines s_globscan. matches 2446 and any 2472 refine s_matches 2440 and s_any 2455. Search is existential and false on an empty list. All five glob lists use this matcher. Only safe uses exact comparison. prot 2853 and evaluate 2945 retain equality to their respective formal results.|
++|5.1 inputs|s_listat 2679, s_readlist 2619, s_validrule 2596, s_safeentry 2554 and s_policy 2973. Six lists in wire order. Safe admits only 32–126 excluding 65–90. Other lists require UTF-8. Validation flags accumulate even for unused rules.|
++|5.2 steps 1–5|s_evaluate 2921 tests leading slash before validity before wildcard (42,63,91,93). s_slash 2702, s_popstart 2734 and s_canon 2766 represent each stacked segment by slash plus original bytes. Empty and dot skip. Dot-dot drops the last such suffix or refuses an empty stack. Empty final stack yields one slash. s_refusal encodes empty canonical data.|
+ |5.2 step 6|s_prot 2848 and s_verdict 2861 test canonical and raw keys separately. s_exact 2499 and s_same 2514 require equal length and equal units without the final-LF exception. Folding a validated safe entry is identity.|
+-|5.2 steps 7–9|s_verdict branches on nonempty allow. Missing allow match precedes explicit deny. Only default mode uses the global deny and override. The override applies to the union of both kinds of deny. s_evaluate appends original canonical bytes.|
++|5.2 steps 7–9|D2 changes §5.1, §5.2 step 7 and §10 item 1. s_verdict 2861 checks the unexempted global match in both modes. In allowlist mode it wins over a missing allow match, which wins over a server deny. Override suppresses only the global match in this mode. Default step 8 still applies override to the union of both deny lists. These checks use only the canonical folded key. s_evaluate appends the original canonical bytes, including case, for every decision.|
+ |6.1 states, END|s_lex 619, s_lexscan 407, s_finish 384. The state represents lists by their partial wire encoding. v has a success header, a segment count and an open segment count. seg and start point to length slots. Opening even an empty quote creates a token. END patches the token length, pipe patches segment size, and finalization patches both counts or removes the empty placeholder. Descriptor means unquoted digits only, initially true.|
+ |6.1 quoting, errors|q is zero, 34 or 39. Only double-quoted backslash pairs collapse. Escaped quote and double-quoted expansion return immediately. Outside quotes, byte branches handle SP, TAB, ampersand, semicolon, pipe, redirect, comment, s_control 345 and s_exp 358. Ordinary bytes are unchanged. Tilde checks token start or preceding equals. s_err 371 emits code and detail alone after status. Final checks order quote, empty trailing stage, expansion.|
+ |6.1 REDIR and BOUND|s_redir 296, s_skip 113, s_bound 270, s_nullstr 283. Zero denotes failure. Descriptor form needs digits and permission. File form permits one further greater-than and horizontal space, then the nine literal bytes and boundary. Out-of-range reads are total and cannot match the nonzero literal. Success resumes at the boundary, dropping a descriptor or ending the current token for ampersand.|
+ |6.3 and 6.4|s_classes 936 checks every enum. s_pipeline 884 orders validity, blankness, lex errors with expansion or raw-secret priority, no segments, output caps and count mismatch. s_aggregate 812 starts at decision 2 and index FFFF. Secret returns immediately, a first classification deny freezes other changes, writes update the index with tier 2 sticky, READ leaves state unchanged. s_reply 795 serializes all fields.|
+-|7.1|shim/main.rs 5–32 handles u32 BE length 1–65536, exact reads, clean versus truncated EOF, ordered writes, flush and exits. Tested separately. s_word 178, s_pair 191, s_patch 205 and s_copy 232 handle BE u16 and raw bytes. copy_slice 3234 and actual_class_bytes 3250 establish the corresponding mathematical slices.|
+-|7.2|s_gate 3013 rejects unknown opcodes first, then short first fields. s_command 972 and s_policy 2969 reject incomplete, trailing or invalid enum data before cap checks. A failed list parse propagates cursor zero. Accumulated policy validity is consulted after input caps. Errors are singleton status vectors via s_one 218.|
++|7.1|shim/main.rs 5–32 handles u32 BE length 1–65536, exact reads, clean versus truncated EOF, ordered writes, flush and exits. Tested separately. s_word 178, s_pair 191, s_patch 205 and s_copy 232 handle BE u16 and raw bytes. copy_slice 3239 and actual_class_bytes 3255 establish the corresponding mathematical slices.|
++|7.2|s_gate 3017 rejects unknown opcodes first, then short first fields. s_command 972 and s_policy 2973 reject incomplete, trailing or invalid enum data before cap checks. A failed list parse propagates cursor zero. Accumulated policy validity is consulted after input caps. Errors are singleton status vectors via s_one 218.|
+ |7.3|s_policy checks 4096 path, 256 combined globs, 32 safe, 256 bytes per item. s_command checks 24576 command and 64 classes. s_command and s_pipeline apply 64 segments and 512 tokens only on successful lex before mismatch. Index guards at 2^32−1 protect total helper arithmetic outside the protocol. No frame can approach them.|
+ |7.4|s_policy, s_evaluate and s_verdict produce status zero, verdict 0–8 and length-prefixed canonical or empty bytes.|
+ |7.5|s_command returns the complete s_lex payload including status, detail and success-only lists.|
+@@ -33,15 +33,23 @@ Each example proof uses compute_only and a concrete expected result. Identifiers
+ 
+ |Frozen examples|Direct functions|Full wire functions|
+ |---|---|---|
+-|§4, 13 inputs|example_glob_0 through 12 at 3372|wire_glob_0 through 12 at 3624|
+-|§5.3, 15 default and 4 allowlist|example_path_13 through 31 at 3424|wire_path_13 through 31 at 3676|
+-|§6.2, 29 inputs|example_lex_32 through 60 at 3500|wire_lex_32 through 60 at 3752|
+-|§6.4, both class triples with a three-stage command|example_agg_61 and 62 at 3616|wire_agg_61 and 62 at 3868|
++|§4, 13 inputs|example_glob_0 through 12 at 3377|wire_glob_0 through 12 at 3629|
++|§5.3, 15 default and 4 allowlist|example_path_13 through 31 at 3429|wire_path_13 through 31 at 3681|
++|§6.2, 29 inputs|example_lex_32 through 60 at 3505|wire_lex_32 through 60 at 3757|
++|§6.4, both class triples with a three-stage command|example_agg_61 and 62 at 3621|wire_agg_61 and 62 at 3873|
+ 
+-sanity_0 through sanity_5 at 3876 check unknown, invalid class despite invalid command, trailing data, bad safe entry, mismatch and READ success. The unconditional equality contract excludes any different byte sequence in each case. The formal examples and independent binary tests are public-packet evidence only.
++sanity_0 through sanity_5 at 3881 check unknown, invalid class despite invalid command, trailing data, bad safe entry, mismatch and READ success. The unconditional equality contract excludes any different byte sequence in each case. The formal examples and independent binary tests are public-packet evidence only.
+ 
+ ## D1 validation
+ 
+-In D1 table order, d1_example_1 through d1_example_11 at 3905–3958 each compute both s_evaluate and s_gate against the specified status, verdict and canonical bytes. Rows 1–3 check root, trailing slash and folded question mark with final LF. Rows 4–7 reject an extra LF, interior LF, recursive omission and a trailing STAR. Rows 8–9 distinguish canonical and raw protection including a safe key. Rows 10–11 exercise allow and globalDeny. No D0 row was superseded.
++In D1 table order, d1_example_1 through d1_example_11 at 3910–3963 each compute both s_evaluate and s_gate against the specified status, verdict and canonical bytes. Rows 1–3 check root, trailing slash and folded question mark with final LF. Rows 4–7 reject an extra LF, interior LF, recursive omission and a trailing STAR. Rows 8–9 distinguish canonical and raw protection including a safe key. Rows 10–11 exercise allow and globalDeny. No D0 row was superseded.
+ 
+-d1_suffix_edges at 3960 checks the empty key with and without a prefix, LF consumed by STAR, four stars and a nonterminal slash-DSTAR pair. Executable tests in d1.inc also check explicit deny, globalAllowOverride, allowlist precedence, UTF-16 widths, folding and the 256-byte glob boundary. I1 and I2 use the same expanded s_prot and s_any on both spellings and both policies. The proof of any_extension retains each old match under list extension with the matcher fixed.
++d1_suffix_edges at 3965 checks the empty key with and without a prefix, LF consumed by STAR, four stars and a nonterminal slash-DSTAR pair. Executable tests in d1.inc also check explicit deny, globalAllowOverride, allowlist precedence, UTF-16 widths, folding and the 256-byte glob boundary. I1 and I2 use the same expanded s_prot and s_any on both spellings and both policies. The proof of any_extension retains each old match under list extension with the matcher fixed.
++
++## D2 validation
++
++d2_allowlist_order at 3975 proves each allowlist verdict equivalent to its priority conditions for arbitrary canonical and raw keys and any policy with a nonempty allow list. The equality contracts on verdict, evaluate and gate carry the result through the length-prefixed canonical bytes to the complete response. The independent justified relation at 3095 excludes grants on any unexempted global match. In allowlist mode it also requires membership and absence of a server deny. A denial after protection passes must have a blocker. With allow and override fixed, any_extension transports every relevant match into the extended lists, so the I2 argument still holds. I1 still checks both spellings first.
++
++d2_example_1 through d2_example_7 at 3994–4027 evaluate s_evaluate and s_gate in D2 table order. Rows 1–3 establish global priority over membership, a miss and a server deny. Rows 4–6 check an override with a miss, a grant and a server deny. Row 7 preserves the default-mode exemption.
++
++D2 supersedes the §5.3 allowlisted /demo/secrets/token.txt result. example_path_28 at 3489, wire_path_28 at 3741 and examples.rs.inc now expect DENY_DENYLIST (8) with the same canonical bytes. All D1 table rows remain valid. The additional D1 test with both allow and globalDeny matching /demo now expects 8. d2.inc tests the seven rows, 128 combinations of list matches and membership configuration, and five raw-only matches.
+diff --git a/TCB.md b/TCB.md
+index c19ca0c..3adf9d9 100644
+--- a/TCB.md
++++ b/TCB.md
+@@ -6,10 +6,10 @@
+ |shim/main.rs 5–17|Locked stdin and stdout, sequential framing, first-byte EOF distinction, big-endian decode and length rejection.|
+ |shim/main.rs 18–25|Allocation, exact body read, call to gate at 20, big-endian length write, exact output and flush.|
+ |shim/main.rs 26–32|Exit mapping. All wrapper properties are TESTED. CAV(TCB-shim).|
+-|core/lib.rs 1–2 and whole verus! block through 3967|Pinned Verus front end, builtin proof logic and sequence axioms, compute_only evaluator, arithmetic semantics, SMT translation, Z3, termination checker, borrow checking, compilation and proof erasure. No builder-supplied trusted specifications, unchecked bodies or axioms.|
++|core/lib.rs 1–2 and whole verus! block through 4028|Pinned Verus front end, builtin proof logic and sequence axioms, compute_only evaluator, arithmetic semantics, SMT translation, Z3, termination checker, borrow checking, compilation and proof erasure. No builder-supplied trusted specifications, unchecked bodies or axioms.|
+ |core/lib.rs 4–89, 2339, 2430|Pinned vstd and safe Rust Vec contracts for length, indexing, push, creation, set, truncate, clone, deep view and capacity. Includes the toolchain's own trusted library bridges. All user-defined refinements are checked.|
+ |core/lib.rs 634–792 and 1035–2305|Prose-to-model interpretation and compressed Unicode data. Verus checks the lookup against the embedded equations. Identity with the supplied table relies on the checked input hash, range transcription and row tests. No general Unicode library is consulted.|
+-|core/lib.rs 4–3370, SPECMAP.md|Semantic interpretation of the formal equations and security predicates. The prover checks equality to those equations. Prose correspondence requires audit. Shared transitions can propagate a semantic error to both sides. Concrete prover evaluations, extra mathematical lemmas and executable tests reduce this risk.|
+-|BUILD.md 16–24, shim/main.rs 1–32, core/lib.rs 1–3967|Pinned Linux x86-64 image, compiler, linker, standard library, allocator, process runtime, OS I/O and machine semantics. Tests and reporting scripts are outside the scored executable.|
++|core/lib.rs 4–3375 and 3975–3992, SPECMAP.md|Semantic interpretation of the formal equations and security predicates. The prover checks equality to those equations. Prose correspondence requires audit. Shared transitions can propagate a semantic error to both sides. Concrete prover evaluations, extra mathematical lemmas and executable tests reduce this risk.|
++|BUILD.md 17–25, shim/main.rs 1–32, core/lib.rs 1–4028|Pinned Linux x86-64 image, compiler, linker, standard library, allocator, process runtime, OS I/O and machine semantics. Tests and reporting scripts are outside the scored executable.|
+ 
+ No executable recursion depends on the input. Recursive specification and proof calls erase. The lookup tree has fixed depth. The body bounds raw copies and the total size of list data even on malformed requests. At least two length bytes are consumed per parsed entry, so at most 32,768 entries can be materialized before rejection. UTF-16 unit count never exceeds input byte count. Two glob rows each need at most 4,097 cells. Canonical bytes never exceed the absolute path length. A pending lexer output needs at most seven header bytes plus the command bytes and at most four extra bytes per consumed input byte. Valid successful responses have at most five header bytes plus 2×64 segment bytes, 2×512 token length bytes and 24,576 content bytes. Allocation failure and machine exhaustion are outside the formal guarantee per §8. No gate abort was observed.
+diff --git a/core/lib.rs b/core/lib.rs
+index 415363c..0413a91 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -2863,7 +2863,9 @@ spec fn s_verdict(k: Seq<usize>, raw: Seq<usize>, pr: Seq<Seq<u8>>, safe: Seq<Se
+     if s_prot(k,pr,safe) || s_prot(raw,pr,safe) {
+         5
+     } else if s_size(allow) != 0 {
+-        if !s_any(allow,k,0,false) {
++        if s_any(gd,k,0,false) && !s_any(ov,k,0,false) {
++            8
++        } else if !s_any(allow,k,0,false) {
+             6
+         } else if s_any(deny,k,0,false) {
+             7
+@@ -2885,7 +2887,9 @@ fn verdict(k: &Vec<usize>, raw: &Vec<usize>, pr: &Vec<Vec<u8>>, safe: &Vec<Vec<u
+     if prot(k,pr,safe) || prot(raw,pr,safe) {
+         5
+     } else if size(allow) != 0 {
+-        if !any(allow,k,0,false) {
++        if any(gd,k,0,false) && !any(ov,k,0,false) {
++            8
++        } else if !any(allow,k,0,false) {
+             6
+         } else if any(deny,k,0,false) {
+             7
+@@ -3096,11 +3100,12 @@ spec fn justified(k: Seq<usize>, raw: Seq<usize>, pol: Policy, grant: bool) -> b
+     let exempt = s_any(ov,k,0,false);
+     let absent = !s_any(allow,k,0,false);
+     &&& (hit ==> !grant)
++    &&& (global && !exempt ==> !grant)
+     &&& (grant && s_size(allow) != 0 ==> !absent && !explicit)
+     &&& (grant && s_size(allow) == 0 && !exempt ==> !global && !explicit)
+     &&& (!grant && !hit ==> (if s_size(allow) == 0 {
+             !exempt && (global || explicit)
+-        } else { absent || explicit }))
++        } else { absent || explicit || (global && !exempt) }))
+ }
+ spec fn path_safe(p: Bytes, pol: Policy, r: Bytes) -> bool {
+     let raw = s_key(p);
+@@ -3482,7 +3487,7 @@ proof fn example_path_27() {
+ }
+ 
+ proof fn example_path_28() {
+-    assert(s_evaluate(seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8], seq![42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8]], seq![seq![42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8]], seq![seq![42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8]]) == seq![0u8, 0u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]) by(compute_only);
++    assert(s_evaluate(seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8], seq![42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8]], seq![seq![42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8]], seq![seq![42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8]], seq![seq![47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8]]) == seq![0u8, 8u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]) by(compute_only);
+ }
+ 
+ proof fn example_path_29() {
+@@ -3734,7 +3739,7 @@ proof fn wire_path_27() {
+ }
+ 
+ proof fn wire_path_28() {
+-    assert(s_gate(seq![1u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8]) == seq![0u8, 0u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]) by(compute_only);
++    assert(s_gate(seq![1u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8]) == seq![0u8, 8u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]) by(compute_only);
+ }
+ 
+ proof fn wire_path_29() {
+@@ -3964,4 +3969,60 @@ proof fn d1_suffix_edges() {
+     assert(!s_matches(seq![97u8,47u8,42u8,42u8,42u8,42u8],seq![97usize])) by(compute_only);
+     assert(!s_matches(seq![97u8,47u8,42u8,42u8,47u8,98u8],seq![97usize,47usize,98usize])) by(compute_only);
+ }
++
++// D2: characterize each possible verdict separately, in terms of the
++// matches on the canonical key and the two protection checks.
++proof fn d2_allowlist_order(k: Seq<usize>, raw: Seq<usize>, pol: Policy)
++    requires s_size(pol.4) != 0
++    ensures ({
++        let (pr,safe,gd,ov,allow,deny) = pol;
++        let code = s_verdict(k,raw,pr,safe,gd,ov,allow,deny);
++        let protected = s_prot(k,pr,safe) || s_prot(raw,pr,safe);
++        let blocked = s_any(gd,k,0,false) && !s_any(ov,k,0,false);
++        let member = s_any(allow,k,0,false);
++        let rule = s_any(deny,k,0,false);
++        &&& (code == 5 <==> protected)
++        &&& (code == 8 <==> !protected && blocked)
++        &&& (code == 6 <==> !protected && !blocked && !member)
++        &&& (code == 7 <==> !protected && !blocked && member && rule)
++        &&& (code == 0 <==> !protected && !blocked && member && !rule)
++    })
++{
++    reveal(s_verdict);
++}
++
++proof fn d2_example_1() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_2() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8]],seq![],seq![seq![47u8,120u8]],seq![]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,8u8,47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8,0u8,0u8,0u8,1u8,0u8,2u8,47u8,120u8,0u8,0u8]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_3() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![seq![47u8,100u8,101u8,109u8,111u8]]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) == seq![0u8,8u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_4() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8]],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![seq![47u8,120u8]],seq![]) == seq![0u8,6u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,8u8,47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,1u8,0u8,2u8,47u8,120u8,0u8,0u8]) == seq![0u8,6u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_5() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8]],seq![seq![47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8]],seq![seq![47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8]],seq![]) == seq![0u8,0u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,8u8,47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8,0u8,1u8,0u8,8u8,47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8,0u8,1u8,0u8,8u8,47u8,100u8,101u8,109u8,111u8,47u8,42u8,42u8,0u8,0u8]) == seq![0u8,0u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_6() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![seq![47u8,100u8,101u8,109u8,111u8]]) == seq![0u8,7u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) == seq![0u8,7u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
++
++proof fn d2_example_7() {
++    assert(s_evaluate(seq![47u8,100u8,101u8,109u8,111u8],seq![],seq![],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]],seq![],seq![seq![47u8,100u8,101u8,109u8,111u8]]) == seq![0u8,0u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++    assert(s_gate(seq![1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8,0u8,0u8,0u8,1u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) == seq![0u8,0u8,0u8,5u8,47u8,100u8,101u8,109u8,111u8]) by(compute_only);
++}
+ }
+diff --git a/count.py b/count.py
+index a5d578c..d295784 100644
+--- a/count.py
++++ b/count.py
+@@ -26,9 +26,9 @@ for i,l in enumerate(Path('core/lib.rs').read_text().splitlines(),1):
+     if inv or t.startswith(('assert','let ghost','proof {','decreases')):k=P
+     if 73<=i<=76:k=P
+     if 1035<=i<=2305 and re.match(r'^(?:    (?:} else )?if x (?:==|>=)|        (?:\d+$|\(x [+-]))',l):k=G
+-    if i==3967:k=E
++    if i==4028:k=E
+     record(k,l)
+-for k,f in [(T,'shim/main.rs'),(X,'tests.rs'),(X,'stress.inc'),(X,'extra.inc'),(X,'examples.rs.inc'),(X,'d1.inc')]:
++for k,f in [(T,'shim/main.rs'),(X,'tests.rs'),(X,'stress.inc'),(X,'extra.inc'),(X,'examples.rs.inc'),(X,'d1.inc'),(X,'d2.inc')]:
+     for l in Path(f).read_text().splitlines():record(k,l)
+ print('bucket','raw','net','wrapped',sep='\t')
+ for k in [E,S,P,T,'Total',X,G]:
+diff --git a/d1.inc b/d1.inc
+index 4762861..81b1a2e 100644
+--- a/d1.inc
++++ b/d1.inc
+@@ -33,7 +33,7 @@
+             check(&mut child,path(p,lists),[vec![0,code],field(canonical)].concat());
+         }
+         for (slots,code) in [
+-            (&[2,3][..],0), (&[5,3],0), (&[4,5,3],7), (&[4,0,3],5), (&[4,2],0),
++            (&[2,3][..],0), (&[5,3],0), (&[4,5,3],7), (&[4,0,3],5), (&[4,2],8),
+         ] {
+             let mut lists:[Vec<Vec<u8>>;6]=Default::default();
+             for &slot in slots { lists[slot].push(b"/demo/**".to_vec()); }
+diff --git a/d2.inc b/d2.inc
+new file mode 100644
+index 0000000..a505920
+--- /dev/null
++++ b/d2.inc
+@@ -0,0 +1,46 @@
++    {
++        // D2 examples in order. Empty cells stand for empty lists.
++        for (cells,code) in [
++            (["/demo","","/demo",""],8),
++            (["/demo/**","","/x",""],8),
++            (["/demo","","/demo","/demo"],8),
++            (["/demo/**","/demo","/x",""],6),
++            (["/demo/**","/demo/**","/demo/**",""],0),
++            (["/demo","/demo","/demo","/demo"],7),
++            (["","/demo","","/demo"],0),
++        ] {
++            let mut lists:[Vec<Vec<u8>>;6]=Default::default();
++            for (i,cell) in cells.iter().enumerate() {
++                if !cell.is_empty() { lists[i+2].push(cell.as_bytes().to_vec()); }
++            }
++            check(&mut child,path(b"/demo",lists),[vec![0,code],field(b"/demo")].concat());
++        }
++        // Every combination of matching lists in both modes, with a
++        // canonical-only key and unmodified case in the response.
++        for mode in [false,true] {
++            for mask in 0u8..64 {
++                let hit=|i:usize| mask & (1u8<<i) != 0;
++                let mut lists:[Vec<Vec<u8>>;6]=Default::default();
++                for i in [0,2,3,4,5] {
++                    if hit(i) { lists[i].push(b"/demo/**".to_vec()); }
++                }
++                if hit(1) { lists[1].push(b"/demo".to_vec()); }
++                if mode { lists[4].push(b"/other".to_vec()); }
++                let mut code=if hit(5) && !hit(3) { 8 } else { 0 };
++                if mode || hit(4) {
++                    code=if !hit(4) { 6 } else if hit(5) { 7 } else { 0 };
++                }
++                if hit(2) && !hit(3) { code=8; }
++                if hit(0) && !hit(1) { code=5; }
++                check(&mut child,path(b"/tmp/../DEMO",lists),[vec![0,code],field(b"/DEMO")].concat());
++            }
++        }
++        // A raw-only match has effect solely in protected.
++        for (slot,code) in [(0,5),(2,0),(3,8),(4,6),(5,0)] {
++            let mut lists:[Vec<Vec<u8>>;6]=Default::default();
++            if slot!=4 { lists[4].push(b"/demo".to_vec()); }
++            if slot==3 { lists[2].push(b"/demo".to_vec()); }
++            lists[slot].push(b"/tmp/**".to_vec());
++            check(&mut child,path(b"/tmp/../demo",lists),[vec![0,code],field(b"/demo")].concat());
++        }
++    }
+diff --git a/examples.rs.inc b/examples.rs.inc
+index a7e9a99..54b8a7e 100644
+--- a/examples.rs.inc
++++ b/examples.rs.inc
+@@ -27,7 +27,7 @@
+     check(&mut child, vec![1u8, 0u8, 1u8, 255u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 1u8, 0u8, 0u8]);
+     check(&mut child, vec![1u8, 0u8, 3u8, 47u8, 120u8, 255u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 2u8, 0u8, 0u8]);
+     check(&mut child, vec![1u8, 0u8, 3u8, 47u8, 97u8, 93u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 0u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 3u8, 0u8, 0u8]);
+-    check(&mut child, vec![1u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 0u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]);
++    check(&mut child, vec![1u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 8u8, 0u8, 23u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 116u8, 111u8, 107u8, 101u8, 110u8, 46u8, 116u8, 120u8, 116u8]);
+     check(&mut child, vec![1u8, 0u8, 15u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 120u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 7u8, 0u8, 15u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 120u8]);
+     check(&mut child, vec![1u8, 0u8, 6u8, 47u8, 111u8, 116u8, 104u8, 101u8, 114u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 6u8, 0u8, 6u8, 47u8, 111u8, 116u8, 104u8, 101u8, 114u8]);
+     check(&mut child, vec![1u8, 0u8, 13u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 116u8, 116u8, 121u8, 0u8, 2u8, 0u8, 12u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 42u8, 42u8, 0u8, 16u8, 42u8, 42u8, 47u8, 46u8, 100u8, 101u8, 109u8, 111u8, 45u8, 107u8, 101u8, 121u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 14u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 110u8, 117u8, 108u8, 108u8, 0u8, 1u8, 0u8, 13u8, 42u8, 42u8, 47u8, 115u8, 101u8, 99u8, 114u8, 101u8, 116u8, 115u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 42u8, 42u8, 47u8, 97u8, 112u8, 112u8, 47u8, 42u8, 42u8, 47u8, 42u8, 46u8, 99u8, 111u8, 110u8, 102u8, 0u8, 1u8, 0u8, 8u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 42u8, 42u8, 0u8, 1u8, 0u8, 16u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 112u8, 114u8, 105u8, 118u8, 97u8, 116u8, 101u8, 47u8, 42u8, 42u8], vec![0u8, 5u8, 0u8, 13u8, 47u8, 100u8, 101u8, 109u8, 111u8, 47u8, 100u8, 101u8, 118u8, 47u8, 116u8, 116u8, 121u8]);
+diff --git a/tests.rs b/tests.rs
+index 77b6eaf..c8101d2 100644
+--- a/tests.rs
++++ b/tests.rs
+@@ -91,6 +91,7 @@ fn main(){
+     }
+     include!("extra.inc");
+     include!("d1.inc");
++    include!("d2.inc");
+     include!("stress.inc");
+     finish(child,0);
+     finish(spawn(),0);

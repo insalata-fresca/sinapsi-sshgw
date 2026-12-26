@@ -1,0 +1,11 @@
+--- a/shim/main.rs
++++ b/shim/main.rs
+@@ -8,7 +8,7 @@
+     loop {
+         let mut header = [0u8; 4];
+         if input.read(&mut header[..1])? == 0 {
+-            return Ok(());
++            return Err(io::ErrorKind::UnexpectedEof.into());
+         }
+         input.read_exact(&mut header[1..])?;
+         let n = u32::from_be_bytes(header);

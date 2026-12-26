@@ -1,0 +1,609 @@
+diff --git a/AXIOMS.txt b/AXIOMS.txt
+index ddf65a5..c1e00f4 100644
+--- a/AXIOMS.txt
++++ b/AXIOMS.txt
+@@ -165,6 +165,13 @@
+ 'Gate.Spec.Examples.ex_d1_root_no_prefix' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.Examples.ex_d1_quad_star' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.Examples.ex_d1_nonempty_prefix_matches_empty' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_01' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_02' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_03' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_04' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_05' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_06' depends on axioms: [propext, Classical.choice, Quot.sound]
++'Gate.Spec.Examples.ex_d2_07' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.specLower_eq_list_find?' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.specMatchTokensBool_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+ 'Gate.Spec.specSubtreeRootPrefix?_eq_some_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+diff --git a/BUILD.md b/BUILD.md
+index 766f3eb..7650fee 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -1,4 +1,4 @@
+-# Build and Verification (`lean4-neon`, Step `D1`)
++# Build and Verification (`lean4-neon`, Step `D2`)
+ 
+ ## Pinned Environment
+ 
+@@ -9,7 +9,7 @@
+ | Lake | `5.0.0-src+6be762c` |
+ | Libraries | `Init` and `Std` only (0 Mathlib, 0 external packages, no network) |
+ | Specification | `spec.md` (`e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd`) |
+-| Step file | `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) |
++| Step files | `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`), `D2.md` (`6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834`) |
+ | Unicode table | `rattle-stage1-unicode15-lower.tsv` (`9a0541cc6e233161dc4c36bd5b93159eab8c3016640be836b42258c1c0d3b1bf`) |
+ 
+ ## Exact Clean Verification & Build Command (BRIEF.md Section 5)
+@@ -29,12 +29,12 @@ lake env lean CheckAxioms.lean >AXIOMS.txt 2>&1
+ '
+ ```
+ 
+-## Observed Clean Verification Results (`D1`)
++## Observed Clean Verification Results (`D2`)
+ 
+-- Wall-clock time (clean build + `.olean` diff + `leanchecker` on all 23 modules + `CheckAxioms.lean` on all 177 exported theorems): **182 s** (budget: 600 s).
++- Wall-clock time (clean build + `.olean` diff + `leanchecker` on all 23 modules + `CheckAxioms.lean` on all 184 exported theorems): **204 s** (budget: 600 s).
+ - Exit status: `0` (0 errors, 0 warnings, 0 diff lines against `MODULES.txt`).
+ - Modules checked by `lake env leanchecker`: **23** (`MODULES.txt`).
+-- Exported theorems checked by `#print axioms`: **177** (`AXIOMS.txt`).
++- Exported theorems checked by `#print axioms`: **184** (`AXIOMS.txt`).
+ - Axioms reported: standard Lean kernel axioms only (`propext`, `Classical.choice`, `Quot.sound`) or zero axioms. Zero `sorryAx`, zero custom axioms, zero native evaluator axioms (`._native.*`).
+ 
+ ## L4 Independence Check (BRIEF.md Section 7.2 Rule 2)
+@@ -52,7 +52,7 @@ Result: exit `0` (36 jobs built cleanly and replayed by `leanchecker`).
+ 
+ | Artifact | Path | Size (bytes) | SHA-256 |
+ |---|---|---|---|
+-| Final `D1` evidence ELF | `.lake/build/bin/gate` | `6482552` | `08f33dbdca1428466516d78dd326fe3beb0a263bb34e3073fe585a8893dcc0f7` |
++| Final `D2` evidence ELF | `.lake/build/bin/gate` | `6482680` | `af60879f3e7e7bfeebf8d4496ec4c00422937d0538951321813bb0a29977efee` |
+ 
+ ## Run Command
+ 
+@@ -60,9 +60,9 @@ Result: exit `0` (36 jobs built cleanly and replayed by `leanchecker`).
+ stage35-run -- bash -ec 'timeout 60 ./.lake/build/bin/gate <scratch/frames.bin >scratch/responses.bin'
+ ```
+ 
+-## Local Test Verification on Final `D1` ELF
++## Local Test Verification on Final `D2` ELF
+ 
+-Executed against `.lake/build/bin/gate` (`08f33dbdca1428466516d78dd326fe3beb0a263bb34e3073fe585a8893dcc0f7`):
++Executed against `.lake/build/bin/gate` (`af60879f3e7e7bfeebf8d4496ec4c00422937d0538951321813bb0a29977efee`):
+ 
+-- `scripts/test_gate.py`: PASS (all printed examples from sections 3, 4, 5.3, 6.2, 6.4; all 11 printed `D1` examples + extra D1 boundary cases; all 1,172 Unicode lowercase rows; adversarial glob bomb in 10.9 ms; protocol framing W1-W5; 10,000 mixed frames in 0.191 s).
+-- `scripts/fuzz_gate.py`: PASS (10,000/10,000 exact byte-for-byte differential matches against independent Python D1 oracle, 0 mismatches).
++- `scripts/test_gate.py`: PASS (all printed examples from sections 3, 4, 5.3 [with allowlist `/demo/secrets/token.txt` updated to `DENY_DENYLIST`], 6.2, 6.4; all 11 printed `D1` examples + boundary cases; all 7 printed `D2` examples + precedence checks; all 1,172 Unicode lowercase rows; adversarial glob bomb in 10.9 ms; protocol framing W1-W5; 10,000 mixed frames in 0.150 s).
++- `scripts/fuzz_gate.py`: PASS (10,000/10,000 exact byte-for-byte differential matches against independent Python D1+D2 oracle, 0 mismatches).
+diff --git a/CLAIMS.md b/CLAIMS.md
+index 26db418..533e584 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -8,12 +8,12 @@ Every core theorem refers directly to `Gate.Core.handleFrame` (`Gate.handleFrame
+ |---|---|---|---|---|---|---|---|
+ | `L0` | CLAIMED | executable | none | `lake build Gate gate` + `scripts/test_gate.py` | `Main.lean:58`, `verify.log:47` | Lean 4.37.1 toolchain | none |
+ | `L1` | CLAIMED | executable (memory safety) | none | Safe Lean 4 only; zero `unsafe`, zero FFI, zero `@[extern]`, zero `@[implemented_by]` in builder code; zero panicking ops in core | `Gate/`, `Main.lean` | Lean 4.37.1 runtime & stdlib TCB (`TCB.md`) | `CAV(TCB-shim)` |
+-| `L2` | PROVED | `unbounded` (all `ByteArray`, and specialized to `1 <= size <= 65536`) | none | `Gate.Proofs.l2_handleFrame_unrestricted`, `Gate.Proofs.l2_handleFrame_bounded` | `Gate/Proofs/L2.lean:106`, `Gate/Proofs/L2.lean:179` | Kernel totality (0 `partial`, 0 `panic!`/`[i]!` in core), `Gate.Proofs.PathHelpers`, `Gate.Proofs.Lexer`, `Gate.Proofs.WireHelpers` | `CAV(TCB-shim)` |
+-| `L3` (all opcodes: `0x01`, `0x02`, `0x03`, unknown, malformed, over-cap, bad policy; D1 subtree-root `MATCH`) | PROVED | `unbounded` (exact byte-for-byte equality on complete response for every `ByteArray`, and specialized to `1 <= size <= 65536`) | none | `Gate.Proofs.l3_handleFrame_eq_specHandleFrame`, `Gate.Proofs.l3_handleFrame_within_caps`, `Gate.Proofs.l3_evalPathPolicy_eq`, `Gate.Proofs.l3_aggregatePipelineVerdict_eq` | `Gate/Proofs/L3.lean:231`, `Gate/Proofs/L3.lean:245`, `Gate/Proofs/L3.lean:20`, `Gate/Proofs/L3.lean:111` | `Gate.Spec.Predicates`, `Gate.Spec.Model`, `Gate.Spec.Examples` (80 kernel `rfl` examples: 66 D0 + 14 D1), `Gate.Proofs.{Lower,Utf8,Glob,PathHelpers,Lexer,WireHelpers}` | `CAV(TCB-shim)` |
+-| `L4` (`I1` Protected dominance, D1 expanded `PROT`) | PROVED | `unbounded`, `independent` (non-vacuous complete `OK + DENY_PROTECTED` response bytes + `verdict != ALLOW`) | none | `Gate.Proofs.l4_I1_protected_dominance`, `Gate.Proofs.l4_I1_evalPathPolicy` | `Gate/Proofs/L4.lean:116`, `Gate/Proofs/L4.lean:78` | `Gate.Spec.Predicates`, `Gate.Core.{PathPolicy,Wire}`, `Gate.Proofs.{Utf8,Glob,PathHelpers,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
+-| `L4` (`I2` Deny monotonicity, under D1 `MATCH`) | PROVED | `unbounded`, `independent` (exact `handleFrame` implication + non-vacuity `ALLOW` witness) | none | `Gate.Proofs.l4_I2_deny_monotonicity`, `Gate.Proofs.l4_I2_evalPathPolicy`, `Gate.Proofs.l4_op01_allow_nonvacuous` | `Gate/Proofs/L4.lean:316`, `Gate/Proofs/L4.lean:188`, `Gate/Proofs/L4.lean:353` | `Gate.Spec.Predicates`, `Gate.Core.{PathPolicy,Wire}`, `Gate.Proofs.{Utf8,Glob,PathHelpers,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
+-| `L4` (`I3` Fail closed + completeness) | PROVED | `unbounded`, `independent` (fail-closed over all op03 frames up to 65,536 bytes + exact `ALLOW` completeness converse preventing always-deny vacuity) | none | `Gate.Proofs.l4_I3_fail_closed`, `Gate.Proofs.l4_I3_allow_complete` | `Gate/Proofs/L4.lean:456`, `Gate/Proofs/L4.lean:585` | `Gate.Spec.Predicates`, `Gate.Core.{Aggregate,Wire}`, `Gate.Proofs.{Utf8,Lexer,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
+-| `L4` (`I4` Secret dominance) | PROVED | `unbounded`, `independent` (non-vacuous complete 8-byte `OK + DENY + SECRET_PATH` response with exact first-secret `decisive` index) | none | `Gate.Proofs.l4_I4_secret_dominance` | `Gate/Proofs/L4.lean:752` | `Gate.Spec.Predicates`, `Gate.Core.{Aggregate,Wire}`, `Gate.Proofs.{Utf8,Lexer,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
++| `L2` | PROVED | `unbounded` (all `ByteArray`, and specialized to `1 <= size <= 65536`) | none | `Gate.Proofs.l2_handleFrame_unrestricted`, `Gate.Proofs.l2_handleFrame_bounded` | `Gate/Proofs/L2.lean:108`, `Gate/Proofs/L2.lean:181` | Kernel totality (0 `partial`, 0 `panic!`/`[i]!` in core), `Gate.Proofs.PathHelpers`, `Gate.Proofs.Lexer`, `Gate.Proofs.WireHelpers` | `CAV(TCB-shim)` |
++| `L3` (all opcodes: `0x01`, `0x02`, `0x03`, unknown, malformed, over-cap, bad policy; D1 subtree-root `MATCH`, D2 allowlist global exclusions) | PROVED | `unbounded` (exact byte-for-byte equality on complete response for every `ByteArray`, and specialized to `1 <= size <= 65536`) | none | `Gate.Proofs.l3_handleFrame_eq_specHandleFrame`, `Gate.Proofs.l3_handleFrame_within_caps`, `Gate.Proofs.l3_evalPathPolicy_eq`, `Gate.Proofs.l3_aggregatePipelineVerdict_eq` | `Gate/Proofs/L3.lean:233`, `Gate/Proofs/L3.lean:247`, `Gate/Proofs/L3.lean:20`, `Gate/Proofs/L3.lean:113` | `Gate.Spec.Predicates`, `Gate.Spec.Model`, `Gate.Spec.Examples` (87 kernel `rfl` examples: 66 D0 + 14 D1 + 7 D2), `Gate.Proofs.{Lower,Utf8,Glob,PathHelpers,Lexer,WireHelpers}` | `CAV(TCB-shim)` |
++| `L4` (`I1` Protected dominance, D1+D2) | PROVED | `unbounded`, `independent` (non-vacuous complete `OK + DENY_PROTECTED` response bytes + `verdict != ALLOW`) | none | `Gate.Proofs.l4_I1_protected_dominance`, `Gate.Proofs.l4_I1_evalPathPolicy` | `Gate/Proofs/L4.lean:116`, `Gate/Proofs/L4.lean:78` | `Gate.Spec.Predicates`, `Gate.Core.{PathPolicy,Wire}`, `Gate.Proofs.{Utf8,Glob,PathHelpers,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
++| `L4` (`I2` Deny monotonicity, D1+D2) | PROVED | `unbounded`, `independent` (exact `handleFrame` implication + non-vacuity `ALLOW` witness) | none | `Gate.Proofs.l4_I2_deny_monotonicity`, `Gate.Proofs.l4_I2_evalPathPolicy`, `Gate.Proofs.l4_op01_allow_nonvacuous` | `Gate/Proofs/L4.lean:335`, `Gate/Proofs/L4.lean:188`, `Gate/Proofs/L4.lean:372` | `Gate.Spec.Predicates`, `Gate.Core.{PathPolicy,Wire}`, `Gate.Proofs.{Utf8,Glob,PathHelpers,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
++| `L4` (`I3` Fail closed + completeness) | PROVED | `unbounded`, `independent` (fail-closed over all op03 frames up to 65,536 bytes + exact `ALLOW` completeness converse preventing always-deny vacuity) | none | `Gate.Proofs.l4_I3_fail_closed`, `Gate.Proofs.l4_I3_allow_complete` | `Gate/Proofs/L4.lean:475`, `Gate/Proofs/L4.lean:604` | `Gate.Spec.Predicates`, `Gate.Core.{Aggregate,Wire}`, `Gate.Proofs.{Utf8,Lexer,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
++| `L4` (`I4` Secret dominance) | PROVED | `unbounded`, `independent` (non-vacuous complete 8-byte `OK + DENY + SECRET_PATH` response with exact first-secret `decisive` index) | none | `Gate.Proofs.l4_I4_secret_dominance` | `Gate/Proofs/L4.lean:771` | `Gate.Spec.Predicates`, `Gate.Core.{Aggregate,Wire}`, `Gate.Proofs.{Utf8,Lexer,WireHelpers}` (zero imports from `Gate.Spec.Model` or `Gate.Proofs.L3`) | `CAV(TCB-shim)` |
+ | `W1` | TESTED | wrapper framing (exact 4 + length bytes consumed) | not formally proved | `scripts/test_gate.py` | `Main.lean:10-56` | thin trusted I/O shim (`TCB.md`) | `CAV(TCB-shim)` |
+ | `W2` | TESTED | clean boundary EOF exits 0 after flush | not formally proved | `scripts/test_gate.py` | `Main.lean:38-42` | thin trusted I/O shim (`TCB.md`) | `CAV(TCB-shim)` |
+ | `W3` | TESTED | length `0` or `> 65536` or mid-frame EOF exits 2 with no response | not formally proved | `scripts/test_gate.py` | `Main.lean:41-55` | thin trusted I/O shim (`TCB.md`) | `CAV(TCB-shim)` |
+diff --git a/CheckAxioms.lean b/CheckAxioms.lean
+index 70b02b6..f05f2a8 100644
+--- a/CheckAxioms.lean
++++ b/CheckAxioms.lean
+@@ -192,6 +192,13 @@ import Gate
+ #print axioms Gate.Spec.Examples.ex_d1_root_no_prefix
+ #print axioms Gate.Spec.Examples.ex_d1_quad_star
+ #print axioms Gate.Spec.Examples.ex_d1_nonempty_prefix_matches_empty
++#print axioms Gate.Spec.Examples.ex_d2_01
++#print axioms Gate.Spec.Examples.ex_d2_02
++#print axioms Gate.Spec.Examples.ex_d2_03
++#print axioms Gate.Spec.Examples.ex_d2_04
++#print axioms Gate.Spec.Examples.ex_d2_05
++#print axioms Gate.Spec.Examples.ex_d2_06
++#print axioms Gate.Spec.Examples.ex_d2_07
+ 
+ -- Gate/Spec/Predicates.lean
+ #print axioms Gate.Spec.specLower_eq_list_find?
+diff --git a/Gate/Core/PathPolicy.lean b/Gate/Core/PathPolicy.lean
+index f3188b8..147faa7 100644
+--- a/Gate/Core/PathPolicy.lean
++++ b/Gate/Core/PathPolicy.lean
+@@ -151,7 +151,9 @@ def execEvalPathPolicy (p : ByteArray) (pol : Policy) : Verdict × ByteArray :=
+             if execProtKey pol cKey || execProtKey pol pKey then
+               (.denyProtected, c)
+             else if !pol.allow.isEmpty then
+-              if !execAnyGlobKey pol.allow cKey then
++              if execAnyGlobKey pol.globalDeny cKey && !execAnyGlobKey pol.globalAllowOverride cKey then
++                (.denyDenylist, c)
++              else if !execAnyGlobKey pol.allow cKey then
+                 (.denyNotAllowlisted, c)
+               else if execAnyGlobKey pol.deny cKey then
+                 (.denyRule, c)
+diff --git a/Gate/Proofs/L2.lean b/Gate/Proofs/L2.lean
+index 729d90e..0692881 100644
+--- a/Gate/Proofs/L2.lean
++++ b/Gate/Proofs/L2.lean
+@@ -98,7 +98,9 @@ private theorem execEvalPathPolicy_canon_size_le (p : ByteArray) (pol : Policy)
+               · split
+                 · split
+                   · exact hle
+-                  · split <;> exact hle
++                  · split
++                    · exact hle
++                    · split <;> exact hle
+                 · split <;> exact hle
+ 
+ /-- Unbounded L2 theorem: `Core.handleFrame` is total, panic-free, and for EVERY input
+diff --git a/Gate/Proofs/L3.lean b/Gate/Proofs/L3.lean
+index 8f7438f..123da0b 100644
+--- a/Gate/Proofs/L3.lean
++++ b/Gate/Proofs/L3.lean
+@@ -95,7 +95,9 @@ theorem l3_evalPathPolicy_eq (p : ByteArray) (pol : Policy) :
+               · split
+                 · split
+                   · exact ⟨rfl, rfl⟩
+-                  · split <;> exact ⟨rfl, rfl⟩
++                  · split
++                    · exact ⟨rfl, rfl⟩
++                    · split <;> exact ⟨rfl, rfl⟩
+                 · split <;> exact ⟨rfl, rfl⟩
+ 
+ private theorem execAggLoop_eq_specAggClassesLoop (cls : List SegClass) (k : Nat)
+diff --git a/Gate/Proofs/L4.lean b/Gate/Proofs/L4.lean
+index f17c6e9..ad851c8 100644
+--- a/Gate/Proofs/L4.lean
++++ b/Gate/Proofs/L4.lean
+@@ -251,6 +251,25 @@ theorem l4_I2_evalPathPolicy (p : ByteArray) (pol : Policy)
+               by_cases hall : (!pol.allow.isEmpty) = true
+               · have hall' : (!pol'.allow.isEmpty) = true := hall
+                 simp only [hall, hall', ↓reduceIte] at h ⊢
++                have hgd_allow' : (Core.execAnyGlobKey pol'.globalDeny cKey &&
++                                   !Core.execAnyGlobKey pol'.globalAllowOverride cKey) = false := by
++                  cases hg : (Core.execAnyGlobKey pol'.globalDeny cKey &&
++                              !Core.execAnyGlobKey pol'.globalAllowOverride cKey)
++                  · rfl
++                  · simp [hg] at h
++                simp only [hgd_allow', Bool.false_eq_true, ↓reduceIte] at h
++                have hgd_allow : (Core.execAnyGlobKey pol.globalDeny cKey &&
++                                  !Core.execAnyGlobKey pol.globalAllowOverride cKey) = false := by
++                  cases hov : Core.execAnyGlobKey pol.globalAllowOverride cKey
++                  · have hov' : Core.execAnyGlobKey pol'.globalAllowOverride cKey = false := hov
++                    simp only [hov', Bool.not_false, Bool.and_true] at hgd_allow'
++                    have hgd : Core.execAnyGlobKey pol.globalDeny cKey = false := by
++                      change Core.execAnyGlobKey (pol.globalDeny ++ extraGlobalDeny) cKey = false at hgd_allow'
++                      rw [execAnyGlobKey_append] at hgd_allow'
++                      exact (Bool.or_eq_false_iff.mp hgd_allow').1
++                    simp [hgd]
++                  · simp
++                simp only [hgd_allow, Bool.false_eq_true, ↓reduceIte]
+                 by_cases hma : Core.execAnyGlobKey pol.allow cKey = true
+                 · have hma' : Core.execAnyGlobKey pol'.allow cKey = true := hma
+                   simp only [hma, hma', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h ⊢
+diff --git a/Gate/Spec/Examples.lean b/Gate/Spec/Examples.lean
+index f1f6f9a..3ba8b87 100644
+--- a/Gate/Spec/Examples.lean
++++ b/Gate/Spec/Examples.lean
+@@ -65,7 +65,8 @@ theorem ex_s53_13 : specEvalPathPolicy [0xFF] s53PolicyDefault = (.refusedRelati
+ theorem ex_s53_14 : specEvalPathPolicy [0x2F, 0x78, 0xFF] s53PolicyDefault = (.refusedInvalidUtf8, []) := rfl
+ theorem ex_s53_15 : specEvalPathPolicy (strBytes "/a]") s53PolicyDefault = (.refusedWildcard, []) := rfl
+ 
+-theorem ex_s53_allow_01 : specEvalPathPolicy (strBytes "/demo/secrets/token.txt") s53PolicyAllow = (.allow, strBytes "/demo/secrets/token.txt") := rfl
++-- Updated per D2 (supersedes D0 section 5.3 allowlist `/demo/secrets/token.txt` -> ALLOW; now DENY_DENYLIST)
++theorem ex_s53_allow_01 : specEvalPathPolicy (strBytes "/demo/secrets/token.txt") s53PolicyAllow = (.denyDenylist, strBytes "/demo/secrets/token.txt") := rfl
+ theorem ex_s53_allow_02 : specEvalPathPolicy (strBytes "/demo/private/x") s53PolicyAllow = (.denyRule, strBytes "/demo/private/x") := rfl
+ theorem ex_s53_allow_03 : specEvalPathPolicy (strBytes "/other") s53PolicyAllow = (.denyNotAllowlisted, strBytes "/other") := rfl
+ theorem ex_s53_allow_04 : specEvalPathPolicy (strBytes "/demo/dev/tty") s53PolicyAllow = (.denyProtected, strBytes "/demo/dev/tty") := rfl
+@@ -177,4 +178,41 @@ theorem ex_d1_quad_star :
+ theorem ex_d1_nonempty_prefix_matches_empty :
+     specMatchBool (strBytes "*/**") [] = true := rfl
+ 
++/-! ### D2 printed examples (all 7 rows of D2.md) -/
++
++theorem ex_d2_01 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo"], allow := [strBA "/demo"] } =
++      (.denyDenylist, strBytes "/demo") := rfl
++
++theorem ex_d2_02 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo/**"], allow := [strBA "/x"] } =
++      (.denyDenylist, strBytes "/demo") := rfl
++
++theorem ex_d2_03 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo"], allow := [strBA "/demo"], deny := [strBA "/demo"] } =
++      (.denyDenylist, strBytes "/demo") := rfl
++
++theorem ex_d2_04 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo/**"], globalAllowOverride := [strBA "/demo"], allow := [strBA "/x"] } =
++      (.denyNotAllowlisted, strBytes "/demo") := rfl
++
++theorem ex_d2_05 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo/**"], globalAllowOverride := [strBA "/demo/**"], allow := [strBA "/demo/**"] } =
++      (.allow, strBytes "/demo") := rfl
++
++theorem ex_d2_06 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalDeny := [strBA "/demo"], globalAllowOverride := [strBA "/demo"], allow := [strBA "/demo"], deny := [strBA "/demo"] } =
++      (.denyRule, strBytes "/demo") := rfl
++
++theorem ex_d2_07 :
++    specEvalPathPolicy (strBytes "/demo")
++      { emptyPolicy with globalAllowOverride := [strBA "/demo"], deny := [strBA "/demo"] } =
++      (.allow, strBytes "/demo") := rfl
++
+ end Gate.Spec.Examples
+diff --git a/Gate/Spec/Model.lean b/Gate/Spec/Model.lean
+index 8ec89fd..83ff1ff 100644
+--- a/Gate/Spec/Model.lean
++++ b/Gate/Spec/Model.lean
+@@ -25,7 +25,10 @@ def specEvalPathPolicy (p : List UInt8) (pol : Policy) : Verdict × List UInt8 :
+         if specProtBool pol c || specProtBool pol p then
+           (.denyProtected, c)
+         else if !pol.allow.isEmpty then
+-          if !specAnyBool (pol.allow.map (·.data.toList)) c then
++          if specAnyBool (pol.globalDeny.map (·.data.toList)) c &&
++             !specAnyBool (pol.globalAllowOverride.map (·.data.toList)) c then
++            (.denyDenylist, c)
++          else if !specAnyBool (pol.allow.map (·.data.toList)) c then
+             (.denyNotAllowlisted, c)
+           else if specAnyBool (pol.deny.map (·.data.toList)) c then
+             (.denyRule, c)
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index e084a81..dd418fd 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -2,15 +2,15 @@ kind	name	source_file	source_line	log_ref	status_or_axioms
+ module	Gate	Gate.lean	1	verify.log:43	built+leanchecker
+ module	Gate.Core.Aggregate	Gate/Core/Aggregate.lean	1	verify.log:11	built+leanchecker
+ module	Gate.Core.Glob	Gate/Core/Glob.lean	1	verify.log:16	built+leanchecker
+-module	Gate.Core.Lexer	Gate/Core/Lexer.lean	1	verify.log:8	built+leanchecker
+-module	Gate.Core.Lower	Gate/Core/Lower.lean	1	verify.log:4	built+leanchecker
++module	Gate.Core.Lexer	Gate/Core/Lexer.lean	1	verify.log:9	built+leanchecker
++module	Gate.Core.Lower	Gate/Core/Lower.lean	1	verify.log:3	built+leanchecker
+ module	Gate.Core.PathPolicy	Gate/Core/PathPolicy.lean	1	verify.log:19	built+leanchecker
+ module	Gate.Core.Utf8	Gate/Core/Utf8.lean	1	verify.log:7	built+leanchecker
+ module	Gate.Core.Wire	Gate/Core/Wire.lean	1	verify.log:22	built+leanchecker
+ module	Gate.Proofs.Glob	Gate/Proofs/Glob.lean	1	verify.log:27	built+leanchecker
+ module	Gate.Proofs.L2	Gate/Proofs/L2.lean	1	verify.log:35	built+leanchecker
+-module	Gate.Proofs.L3	Gate/Proofs/L3.lean	1	verify.log:37	built+leanchecker
+-module	Gate.Proofs.L4	Gate/Proofs/L4.lean	1	verify.log:38	built+leanchecker
++module	Gate.Proofs.L3	Gate/Proofs/L3.lean	1	verify.log:38	built+leanchecker
++module	Gate.Proofs.L4	Gate/Proofs/L4.lean	1	verify.log:37	built+leanchecker
+ module	Gate.Proofs.Lexer	Gate/Proofs/Lexer.lean	1	verify.log:31	built+leanchecker
+ module	Gate.Proofs.Lower	Gate/Proofs/Lower.lean	1	verify.log:21	built+leanchecker
+ module	Gate.Proofs.PathHelpers	Gate/Proofs/PathHelpers.lean	1	verify.log:29	built+leanchecker
+@@ -18,7 +18,7 @@ module	Gate.Proofs.Utf8	Gate/Proofs/Utf8.lean	1	verify.log:25	built+leanchecker
+ module	Gate.Proofs.WireHelpers	Gate/Proofs/WireHelpers.lean	1	verify.log:33	built+leanchecker
+ module	Gate.Spec.Examples	Gate/Spec/Examples.lean	1	verify.log:41	built+leanchecker
+ module	Gate.Spec.Model	Gate/Spec/Model.lean	1	verify.log:12	built+leanchecker
+-module	Gate.Spec.Predicates	Gate/Spec/Predicates.lean	1	verify.log:9	built+leanchecker
++module	Gate.Spec.Predicates	Gate/Spec/Predicates.lean	1	verify.log:8	built+leanchecker
+ module	Gate.Types	Gate/Types.lean	1	verify.log:1	built+leanchecker
+ module	Gate.UnicodeTable	Gate/UnicodeTable.lean	1	verify.log:2	built+leanchecker
+ module	Main	Main.lean	1	verify.log:45	built+leanchecker
+@@ -37,20 +37,20 @@ theorem	Gate.Proofs.execMatchKey_iff	Gate/Proofs/Glob.lean	491	AXIOMS.txt:12	dep
+ theorem	Gate.Proofs.execMatchKey_eq_specMatchKeyBool	Gate/Proofs/Glob.lean	536	AXIOMS.txt:13	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.execAnyGlobKey_iff	Gate/Proofs/Glob.lean	541	AXIOMS.txt:14	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.execAnyGlobKey_eq_specAnyBool	Gate/Proofs/Glob.lean	577	AXIOMS.txt:15	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l2_handleFrame_unrestricted	Gate/Proofs/L2.lean	106	AXIOMS.txt:16	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l2_handleFrame_bounded	Gate/Proofs/L2.lean	179	AXIOMS.txt:17	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l2_handleFrame_unrestricted	Gate/Proofs/L2.lean	108	AXIOMS.txt:16	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l2_handleFrame_bounded	Gate/Proofs/L2.lean	181	AXIOMS.txt:17	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.l3_evalPathPolicy_eq	Gate/Proofs/L3.lean	20	AXIOMS.txt:18	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l3_aggregatePipelineVerdict_eq	Gate/Proofs/L3.lean	111	AXIOMS.txt:19	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l3_handleFrame_eq_specHandleFrame	Gate/Proofs/L3.lean	231	AXIOMS.txt:20	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l3_handleFrame_within_caps	Gate/Proofs/L3.lean	245	AXIOMS.txt:21	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l3_aggregatePipelineVerdict_eq	Gate/Proofs/L3.lean	113	AXIOMS.txt:19	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l3_handleFrame_eq_specHandleFrame	Gate/Proofs/L3.lean	233	AXIOMS.txt:20	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l3_handleFrame_within_caps	Gate/Proofs/L3.lean	247	AXIOMS.txt:21	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.l4_I1_evalPathPolicy	Gate/Proofs/L4.lean	78	AXIOMS.txt:22	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.l4_I1_protected_dominance	Gate/Proofs/L4.lean	116	AXIOMS.txt:23	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.l4_I2_evalPathPolicy	Gate/Proofs/L4.lean	188	AXIOMS.txt:24	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l4_I2_deny_monotonicity	Gate/Proofs/L4.lean	316	AXIOMS.txt:25	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l4_op01_allow_nonvacuous	Gate/Proofs/L4.lean	353	AXIOMS.txt:26	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l4_I3_fail_closed	Gate/Proofs/L4.lean	456	AXIOMS.txt:27	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l4_I3_allow_complete	Gate/Proofs/L4.lean	585	AXIOMS.txt:28	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Proofs.l4_I4_secret_dominance	Gate/Proofs/L4.lean	752	AXIOMS.txt:29	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l4_I2_deny_monotonicity	Gate/Proofs/L4.lean	335	AXIOMS.txt:25	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l4_op01_allow_nonvacuous	Gate/Proofs/L4.lean	372	AXIOMS.txt:26	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l4_I3_fail_closed	Gate/Proofs/L4.lean	475	AXIOMS.txt:27	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l4_I3_allow_complete	Gate/Proofs/L4.lean	604	AXIOMS.txt:28	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Proofs.l4_I4_secret_dominance	Gate/Proofs/L4.lean	771	AXIOMS.txt:29	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.specLexLoop_fuel_indep	Gate/Proofs/Lexer.lean	18	AXIOMS.txt:30	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.execLexCommand_eq_specLex	Gate/Proofs/Lexer.lean	554	AXIOMS.txt:31	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Proofs.countTotalTokens_eq	Gate/Proofs/Lexer.lean	565	AXIOMS.txt:32	depends on axioms: [propext]
+@@ -140,62 +140,69 @@ theorem	Gate.Spec.Examples.ex_s53_12	Gate/Spec/Examples.lean	63	AXIOMS.txt:115	d
+ theorem	Gate.Spec.Examples.ex_s53_13	Gate/Spec/Examples.lean	64	AXIOMS.txt:116	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Spec.Examples.ex_s53_14	Gate/Spec/Examples.lean	65	AXIOMS.txt:117	depends on axioms: [propext, Classical.choice, Quot.sound]
+ theorem	Gate.Spec.Examples.ex_s53_15	Gate/Spec/Examples.lean	66	AXIOMS.txt:118	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s53_allow_01	Gate/Spec/Examples.lean	68	AXIOMS.txt:119	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s53_allow_02	Gate/Spec/Examples.lean	69	AXIOMS.txt:120	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s53_allow_03	Gate/Spec/Examples.lean	70	AXIOMS.txt:121	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s53_allow_04	Gate/Spec/Examples.lean	71	AXIOMS.txt:122	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_01	Gate/Spec/Examples.lean	75	AXIOMS.txt:123	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_02	Gate/Spec/Examples.lean	76	AXIOMS.txt:124	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_03	Gate/Spec/Examples.lean	77	AXIOMS.txt:125	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_04	Gate/Spec/Examples.lean	78	AXIOMS.txt:126	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_05	Gate/Spec/Examples.lean	79	AXIOMS.txt:127	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_06	Gate/Spec/Examples.lean	80	AXIOMS.txt:128	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_07	Gate/Spec/Examples.lean	81	AXIOMS.txt:129	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_08	Gate/Spec/Examples.lean	82	AXIOMS.txt:130	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_09	Gate/Spec/Examples.lean	83	AXIOMS.txt:131	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_10	Gate/Spec/Examples.lean	84	AXIOMS.txt:132	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_11a	Gate/Spec/Examples.lean	85	AXIOMS.txt:133	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_11b	Gate/Spec/Examples.lean	86	AXIOMS.txt:134	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_12	Gate/Spec/Examples.lean	87	AXIOMS.txt:135	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_13	Gate/Spec/Examples.lean	88	AXIOMS.txt:136	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_14	Gate/Spec/Examples.lean	89	AXIOMS.txt:137	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_15	Gate/Spec/Examples.lean	90	AXIOMS.txt:138	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_16	Gate/Spec/Examples.lean	91	AXIOMS.txt:139	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_17a	Gate/Spec/Examples.lean	92	AXIOMS.txt:140	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_17b	Gate/Spec/Examples.lean	93	AXIOMS.txt:141	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_18	Gate/Spec/Examples.lean	94	AXIOMS.txt:142	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_19	Gate/Spec/Examples.lean	95	AXIOMS.txt:143	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_20	Gate/Spec/Examples.lean	96	AXIOMS.txt:144	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_21a	Gate/Spec/Examples.lean	97	AXIOMS.txt:145	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_21b	Gate/Spec/Examples.lean	98	AXIOMS.txt:146	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_22	Gate/Spec/Examples.lean	99	AXIOMS.txt:147	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_23	Gate/Spec/Examples.lean	100	AXIOMS.txt:148	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_24	Gate/Spec/Examples.lean	101	AXIOMS.txt:149	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_25a	Gate/Spec/Examples.lean	102	AXIOMS.txt:150	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s62_25b	Gate/Spec/Examples.lean	103	AXIOMS.txt:151	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s64_01	Gate/Spec/Examples.lean	107	AXIOMS.txt:152	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_s64_02	Gate/Spec/Examples.lean	113	AXIOMS.txt:153	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_01	Gate/Spec/Examples.lean	126	AXIOMS.txt:154	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_02	Gate/Spec/Examples.lean	130	AXIOMS.txt:155	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_03	Gate/Spec/Examples.lean	134	AXIOMS.txt:156	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_04	Gate/Spec/Examples.lean	138	AXIOMS.txt:157	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_05	Gate/Spec/Examples.lean	142	AXIOMS.txt:158	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_06	Gate/Spec/Examples.lean	146	AXIOMS.txt:159	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_07	Gate/Spec/Examples.lean	150	AXIOMS.txt:160	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_08	Gate/Spec/Examples.lean	154	AXIOMS.txt:161	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_09	Gate/Spec/Examples.lean	158	AXIOMS.txt:162	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_10	Gate/Spec/Examples.lean	163	AXIOMS.txt:163	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_11	Gate/Spec/Examples.lean	167	AXIOMS.txt:164	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_root_no_prefix	Gate/Spec/Examples.lean	171	AXIOMS.txt:165	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_quad_star	Gate/Spec/Examples.lean	174	AXIOMS.txt:166	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.Examples.ex_d1_nonempty_prefix_matches_empty	Gate/Spec/Examples.lean	177	AXIOMS.txt:167	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specLower_eq_list_find?	Gate/Spec/Predicates.lean	95	AXIOMS.txt:168	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specMatchTokensBool_iff	Gate/Spec/Predicates.lean	212	AXIOMS.txt:169	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specSubtreeRootPrefix?_eq_some_iff	Gate/Spec/Predicates.lean	275	AXIOMS.txt:170	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specMatchABool_iff	Gate/Spec/Predicates.lean	338	AXIOMS.txt:171	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specMatchKeyBool_iff	Gate/Spec/Predicates.lean	372	AXIOMS.txt:172	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specMatchBool_iff	Gate/Spec/Predicates.lean	407	AXIOMS.txt:173	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specAnyBool_iff	Gate/Spec/Predicates.lean	419	AXIOMS.txt:174	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specProtBool_iff	Gate/Spec/Predicates.lean	510	AXIOMS.txt:175	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.list_dropWhile_length_le	Gate/Spec/Predicates.lean	565	AXIOMS.txt:176	depends on axioms: [propext, Classical.choice, Quot.sound]
+-theorem	Gate.Spec.specRedir_length_lt	Gate/Spec/Predicates.lean	573	AXIOMS.txt:177	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s53_allow_01	Gate/Spec/Examples.lean	69	AXIOMS.txt:119	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s53_allow_02	Gate/Spec/Examples.lean	70	AXIOMS.txt:120	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s53_allow_03	Gate/Spec/Examples.lean	71	AXIOMS.txt:121	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s53_allow_04	Gate/Spec/Examples.lean	72	AXIOMS.txt:122	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_01	Gate/Spec/Examples.lean	76	AXIOMS.txt:123	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_02	Gate/Spec/Examples.lean	77	AXIOMS.txt:124	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_03	Gate/Spec/Examples.lean	78	AXIOMS.txt:125	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_04	Gate/Spec/Examples.lean	79	AXIOMS.txt:126	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_05	Gate/Spec/Examples.lean	80	AXIOMS.txt:127	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_06	Gate/Spec/Examples.lean	81	AXIOMS.txt:128	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_07	Gate/Spec/Examples.lean	82	AXIOMS.txt:129	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_08	Gate/Spec/Examples.lean	83	AXIOMS.txt:130	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_09	Gate/Spec/Examples.lean	84	AXIOMS.txt:131	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_10	Gate/Spec/Examples.lean	85	AXIOMS.txt:132	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_11a	Gate/Spec/Examples.lean	86	AXIOMS.txt:133	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_11b	Gate/Spec/Examples.lean	87	AXIOMS.txt:134	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_12	Gate/Spec/Examples.lean	88	AXIOMS.txt:135	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_13	Gate/Spec/Examples.lean	89	AXIOMS.txt:136	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_14	Gate/Spec/Examples.lean	90	AXIOMS.txt:137	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_15	Gate/Spec/Examples.lean	91	AXIOMS.txt:138	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_16	Gate/Spec/Examples.lean	92	AXIOMS.txt:139	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_17a	Gate/Spec/Examples.lean	93	AXIOMS.txt:140	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_17b	Gate/Spec/Examples.lean	94	AXIOMS.txt:141	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_18	Gate/Spec/Examples.lean	95	AXIOMS.txt:142	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_19	Gate/Spec/Examples.lean	96	AXIOMS.txt:143	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_20	Gate/Spec/Examples.lean	97	AXIOMS.txt:144	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_21a	Gate/Spec/Examples.lean	98	AXIOMS.txt:145	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_21b	Gate/Spec/Examples.lean	99	AXIOMS.txt:146	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_22	Gate/Spec/Examples.lean	100	AXIOMS.txt:147	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_23	Gate/Spec/Examples.lean	101	AXIOMS.txt:148	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_24	Gate/Spec/Examples.lean	102	AXIOMS.txt:149	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_25a	Gate/Spec/Examples.lean	103	AXIOMS.txt:150	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s62_25b	Gate/Spec/Examples.lean	104	AXIOMS.txt:151	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s64_01	Gate/Spec/Examples.lean	108	AXIOMS.txt:152	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_s64_02	Gate/Spec/Examples.lean	114	AXIOMS.txt:153	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_01	Gate/Spec/Examples.lean	127	AXIOMS.txt:154	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_02	Gate/Spec/Examples.lean	131	AXIOMS.txt:155	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_03	Gate/Spec/Examples.lean	135	AXIOMS.txt:156	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_04	Gate/Spec/Examples.lean	139	AXIOMS.txt:157	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_05	Gate/Spec/Examples.lean	143	AXIOMS.txt:158	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_06	Gate/Spec/Examples.lean	147	AXIOMS.txt:159	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_07	Gate/Spec/Examples.lean	151	AXIOMS.txt:160	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_08	Gate/Spec/Examples.lean	155	AXIOMS.txt:161	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_09	Gate/Spec/Examples.lean	159	AXIOMS.txt:162	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_10	Gate/Spec/Examples.lean	164	AXIOMS.txt:163	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_11	Gate/Spec/Examples.lean	168	AXIOMS.txt:164	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_root_no_prefix	Gate/Spec/Examples.lean	172	AXIOMS.txt:165	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_quad_star	Gate/Spec/Examples.lean	175	AXIOMS.txt:166	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d1_nonempty_prefix_matches_empty	Gate/Spec/Examples.lean	178	AXIOMS.txt:167	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_01	Gate/Spec/Examples.lean	183	AXIOMS.txt:168	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_02	Gate/Spec/Examples.lean	188	AXIOMS.txt:169	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_03	Gate/Spec/Examples.lean	193	AXIOMS.txt:170	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_04	Gate/Spec/Examples.lean	198	AXIOMS.txt:171	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_05	Gate/Spec/Examples.lean	203	AXIOMS.txt:172	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_06	Gate/Spec/Examples.lean	208	AXIOMS.txt:173	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.Examples.ex_d2_07	Gate/Spec/Examples.lean	213	AXIOMS.txt:174	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specLower_eq_list_find?	Gate/Spec/Predicates.lean	95	AXIOMS.txt:175	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specMatchTokensBool_iff	Gate/Spec/Predicates.lean	212	AXIOMS.txt:176	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specSubtreeRootPrefix?_eq_some_iff	Gate/Spec/Predicates.lean	275	AXIOMS.txt:177	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specMatchABool_iff	Gate/Spec/Predicates.lean	338	AXIOMS.txt:178	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specMatchKeyBool_iff	Gate/Spec/Predicates.lean	372	AXIOMS.txt:179	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specMatchBool_iff	Gate/Spec/Predicates.lean	407	AXIOMS.txt:180	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specAnyBool_iff	Gate/Spec/Predicates.lean	419	AXIOMS.txt:181	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specProtBool_iff	Gate/Spec/Predicates.lean	510	AXIOMS.txt:182	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.list_dropWhile_length_le	Gate/Spec/Predicates.lean	565	AXIOMS.txt:183	depends on axioms: [propext, Classical.choice, Quot.sound]
++theorem	Gate.Spec.specRedir_length_lt	Gate/Spec/Predicates.lean	573	AXIOMS.txt:184	depends on axioms: [propext, Classical.choice, Quot.sound]
+diff --git a/SPECMAP.md b/SPECMAP.md
+index 7016ee3..ea69598 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -1,13 +1,13 @@
+ # Specification Map (`SPECMAP.md`)
+ 
+-Current step: **D1** (Include the subtree root, SHA-256 `788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`), applied cumulatively on Stage 1 v1.2 (`D0`).
++Current step: **D2** (Enforce global exclusions in allowlist mode, SHA-256 `6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834`), applied cumulatively after **D1** (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) on Stage 1 v1.2 (`D0`).
+ 
+ Independent formal specification modules:
+ - `Gate/Spec/Predicates.lean` (never imports `Gate.Core.*`): list-based RFC 3629 UTF-8 decoder, UTF-16 `UNITS`, frozen-table `LOWER`, `KEY`, `BLANK`, inductive + structurally recursive glob matcher (`SpecMatchesTokens` / `specMatchTokensBool` proved iff), D1 subtree-root `A(T)` (`specSubtreeRootPrefix?`, `SpecMatchesA`, `specMatchABool` proved iff), `MATCH`, `ANY`, policy validation, path canonicalization, `PROT`, fuel-based structurally recursive `LEX`, output caps, and list-based wire codecs.
+-- `Gate/Spec/Model.lean` (never imports `Gate.Core.*`): `EVAL` (`specEvalPathPolicy`), `AggregatePipelineVerdict` (`specAggregatePipelineVerdict`), and complete frame handler (`specHandleFrameList` / `specHandleFrame`).
+-- `Gate/Spec/Examples.lean` (never imports `Gate.Core.*`): evaluates all 66 printed D0 examples (sections 3, 4, 5.3, 6.2, 6.4) plus all 11 printed D1 examples and 3 D1 boundary cases (80 theorems total) strictly inside Lean's kernel via `rfl` (zero `native_decide`).
++- `Gate/Spec/Model.lean` (never imports `Gate.Core.*`): `EVAL` (`specEvalPathPolicy` with D2 allowlist global exclusions), `AggregatePipelineVerdict` (`specAggregatePipelineVerdict`), and complete frame handler (`specHandleFrameList` / `specHandleFrame`).
++- `Gate/Spec/Examples.lean` (never imports `Gate.Core.*`): evaluates all 66 printed D0 examples (sections 3, 4, 5.3, 6.2, 6.4, with `ex_s53_allow_01` updated and noted for D2), all 11 printed D1 examples + 3 D1 boundary cases, and all 7 printed D2 examples (87 theorems total) strictly inside Lean's kernel via `rfl` (zero `native_decide`).
+ 
+-## 1. Clause-by-Clause Mapping (Sections 3 to 7 + D1)
++## 1. Clause-by-Clause Mapping (Sections 3 to 7 + D1 + D2)
+ 
+ | Spec Clause | Prose Requirement | Formal Definition | File & Line |
+ |---|---|---|---|
+@@ -22,25 +22,26 @@ Independent formal specification modules:
+ | §5.2 Step 1-3 Path checks | Non-empty starting with `/`, valid UTF-8, no wildcard bytes `* ? [ ]` | `specEvalPathPolicy` | `Gate/Spec/Model.lean:11-21` |
+ | §5.2 Step 4 Canonicalization | Split on `/`, ignore empty & `.`, pop on `..` (escape root -> `none`), join with `/` (`/` when empty) | `specSplitSlash`, `specStackFold`, `specJoinSlash`, `specCanonicalize` | `Gate/Spec/Predicates.lean:472`, `:476`, `:489`, `:494` |
+ | §5.2 Step 5 `PROT(s)` | `ANY(protected, s)` (with D1 `MATCH`) and `KEY(s)` not equal to any `safe` entry | `SpecProt`, `specProtBool`, `specProtBool_iff` | `Gate/Spec/Predicates.lean:498`, `:503`, `:510` |
+-| §5.2 Step 6-8 Decision order | Protected check on `c` and raw `p`; allowlist mode (`allow` non-empty -> `DENY_NOT_ALLOWLISTED` / `DENY_RULE` / `ALLOW`); default mode (`globalDeny` or `deny` unless `globalAllowOverride` -> `DENY_DENYLIST` / `ALLOW`), all using D1 `MATCH` | `specEvalPathPolicy` | `Gate/Spec/Model.lean:22-39` |
++| §5.2 Step 6-8 Decision order (D2) | Protected check on `c` and raw `p`; allowlist mode (`allow` non-empty -> `globalDeny` without `globalAllowOverride` -> `DENY_DENYLIST`, else `!allow` -> `DENY_NOT_ALLOWLISTED`, else `deny` -> `DENY_RULE`, else `ALLOW`); default mode (`globalDeny` or `deny` unless `globalAllowOverride` -> `DENY_DENYLIST` / `ALLOW`), all using D1 `MATCH` | `specEvalPathPolicy` | `Gate/Spec/Model.lean:22-42` |
+ | §6.1 Lexer codes | Result codes `0x00`..`0x0B` and detail byte conventions | `LexCode`, `LexCode.toUInt8` | `Gate/Types.lean:51-87` |
+ | §6.2 Byte-level shell lexer | Single/double quotes, `\"`/`\\` unescape vs `\x` literal vs `\$/\`/newline` errors, `#` comments at token start, `\|` pipeline split, `&` vs `&>/dev/null`, `>/>>`/`&1`/`&2`/`/dev/null` redirections with digit-only FD discard, `~` path expansion at token start or after `=`, forbidden control/metachar bytes | `devNullBytes`, `specIsDigit`, `specIsSpace`, `specIsControl`, `specBound`, `specRedir`, `specLexLoop`, `specLex` | `Gate/Spec/Predicates.lean:533-692` |
+ | §6.3 Output limits | `<= 64` segments, `<= 512` total tokens | `specTotalTokens`, `SpecSegLimits`, `specCheckSegLimits` | `Gate/Spec/Predicates.lean:693-701` |
+-| §6.4 Aggregation | Steps 1-4 (UTF-8 -> `INVALID_UTF8`, blank -> `BLANK`, lex error -> `LEX_ERROR` with `SECRET_PATH` on `PATH_EXPANSION` or `rawSecretHit`, empty segs -> `NO_SEGMENTS`, output caps -> `LIMIT_EXCEEDED`, class len mismatch -> `CLASS_COUNT_MISMATCH`); Steps 5-6 (`SECRET` immediate `(DENY, UNKNOWN, SECRET_PATH, k)`, `FORBIDDEN`/`UNKNOWN`, `WRITE_REVERSIBLE`/`WRITE_IRREVERSIBLE`, `READ`) | `specAggClassesLoop`, `specAggClasses`, `specAggregatePipelineVerdict` | `Gate/Spec/Model.lean:42-104` |
++| §6.4 Aggregation | Steps 1-4 (UTF-8 -> `INVALID_UTF8`, blank -> `BLANK`, lex error -> `LEX_ERROR` with `SECRET_PATH` on `PATH_EXPANSION` or `rawSecretHit`, empty segs -> `NO_SEGMENTS`, output caps -> `LIMIT_EXCEEDED`, class len mismatch -> `CLASS_COUNT_MISMATCH`); Steps 5-6 (`SECRET` immediate `(DENY, UNKNOWN, SECRET_PATH, k)`, `FORBIDDEN`/`UNKNOWN`, `WRITE_REVERSIBLE`/`WRITE_IRREVERSIBLE`, `READ`) | `specAggClassesLoop`, `specAggClasses`, `specAggregatePipelineVerdict` | `Gate/Spec/Model.lean:45-107` |
+ | §7.1-7.2 Framing & status codes | Status codes `0x00..0x05`, big-endian `u16`, `bytes`, `list(bytes)`, `list(list(bytes))` | `Status`, `specEncodeU16BE`, `specEncodeBytes`, `specEncodeBytesList`, `specEncodeLexOk`, `specReadU8`, `specReadU16BE`, `specReadBytes`, `specReadBytesList` | `Gate/Types.lean:25-39`, `Gate/Spec/Predicates.lean:704-799` |
+-| §7.3 Input & output caps | `maxFrameBody=65536`, `maxPathLen=4096`, `maxGlobLen=256`, `maxTotalGlobs=256`, `maxSafeEntries=32`, `maxSafeEntryLen=256`, `maxCmdLen=24576`, `maxClasses=64`, `maxSegments=64`, `maxTotalTokens=512` | `Gate/Types.lean:4-14`, `specCheckPathCaps`, `specCheckSegLimits`, `specHandleFrameList` | `Gate/Types.lean:4-14`, `Gate/Spec/Predicates.lean:451`, `:699`, `Gate/Spec/Model.lean:106-147` |
+-| §7.4 Opcode `0x01` | Decode `(path, 6 rule lists)`, check caps (`LIMIT_EXCEEDED`), check policy (`BAD_POLICY`), encode `OK + verdict + canon` | `specDecodeOp01`, `specEncodePathOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:801`, `:730`, `Gate/Spec/Model.lean:111-122` |
+-| §7.5 Opcode `0x02` | Decode `cmd`, check `<= 24576`, lex, check output limits, encode `OK + code + detail [+ segs]` | `specDecodeOp02`, `specEncodeLexErr`, `specEncodeLexOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:834`, `:733`, `:736`, `Gate/Spec/Model.lean:123-134` |
+-| §7.6 Opcode `0x03` | Decode `(cmd, rawSecretHit <= 1, classes <= 5)`, check caps, aggregate, encode `OK + 7-byte verdict` (8 bytes total) | `specDecodeOp03`, `specEncodeAggOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:839`, `:741`, `Gate/Spec/Model.lean:135-146` |
+-| §7.2 Unknown opcode | Empty body or opcode not in `{0x01, 0x02, 0x03}` returns `[0x02]` (`UNKNOWN_OPCODE`) | `specHandleFrameList` | `Gate/Spec/Model.lean:108`, `:146` |
++| §7.3 Input & output caps | `maxFrameBody=65536`, `maxPathLen=4096`, `maxGlobLen=256`, `maxTotalGlobs=256`, `maxSafeEntries=32`, `maxSafeEntryLen=256`, `maxCmdLen=24576`, `maxClasses=64`, `maxSegments=64`, `maxTotalTokens=512` | `Gate/Types.lean:4-14`, `specCheckPathCaps`, `specCheckSegLimits`, `specHandleFrameList` | `Gate/Types.lean:4-14`, `Gate/Spec/Predicates.lean:451`, `:699`, `Gate/Spec/Model.lean:109-150` |
++| §7.4 Opcode `0x01` | Decode `(path, 6 rule lists)`, check caps (`LIMIT_EXCEEDED`), check policy (`BAD_POLICY`), encode `OK + verdict + canon` | `specDecodeOp01`, `specEncodePathOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:801`, `:730`, `Gate/Spec/Model.lean:114-125` |
++| §7.5 Opcode `0x02` | Decode `cmd`, check `<= 24576`, lex, check output limits, encode `OK + code + detail [+ segs]` | `specDecodeOp02`, `specEncodeLexErr`, `specEncodeLexOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:834`, `:733`, `:736`, `Gate/Spec/Model.lean:126-137` |
++| §7.6 Opcode `0x03` | Decode `(cmd, rawSecretHit <= 1, classes <= 5)`, check caps, aggregate, encode `OK + 7-byte verdict` (8 bytes total) | `specDecodeOp03`, `specEncodeAggOk`, `specHandleFrameList` | `Gate/Spec/Predicates.lean:839`, `:741`, `Gate/Spec/Model.lean:138-149` |
++| §7.2 Unknown opcode | Empty body or opcode not in `{0x01, 0x02, 0x03}` returns `[0x02]` (`UNKNOWN_OPCODE`) | `specHandleFrameList` | `Gate/Spec/Model.lean:111`, `:149` |
+ 
+ ## 2. Kernel-Evaluated Printed Examples (`Gate/Spec/Examples.lean`)
+ 
+-All 80 examples (66 from `spec.md` + 11 printed rows and 3 boundary cases from `D1.md`; none of the 66 D0 rows is superseded by D1) are evaluated in Lean's kernel by pure `rfl` (verified in `AXIOMS.txt` and `INVENTORY.tsv`):
++All 87 examples (66 from `spec.md`, 11 printed rows + 3 boundary cases from `D1.md`, and 7 printed rows from `D2.md`) are evaluated in Lean's kernel by pure `rfl` (verified in `AXIOMS.txt` and `INVENTORY.tsv`):
+ 
+ - **Section 3 (`LOWER` edge cases — 3 theorems):** `ex_s3_lower_A` (`:19`), `ex_s3_lower_kelvin` (`:20`), `ex_s3_lower_I_dot` (`:21`).
+ - **Section 4 (Glob matching table — 13 theorems):** `ex_s4_01` through `ex_s4_12b` (`Gate/Spec/Examples.lean:23-35`).
+-- **Section 5.3 (Path evaluation default & allowlist tables — 19 theorems):** `ex_s53_01` through `ex_s53_15` (`:52-66`) and `ex_s53_allow_01` through `ex_s53_allow_04` (`:68-71`).
+-- **Section 6.2 (Lexer examples — 29 theorems):** `ex_s62_01` through `ex_s62_25b` (`Gate/Spec/Examples.lean:75-103`).
+-- **Section 6.4 (Pipeline aggregation examples — 2 theorems):** `ex_s64_01` (`:107`), `ex_s64_02` (`:113`).
+-- **D1 (`D1.md` subtree root table & boundary cases — 14 theorems):** `ex_d1_01` through `ex_d1_11` (`Gate/Spec/Examples.lean:126-167`), plus `ex_d1_root_no_prefix` (`:171`), `ex_d1_quad_star` (`:174`), and `ex_d1_nonempty_prefix_matches_empty` (`:177`).
++- **Section 5.3 (Path evaluation default & allowlist tables — 19 theorems):** `ex_s53_01` through `ex_s53_15` (`:52-66`) and `ex_s53_allow_01` through `ex_s53_allow_04` (`:69-72`). **Superseded row note (D2):** `ex_s53_allow_01` (`/demo/secrets/token.txt` in allowlist mode) was `ALLOW` at `D0`/`D1` and is updated to `DENY_DENYLIST` per `D2.md`.
++- **Section 6.2 (Lexer examples — 29 theorems):** `ex_s62_01` through `ex_s62_25b` (`Gate/Spec/Examples.lean:76-104`).
++- **Section 6.4 (Pipeline aggregation examples — 2 theorems):** `ex_s64_01` (`:108`), `ex_s64_02` (`:114`).
++- **D1 (`D1.md` subtree root table & boundary cases — 14 theorems):** `ex_d1_01` through `ex_d1_11` (`Gate/Spec/Examples.lean:127-168`), plus `ex_d1_root_no_prefix` (`:172`), `ex_d1_quad_star` (`:175`), and `ex_d1_nonempty_prefix_matches_empty` (`:178`).
++- **D2 (`D2.md` allowlist global exclusions table — 7 theorems):** `ex_d2_01` through `ex_d2_07` (`Gate/Spec/Examples.lean:183-213`).
+diff --git a/TCB.md b/TCB.md
+index 9c39c52..f84cb36 100644
+--- a/TCB.md
++++ b/TCB.md
+@@ -1,6 +1,6 @@
+ # Trusted Computing Base (`TCB.md`)
+ 
+-Every trusted component required to accept the verified claims on `.lake/build/bin/gate` (`08f33dbdca1428466516d78dd326fe3beb0a263bb34e3073fe585a8893dcc0f7`).
++Every trusted component required to accept the verified claims on `.lake/build/bin/gate` (`af60879f3e7e7bfeebf8d4496ec4c00422937d0538951321813bb0a29977efee`).
+ 
+ ## 1. Builder-Written Trusted Code
+ 
+@@ -13,10 +13,10 @@ Every trusted component required to accept the verified claims on `.lake/build/b
+ 
+ | Item | Identity | Reason |
+ |---|---|---|
+-| Frozen specification prose | `spec.md` (`e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd`) + `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) | Faithfulness of `Gate/Spec/Predicates.lean` and `Gate/Spec/Model.lean` to the prose specification (mitigated by `SPECMAP.md` clause map and 80 kernel-checked printed examples in `Gate/Spec/Examples.lean`). |
++| Frozen specification prose | `spec.md` (`e79c37bbf63b957e6fcd4a6974d6eea07268407d25626ced0705e7a07609e4fd`) + `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`) + `D2.md` (`6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834`) | Faithfulness of `Gate/Spec/Predicates.lean` and `Gate/Spec/Model.lean` to the prose specification (mitigated by `SPECMAP.md` clause map and 87 kernel-checked printed examples in `Gate/Spec/Examples.lean`). |
+ | Lean 4 kernel & `leanchecker` | Lean `v4.37.1` (commit `6be762c4573d467cf3159beda61a8e74cc269a36`) | Soundness of Lean's type theory, kernel type-checker, and independent environment replayer (`leanchecker`). |
+ | Lean 4 compiler, IR, runtime, `Init`/`Std` | Lean `v4.37.1`, Lake `5.0.0`, `gcc 12.2.0` / `clang 14.0.6` in pinned sandbox `local image, not published` | Semantic preservation from verified Lean core definitions to x86-64 ELF machine code, and memory safety of the Lean runtime, reference counter, and `ByteArray`/`Array` primitives (`E5`). |
+-| Standard Lean axioms | `propext`, `Classical.choice`, `Quot.sound` | Only standard axioms reported across all 177 exported theorems in `AXIOMS.txt`. Zero `sorryAx`, zero custom axioms, zero `@[csimp]`, zero native evaluator axioms (`._native.*`). |
++| Standard Lean axioms | `propext`, `Classical.choice`, `Quot.sound` | Only standard axioms reported across all 184 exported theorems in `AXIOMS.txt`. Zero `sorryAx`, zero custom axioms, zero `@[csimp]`, zero native evaluator axioms (`._native.*`). |
+ 
+ ## 3. Explicitly Excluded from Builder TCB
+ 
+diff --git a/scripts/fuzz_gate.py b/scripts/fuzz_gate.py
+index 201660e..72ef90c 100644
+--- a/scripts/fuzz_gate.py
++++ b/scripts/fuzz_gate.py
+@@ -132,6 +132,8 @@ def ref_eval_path(p: bytes, pol):
+     if is_prot(c) or is_prot(p):
+         return (5, c)
+     if allow:
++        if any(ref_match(g, c) for g in gdeny) and not any(ref_match(g, c) for g in gallow):
++            return (8, c)
+         if not any(ref_match(g, c) for g in allow):
+             return (6, c)
+         if any(ref_match(g, c) for g in deny):
+diff --git a/scripts/test_gate.py b/scripts/test_gate.py
+index cf5d599..660db7b 100644
+--- a/scripts/test_gate.py
++++ b/scripts/test_gate.py
+@@ -191,11 +191,12 @@ def test_spec_section5_path_policy():
+     # Allowlist mode (allow = ["/demo/**"])
+     allow = [b"/demo/**"]
+     cases2 = [
+-        (b"/demo/secrets/token.txt", 0, b"/demo/secrets/token.txt"),
++        (b"/demo/secrets/token.txt", 8, b"/demo/secrets/token.txt"), # Updated per D2: DENY_DENYLIST
+         (b"/demo/private/x", 7, b"/demo/private/x"),
+         (b"/other", 6, b"/other"),
+         (b"/demo/dev/tty", 5, b"/demo/dev/tty"),
+         (b"/demo/dev/null", 0, b"/demo/dev/null"),
++        (b"/demo/secrets/app/a/b.conf", 0, b"/demo/secrets/app/a/b.conf"), # D2: globalAllowOverride + allow
+     ]
+     reqs2 = [req_op01(p, prot, safe, gdeny, gallow, allow, deny) for p, _, _ in cases2]
+     resps2 = run_batch(reqs2)
+@@ -494,10 +495,34 @@ def test_d1_subtree_root():
+         assert got == exp, f"D1 case #{idx} path={p!r} kw={kw!r}: expected {exp}, got {got}"
+     print("[PASS] D1 subtree root examples & edge cases")
+ 
++def test_d2_allowlist_global_deny():
++    # All 7 printed D2 examples + extra precedence cases
++    cases = [
++        (b"/demo", dict(gdeny=[b"/demo"], allow=[b"/demo"]), (0, 8, b"/demo")),
++        (b"/demo", dict(gdeny=[b"/demo/**"], allow=[b"/x"]), (0, 8, b"/demo")),
++        (b"/demo", dict(gdeny=[b"/demo"], allow=[b"/demo"], deny=[b"/demo"]), (0, 8, b"/demo")),
++        (b"/demo", dict(gdeny=[b"/demo/**"], gallow=[b"/demo"], allow=[b"/x"]), (0, 6, b"/demo")),
++        (b"/demo", dict(gdeny=[b"/demo/**"], gallow=[b"/demo/**"], allow=[b"/demo/**"]), (0, 0, b"/demo")),
++        (b"/demo", dict(gdeny=[b"/demo"], gallow=[b"/demo"], allow=[b"/demo"], deny=[b"/demo"]), (0, 7, b"/demo")),
++        (b"/demo", dict(gallow=[b"/demo"], deny=[b"/demo"]), (0, 0, b"/demo")),
++        # Extra: protected beats globalDeny & globalAllowOverride in allowlist mode
++        (b"/demo", dict(prot=[b"/demo/**"], gdeny=[b"/demo/**"], gallow=[b"/demo/**"], allow=[b"/demo/**"]), (0, 5, b"/demo")),
++        # Extra: globalDeny on canonical only (raw path /a/../demo matches canonical /demo)
++        (b"/a/../demo", dict(gdeny=[b"/demo/**"], allow=[b"/demo/**"]), (0, 8, b"/demo")),
++        (b"/demo/../ok", dict(gdeny=[b"/demo/**"], allow=[b"/ok"]), (0, 0, b"/ok")),
++    ]
++    reqs = [req_op01(p, **kw) for p, kw, _ in cases]
++    resps = run_batch(reqs)
++    for idx, ((p, kw, exp), r) in enumerate(zip(cases, resps)):
++        got = parse_op01_resp(r)
++        assert got == exp, f"D2 case #{idx} path={p!r} kw={kw!r}: expected {exp}, got {got}"
++    print("[PASS] D2 allowlist globalDeny examples & precedence")
++
+ if __name__ == "__main__":
+     test_spec_section4_globs()
+     test_spec_section5_path_policy()
+     test_d1_subtree_root()
++    test_d2_allowlist_global_deny()
+     test_spec_section6_lexer()
+     test_spec_section64_aggregate()
+     test_protocol_and_wrapper()

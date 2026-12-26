@@ -1,0 +1,13 @@
+--- a/Gate/Core/Lower.lean
++++ b/Gate/Core/Lower.lean
+@@ -29,7 +29,9 @@
+ def execLower (u : UInt16) : UInt16 :=
+   if u < 0x0080 then
+     if 0x0041 ≤ u && u ≤ 0x005A then u + 32 else u
+-  else if u == 0x0130 || (0xD800 ≤ u && u ≤ 0xDFFF) then
++  else if u == 0x0130 then
++    0x0069
++  else if 0xD800 ≤ u && u ≤ 0xDFFF then
+     u
+   else
+     bsearchLower unicodeLowerTable u

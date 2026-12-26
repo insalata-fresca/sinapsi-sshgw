@@ -1,0 +1,55 @@
+# Specification Clause Map and Verified Examples (`verus-neon`)
+
+This document maps every clause of Sections 3 to 7 of `spec.md` (v1.2) plus cumulative steps `D1.md` (`788d40d33b7ca98c01a473b3617d5a9e93bcb6b2ac8dee587bff292b9cdb5000`), `D2.md` (`6bf5d06c4e34719ed36a1ec542e6ed653b124ccc654067a4910f6b21dbc69834`), `D3.md` (`c7ddc36340839298a3054cc781871052fc4ec80c8d745d49103c6bcf2151d9ff`), `D4.md` (`f55e09ff49a704597bc3c2cc48a8442fd0f1c94811c64f09169c40ec19558e34`), and `D5.md` (`f45ca4e81888c87cf07d2f04d5652d310c9877cee89ee435bd777ec018da59a2`) to its formal Verus specification definition and lists every printed example from Sections 3, 4, 5.3, 6.2, 6.4, `D1.md`, `D2.md`, `D3.md`, `D4.md`, and `D5.md` verified directly by Verus on the formal specification (`core/spec_examples.rs`).
+
+## 1. Clause-by-Clause Map (Sections 3 to 7 + D1 + D2 + D3 + D4 + D5)
+
+| Spec Clause | Prose Requirement | Formal Verus Definition | Location |
+| --- | --- | --- | --- |
+| §3 Valid UTF-8 | RFC 3629 shortest form, no surrogates U+D800..U+DFFF, no scalar > U+10FFFF | `utf8_decode_step`, `is_valid_utf8_from`, `is_valid_utf8` | `core/spec_primitives.rs:88-191` |
+| §3 Units (`UNITS(s)`) | UTF-16 encoding: `c <= 0xFFFF` -> `[c]`; `c > 0xFFFF` -> surrogate pair `(0xD800 + (c-0x10000)>>10, 0xDC00 + (c-0x10000)&0x3FF)` | `scalar_to_units`, `units_from`, `units_spec` | `core/spec_primitives.rs:193-217` |
+| §3 Lower (`LOWER(u)`) | U+0130 unchanged, surrogates unchanged, 1,172-row Unicode 15 table (SHA-256 `9a0541cc...`) | `lower_u16`, `lower_chunk_0`..`lower_chunk_5` | `core/unicode_table.rs:8-806` |
+| §3 Key (`KEY(s)`) | `UNITS(s)` with `LOWER` applied to every unit | `lower_units_spec`, `key_spec` | `core/spec_primitives.rs:219-225` |
+| §3 Blank | Exact 25 Unicode 15 whitespace scalars; empty string blank; U+180E and U+200B not blank | `is_blank_scalar`, `is_blank_from`, `is_blank_spec` | `core/spec_primitives.rs:227-258` |
+| §4 Glob tokenize | Left-to-right scan of `KEY(glob)`: `**` -> `DSTAR`, `*` -> `STAR`, `?` -> `QMARK`, else `LIT(u)` | `GlobTok`, `tokenize_units_from`, `tokenize_glob` | `core/spec_primitives.rs:262-290` |
+| §4 Token languages | `LIT(u)`, `QMARK` (not `/`), `STAR` (0+ non-`/`), `DSTAR` (0+ non-`LF`) | `in_token_lang`, `match_tokens_concat`, `match_tokens_spec` | `core/spec_primitives.rs:293-337`; equivalence proved in `core/glob.rs:53` (`lemma_match_tokens_equiv`) |
+| §4 Match & Any (replaced by D1) | `A(T) = L(T) ∪ L(U)` iff `T = U ++ [LIT('/'), DSTAR]` with `|U| >= 1` (non-recursive); `MATCH(g, s)` holds when `KEY(s) ∈ A(T)` or `KEY(s) = x ++ [LF]` for `x ∈ A(T)`; `ANY(list, s)` | `has_subtree_root_alt`, `match_tokens_a_concat`, `match_tokens_a_spec`, `match_glob_key_spec`, `match_glob_spec`, `any_glob_spec` | `core/spec_primitives.rs:340-374`; equivalence proved in `core/glob.rs:167` (`lemma_match_tokens_a_equiv`) |
+| §5.1 Policy inputs | Six lists; every glob valid UTF-8; every `safe` entry bytes `0x20..0x7E` excluding `A..Z`; `globalDeny` applies in both modes (D2); `globalAllowOverride` exempts only `globalDeny` in both modes (D5) | `PolicySpec`, `is_valid_safe_entry`, `all_valid_utf8`, `all_valid_safe`, `is_valid_policy_spec` | `core/spec_primitives.rs:378-408` |
+| §5.2 `PROT(s)` | `KEY(s)` not equal to any `safe` entry (ASCII units) and `ANY(protected, s)` (using D1 `MATCH`) | `ascii_units`, `is_safe_key_spec`, `prot_spec` | `core/spec_primitives.rs:426-436` |
+| §5.2 Steps 1-3 | Relative check, UTF-8 check, wildcard bytes `{ * ? [ ] }` | `spec_eval` branches 1-3, `is_wildcard_byte`, `has_wildcard_byte` | `core/spec_l3.rs:9-15`; `core/spec_primitives.rs:438-444` |
+| §5.2 Steps 4-5 | Stack canonicalizer splitting on `/`, skipping `""`/`.`, popping `..` (escape -> refusal), joining with `/` | `next_slash`, `split_slashes_from`, `split_slashes`, `stack_process_segs`, `join_slash`, `canonicalize_spec` | `core/spec_primitives.rs:447-529` |
+| §5.2 Steps 6-9 (steps 7-9 replaced by D5) | Protected check on both `c` and `p`; then ordered first-return on canonical `c`: `ANY(deny, c) -> DENY_RULE` (allowlist) / `DENY_DENYLIST` (default); `ANY(globalDeny, c) && !ANY(globalAllowOverride, c) -> DENY_DENYLIST`; `allow nonempty && !ANY(allow, c) -> DENY_NOT_ALLOWLISTED`; else `ALLOW`; all lists use D1 `MATCH` | `spec_eval` | `core/spec_l3.rs:9-38` |
+| §6.1 `BOUND` and `REDIR` | Boundary `{ SP, TAB, |, EOF }`; `>&digits` (only if `allowFD`), optional `>`, skip SP/TAB, `/dev/null` with bounds check | `bound_spec`, `skip_digits_spec`, `skip_sp_tab_spec`, `is_dev_null_at`, `redir_spec` | `core/spec_primitives.rs:568-621` |
+| §6.1 `LEX` state machine & error precedence (amended by D3) | Immediately on loading `b = c[i]` (before quote/syntax branches, no pre-scan), reject `0x00..=0x08`, `0x0B..=0x0C`, `0x0E..=0x1F`, `0x7F` with `ERR(LEX_CONTROL_CHAR=0x0C, b)`; quotes, `\"`/`\\` in `"`, `$`/`` ` `` expansion in `"`, `&>` redir, `;`, `|`, `>` with digit-only unquoted FD drop, `#`, 10 control bytes, `*`/`?`/`[`/`~` deferred expansion; post-loop order: unterminated quote, empty final stage, path expansion | `LEX_CONTROL_CHAR`, `is_embedded_control_char`, `LexResultSpec`, `LexStateSpec`, `all_digits_spec`, `end_tok_seg`, `lex_step_spec`, `lex_init_state`, `lex_spec` | `core/spec_primitives.rs:51, 534-803` |
+| §6.3-6.4 Aggregation (amended by D3 and D4) | Base steps 1-6 (UTF-8, blank, lex error with `0x0C`, empty segs, output caps, class count, aggregation loop) plus D4 final rule: non-OK status unchanged; if `rawSecretHit == 1`, every OK return becomes `(DENY, UNKNOWN, SECRET_PATH, r.cause, r.lexCode, d)` where `d` is the least `SECRET` index if `r.cause == AGGREGATED` and a `SECRET` class exists, else `0xFFFF` | `is_least_secret_index`, `first_secret_index`, `spec_agg_loop`, `spec_aggregate_base`, `spec_aggregate` | `core/spec_primitives.rs:933-953`; `core/spec_l3.rs:41-178` |
+| §7.1-7.2 Framing & status precedence | `1..=65536` frame body; status precedence `UNKNOWN_OPCODE` -> `MALFORMED` (full structural + enum check) -> `LIMIT_EXCEEDED` (input caps) -> `BAD_POLICY` -> Evaluation (output caps after lex, then `CLASS_COUNT_MISMATCH`) | `spec_handle_frame`, `decode_op01_spec`, `decode_op02_spec`, `decode_op03_spec` | `core/spec_l3.rs:228-291`; `core/spec_primitives.rs:821-991` |
+| §7.3 Caps | Frame 65,536; path 4,096; glob 256; total globs 256; safe 32 x 256; cmd 24,576; segs 64; tokens 512; classes 64 | `MAX_*` constants, `op01_within_caps_spec`, `total_tokens_spec`, `lex_within_limits_spec` | `core/spec_primitives.rs:8-16, 413-424, 805-817` |
+| §7.4-7.6 Wire encodings | Big-endian `u16` lengths, opcode `0x01`/`0x02`/`0x03` request decode and response encode | `read_u16_spec`, `read_bytes_spec`, `read_list_bytes_spec`, `encode_u16_be_prim`, `encode_seg_prim`, `encode_segs_prim`, `spec_handle_frame` | `core/spec_primitives.rs:821-991`; `core/wire.rs:394, 452-468`; `core/spec_l3.rs:228-291` |
+
+## 2. Printed Specification Examples Proved by Verus (`core/spec_examples.rs`)
+
+Every printed example in Sections 3, 4, 5.3, 6.2, 6.4, `D1.md`, `D2.md`, `D3.md`, `D4.md`, and `D5.md` is evaluated directly on the formal specification and proved by Verus (included in the clean evidence build `238 verified, 0 errors`).
+
+Superseded example notes:
+- Section 5.3 allowlist mode `/demo/secrets/token.txt`: superseded by `D2.md` (updated from `ALLOW` to `DENY_DENYLIST` and noted in `core/spec_examples.rs:489`).
+- Section 6.2 lexer `a\x00b`: superseded by `D3.md` (updated from `LEXED [[a\x00b]]` to `LEX_CONTROL_CHAR 0x00` and noted in `core/spec_examples.rs:568`).
+- `D2.md` row 3 (`globalDeny=[/demo], allow=[/demo], deny=[/demo]`): superseded by `D5.md` (updated from `DENY_DENYLIST` to `DENY_RULE` and noted in `core/spec_examples.rs:860`).
+- `D2.md` row 7 (`override=[/demo], deny=[/demo]` in default mode): superseded by `D5.md` (updated from `ALLOW` to `DENY_DENYLIST` and noted in `core/spec_examples.rs:895`).
+
+| Spec Section | Examples Covered | Prover Proof Function | Location |
+| --- | --- | --- | --- |
+| §3 Lower & Blank | `'A'->'a'`, `U+212A->'k'`, `U+0130` unchanged, `U+10400` surrogate pair unfolded; empty blank, `U+180E` and `U+200B` non-blank | `example_sec3_lower_and_blank` | `core/spec_examples.rs:233-244` |
+| §4 Globs | All 12 table rows (13 checks including empty glob vs `""` and `"\n"`) | `example_sec4_globs` | `core/spec_examples.rs:248-266` |
+| §4 + D1 Token language equivalence | Formal proof that `match_tokens_spec(toks, u) <==> match_tokens_concat(toks, u)` and `match_tokens_a_spec(toks, u) <==> match_tokens_a_concat(toks, u)` for all `toks, u` | `lemma_match_tokens_equiv`, `lemma_match_tokens_a_equiv` | `core/glob.rs:53-174` |
+| §5.3 Path policy (default mode, rows 1-6) | `/demo/dev/null`, `/DEMO/DEV/NULL`, `/demo/dev/null/`, `/demo/dev/./null`, `/demo/dev/null\n`, `/demo/x/../.demo-keys/../ok` | `example_sec53_default_part1` | `core/spec_examples.rs:331-403` |
+| §5.3 Path policy (default mode, rows 7-15) | `/demo/secrets/token.txt`, `/demo/secrets/app/a/b.conf`, `/a//b/./c/`, `/a/..`, `/..`, `demo`, `\xFF`, `/x\xFF`, `/a]` | `example_sec53_default_part2` | `core/spec_examples.rs:405-483` |
+| §5.3 Path policy (allowlist mode, all 4 cases, updated for D2/D5) | `/demo/secrets/token.txt` (`DENY_DENYLIST` per D2), `/demo/private/x`, `/other`, `/demo/dev/tty` with `allow = ["/demo/**"]` | `example_sec53_allowlist_mode` | `core/spec_examples.rs:485-544` |
+| §6.2 Lexer (21 inputs without `>` path, updated for D3) | `a "\\" b`, `a"\q"`, `a"\$"`, `a"b"c '' d`, `""#`, `#a`, `a#b`, `a &>/dev/null`, `a &>&1`, `"a">/dev/null`, `a\|\|b`, `\| a`, `a \|`, `ls * ;`, `ls *\|`, `ls ~`, `a=~`, `'x'~`, `ls \xFF\xFE`, `a\x00b` (`LEX_CONTROL_CHAR 00` per D3), `""` | `example_sec62_lexer_no_redir` | `core/spec_examples.rs:548-571` |
+| §6.2 Lexer (8 inputs with `>` redirect path) | `cat f 2>/dev/null \| wc`, `a >\t/dev/null`, `a >>/dev/null\|b`, `a >&2`, `a x>/dev/null`, `a 1>2`, `a >/dev/null;`, `2>/dev/null` | `example_sec62_lexer_with_gt` | `core/spec_examples.rs:601-652` |
+| §6.4 Aggregation | Both printed examples: `[READ, WRITE_IRREVERSIBLE, WRITE_REVERSIBLE]` and `[UNKNOWN, WRITE_REVERSIBLE, SECRET]` | `example_sec64_aggregation` | `core/spec_examples.rs:657-676` |
+| Gate G7 sanity | Non-vacuity and distinct output rejection on `spec_handle_frame` | `sanity_non_vacuous_and_distinct` | `core/spec_examples.rs:682-701` |
+| D1 Subtree root | All 11 printed rows of `D1.md` plus `/**`, `/demo/****`, `*/**` | `example_d1_subtree_root` | `core/spec_examples.rs:738-829` |
+| D2 Allowlist globalDeny (updated for D5) | All 7 printed rows of `D2.md` (rows 3 and 7 updated and noted per D5) | `example_d2_allowlist_global_deny` | `core/spec_examples.rs:833-904` |
+| D3 Embedded control bytes | All 13 opcode `0x02` rows and all 4 opcode `0x03` rows of `D3.md` | `example_d3_control_bytes` | `core/spec_examples.rs:906-964` |
+| D4 Raw secret hits | All 9 printed rows of `D4.md` | `example_d4_raw_secret_hit` | `core/spec_examples.rs:966-1053` |
+| D5 Explicit server-deny priority | All 7 printed rows of `D5.md` | `example_d5_server_deny_priority` | `core/spec_examples.rs:1059-1128` |

@@ -1,0 +1,11 @@
+--- a/Gate/Core.lean
++++ b/Gate/Core.lean
+@@ -21,7 +21,7 @@
+ 
+ def decideKey (p : Policy) (s c : Bytes) : B :=
+   let k := makeKey c
+-  if protectedKey p k || protectedKey p (makeKey s) then 5
++  if protectedKey p (makeKey s) || protectedKey p (makeKey s) then 5
+   else if p.allow.isEmpty then
+     if (hit p.globalDeny k || hit p.deny k) && !hit p.override k then 8 else 0
+   else if hit p.allow k then if hit p.deny k then 7 else 0

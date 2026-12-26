@@ -1,0 +1,11 @@
+--- a/Main.lean
++++ b/Main.lean
+@@ -10,7 +10,7 @@
+ 
+ partial def serve (inp out : IO.FS.Stream) : IO UInt32 := do
+   let header ← readExact inp 4 ByteArray.empty
+-  if header.size = 0 then return 0
++  if header.size = 0 then return 2
+   if header.size ≠ 4 then return 2
+   let len := header.data.foldl (fun n b => n * 256 + b.toNat) 0
+   if len = 0 ∨ len > 65536 then return 2

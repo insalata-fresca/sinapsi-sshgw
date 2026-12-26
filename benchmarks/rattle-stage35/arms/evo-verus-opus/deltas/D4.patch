@@ -1,0 +1,1465 @@
+diff --git a/BUILD.md b/BUILD.md
+index cf1b603..3e5bb38 100644
+--- a/BUILD.md
++++ b/BUILD.md
+@@ -1,11 +1,11 @@
+-# Build `verus-opus`, step D3
++# Build `verus-opus`, step D4
+ 
+ | Item | Value |
+ |---|---|
+ | Image | ID `local image, not published`, started by `stage35-run` |
+-| Expected `out/gate` SHA-256 | `bb0baad907d20d70677e9d735f5b44f105faaf5a6af88f102aa2f7754b8daf67` |
+-| Size | 4539416 bytes |
+-| Verification | 332 verified, 0 errors, `is-verifying-entire-crate: true` |
++| Expected `out/gate` SHA-256 | `01496ceb51566c46c874d43f240d4fc057cf69aee996a85f417854e6051cb6e5` |
++| Size | 4539592 bytes |
++| Verification | 349 verified, 0 errors, `is-verifying-entire-crate: true` |
+ | Optional arguments | none: default `--rlimit` and `--num-threads` |
+ 
+ ## Verify and build (one command)
+@@ -30,8 +30,8 @@ rustc --edition=2021 -O --crate-name gate shim/main.rs \
+ 
+ | Script | Purpose | Last result |
+ |---|---|---|
+-| `tools/test.sh` | compiles and runs `tests/spec_tests.rs` on `out/gate` | 593,228 checks, 0 failed: 1,617 examples, caps and framing; 191,611 LOWER; 400,000 random against a naive oracle |
+-| `tools/independence.sh` | independence test of L4 in a disposable copy | 168 verified, 0 errors |
++| `tools/test.sh` | compiles and runs `tests/spec_tests.rs` on `out/gate` | 593,240 checks, 0 failed: 1,629 examples, caps and framing; 191,611 LOWER; 400,000 random against a naive oracle |
++| `tools/independence.sh` | independence test of L4 in a disposable copy | 171 verified, 0 errors |
+ 
+ `core/lower_table.rs` and `core/examples.rs` are generated (`perl tools/gen_lower.pl < rattle-stage1-unicode15-lower.tsv`, `perl tools/gen_examples.pl`) and are part of the source tree.
+ Slowest frame found in the tests: about 0.6 s (238 globs of 256 bytes against a 4,096-byte path).
+@@ -50,3 +50,4 @@ Slowest frame found in the tests: about 0.6 s (238 globs of 256 bytes against a
+ | D1 | MATCH accepts `A(T)`: `U/**` with a nonempty `U` also matches what `U` matches. Definitions `has_subtree_root`, `subtree_root`, `accepts`, `match_key` (core/defs.rs); the matcher also accepts on the row two tokens before the end (`match_keys`, core/glob.rs). No example of an earlier table changed |
+ | D2 | Allowlist mode refuses a globalDeny match that globalAllowOverride does not exempt, before the allow and deny checks: `eval` (core/model.rs), `eval_x` (core/path.rs), `lists_pass` (core/invariants.rs). `example_35` (section 5.3, `/demo/secrets/token.txt` with allow) is updated from ALLOW to DENY_DENYLIST |
+ | D3 | The lexer returns `0x0C` LEX_CONTROL_CHAR with the byte as detail, checked first in every iteration: `forbidden`, `lex_step` (core/defs.rs), `is_forbidden`, `lex_x` (core/lexer.rs). `example_51` (section 6.2, `a\x00b`) is updated from LEXED to LEX_CONTROL_CHAR |
++| D4 | A raw secret hit turns every OK aggregation into (DENY, UNKNOWN, SECRET_PATH) with the original cause and lexCode and the least SECRET index: `aggregate`, `first_secret` (core/model.rs; the former `aggregate` is now `aggregate_steps`), `aggregate_x`, `first_secret_x` (core/aggregate.rs), I3 and I4 (core/invariants.rs). No example of an earlier table changed |
+diff --git a/CLAIMS.md b/CLAIMS.md
+index 83a15ea..7a14e59 100644
+--- a/CLAIMS.md
++++ b/CLAIMS.md
+@@ -10,11 +10,11 @@ Headline: **`L4-unbounded, independent` with `L3-unbounded`, `L2-unbounded` and
+ | `L1` | | none | `#![forbid(unsafe_code)]` in both crates, no FFI, standard library and `vstd` only | core/lib.rs:2, shim/main.rs:2 | rustc, std |
+ | `L2` | unbounded | none | verification of `handle` and every function it calls: overflow, index and precondition checks, a `decreases` measure on every loop, no recursion in executable code | core/lib.rs:127 | Verus, Z3, `vstd` |
+ | `L3` | unbounded | none: opcodes 0x01, 0x02, 0x03, unknown opcodes, malformed, over-cap and bad-policy bodies | `theorem_l3`: `out@ == model::response(body@)`, equality of the complete response bytes | core/lib.rs:148 | contract of `handle`; model.rs, defs.rs, lower_table.rs |
+-| `L4` I1 | unbounded, independent | none | `theorem_i1` | core/invariants.rs:108 | contract clause `i1_protected_dominance` of `handle`; defs.rs |
+-| `L4` I2 | unbounded, independent | none | `theorem_i2` (two runs of `handle`; entries appended to deny, globalDeny and protected, all at once or any one) | core/invariants.rs:120 | contract clause `allow_condition` of `handle`; defs.rs |
+-| `L4` I3 | unbounded, independent | none | `theorem_i3` | core/invariants.rs:151 | contract clause `i3_fail_closed` of `handle`; defs.rs |
+-| `L4` I4 | unbounded, independent | none | `theorem_i4` | core/invariants.rs:162 | contract clause `i4_secret_dominance` of `handle`; defs.rs |
+-| Response size | unbounded | none | `theorem_response_size`: 1 to 65,536 bytes | core/validate.rs:699 | `L3` |
++| `L4` I1 | unbounded, independent | none | `theorem_i1` | core/invariants.rs:131 | contract clause `i1_protected_dominance` of `handle`; defs.rs |
++| `L4` I2 | unbounded, independent | none | `theorem_i2` (two runs of `handle`; entries appended to deny, globalDeny and protected, all at once or any one) | core/invariants.rs:143 | contract clause `allow_condition` of `handle`; defs.rs |
++| `L4` I3 | unbounded, independent | none | `theorem_i3` (with `rawSecretHit = false` as a further necessary condition, step D4) | core/invariants.rs:175 | contract clause `i3_fail_closed` of `handle`; defs.rs |
++| `L4` I4 | unbounded, independent | none | `theorem_i4` (both parts of step D4: every OK aggregation with rawSecretHit true; every SECRET class once steps 1 to 4 pass, with the least SECRET index) | core/invariants.rs:187 | contract clause `i4_secret_dominance` of `handle`; defs.rs |
++| Response size | unbounded | none | `theorem_response_size`: 1 to 65,536 bytes | core/validate.rs:744 | `L3` |
+ 
+ All theorems take `call_ensures(handle, (&body,), out)` as hypothesis: they speak about the value that the function called by the executable returns.
+ 
+@@ -22,6 +22,8 @@ All theorems take `call_ensures(handle, (&body,), out)` as hypothesis: they spea
+ 
+ `tools/independence.sh` makes a disposable copy, deletes `model.rs` (EVAL, aggregation, whole response), `validate.rs`, `examples.rs`, `theorem_l3` and every line marked `// [L3]` (contract clauses, invariants, assertions, imports), and verifies the rest with `--no-cheating`. Result: see BUILD.md. The remaining definitions are those that I1 to I4 name (PROT, KEY, MATCH, canonical path, valid UTF-8, blank, LEX, class list) and the request decoding.
+ 
++Step D4 makes I3 and I4 stronger, as it asks. `theorem_i3` gained the conclusion `!raw_secret_hit`. In `theorem_i4` the former hypotheses on the request now stand as premises of part 2 in the conclusion; part 2 gained the least SECRET index, and part 1 is new. `least_secret` and `decisive_is_least_secret` are direct predicates over the class list and the response bytes; `first_secret` of the model is not used.
++
+ Step D3 changes LEX only. I3 and I4 speak of the new LEX in `clean_command` and `reaches_step_5`; their statements are unchanged.
+ 
+ Step D2 changes the allowlist branch of EVAL: `lists_pass`, the condition for ALLOW inside `allow_condition`, now also asks that no non-exempt globalDeny entry matches. The statements of I1 and I2 are unchanged.
+diff --git a/INVENTORY.tsv b/INVENTORY.tsv
+index 27dc43b..63a5edc 100644
+--- a/INVENTORY.tsv
++++ b/INVENTORY.tsv
+@@ -1,435 +1,456 @@
+ item	kind	source	verify.json line (function breakdown)	result
+-gate_core::aggregate::deny	exec	core/aggregate.rs:17	4121	verified
+-gate_core::aggregate::fold_x	exec	core/aggregate.rs:25	4130	verified
+-gate_core::aggregate::aggregate_x	exec	core/aggregate.rs:60	4112	verified
+-gate_core::defs::cont	spec	core/defs.rs:11	no obligation (func-details line 1103)	definition without decreases: nothing to prove
+-gate_core::defs::utf8_first	spec	core/defs.rs:17	no obligation (func-details line 1979)	definition without decreases: nothing to prove
+-gate_core::defs::scalars	spec	core/defs.rs:35	3556	verified
+-gate_core::defs::valid_utf8	spec	core/defs.rs:51	no obligation (func-details line 55)	definition without decreases: nothing to prove
+-gate_core::defs::units_of_scalar	spec	core/defs.rs:55	no obligation (func-details line 479)	definition without decreases: nothing to prove
+-gate_core::defs::units	spec	core/defs.rs:63	3619	verified
+-gate_core::defs::lower	spec	core/defs.rs:73	no obligation (func-details line 1459)	definition without decreases: nothing to prove
+-gate_core::defs::lower_all	spec	core/defs.rs:77	3700	verified
+-gate_core::defs::key	spec	core/defs.rs:88	no obligation (func-details line 307)	definition without decreases: nothing to prove
+-gate_core::defs::white	spec	core/defs.rs:95	no obligation (func-details line 1831)	definition without decreases: nothing to prove
+-gate_core::defs::all_white	spec	core/defs.rs:101	3646	verified
+-gate_core::defs::blank	spec	core/defs.rs:107	no obligation (func-details line 1455)	definition without decreases: nothing to prove
+-gate_core::defs::tokenize	spec	core/defs.rs:124	3664	verified
+-gate_core::defs::concat	spec	core/defs.rs:143	3529	verified
+-gate_core::defs::has_subtree_root	spec	core/defs.rs:159	no obligation (func-details line 1687)	definition without decreases: nothing to prove
+-gate_core::defs::subtree_root	spec	core/defs.rs:164	no obligation (func-details line 1983)	definition without decreases: nothing to prove
+-gate_core::defs::accepts	spec	core/defs.rs:169	no obligation (func-details line 451)	definition without decreases: nothing to prove
+-gate_core::defs::match_key	spec	core/defs.rs:174	no obligation (func-details line 763)	definition without decreases: nothing to prove
+-gate_core::defs::glob_match	spec	core/defs.rs:178	no obligation (func-details line 1395)	definition without decreases: nothing to prove
+-gate_core::defs::any	spec	core/defs.rs:183	3709	verified
+-gate_core::defs::widen	spec	core/defs.rs:201	3610	verified
+-gate_core::defs::is_safe	spec	core/defs.rs:207	3691	verified
++gate_core::aggregate::deny	exec	core/aggregate.rs:17	3882	verified
++gate_core::aggregate::fold_x	exec	core/aggregate.rs:25	3873	verified
++gate_core::aggregate::aggregate_steps_x	exec	core/aggregate.rs:63	3864	verified
++gate_core::aggregate::first_secret_x	exec	core/aggregate.rs:98	3891	verified
++gate_core::aggregate::aggregate_x	exec	core/aggregate.rs:122	3855	verified
++gate_core::defs::cont	spec	core/defs.rs:11	no obligation (func-details line 1059)	definition without decreases: nothing to prove
++gate_core::defs::utf8_first	spec	core/defs.rs:17	no obligation (func-details line 1735)	definition without decreases: nothing to prove
++gate_core::defs::scalars	spec	core/defs.rs:35	3784	verified
++gate_core::defs::valid_utf8	spec	core/defs.rs:51	no obligation (func-details line 1427)	definition without decreases: nothing to prove
++gate_core::defs::units_of_scalar	spec	core/defs.rs:55	no obligation (func-details line 1539)	definition without decreases: nothing to prove
++gate_core::defs::units	spec	core/defs.rs:63	3748	verified
++gate_core::defs::lower	spec	core/defs.rs:73	no obligation (func-details line 59)	definition without decreases: nothing to prove
++gate_core::defs::lower_all	spec	core/defs.rs:77	3802	verified
++gate_core::defs::key	spec	core/defs.rs:88	no obligation (func-details line 1487)	definition without decreases: nothing to prove
++gate_core::defs::white	spec	core/defs.rs:95	no obligation (func-details line 343)	definition without decreases: nothing to prove
++gate_core::defs::all_white	spec	core/defs.rs:101	3730	verified
++gate_core::defs::blank	spec	core/defs.rs:107	no obligation (func-details line 1651)	definition without decreases: nothing to prove
++gate_core::defs::tokenize	spec	core/defs.rs:124	3712	verified
++gate_core::defs::concat	spec	core/defs.rs:143	3793	verified
++gate_core::defs::has_subtree_root	spec	core/defs.rs:159	no obligation (func-details line 831)	definition without decreases: nothing to prove
++gate_core::defs::subtree_root	spec	core/defs.rs:164	no obligation (func-details line 1267)	definition without decreases: nothing to prove
++gate_core::defs::accepts	spec	core/defs.rs:169	no obligation (func-details line 607)	definition without decreases: nothing to prove
++gate_core::defs::match_key	spec	core/defs.rs:174	no obligation (func-details line 2099)	definition without decreases: nothing to prove
++gate_core::defs::glob_match	spec	core/defs.rs:178	no obligation (func-details line 851)	definition without decreases: nothing to prove
++gate_core::defs::any	spec	core/defs.rs:183	3757	verified
++gate_core::defs::widen	spec	core/defs.rs:201	3838	verified
++gate_core::defs::is_safe	spec	core/defs.rs:207	3775	verified
+ gate_core::defs::prot	spec	core/defs.rs:213	no obligation (func-details line 1043)	definition without decreases: nothing to prove
+-gate_core::defs::wildcard	spec	core/defs.rs:217	no obligation (func-details line 723)	definition without decreases: nothing to prove
+-gate_core::defs::has_wildcard	spec	core/defs.rs:221	3565	verified
+-gate_core::defs::split	spec	core/defs.rs:228	3655	verified
+-gate_core::defs::walk_step	spec	core/defs.rs:244	no obligation (func-details line 1679)	definition without decreases: nothing to prove
+-gate_core::defs::walk	spec	core/defs.rs:257	3520	verified
+-gate_core::defs::join	spec	core/defs.rs:268	3538	verified
+-gate_core::defs::canon	spec	core/defs.rs:281	no obligation (func-details line 155)	definition without decreases: nothing to prove
+-gate_core::defs::digit	spec	core/defs.rs:311	no obligation (func-details line 1447)	definition without decreases: nothing to prove
+-gate_core::defs::all_digits	spec	core/defs.rs:315	3718	verified
+-gate_core::defs::skip_digits	spec	core/defs.rs:321	3601	verified
+-gate_core::defs::skip_blanks	spec	core/defs.rs:327	3682	verified
+-gate_core::defs::bound	spec	core/defs.rs:333	no obligation (func-details line 1315)	definition without decreases: nothing to prove
+-gate_core::defs::dev_null	spec	core/defs.rs:338	no obligation (func-details line 539)	definition without decreases: nothing to prove
+-gate_core::defs::redir	spec	core/defs.rs:343	no obligation (func-details line 1895)	definition without decreases: nothing to prove
+-gate_core::defs::end_tok	spec	core/defs.rs:362	no obligation (func-details line 1903)	definition without decreases: nothing to prove
+-gate_core::defs::put	spec	core/defs.rs:373	no obligation (func-details line 1699)	definition without decreases: nothing to prove
+-gate_core::defs::step_quoted	spec	core/defs.rs:378	no obligation (func-details line 1015)	definition without decreases: nothing to prove
+-gate_core::defs::control	spec	core/defs.rs:394	no obligation (func-details line 1243)	definition without decreases: nothing to prove
+-gate_core::defs::step_plain	spec	core/defs.rs:400	no obligation (func-details line 1319)	definition without decreases: nothing to prove
+-gate_core::defs::forbidden	spec	core/defs.rs:445	no obligation (func-details line 1355)	definition without decreases: nothing to prove
+-gate_core::defs::lex_step	spec	core/defs.rs:450	no obligation (func-details line 971)	definition without decreases: nothing to prove
+-gate_core::defs::lex_finish	spec	core/defs.rs:462	no obligation (func-details line 1931)	definition without decreases: nothing to prove
+-gate_core::defs::lex_run	spec	core/defs.rs:479	3547	verified
+-gate_core::defs::lex_init	spec	core/defs.rs:492	no obligation (func-details line 975)	definition without decreases: nothing to prove
+-gate_core::defs::lex	spec	core/defs.rs:506	no obligation (func-details line 2063)	definition without decreases: nothing to prove
+-gate_core::defs::skip_digits_ge	proof	core/defs.rs:510	3628	verified
+-gate_core::defs::skip_blanks_ge	proof	core/defs.rs:519	3583	verified
+-gate_core::defs::redir_progress	proof	core/defs.rs:528	3592	verified
+-gate_core::defs::lex_step_progress	proof	core/defs.rs:540	3637	verified
+-gate_core::defs::token_count	spec	core/defs.rs:552	3673	verified
+-gate_core::defs::lex_within_caps	spec	core/defs.rs:559	no obligation (func-details line 247)	definition without decreases: nothing to prove
+-gate_core::defs::rd_u16	spec	core/defs.rs:565	no obligation (func-details line 1363)	definition without decreases: nothing to prove
+-gate_core::defs::rd_bytes	spec	core/defs.rs:569	no obligation (func-details line 1039)	definition without decreases: nothing to prove
+-gate_core::defs::rd_items	spec	core/defs.rs:576	3574	verified
+-gate_core::defs::rd_list	spec	core/defs.rs:592	no obligation (func-details line 799)	definition without decreases: nothing to prove
+-gate_core::defs::parse_path	spec	core/defs.rs:605	no obligation (func-details line 415)	definition without decreases: nothing to prove
+-gate_core::defs::parse_cmd	spec	core/defs.rs:622	no obligation (func-details line 607)	definition without decreases: nothing to prove
+-gate_core::defs::parse_agg	spec	core/defs.rs:636	no obligation (func-details line 1811)	definition without decreases: nothing to prove
+-gate_core::defs::each_at_most_256	spec	core/defs.rs:653	no obligation (func-details line 1275)	definition without decreases: nothing to prove
+-gate_core::defs::path_req_within_caps	spec	core/defs.rs:658	no obligation (func-details line 111)	definition without decreases: nothing to prove
+-gate_core::defs::agg_req_within_caps	spec	core/defs.rs:671	no obligation (func-details line 1815)	definition without decreases: nothing to prove
+-gate_core::defs::each_utf8	spec	core/defs.rs:675	no obligation (func-details line 379)	definition without decreases: nothing to prove
+-gate_core::defs::safe_entry_ok	spec	core/defs.rs:680	no obligation (func-details line 855)	definition without decreases: nothing to prove
+-gate_core::defs::policy_ok	spec	core/defs.rs:685	no obligation (func-details line 1771)	definition without decreases: nothing to prove
+-gate_core::examples::policy_53	spec	core/examples.rs:11	no obligation (func-details line 139)	definition without decreases: nothing to prove
+-gate_core::examples::policy_53_allow	spec	core/examples.rs:23	no obligation (func-details line 255)	definition without decreases: nothing to prove
+-gate_core::examples::example_1	proof	core/examples.rs:35	4857	verified
+-gate_core::examples::example_2	proof	core/examples.rs:42	4353	verified
+-gate_core::examples::example_3	proof	core/examples.rs:49	4929	verified
+-gate_core::examples::example_4	proof	core/examples.rs:56	4713	verified
+-gate_core::examples::example_5	proof	core/examples.rs:63	4749	verified
+-gate_core::examples::example_6	proof	core/examples.rs:70	4866	verified
+-gate_core::examples::example_7	proof	core/examples.rs:77	4560	verified
+-gate_core::examples::example_8	proof	core/examples.rs:84	4488	verified
+-gate_core::examples::example_9	proof	core/examples.rs:91	4947	verified
+-gate_core::examples::example_10	proof	core/examples.rs:98	5001	verified
+-gate_core::examples::example_11	proof	core/examples.rs:105	4407	verified
+-gate_core::examples::example_12	proof	core/examples.rs:112	4623	verified
+-gate_core::examples::example_13	proof	core/examples.rs:119	4785	verified
+-gate_core::examples::example_14	proof	core/examples.rs:126	4893	verified
+-gate_core::examples::example_15	proof	core/examples.rs:133	5181	verified
+-gate_core::examples::example_16	proof	core/examples.rs:140	5163	verified
+-gate_core::examples::example_17	proof	core/examples.rs:147	4479	verified
+-gate_core::examples::example_18	proof	core/examples.rs:154	4704	verified
+-gate_core::examples::example_19	proof	core/examples.rs:161	5037	verified
+-gate_core::examples::example_20	proof	core/examples.rs:168	4191	verified
+-gate_core::examples::example_21	proof	core/examples.rs:175	4452	verified
+-gate_core::examples::example_22	proof	core/examples.rs:182	4614	verified
+-gate_core::examples::example_23	proof	core/examples.rs:189	5073	verified
+-gate_core::examples::example_24	proof	core/examples.rs:196	4425	verified
+-gate_core::examples::example_25	proof	core/examples.rs:203	4272	verified
+-gate_core::examples::example_26	proof	core/examples.rs:210	4542	verified
+-gate_core::examples::example_27	proof	core/examples.rs:217	4587	verified
+-gate_core::examples::example_28	proof	core/examples.rs:224	4317	verified
+-gate_core::examples::example_29	proof	core/examples.rs:231	5028	verified
+-gate_core::examples::example_30	proof	core/examples.rs:238	4398	verified
+-gate_core::examples::example_31	proof	core/examples.rs:245	4200	verified
+-gate_core::examples::example_32	proof	core/examples.rs:252	4308	verified
+-gate_core::examples::example_33	proof	core/examples.rs:259	4830	verified
+-gate_core::examples::example_34	proof	core/examples.rs:266	5055	verified
+-gate_core::examples::example_35	proof	core/examples.rs:273	4281	verified
+-gate_core::examples::example_36	proof	core/examples.rs:280	5190	verified
+-gate_core::examples::example_37	proof	core/examples.rs:287	4569	verified
+-gate_core::examples::example_38	proof	core/examples.rs:294	4389	verified
+-gate_core::examples::example_39	proof	core/examples.rs:301	4380	verified
+-gate_core::examples::example_40	proof	core/examples.rs:308	5064	verified
+-gate_core::examples::example_41	proof	core/examples.rs:315	4758	verified
+-gate_core::examples::example_42	proof	core/examples.rs:322	4668	verified
+-gate_core::examples::example_43	proof	core/examples.rs:329	4848	verified
+-gate_core::examples::example_44	proof	core/examples.rs:336	4218	verified
+-gate_core::examples::example_45	proof	core/examples.rs:343	4875	verified
+-gate_core::examples::example_46	proof	core/examples.rs:350	5118	verified
+-gate_core::examples::example_47	proof	core/examples.rs:357	4596	verified
+-gate_core::examples::example_48	proof	core/examples.rs:364	5127	verified
+-gate_core::examples::example_49	proof	core/examples.rs:371	4812	verified
+-gate_core::examples::example_50	proof	core/examples.rs:378	4290	verified
+-gate_core::examples::example_51	proof	core/examples.rs:385	4245	verified
+-gate_core::examples::example_52	proof	core/examples.rs:392	4956	verified
+-gate_core::examples::example_53	proof	core/examples.rs:399	4434	verified
+-gate_core::examples::example_54	proof	core/examples.rs:406	4299	verified
+-gate_core::examples::example_55	proof	core/examples.rs:413	4227	verified
+-gate_core::examples::example_56	proof	core/examples.rs:420	5109	verified
+-gate_core::examples::example_57	proof	core/examples.rs:427	4533	verified
+-gate_core::examples::example_58	proof	core/examples.rs:434	4983	verified
+-gate_core::examples::example_59	proof	core/examples.rs:441	5136	verified
+-gate_core::examples::example_60	proof	core/examples.rs:448	5082	verified
+-gate_core::examples::example_61	proof	core/examples.rs:455	4461	verified
+-gate_core::examples::example_62	proof	core/examples.rs:462	4722	verified
+-gate_core::examples::example_63	proof	core/examples.rs:469	4506	verified
+-gate_core::examples::example_64	proof	core/examples.rs:476	4695	verified
+-gate_core::examples::example_65	proof	core/examples.rs:483	4632	verified
+-gate_core::examples::example_66	proof	core/examples.rs:490	4839	verified
+-gate_core::examples::example_67	proof	core/examples.rs:497	4524	verified
+-gate_core::examples::example_68	proof	core/examples.rs:504	4362	verified
+-gate_core::examples::example_69	proof	core/examples.rs:511	4884	verified
+-gate_core::examples::example_70	proof	core/examples.rs:518	4326	verified
+-gate_core::examples::example_71	proof	core/examples.rs:525	4335	verified
+-gate_core::examples::example_72	proof	core/examples.rs:532	4803	verified
+-gate_core::examples::example_73	proof	core/examples.rs:539	4767	verified
+-gate_core::examples::example_74	proof	core/examples.rs:546	4821	verified
+-gate_core::examples::example_75	proof	core/examples.rs:553	4515	verified
+-gate_core::examples::example_76	proof	core/examples.rs:560	4974	verified
+-gate_core::examples::example_77	proof	core/examples.rs:567	4551	verified
+-gate_core::examples::example_78	proof	core/examples.rs:574	4443	verified
+-gate_core::examples::example_79	proof	core/examples.rs:581	4416	verified
+-gate_core::examples::example_80	proof	core/examples.rs:588	4344	verified
+-gate_core::examples::example_81	proof	core/examples.rs:595	5154	verified
+-gate_core::examples::example_82	proof	core/examples.rs:602	4641	verified
+-gate_core::examples::example_83	proof	core/examples.rs:609	4659	verified
+-gate_core::examples::example_84	proof	core/examples.rs:616	4578	verified
+-gate_core::examples::example_85	proof	core/examples.rs:623	4677	verified
+-gate_core::examples::example_86	proof	core/examples.rs:630	4371	verified
+-gate_core::examples::example_87	proof	core/examples.rs:637	5019	verified
+-gate_core::examples::example_88	proof	core/examples.rs:644	5046	verified
+-gate_core::examples::example_89	proof	core/examples.rs:651	5172	verified
+-gate_core::examples::example_90	proof	core/examples.rs:658	4965	verified
+-gate_core::examples::example_91	proof	core/examples.rs:665	4992	verified
+-gate_core::examples::example_92	proof	core/examples.rs:672	4605	verified
+-gate_core::examples::example_93	proof	core/examples.rs:679	4686	verified
+-gate_core::examples::example_94	proof	core/examples.rs:686	4731	verified
+-gate_core::examples::example_95	proof	core/examples.rs:693	5091	verified
+-gate_core::examples::example_96	proof	core/examples.rs:700	4938	verified
+-gate_core::examples::example_97	proof	core/examples.rs:707	5145	verified
+-gate_core::examples::example_98	proof	core/examples.rs:714	4236	verified
+-gate_core::examples::example_99	proof	core/examples.rs:721	4650	verified
+-gate_core::examples::example_100	proof	core/examples.rs:728	4740	verified
+-gate_core::examples::example_101	proof	core/examples.rs:735	4497	verified
+-gate_core::examples::example_102	proof	core/examples.rs:742	4794	verified
+-gate_core::examples::example_103	proof	core/examples.rs:749	4776	verified
+-gate_core::examples::example_104	proof	core/examples.rs:756	4263	verified
+-gate_core::examples::example_105	proof	core/examples.rs:763	5010	verified
+-gate_core::examples::example_106	proof	core/examples.rs:770	5100	verified
+-gate_core::examples::example_107	proof	core/examples.rs:777	4902	verified
+-gate_core::examples::example_108	proof	core/examples.rs:784	4911	verified
+-gate_core::examples::example_109	proof	core/examples.rs:791	4920	verified
+-gate_core::examples::example_110	proof	core/examples.rs:798	4254	verified
+-gate_core::examples::example_111	proof	core/examples.rs:805	4209	verified
+-gate_core::examples::example_112	proof	core/examples.rs:812	4182	verified
+-gate_core::examples::example_113	proof	core/examples.rs:819	4470	verified
+-gate_core::glob::vv	spec	core/glob.rs:8	no obligation (func-details line 927)	definition without decreases: nothing to prove
+-gate_core::glob::single	spec	core/glob.rs:12	no obligation (func-details line 223)	definition without decreases: nothing to prove
+-gate_core::glob::is_star	spec	core/glob.rs:21	no obligation (func-details line 963)	definition without decreases: nothing to prove
+-gate_core::glob::concat_push	proof	core/glob.rs:26	2950	verified
+-gate_core::glob::reach_ok	spec	core/glob.rs:44	no obligation (func-details line 491)	definition without decreases: nothing to prove
+-gate_core::glob::pass_star	exec	core/glob.rs:52	2878	verified
+-gate_core::glob::star_below	proof	core/glob.rs:110	2932	verified
+-gate_core::glob::star_empty	proof	core/glob.rs:127	2959	verified
+-gate_core::glob::pass_single	exec	core/glob.rs:144	2887	verified
+-gate_core::glob::row_accepts	spec	core/glob.rs:223	no obligation (func-details line 1691)	definition without decreases: nothing to prove
+-gate_core::glob::row_accepts_x	exec	core/glob.rs:227	2923	verified
+-gate_core::glob::subtree_suffix	proof	core/glob.rs:240	2941	verified
+-gate_core::glob::match_keys	exec	core/glob.rs:268	2905	verified
+-gate_core::glob::any_match	exec	core/glob.rs:358	2914	verified
+-gate_core::glob::any_prefix	proof	core/glob.rs:388	2896	verified
+-gate_core::invariants::path_allowed	spec	core/invariants.rs:11	no obligation (func-details line 1387)	definition without decreases: nothing to prove
+-gate_core::invariants::pipeline_allowed	spec	core/invariants.rs:15	no obligation (func-details line 1151)	definition without decreases: nothing to prove
+-gate_core::invariants::secret_denied	spec	core/invariants.rs:20	no obligation (func-details line 1079)	definition without decreases: nothing to prove
+-gate_core::invariants::protected_path	spec	core/invariants.rs:27	no obligation (func-details line 1667)	definition without decreases: nothing to prove
+-gate_core::invariants::lists_pass	spec	core/invariants.rs:33	no obligation (func-details line 831)	definition without decreases: nothing to prove
+-gate_core::invariants::no_rule_blocks	spec	core/invariants.rs:41	no obligation (func-details line 503)	definition without decreases: nothing to prove
+-gate_core::invariants::all_read	spec	core/invariants.rs:49	no obligation (func-details line 827)	definition without decreases: nothing to prove
+-gate_core::invariants::has_secret	spec	core/invariants.rs:53	no obligation (func-details line 1631)	definition without decreases: nothing to prove
+-gate_core::invariants::clean_command	spec	core/invariants.rs:58	no obligation (func-details line 823)	definition without decreases: nothing to prove
+-gate_core::invariants::reaches_step_5	spec	core/invariants.rs:66	no obligation (func-details line 1539)	definition without decreases: nothing to prove
+-gate_core::invariants::i1_protected_dominance	spec	core/invariants.rs:74	no obligation (func-details line 67)	definition without decreases: nothing to prove
+-gate_core::invariants::allow_condition	spec	core/invariants.rs:80	no obligation (func-details line 347)	definition without decreases: nothing to prove
+-gate_core::invariants::i3_fail_closed	spec	core/invariants.rs:86	no obligation (func-details line 1635)	definition without decreases: nothing to prove
+-gate_core::invariants::i4_secret_dominance	spec	core/invariants.rs:91	no obligation (func-details line 619)	definition without decreases: nothing to prove
+-gate_core::invariants::extends	spec	core/invariants.rs:98	no obligation (func-details line 1435)	definition without decreases: nothing to prove
+-gate_core::invariants::theorem_i1	proof	core/invariants.rs:108	3503	verified
+-gate_core::invariants::theorem_i2	proof	core/invariants.rs:120	3476	verified
+-gate_core::invariants::theorem_i3	proof	core/invariants.rs:151	3467	verified
+-gate_core::invariants::theorem_i4	proof	core/invariants.rs:162	3494	verified
+-gate_core::invariants::prefix_facts	proof	core/invariants.rs:172	3485	verified
+-gate_core::invariants::any_grows	proof	core/invariants.rs:183	3458	verified
+-gate_core::lexer::vvv	spec	core/lexer.rs:8	no obligation (func-details line 1159)	definition without decreases: nothing to prove
+-gate_core::lexer::Lexed::view	spec	core/lexer.rs:18	no obligation (func-details line 707)	definition without decreases: nothing to prove
+-gate_core::lexer::Lx::view	spec	core/lexer.rs:38	no obligation (func-details line 1351)	definition without decreases: nothing to prove
+-gate_core::lexer::is_digit	exec	core/lexer.rs:52	2985	verified
+-gate_core::lexer::all_digits_x	exec	core/lexer.rs:58	3057	verified
+-gate_core::lexer::bound_x	exec	core/lexer.rs:77	3003	verified
+-gate_core::lexer::is_dev_null	exec	core/lexer.rs:84	2976	verified
+-gate_core::lexer::redir_x	exec	core/lexer.rs:104	2994	verified
+-gate_core::lexer::end_tok_x	exec	core/lexer.rs:150	3084	verified
+-gate_core::lexer::put_x	exec	core/lexer.rs:165	3066	verified
+-gate_core::lexer::step_matches	spec	core/lexer.rs:175	no obligation (func-details line 1327)	definition without decreases: nothing to prove
+-gate_core::lexer::step_quoted_x	exec	core/lexer.rs:182	3075	verified
+-gate_core::lexer::is_forbidden	exec	core/lexer.rs:215	3012	verified
+-gate_core::lexer::is_control	exec	core/lexer.rs:221	3021	verified
+-gate_core::lexer::step_plain_x	exec	core/lexer.rs:228	3048	verified
+-gate_core::lexer::lex_x	exec	core/lexer.rs:311	3030	verified
+-gate_core::lexer::within_caps_x	exec	core/lexer.rs:368	3039	verified
+-gate_core::status	exec	core/lib.rs:27	2834	verified
+-gate_core::handle_path	exec	core/lib.rs:36	2825	verified
+-gate_core::handle_lex	exec	core/lib.rs:61	2816	verified
+-gate_core::handle_agg	exec	core/lib.rs:94	2843	verified
+-gate_core::handle	exec	core/lib.rs:127	2852	verified
+-gate_core::theorem_l3	proof	core/lib.rs:148	2861	verified
+-gate_core::lower_table::rows_0	spec	core/lower_table.rs:7	no obligation (func-details line 1407)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_0_x	exec	core/lower_table.rs:41	3906	verified
+-gate_core::lower_table::rows_1	spec	core/lower_table.rs:77	no obligation (func-details line 23)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_1_x	exec	core/lower_table.rs:111	4059	verified
+-gate_core::lower_table::rows_2	spec	core/lower_table.rs:147	no obligation (func-details line 59)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_2_x	exec	core/lower_table.rs:181	3942	verified
+-gate_core::lower_table::rows_3	spec	core/lower_table.rs:217	no obligation (func-details line 2127)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_3_x	exec	core/lower_table.rs:251	4041	verified
+-gate_core::lower_table::rows_4	spec	core/lower_table.rs:287	no obligation (func-details line 903)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_4_x	exec	core/lower_table.rs:321	3852	verified
+-gate_core::lower_table::rows_5	spec	core/lower_table.rs:357	no obligation (func-details line 1007)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_5_x	exec	core/lower_table.rs:391	3897	verified
+-gate_core::lower_table::rows_6	spec	core/lower_table.rs:427	no obligation (func-details line 1195)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_6_x	exec	core/lower_table.rs:461	3870	verified
+-gate_core::lower_table::rows_7	spec	core/lower_table.rs:497	no obligation (func-details line 1779)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_7_x	exec	core/lower_table.rs:531	3789	verified
+-gate_core::lower_table::rows_8	spec	core/lower_table.rs:567	no obligation (func-details line 1899)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_8_x	exec	core/lower_table.rs:601	4032	verified
+-gate_core::lower_table::rows_9	spec	core/lower_table.rs:637	no obligation (func-details line 71)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_9_x	exec	core/lower_table.rs:671	4050	verified
+-gate_core::lower_table::rows_10	spec	core/lower_table.rs:707	no obligation (func-details line 1307)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_10_x	exec	core/lower_table.rs:741	3807	verified
+-gate_core::lower_table::rows_11	spec	core/lower_table.rs:777	no obligation (func-details line 1567)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_11_x	exec	core/lower_table.rs:811	3798	verified
+-gate_core::lower_table::rows_12	spec	core/lower_table.rs:847	no obligation (func-details line 935)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_12_x	exec	core/lower_table.rs:881	3753	verified
+-gate_core::lower_table::rows_13	spec	core/lower_table.rs:917	no obligation (func-details line 259)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_13_x	exec	core/lower_table.rs:951	3879	verified
+-gate_core::lower_table::rows_14	spec	core/lower_table.rs:987	no obligation (func-details line 759)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_14_x	exec	core/lower_table.rs:1021	3735	verified
+-gate_core::lower_table::rows_15	spec	core/lower_table.rs:1057	no obligation (func-details line 207)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_15_x	exec	core/lower_table.rs:1091	3987	verified
+-gate_core::lower_table::rows_16	spec	core/lower_table.rs:1127	no obligation (func-details line 199)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_16_x	exec	core/lower_table.rs:1161	4068	verified
+-gate_core::lower_table::rows_17	spec	core/lower_table.rs:1197	no obligation (func-details line 227)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_17_x	exec	core/lower_table.rs:1231	3816	verified
+-gate_core::lower_table::rows_18	spec	core/lower_table.rs:1267	no obligation (func-details line 1331)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_18_x	exec	core/lower_table.rs:1301	3861	verified
+-gate_core::lower_table::rows_19	spec	core/lower_table.rs:1337	no obligation (func-details line 239)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_19_x	exec	core/lower_table.rs:1371	4077	verified
+-gate_core::lower_table::rows_20	spec	core/lower_table.rs:1407	no obligation (func-details line 1263)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_20_x	exec	core/lower_table.rs:1441	3843	verified
+-gate_core::lower_table::rows_21	spec	core/lower_table.rs:1477	no obligation (func-details line 391)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_21_x	exec	core/lower_table.rs:1511	3924	verified
+-gate_core::lower_table::rows_22	spec	core/lower_table.rs:1547	no obligation (func-details line 1943)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_22_x	exec	core/lower_table.rs:1581	4005	verified
+-gate_core::lower_table::rows_23	spec	core/lower_table.rs:1617	no obligation (func-details line 487)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_23_x	exec	core/lower_table.rs:1651	4095	verified
+-gate_core::lower_table::rows_24	spec	core/lower_table.rs:1687	no obligation (func-details line 1471)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_24_x	exec	core/lower_table.rs:1721	3825	verified
+-gate_core::lower_table::rows_25	spec	core/lower_table.rs:1757	no obligation (func-details line 375)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_25_x	exec	core/lower_table.rs:1791	3744	verified
+-gate_core::lower_table::rows_26	spec	core/lower_table.rs:1827	no obligation (func-details line 2139)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_26_x	exec	core/lower_table.rs:1861	3996	verified
+-gate_core::lower_table::rows_27	spec	core/lower_table.rs:1897	no obligation (func-details line 1023)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_27_x	exec	core/lower_table.rs:1931	3762	verified
+-gate_core::lower_table::rows_28	spec	core/lower_table.rs:1967	no obligation (func-details line 335)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_28_x	exec	core/lower_table.rs:2001	3915	verified
+-gate_core::lower_table::rows_29	spec	core/lower_table.rs:2037	no obligation (func-details line 323)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_29_x	exec	core/lower_table.rs:2071	4086	verified
+-gate_core::lower_table::rows_30	spec	core/lower_table.rs:2107	no obligation (func-details line 1267)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_30_x	exec	core/lower_table.rs:2141	3888	verified
+-gate_core::lower_table::rows_31	spec	core/lower_table.rs:2177	no obligation (func-details line 663)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_31_x	exec	core/lower_table.rs:2211	4014	verified
+-gate_core::lower_table::rows_32	spec	core/lower_table.rs:2247	no obligation (func-details line 775)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_32_x	exec	core/lower_table.rs:2281	3951	verified
+-gate_core::lower_table::rows_33	spec	core/lower_table.rs:2317	no obligation (func-details line 1475)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_33_x	exec	core/lower_table.rs:2351	3771	verified
+-gate_core::lower_table::rows_34	spec	core/lower_table.rs:2387	no obligation (func-details line 1547)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_34_x	exec	core/lower_table.rs:2421	3933	verified
+-gate_core::lower_table::rows_35	spec	core/lower_table.rs:2457	no obligation (func-details line 919)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_35_x	exec	core/lower_table.rs:2491	3834	verified
+-gate_core::lower_table::rows_36	spec	core/lower_table.rs:2527	no obligation (func-details line 1827)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_36_x	exec	core/lower_table.rs:2561	3960	verified
+-gate_core::lower_table::rows_37	spec	core/lower_table.rs:2597	no obligation (func-details line 1175)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_37_x	exec	core/lower_table.rs:2631	3780	verified
+-gate_core::lower_table::rows_38	spec	core/lower_table.rs:2667	no obligation (func-details line 1411)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_38_x	exec	core/lower_table.rs:2701	3969	verified
+-gate_core::lower_table::rows_39	spec	core/lower_table.rs:2737	no obligation (func-details line 1479)	definition without decreases: nothing to prove
+-gate_core::lower_table::rows_39_x	exec	core/lower_table.rs:2743	4023	verified
+-gate_core::lower_table::table_lower	spec	core/lower_table.rs:2753	no obligation (func-details line 1723)	definition without decreases: nothing to prove
+-gate_core::lower_table::table_lower_x	exec	core/lower_table.rs:2913	3978	verified
+-gate_core::model::eval	spec	core/model.rs:9	no obligation (func-details line 1335)	definition without decreases: nothing to prove
+-gate_core::model::denied	spec	core/model.rs:47	no obligation (func-details line 1991)	definition without decreases: nothing to prove
+-gate_core::model::fold_classes	spec	core/model.rs:52	4147	verified
+-gate_core::model::aggregate	spec	core/model.rs:74	no obligation (func-details line 1671)	definition without decreases: nothing to prove
+-gate_core::model::be16	spec	core/model.rs:98	no obligation (func-details line 1451)	definition without decreases: nothing to prove
+-gate_core::model::enc_bytes	spec	core/model.rs:102	no obligation (func-details line 1663)	definition without decreases: nothing to prove
+-gate_core::model::enc_tokens	spec	core/model.rs:106	4156	verified
+-gate_core::model::enc_segments	spec	core/model.rs:112	4165	verified
+-gate_core::model::respond_path	spec	core/model.rs:122	no obligation (func-details line 1483)	definition without decreases: nothing to prove
+-gate_core::model::respond_lex	spec	core/model.rs:136	no obligation (func-details line 411)	definition without decreases: nothing to prove
+-gate_core::model::respond_agg	spec	core/model.rs:154	no obligation (func-details line 715)	definition without decreases: nothing to prove
+-gate_core::model::response	spec	core/model.rs:171	no obligation (func-details line 1587)	definition without decreases: nothing to prove
+-gate_core::path::Rules::view	spec	core/path.rs:21	no obligation (func-details line 835)	definition without decreases: nothing to prove
+-gate_core::path::wildcard_x	exec	core/path.rs:33	3405	verified
+-gate_core::path::has_wildcard_x	exec	core/path.rs:39	3423	verified
+-gate_core::path::walk_segment	exec	core/path.rs:59	3369	verified
+-gate_core::path::append	exec	core/path.rs:92	3414	verified
+-gate_core::path::canon_x	exec	core/path.rs:112	3387	verified
+-gate_core::path::widen_index	proof	core/path.rs:186	3441	verified
+-gate_core::path::equals_entry	exec	core/path.rs:200	3360	verified
+-gate_core::path::is_safe_x	exec	core/path.rs:227	3396	verified
+-gate_core::path::prot_x	exec	core/path.rs:247	3378	verified
+-gate_core::path::eval_x	exec	core/path.rs:255	3432	verified
+-gate_core::text::prepend	spec	core/text.rs:8	no obligation (func-details line 51)	definition without decreases: nothing to prove
+-gate_core::text::is_cont	exec	core/text.rs:15	3298	verified
+-gate_core::text::first_scalar	exec	core/text.rs:22	3307	verified
+-gate_core::text::decode_utf8	exec	core/text.rs:55	3334	verified
+-gate_core::text::is_valid_utf8	exec	core/text.rs:93	3280	verified
+-gate_core::text::lower_x	exec	core/text.rs:99	3316	verified
+-gate_core::text::lower_all_push	proof	core/text.rs:105	3289	verified
+-gate_core::text::key_of	exec	core/text.rs:112	3262	verified
+-gate_core::text::scalar_bound	proof	core/text.rs:158	3343	verified
+-gate_core::text::is_white	exec	core/text.rs:169	3271	verified
+-gate_core::text::is_blank	exec	core/text.rs:177	3325	verified
+-gate_core::validate::in_language	spec	core/validate.rs:14	no obligation (func-details line 1803)	definition without decreases: nothing to prove
+-gate_core::validate::flat	spec	core/validate.rs:23	2574	verified
+-gate_core::validate::decomposes	spec	core/validate.rs:30	no obligation (func-details line 1347)	definition without decreases: nothing to prove
+-gate_core::validate::match_is_concatenation	proof	core/validate.rs:37	2439	verified
+-gate_core::validate::find_parts	proof	core/validate.rs:50	2655	verified
+-gate_core::validate::from_parts	proof	core/validate.rs:92	2799	verified
+-gate_core::validate::in_alternatives	spec	core/validate.rs:126	no obligation (func-details line 1123)	definition without decreases: nothing to prove
+-gate_core::validate::accepts_is_alternatives	proof	core/validate.rs:132	2583	verified
+-gate_core::validate::match_is_membership	proof	core/validate.rs:153	2448	verified
+-gate_core::validate::any_is_exists	proof	core/validate.rs:172	2592	verified
+-gate_core::validate::key_is_pointwise	proof	core/validate.rs:192	2700	verified
+-gate_core::validate::blank_is_every	proof	core/validate.rs:206	2664	verified
+-gate_core::validate::wildcard_is_some	proof	core/validate.rs:224	2421	verified
+-gate_core::validate::no_slash	spec	core/validate.rs:242	no obligation (func-details line 2123)	definition without decreases: nothing to prove
+-gate_core::validate::split_is_split	proof	core/validate.rs:247	2691	verified
+-gate_core::validate::first_is_local	proof	core/validate.rs:278	2718	verified
+-gate_core::validate::valid_append	proof	core/validate.rs:286	2781	verified
+-gate_core::validate::valid_cut	proof	core/validate.rs:301	2565	verified
+-gate_core::validate::split_at_last	proof	core/validate.rs:318	2601	verified
+-gate_core::validate::split_without_slash	proof	core/validate.rs:344	2673	verified
+-gate_core::validate::last_slash	proof	core/validate.rs:360	2385	verified
+-gate_core::validate::split_valid	proof	core/validate.rs:381	2511	verified
+-gate_core::validate::walk_valid	proof	core/validate.rs:397	2610	verified
+-gate_core::validate::slash_valid	proof	core/validate.rs:411	2682	verified
+-gate_core::validate::join_valid	proof	core/validate.rs:420	2475	verified
+-gate_core::validate::canon_is_valid	proof	core/validate.rs:440	2619	verified
+-gate_core::validate::weight	spec	core/validate.rs:456	2628	verified
+-gate_core::validate::weight_nonneg	proof	core/validate.rs:462	2466	verified
+-gate_core::validate::split_weight	proof	core/validate.rs:469	2637	verified
+-gate_core::validate::walk_weight	proof	core/validate.rs:488	2646	verified
+-gate_core::validate::join_weight	proof	core/validate.rs:500	2772	verified
+-gate_core::validate::canon_length	proof	core/validate.rs:510	2484	verified
+-gate_core::validate::seg_bytes	spec	core/validate.rs:519	2529	verified
+-gate_core::validate::segs_bytes	spec	core/validate.rs:525	2403	verified
+-gate_core::validate::seg_push	proof	core/validate.rs:531	2412	verified
+-gate_core::validate::segs_push	proof	core/validate.rs:537	2709	verified
+-gate_core::validate::lex_run_bytes	proof	core/validate.rs:544	2790	verified
+-gate_core::validate::clean	spec	core/validate.rs:571	no obligation (func-details line 2143)	definition without decreases: nothing to prove
+-gate_core::validate::skip_digits_clean	proof	core/validate.rs:575	2547	verified
+-gate_core::validate::skip_blanks_clean	proof	core/validate.rs:583	2394	verified
+-gate_core::validate::redir_clean	proof	core/validate.rs:591	2727	verified
+-gate_core::validate::lex_run_clean	proof	core/validate.rs:610	2736	verified
+-gate_core::validate::lexed_is_clean	proof	core/validate.rs:627	2502	verified
+-gate_core::validate::seg_bytes_bounds	proof	core/validate.rs:633	2430	verified
+-gate_core::validate::segs_bytes_bounds	proof	core/validate.rs:649	2745	verified
+-gate_core::validate::lex_fields_fit	proof	core/validate.rs:670	2754	verified
+-gate_core::validate::response_fits	proof	core/validate.rs:689	2493	verified
+-gate_core::validate::theorem_response_size	proof	core/validate.rs:699	2763	verified
+-gate_core::validate::path_a	spec	core/validate.rs:708	no obligation (func-details line 567)	definition without decreases: nothing to prove
+-gate_core::validate::two_stages	spec	core/validate.rs:712	no obligation (func-details line 819)	definition without decreases: nothing to prove
+-gate_core::validate::two_segments	spec	core/validate.rs:716	no obligation (func-details line 1203)	definition without decreases: nothing to prove
+-gate_core::validate::only_deny	spec	core/validate.rs:721	no obligation (func-details line 495)	definition without decreases: nothing to prove
+-gate_core::validate::i1_has_instances	proof	core/validate.rs:727	2457	verified
+-gate_core::validate::path_instance	proof	core/validate.rs:741	2538	verified
+-gate_core::validate::i4_has_instances	proof	core/validate.rs:759	2520	verified
+-gate_core::validate::i2_has_instances	proof	core/validate.rs:777	2556	verified
+-gate_core::wire::read_u16	exec	core/wire.rs:12	3245	verified
+-gate_core::wire::copy	exec	core/wire.rs:26	3110	verified
+-gate_core::wire::read_bytes	exec	core/wire.rs:44	3218	verified
+-gate_core::wire::after	spec	core/wire.rs:62	no obligation (func-details line 159)	definition without decreases: nothing to prove
+-gate_core::wire::read_list	exec	core/wire.rs:69	3173	verified
+-gate_core::wire::read_path_req	exec	core/wire.rs:117	3137	verified
+-gate_core::wire::read_cmd_req	exec	core/wire.rs:138	3236	verified
+-gate_core::wire::read_agg_req	exec	core/wire.rs:150	3182	verified
+-gate_core::wire::short_entries	exec	core/wire.rs:186	3191	verified
+-gate_core::wire::path_caps_x	exec	core/wire.rs:205	3101	verified
+-gate_core::wire::all_utf8	exec	core/wire.rs:220	3119	verified
+-gate_core::wire::safe_entry_ok_x	exec	core/wire.rs:239	3200	verified
+-gate_core::wire::all_safe_ok	exec	core/wire.rs:259	3128	verified
+-gate_core::wire::policy_ok_x	exec	core/wire.rs:278	3209	verified
+-gate_core::wire::put_u16	exec	core/wire.rs:287	3164	verified
+-gate_core::wire::put_bytes	exec	core/wire.rs:299	3146	verified
+-gate_core::wire::put_tokens	exec	core/wire.rs:322	3227	verified
+-gate_core::wire::put_segments	exec	core/wire.rs:344	3155	verified
++gate_core::defs::wildcard	spec	core/defs.rs:217	no obligation (func-details line 687)	definition without decreases: nothing to prove
++gate_core::defs::has_wildcard	spec	core/defs.rs:221	3766	verified
++gate_core::defs::split	spec	core/defs.rs:228	3640	verified
++gate_core::defs::walk_step	spec	core/defs.rs:244	no obligation (func-details line 35)	definition without decreases: nothing to prove
++gate_core::defs::walk	spec	core/defs.rs:257	3685	verified
++gate_core::defs::join	spec	core/defs.rs:268	3820	verified
++gate_core::defs::canon	spec	core/defs.rs:281	no obligation (func-details line 2007)	definition without decreases: nothing to prove
++gate_core::defs::digit	spec	core/defs.rs:311	no obligation (func-details line 1871)	definition without decreases: nothing to prove
++gate_core::defs::all_digits	spec	core/defs.rs:315	3694	verified
++gate_core::defs::skip_digits	spec	core/defs.rs:321	3676	verified
++gate_core::defs::skip_blanks	spec	core/defs.rs:327	3667	verified
++gate_core::defs::bound	spec	core/defs.rs:333	no obligation (func-details line 1603)	definition without decreases: nothing to prove
++gate_core::defs::dev_null	spec	core/defs.rs:338	no obligation (func-details line 2159)	definition without decreases: nothing to prove
++gate_core::defs::redir	spec	core/defs.rs:343	no obligation (func-details line 1807)	definition without decreases: nothing to prove
++gate_core::defs::end_tok	spec	core/defs.rs:362	no obligation (func-details line 479)	definition without decreases: nothing to prove
++gate_core::defs::put	spec	core/defs.rs:373	no obligation (func-details line 107)	definition without decreases: nothing to prove
++gate_core::defs::step_quoted	spec	core/defs.rs:378	no obligation (func-details line 91)	definition without decreases: nothing to prove
++gate_core::defs::control	spec	core/defs.rs:394	no obligation (func-details line 323)	definition without decreases: nothing to prove
++gate_core::defs::step_plain	spec	core/defs.rs:400	no obligation (func-details line 1187)	definition without decreases: nothing to prove
++gate_core::defs::forbidden	spec	core/defs.rs:445	no obligation (func-details line 403)	definition without decreases: nothing to prove
++gate_core::defs::lex_step	spec	core/defs.rs:450	no obligation (func-details line 1839)	definition without decreases: nothing to prove
++gate_core::defs::lex_finish	spec	core/defs.rs:462	no obligation (func-details line 379)	definition without decreases: nothing to prove
++gate_core::defs::lex_run	spec	core/defs.rs:479	3658	verified
++gate_core::defs::lex_init	spec	core/defs.rs:492	no obligation (func-details line 1563)	definition without decreases: nothing to prove
++gate_core::defs::lex	spec	core/defs.rs:506	no obligation (func-details line 2115)	definition without decreases: nothing to prove
++gate_core::defs::skip_digits_ge	proof	core/defs.rs:510	3721	verified
++gate_core::defs::skip_blanks_ge	proof	core/defs.rs:519	3649	verified
++gate_core::defs::redir_progress	proof	core/defs.rs:528	3811	verified
++gate_core::defs::lex_step_progress	proof	core/defs.rs:540	3739	verified
++gate_core::defs::token_count	spec	core/defs.rs:552	3829	verified
++gate_core::defs::lex_within_caps	spec	core/defs.rs:559	no obligation (func-details line 915)	definition without decreases: nothing to prove
++gate_core::defs::rd_u16	spec	core/defs.rs:565	no obligation (func-details line 1567)	definition without decreases: nothing to prove
++gate_core::defs::rd_bytes	spec	core/defs.rs:569	no obligation (func-details line 1355)	definition without decreases: nothing to prove
++gate_core::defs::rd_items	spec	core/defs.rs:576	3703	verified
++gate_core::defs::rd_list	spec	core/defs.rs:592	no obligation (func-details line 1463)	definition without decreases: nothing to prove
++gate_core::defs::parse_path	spec	core/defs.rs:605	no obligation (func-details line 1191)	definition without decreases: nothing to prove
++gate_core::defs::parse_cmd	spec	core/defs.rs:622	no obligation (func-details line 591)	definition without decreases: nothing to prove
++gate_core::defs::parse_agg	spec	core/defs.rs:636	no obligation (func-details line 279)	definition without decreases: nothing to prove
++gate_core::defs::each_at_most_256	spec	core/defs.rs:653	no obligation (func-details line 51)	definition without decreases: nothing to prove
++gate_core::defs::path_req_within_caps	spec	core/defs.rs:658	no obligation (func-details line 1755)	definition without decreases: nothing to prove
++gate_core::defs::agg_req_within_caps	spec	core/defs.rs:671	no obligation (func-details line 731)	definition without decreases: nothing to prove
++gate_core::defs::each_utf8	spec	core/defs.rs:675	no obligation (func-details line 1707)	definition without decreases: nothing to prove
++gate_core::defs::safe_entry_ok	spec	core/defs.rs:680	no obligation (func-details line 47)	definition without decreases: nothing to prove
++gate_core::defs::policy_ok	spec	core/defs.rs:685	no obligation (func-details line 723)	definition without decreases: nothing to prove
++gate_core::examples::policy_53	spec	core/examples.rs:11	no obligation (func-details line 1535)	definition without decreases: nothing to prove
++gate_core::examples::policy_53_allow	spec	core/examples.rs:23	no obligation (func-details line 283)	definition without decreases: nothing to prove
++gate_core::examples::example_1	proof	core/examples.rs:35	4959	verified
++gate_core::examples::example_2	proof	core/examples.rs:42	4410	verified
++gate_core::examples::example_3	proof	core/examples.rs:49	4968	verified
++gate_core::examples::example_4	proof	core/examples.rs:56	4689	verified
++gate_core::examples::example_5	proof	core/examples.rs:63	5031	verified
++gate_core::examples::example_6	proof	core/examples.rs:70	5400	verified
++gate_core::examples::example_7	proof	core/examples.rs:77	4644	verified
++gate_core::examples::example_8	proof	core/examples.rs:84	4545	verified
++gate_core::examples::example_9	proof	core/examples.rs:91	5202	verified
++gate_core::examples::example_10	proof	core/examples.rs:98	4986	verified
++gate_core::examples::example_11	proof	core/examples.rs:105	4806	verified
++gate_core::examples::example_12	proof	core/examples.rs:112	4797	verified
++gate_core::examples::example_13	proof	core/examples.rs:119	4914	verified
++gate_core::examples::example_14	proof	core/examples.rs:126	5283	verified
++gate_core::examples::example_15	proof	core/examples.rs:133	5121	verified
++gate_core::examples::example_16	proof	core/examples.rs:140	4905	verified
++gate_core::examples::example_17	proof	core/examples.rs:147	5004	verified
++gate_core::examples::example_18	proof	core/examples.rs:154	4329	verified
++gate_core::examples::example_19	proof	core/examples.rs:161	4347	verified
++gate_core::examples::example_20	proof	core/examples.rs:168	5157	verified
++gate_core::examples::example_21	proof	core/examples.rs:175	4833	verified
++gate_core::examples::example_22	proof	core/examples.rs:182	4680	verified
++gate_core::examples::example_23	proof	core/examples.rs:189	5265	verified
++gate_core::examples::example_24	proof	core/examples.rs:196	5058	verified
++gate_core::examples::example_25	proof	core/examples.rs:203	4941	verified
++gate_core::examples::example_26	proof	core/examples.rs:210	5193	verified
++gate_core::examples::example_27	proof	core/examples.rs:217	5094	verified
++gate_core::examples::example_28	proof	core/examples.rs:224	5229	verified
++gate_core::examples::example_29	proof	core/examples.rs:231	4851	verified
++gate_core::examples::example_30	proof	core/examples.rs:238	5220	verified
++gate_core::examples::example_31	proof	core/examples.rs:245	4995	verified
++gate_core::examples::example_32	proof	core/examples.rs:252	5130	verified
++gate_core::examples::example_33	proof	core/examples.rs:259	4464	verified
++gate_core::examples::example_34	proof	core/examples.rs:266	4608	verified
++gate_core::examples::example_35	proof	core/examples.rs:273	4707	verified
++gate_core::examples::example_36	proof	core/examples.rs:280	5067	verified
++gate_core::examples::example_37	proof	core/examples.rs:287	4698	verified
++gate_core::examples::example_38	proof	core/examples.rs:294	5418	verified
++gate_core::examples::example_39	proof	core/examples.rs:301	4554	verified
++gate_core::examples::example_40	proof	core/examples.rs:308	4770	verified
++gate_core::examples::example_41	proof	core/examples.rs:315	4842	verified
++gate_core::examples::example_42	proof	core/examples.rs:322	5274	verified
++gate_core::examples::example_43	proof	core/examples.rs:329	4518	verified
++gate_core::examples::example_44	proof	core/examples.rs:336	5292	verified
++gate_core::examples::example_45	proof	core/examples.rs:343	4860	verified
++gate_core::examples::example_46	proof	core/examples.rs:350	4401	verified
++gate_core::examples::example_47	proof	core/examples.rs:357	5103	verified
++gate_core::examples::example_48	proof	core/examples.rs:364	4716	verified
++gate_core::examples::example_49	proof	core/examples.rs:371	5166	verified
++gate_core::examples::example_50	proof	core/examples.rs:378	4491	verified
++gate_core::examples::example_51	proof	core/examples.rs:385	5310	verified
++gate_core::examples::example_52	proof	core/examples.rs:392	4662	verified
++gate_core::examples::example_53	proof	core/examples.rs:399	4563	verified
++gate_core::examples::example_54	proof	core/examples.rs:406	4950	verified
++gate_core::examples::example_55	proof	core/examples.rs:413	5184	verified
++gate_core::examples::example_56	proof	core/examples.rs:420	5382	verified
++gate_core::examples::example_57	proof	core/examples.rs:427	4671	verified
++gate_core::examples::example_58	proof	core/examples.rs:434	5085	verified
++gate_core::examples::example_59	proof	core/examples.rs:441	5148	verified
++gate_core::examples::example_60	proof	core/examples.rs:448	4725	verified
++gate_core::examples::example_61	proof	core/examples.rs:455	4446	verified
++gate_core::examples::example_62	proof	core/examples.rs:462	4779	verified
++gate_core::examples::example_63	proof	core/examples.rs:469	4887	verified
++gate_core::examples::example_64	proof	core/examples.rs:476	4428	verified
++gate_core::examples::example_65	proof	core/examples.rs:483	5040	verified
++gate_core::examples::example_66	proof	core/examples.rs:490	4617	verified
++gate_core::examples::example_67	proof	core/examples.rs:497	5256	verified
++gate_core::examples::example_68	proof	core/examples.rs:504	4896	verified
++gate_core::examples::example_69	proof	core/examples.rs:511	4473	verified
++gate_core::examples::example_70	proof	core/examples.rs:518	5247	verified
++gate_core::examples::example_71	proof	core/examples.rs:525	4734	verified
++gate_core::examples::example_72	proof	core/examples.rs:532	4815	verified
++gate_core::examples::example_73	proof	core/examples.rs:539	4932	verified
++gate_core::examples::example_74	proof	core/examples.rs:546	5076	verified
++gate_core::examples::example_75	proof	core/examples.rs:553	5328	verified
++gate_core::examples::example_76	proof	core/examples.rs:560	5112	verified
++gate_core::examples::example_77	proof	core/examples.rs:567	4374	verified
++gate_core::examples::example_78	proof	core/examples.rs:574	4824	verified
++gate_core::examples::example_79	proof	core/examples.rs:581	4743	verified
++gate_core::examples::example_80	proof	core/examples.rs:588	5346	verified
++gate_core::examples::example_81	proof	core/examples.rs:595	5301	verified
++gate_core::examples::example_82	proof	core/examples.rs:602	4626	verified
++gate_core::examples::example_83	proof	core/examples.rs:609	4437	verified
++gate_core::examples::example_84	proof	core/examples.rs:616	4635	verified
++gate_core::examples::example_85	proof	core/examples.rs:623	4923	verified
++gate_core::examples::example_86	proof	core/examples.rs:630	5238	verified
++gate_core::examples::example_87	proof	core/examples.rs:637	4536	verified
++gate_core::examples::example_88	proof	core/examples.rs:644	4527	verified
++gate_core::examples::example_89	proof	core/examples.rs:651	4392	verified
++gate_core::examples::example_90	proof	core/examples.rs:658	5319	verified
++gate_core::examples::example_91	proof	core/examples.rs:665	5049	verified
++gate_core::examples::example_92	proof	core/examples.rs:672	4572	verified
++gate_core::examples::example_93	proof	core/examples.rs:679	4788	verified
++gate_core::examples::example_94	proof	core/examples.rs:686	4977	verified
++gate_core::examples::example_95	proof	core/examples.rs:693	4500	verified
++gate_core::examples::example_96	proof	core/examples.rs:700	4581	verified
++gate_core::examples::example_97	proof	core/examples.rs:707	5337	verified
++gate_core::examples::example_98	proof	core/examples.rs:714	4752	verified
++gate_core::examples::example_99	proof	core/examples.rs:721	5211	verified
++gate_core::examples::example_100	proof	core/examples.rs:728	5355	verified
++gate_core::examples::example_101	proof	core/examples.rs:735	4590	verified
++gate_core::examples::example_102	proof	core/examples.rs:742	4599	verified
++gate_core::examples::example_103	proof	core/examples.rs:749	5175	verified
++gate_core::examples::example_104	proof	core/examples.rs:756	5391	verified
++gate_core::examples::example_105	proof	core/examples.rs:763	4338	verified
++gate_core::examples::example_106	proof	core/examples.rs:770	4383	verified
++gate_core::examples::example_107	proof	core/examples.rs:777	4761	verified
++gate_core::examples::example_108	proof	core/examples.rs:784	4419	verified
++gate_core::examples::example_109	proof	core/examples.rs:791	4878	verified
++gate_core::examples::example_110	proof	core/examples.rs:798	5022	verified
++gate_core::examples::example_111	proof	core/examples.rs:805	4509	verified
++gate_core::examples::example_112	proof	core/examples.rs:812	5013	verified
++gate_core::examples::example_113	proof	core/examples.rs:819	4482	verified
++gate_core::examples::example_114	proof	core/examples.rs:826	5373	verified
++gate_core::examples::example_115	proof	core/examples.rs:833	4356	verified
++gate_core::examples::example_116	proof	core/examples.rs:840	5409	verified
++gate_core::examples::example_117	proof	core/examples.rs:847	4365	verified
++gate_core::examples::example_118	proof	core/examples.rs:854	4869	verified
++gate_core::examples::example_119	proof	core/examples.rs:861	5139	verified
++gate_core::examples::example_120	proof	core/examples.rs:868	4455	verified
++gate_core::examples::example_121	proof	core/examples.rs:875	4653	verified
++gate_core::examples::example_122	proof	core/examples.rs:882	5364	verified
++gate_core::glob::vv	spec	core/glob.rs:8	no obligation (func-details line 211)	definition without decreases: nothing to prove
++gate_core::glob::single	spec	core/glob.rs:12	no obligation (func-details line 467)	definition without decreases: nothing to prove
++gate_core::glob::is_star	spec	core/glob.rs:21	no obligation (func-details line 391)	definition without decreases: nothing to prove
++gate_core::glob::concat_push	proof	core/glob.rs:26	3222	verified
++gate_core::glob::reach_ok	spec	core/glob.rs:44	no obligation (func-details line 1855)	definition without decreases: nothing to prove
++gate_core::glob::pass_star	exec	core/glob.rs:52	3186	verified
++gate_core::glob::star_below	proof	core/glob.rs:110	3159	verified
++gate_core::glob::star_empty	proof	core/glob.rs:127	3231	verified
++gate_core::glob::pass_single	exec	core/glob.rs:144	3177	verified
++gate_core::glob::row_accepts	spec	core/glob.rs:223	no obligation (func-details line 311)	definition without decreases: nothing to prove
++gate_core::glob::row_accepts_x	exec	core/glob.rs:227	3240	verified
++gate_core::glob::subtree_suffix	proof	core/glob.rs:240	3168	verified
++gate_core::glob::match_keys	exec	core/glob.rs:268	3204	verified
++gate_core::glob::any_match	exec	core/glob.rs:358	3213	verified
++gate_core::glob::any_prefix	proof	core/glob.rs:388	3195	verified
++gate_core::invariants::path_allowed	spec	core/invariants.rs:11	no obligation (func-details line 259)	definition without decreases: nothing to prove
++gate_core::invariants::pipeline_allowed	spec	core/invariants.rs:15	no obligation (func-details line 39)	definition without decreases: nothing to prove
++gate_core::invariants::secret_denied	spec	core/invariants.rs:20	no obligation (func-details line 2071)	definition without decreases: nothing to prove
++gate_core::invariants::decisive_is_least_secret	spec	core/invariants.rs:25	no obligation (func-details line 711)	definition without decreases: nothing to prove
++gate_core::invariants::protected_path	spec	core/invariants.rs:33	no obligation (func-details line 407)	definition without decreases: nothing to prove
++gate_core::invariants::lists_pass	spec	core/invariants.rs:39	no obligation (func-details line 1967)	definition without decreases: nothing to prove
++gate_core::invariants::no_rule_blocks	spec	core/invariants.rs:47	no obligation (func-details line 2155)	definition without decreases: nothing to prove
++gate_core::invariants::all_read	spec	core/invariants.rs:55	no obligation (func-details line 559)	definition without decreases: nothing to prove
++gate_core::invariants::has_secret	spec	core/invariants.rs:59	no obligation (func-details line 459)	definition without decreases: nothing to prove
++gate_core::invariants::least_secret	spec	core/invariants.rs:64	no obligation (func-details line 503)	definition without decreases: nothing to prove
++gate_core::invariants::clean_command	spec	core/invariants.rs:69	no obligation (func-details line 79)	definition without decreases: nothing to prove
++gate_core::invariants::reaches_step_5	spec	core/invariants.rs:77	no obligation (func-details line 1611)	definition without decreases: nothing to prove
++gate_core::invariants::i1_protected_dominance	spec	core/invariants.rs:85	no obligation (func-details line 99)	definition without decreases: nothing to prove
++gate_core::invariants::allow_condition	spec	core/invariants.rs:91	no obligation (func-details line 1383)	definition without decreases: nothing to prove
++gate_core::invariants::i3_fail_closed	spec	core/invariants.rs:97	no obligation (func-details line 1259)	definition without decreases: nothing to prove
++gate_core::invariants::i4_raw_hit	spec	core/invariants.rs:103	no obligation (func-details line 215)	definition without decreases: nothing to prove
++gate_core::invariants::i4_secret_class	spec	core/invariants.rs:110	no obligation (func-details line 1215)	definition without decreases: nothing to prove
++gate_core::invariants::i4_secret_dominance	spec	core/invariants.rs:116	no obligation (func-details line 83)	definition without decreases: nothing to prove
++gate_core::invariants::extends	spec	core/invariants.rs:121	no obligation (func-details line 1615)	definition without decreases: nothing to prove
++gate_core::invariants::theorem_i1	proof	core/invariants.rs:131	3596	verified
++gate_core::invariants::theorem_i2	proof	core/invariants.rs:143	3623	verified
++gate_core::invariants::theorem_i3	proof	core/invariants.rs:175	3587	verified
++gate_core::invariants::theorem_i4	proof	core/invariants.rs:187	3614	verified
++gate_core::invariants::prefix_facts	proof	core/invariants.rs:200	3605	verified
++gate_core::invariants::any_grows	proof	core/invariants.rs:211	3578	verified
++gate_core::lexer::vvv	spec	core/lexer.rs:8	no obligation (func-details line 2063)	definition without decreases: nothing to prove
++gate_core::lexer::Lexed::view	spec	core/lexer.rs:18	no obligation (func-details line 1515)	definition without decreases: nothing to prove
++gate_core::lexer::Lx::view	spec	core/lexer.rs:38	no obligation (func-details line 635)	definition without decreases: nothing to prove
++gate_core::lexer::is_digit	exec	core/lexer.rs:52	3347	verified
++gate_core::lexer::all_digits_x	exec	core/lexer.rs:58	3284	verified
++gate_core::lexer::bound_x	exec	core/lexer.rs:77	3266	verified
++gate_core::lexer::is_dev_null	exec	core/lexer.rs:84	3275	verified
++gate_core::lexer::redir_x	exec	core/lexer.rs:104	3338	verified
++gate_core::lexer::end_tok_x	exec	core/lexer.rs:150	3257	verified
++gate_core::lexer::put_x	exec	core/lexer.rs:165	3365	verified
++gate_core::lexer::step_matches	spec	core/lexer.rs:175	no obligation (func-details line 1519)	definition without decreases: nothing to prove
++gate_core::lexer::step_quoted_x	exec	core/lexer.rs:182	3329	verified
++gate_core::lexer::is_forbidden	exec	core/lexer.rs:215	3293	verified
++gate_core::lexer::is_control	exec	core/lexer.rs:221	3302	verified
++gate_core::lexer::step_plain_x	exec	core/lexer.rs:228	3311	verified
++gate_core::lexer::lex_x	exec	core/lexer.rs:311	3320	verified
++gate_core::lexer::within_caps_x	exec	core/lexer.rs:368	3356	verified
++gate_core::status	exec	core/lib.rs:27	2963	verified
++gate_core::handle_path	exec	core/lib.rs:36	2936	verified
++gate_core::handle_lex	exec	core/lib.rs:61	2981	verified
++gate_core::handle_agg	exec	core/lib.rs:94	2945	verified
++gate_core::handle	exec	core/lib.rs:127	2972	verified
++gate_core::theorem_l3	proof	core/lib.rs:148	2954	verified
++gate_core::lower_table::rows_0	spec	core/lower_table.rs:7	no obligation (func-details line 843)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_0_x	exec	core/lower_table.rs:41	3917	verified
++gate_core::lower_table::rows_1	spec	core/lower_table.rs:77	no obligation (func-details line 1767)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_1_x	exec	core/lower_table.rs:111	4016	verified
++gate_core::lower_table::rows_2	spec	core/lower_table.rs:147	no obligation (func-details line 1379)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_2_x	exec	core/lower_table.rs:181	3926	verified
++gate_core::lower_table::rows_3	spec	core/lower_table.rs:217	no obligation (func-details line 2167)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_3_x	exec	core/lower_table.rs:251	4106	verified
++gate_core::lower_table::rows_4	spec	core/lower_table.rs:287	no obligation (func-details line 739)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_4_x	exec	core/lower_table.rs:321	4052	verified
++gate_core::lower_table::rows_5	spec	core/lower_table.rs:357	no obligation (func-details line 1547)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_5_x	exec	core/lower_table.rs:391	4088	verified
++gate_core::lower_table::rows_6	spec	core/lower_table.rs:427	no obligation (func-details line 855)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_6_x	exec	core/lower_table.rs:461	4205	verified
++gate_core::lower_table::rows_7	spec	core/lower_table.rs:497	no obligation (func-details line 787)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_7_x	exec	core/lower_table.rs:531	3980	verified
++gate_core::lower_table::rows_8	spec	core/lower_table.rs:567	no obligation (func-details line 1451)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_8_x	exec	core/lower_table.rs:601	4259	verified
++gate_core::lower_table::rows_9	spec	core/lower_table.rs:637	no obligation (func-details line 487)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_9_x	exec	core/lower_table.rs:671	4097	verified
++gate_core::lower_table::rows_10	spec	core/lower_table.rs:707	no obligation (func-details line 351)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_10_x	exec	core/lower_table.rs:741	4025	verified
++gate_core::lower_table::rows_11	spec	core/lower_table.rs:777	no obligation (func-details line 1263)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_11_x	exec	core/lower_table.rs:811	4061	verified
++gate_core::lower_table::rows_12	spec	core/lower_table.rs:847	no obligation (func-details line 1235)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_12_x	exec	core/lower_table.rs:881	4115	verified
++gate_core::lower_table::rows_13	spec	core/lower_table.rs:917	no obligation (func-details line 679)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_13_x	exec	core/lower_table.rs:951	4151	verified
++gate_core::lower_table::rows_14	spec	core/lower_table.rs:987	no obligation (func-details line 1711)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_14_x	exec	core/lower_table.rs:1021	4034	verified
++gate_core::lower_table::rows_15	spec	core/lower_table.rs:1057	no obligation (func-details line 255)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_15_x	exec	core/lower_table.rs:1091	4043	verified
++gate_core::lower_table::rows_16	spec	core/lower_table.rs:1127	no obligation (func-details line 359)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_16_x	exec	core/lower_table.rs:1161	4250	verified
++gate_core::lower_table::rows_17	spec	core/lower_table.rs:1197	no obligation (func-details line 779)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_17_x	exec	core/lower_table.rs:1231	4133	verified
++gate_core::lower_table::rows_18	spec	core/lower_table.rs:1267	no obligation (func-details line 575)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_18_x	exec	core/lower_table.rs:1301	3989	verified
++gate_core::lower_table::rows_19	spec	core/lower_table.rs:1337	no obligation (func-details line 1395)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_19_x	exec	core/lower_table.rs:1371	4178	verified
++gate_core::lower_table::rows_20	spec	core/lower_table.rs:1407	no obligation (func-details line 1051)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_20_x	exec	core/lower_table.rs:1441	4070	verified
++gate_core::lower_table::rows_21	spec	core/lower_table.rs:1477	no obligation (func-details line 1483)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_21_x	exec	core/lower_table.rs:1511	4196	verified
++gate_core::lower_table::rows_22	spec	core/lower_table.rs:1547	no obligation (func-details line 331)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_22_x	exec	core/lower_table.rs:1581	4214	verified
++gate_core::lower_table::rows_23	spec	core/lower_table.rs:1617	no obligation (func-details line 491)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_23_x	exec	core/lower_table.rs:1651	4187	verified
++gate_core::lower_table::rows_24	spec	core/lower_table.rs:1687	no obligation (func-details line 1183)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_24_x	exec	core/lower_table.rs:1721	3953	verified
++gate_core::lower_table::rows_25	spec	core/lower_table.rs:1757	no obligation (func-details line 399)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_25_x	exec	core/lower_table.rs:1791	4079	verified
++gate_core::lower_table::rows_26	spec	core/lower_table.rs:1827	no obligation (func-details line 1911)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_26_x	exec	core/lower_table.rs:1861	3998	verified
++gate_core::lower_table::rows_27	spec	core/lower_table.rs:1897	no obligation (func-details line 543)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_27_x	exec	core/lower_table.rs:1931	4169	verified
++gate_core::lower_table::rows_28	spec	core/lower_table.rs:1967	no obligation (func-details line 1283)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_28_x	exec	core/lower_table.rs:2001	4223	verified
++gate_core::lower_table::rows_29	spec	core/lower_table.rs:2037	no obligation (func-details line 1787)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_29_x	exec	core/lower_table.rs:2071	4142	verified
++gate_core::lower_table::rows_30	spec	core/lower_table.rs:2107	no obligation (func-details line 1087)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_30_x	exec	core/lower_table.rs:2141	4232	verified
++gate_core::lower_table::rows_31	spec	core/lower_table.rs:2177	no obligation (func-details line 1387)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_31_x	exec	core/lower_table.rs:2211	4160	verified
++gate_core::lower_table::rows_32	spec	core/lower_table.rs:2247	no obligation (func-details line 363)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_32_x	exec	core/lower_table.rs:2281	4007	verified
++gate_core::lower_table::rows_33	spec	core/lower_table.rs:2317	no obligation (func-details line 1131)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_33_x	exec	core/lower_table.rs:2351	4241	verified
++gate_core::lower_table::rows_34	spec	core/lower_table.rs:2387	no obligation (func-details line 959)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_34_x	exec	core/lower_table.rs:2421	4268	verified
++gate_core::lower_table::rows_35	spec	core/lower_table.rs:2457	no obligation (func-details line 319)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_35_x	exec	core/lower_table.rs:2491	3971	verified
++gate_core::lower_table::rows_36	spec	core/lower_table.rs:2527	no obligation (func-details line 1955)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_36_x	exec	core/lower_table.rs:2561	3908	verified
++gate_core::lower_table::rows_37	spec	core/lower_table.rs:2597	no obligation (func-details line 2151)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_37_x	exec	core/lower_table.rs:2631	3935	verified
++gate_core::lower_table::rows_38	spec	core/lower_table.rs:2667	no obligation (func-details line 1863)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_38_x	exec	core/lower_table.rs:2701	3944	verified
++gate_core::lower_table::rows_39	spec	core/lower_table.rs:2737	no obligation (func-details line 1675)	definition without decreases: nothing to prove
++gate_core::lower_table::rows_39_x	exec	core/lower_table.rs:2743	3962	verified
++gate_core::lower_table::table_lower	spec	core/lower_table.rs:2753	no obligation (func-details line 2147)	definition without decreases: nothing to prove
++gate_core::lower_table::table_lower_x	exec	core/lower_table.rs:2913	4124	verified
++gate_core::model::eval	spec	core/model.rs:9	no obligation (func-details line 583)	definition without decreases: nothing to prove
++gate_core::model::denied	spec	core/model.rs:47	no obligation (func-details line 1939)	definition without decreases: nothing to prove
++gate_core::model::fold_classes	spec	core/model.rs:52	4312	verified
++gate_core::model::aggregate_steps	spec	core/model.rs:75	no obligation (func-details line 43)	definition without decreases: nothing to prove
++gate_core::model::first_secret	spec	core/model.rs:98	4285	verified
++gate_core::model::aggregate	spec	core/model.rs:109	no obligation (func-details line 1963)	definition without decreases: nothing to prove
++gate_core::model::be16	spec	core/model.rs:129	no obligation (func-details line 827)	definition without decreases: nothing to prove
++gate_core::model::enc_bytes	spec	core/model.rs:133	no obligation (func-details line 1827)	definition without decreases: nothing to prove
++gate_core::model::enc_tokens	spec	core/model.rs:137	4303	verified
++gate_core::model::enc_segments	spec	core/model.rs:143	4294	verified
++gate_core::model::respond_path	spec	core/model.rs:153	no obligation (func-details line 987)	definition without decreases: nothing to prove
++gate_core::model::respond_lex	spec	core/model.rs:167	no obligation (func-details line 2023)	definition without decreases: nothing to prove
++gate_core::model::respond_agg	spec	core/model.rs:185	no obligation (func-details line 199)	definition without decreases: nothing to prove
++gate_core::model::response	spec	core/model.rs:202	no obligation (func-details line 1703)	definition without decreases: nothing to prove
++gate_core::path::Rules::view	spec	core/path.rs:21	no obligation (func-details line 1391)	definition without decreases: nothing to prove
++gate_core::path::wildcard_x	exec	core/path.rs:33	3489	verified
++gate_core::path::has_wildcard_x	exec	core/path.rs:39	3498	verified
++gate_core::path::walk_segment	exec	core/path.rs:59	3516	verified
++gate_core::path::append	exec	core/path.rs:92	3507	verified
++gate_core::path::canon_x	exec	core/path.rs:112	3480	verified
++gate_core::path::widen_index	proof	core/path.rs:186	3525	verified
++gate_core::path::equals_entry	exec	core/path.rs:200	3543	verified
++gate_core::path::is_safe_x	exec	core/path.rs:227	3552	verified
++gate_core::path::prot_x	exec	core/path.rs:247	3534	verified
++gate_core::path::eval_x	exec	core/path.rs:255	3561	verified
++gate_core::text::prepend	spec	core/text.rs:8	no obligation (func-details line 523)	definition without decreases: nothing to prove
++gate_core::text::is_cont	exec	core/text.rs:15	3382	verified
++gate_core::text::first_scalar	exec	core/text.rs:22	3463	verified
++gate_core::text::decode_utf8	exec	core/text.rs:55	3418	verified
++gate_core::text::is_valid_utf8	exec	core/text.rs:93	3445	verified
++gate_core::text::lower_x	exec	core/text.rs:99	3436	verified
++gate_core::text::lower_all_push	proof	core/text.rs:105	3400	verified
++gate_core::text::key_of	exec	core/text.rs:112	3409	verified
++gate_core::text::scalar_bound	proof	core/text.rs:158	3391	verified
++gate_core::text::is_white	exec	core/text.rs:169	3427	verified
++gate_core::text::is_blank	exec	core/text.rs:177	3454	verified
++gate_core::validate::in_language	spec	core/validate.rs:14	no obligation (func-details line 139)	definition without decreases: nothing to prove
++gate_core::validate::flat	spec	core/validate.rs:23	2739	verified
++gate_core::validate::decomposes	spec	core/validate.rs:30	no obligation (func-details line 931)	definition without decreases: nothing to prove
++gate_core::validate::match_is_concatenation	proof	core/validate.rs:37	2478	verified
++gate_core::validate::find_parts	proof	core/validate.rs:50	2820	verified
++gate_core::validate::from_parts	proof	core/validate.rs:92	2469	verified
++gate_core::validate::in_alternatives	spec	core/validate.rs:126	no obligation (func-details line 111)	definition without decreases: nothing to prove
++gate_core::validate::accepts_is_alternatives	proof	core/validate.rs:132	2766	verified
++gate_core::validate::match_is_membership	proof	core/validate.rs:153	2631	verified
++gate_core::validate::any_is_exists	proof	core/validate.rs:172	2874	verified
++gate_core::validate::key_is_pointwise	proof	core/validate.rs:192	2658	verified
++gate_core::validate::blank_is_every	proof	core/validate.rs:206	2523	verified
++gate_core::validate::wildcard_is_some	proof	core/validate.rs:224	2487	verified
++gate_core::validate::no_slash	spec	core/validate.rs:242	no obligation (func-details line 299)	definition without decreases: nothing to prove
++gate_core::validate::split_is_split	proof	core/validate.rs:247	2829	verified
++gate_core::validate::first_secret_is_least	proof	core/validate.rs:278	2784	verified
++gate_core::validate::fold_allows	proof	core/validate.rs:292	2721	verified
++gate_core::validate::allow_is_exact	proof	core/validate.rs:310	2505	verified
++gate_core::validate::first_is_local	proof	core/validate.rs:323	2838	verified
++gate_core::validate::valid_append	proof	core/validate.rs:331	2919	verified
++gate_core::validate::valid_cut	proof	core/validate.rs:346	2577	verified
++gate_core::validate::split_at_last	proof	core/validate.rs:363	2613	verified
++gate_core::validate::split_without_slash	proof	core/validate.rs:389	2541	verified
++gate_core::validate::last_slash	proof	core/validate.rs:405	2883	verified
++gate_core::validate::split_valid	proof	core/validate.rs:426	2892	verified
++gate_core::validate::walk_valid	proof	core/validate.rs:442	2757	verified
++gate_core::validate::slash_valid	proof	core/validate.rs:456	2802	verified
++gate_core::validate::join_valid	proof	core/validate.rs:465	2775	verified
++gate_core::validate::canon_is_valid	proof	core/validate.rs:485	2595	verified
++gate_core::validate::weight	spec	core/validate.rs:501	2703	verified
++gate_core::validate::weight_nonneg	proof	core/validate.rs:507	2865	verified
++gate_core::validate::split_weight	proof	core/validate.rs:514	2712	verified
++gate_core::validate::walk_weight	proof	core/validate.rs:533	2685	verified
++gate_core::validate::join_weight	proof	core/validate.rs:545	2496	verified
++gate_core::validate::canon_length	proof	core/validate.rs:555	2811	verified
++gate_core::validate::seg_bytes	spec	core/validate.rs:564	2532	verified
++gate_core::validate::segs_bytes	spec	core/validate.rs:570	2604	verified
++gate_core::validate::seg_push	proof	core/validate.rs:576	2568	verified
++gate_core::validate::segs_push	proof	core/validate.rs:582	2622	verified
++gate_core::validate::lex_run_bytes	proof	core/validate.rs:589	2514	verified
++gate_core::validate::clean	spec	core/validate.rs:616	no obligation (func-details line 291)	definition without decreases: nothing to prove
++gate_core::validate::skip_digits_clean	proof	core/validate.rs:620	2667	verified
++gate_core::validate::skip_blanks_clean	proof	core/validate.rs:628	2649	verified
++gate_core::validate::redir_clean	proof	core/validate.rs:636	2901	verified
++gate_core::validate::lex_run_clean	proof	core/validate.rs:655	2847	verified
++gate_core::validate::lexed_is_clean	proof	core/validate.rs:672	2640	verified
++gate_core::validate::seg_bytes_bounds	proof	core/validate.rs:678	2676	verified
++gate_core::validate::segs_bytes_bounds	proof	core/validate.rs:694	2550	verified
++gate_core::validate::lex_fields_fit	proof	core/validate.rs:715	2793	verified
++gate_core::validate::response_fits	proof	core/validate.rs:734	2559	verified
++gate_core::validate::theorem_response_size	proof	core/validate.rs:744	2730	verified
++gate_core::validate::path_a	spec	core/validate.rs:753	no obligation (func-details line 2215)	definition without decreases: nothing to prove
++gate_core::validate::two_stages	spec	core/validate.rs:757	no obligation (func-details line 2075)	definition without decreases: nothing to prove
++gate_core::validate::two_segments	spec	core/validate.rs:761	no obligation (func-details line 703)	definition without decreases: nothing to prove
++gate_core::validate::only_deny	spec	core/validate.rs:766	no obligation (func-details line 23)	definition without decreases: nothing to prove
++gate_core::validate::i1_has_instances	proof	core/validate.rs:772	2856	verified
++gate_core::validate::path_instance	proof	core/validate.rs:786	2910	verified
++gate_core::validate::i4_has_instances	proof	core/validate.rs:804	2748	verified
++gate_core::validate::i4_raw_has_instances	proof	core/validate.rs:822	2694	verified
++gate_core::validate::i2_has_instances	proof	core/validate.rs:835	2586	verified
++gate_core::wire::read_u16	exec	core/wire.rs:12	3061	verified
++gate_core::wire::copy	exec	core/wire.rs:26	3016	verified
++gate_core::wire::read_bytes	exec	core/wire.rs:44	3124	verified
++gate_core::wire::after	spec	core/wire.rs:62	no obligation (func-details line 727)	definition without decreases: nothing to prove
++gate_core::wire::read_list	exec	core/wire.rs:69	3025	verified
++gate_core::wire::read_path_req	exec	core/wire.rs:117	2998	verified
++gate_core::wire::read_cmd_req	exec	core/wire.rs:138	3007	verified
++gate_core::wire::read_agg_req	exec	core/wire.rs:150	3034	verified
++gate_core::wire::short_entries	exec	core/wire.rs:186	3070	verified
++gate_core::wire::path_caps_x	exec	core/wire.rs:205	3079	verified
++gate_core::wire::all_utf8	exec	core/wire.rs:220	3088	verified
++gate_core::wire::safe_entry_ok_x	exec	core/wire.rs:239	3043	verified
++gate_core::wire::all_safe_ok	exec	core/wire.rs:259	3097	verified
++gate_core::wire::policy_ok_x	exec	core/wire.rs:278	3142	verified
++gate_core::wire::put_u16	exec	core/wire.rs:287	3052	verified
++gate_core::wire::put_bytes	exec	core/wire.rs:300	3115	verified
++gate_core::wire::put_tokens	exec	core/wire.rs:323	3133	verified
++gate_core::wire::put_segments	exec	core/wire.rs:345	3106	verified
+diff --git a/SPECMAP.md b/SPECMAP.md
+index e590839..ebe7ac5 100644
+--- a/SPECMAP.md
++++ b/SPECMAP.md
+@@ -1,4 +1,4 @@
+-# Clause map: specification v1.2, as changed by steps D1 to D3, to formal definitions
++# Clause map: specification v1.2, as changed by steps D1 to D4, to formal definitions
+ 
+ Source of truth is the prose. The definitions were written from it before the executable code. `V:` names a theorem in
+ `core/validate.rs` that proves a computable definition equal to the declarative sentence.
+@@ -58,22 +58,24 @@ All examples below are evaluated by the prover (`compute_only`) in `core/example
+ | LEX | `lex_run` defs.rs:479, `lex` defs.rs:506 | `lex_step_progress` defs.rs:540: the termination guard is never taken |
+ | result codes and detail | literals in `lex_step`, `step_quoted`, `step_plain`, `lex_finish` | examples |
+ | 6.2 table | 29 inputs; `example_51` (`a\x00b`) now gives LEX_CONTROL_CHAR, superseded by D3 | `example_39` to `example_67` |
+-| 6.3 classes, 6.4 steps 1 to 4 | `aggregate` model.rs:74, `denied` model.rs:47 | tests |
++| 6.3 classes, 6.4 steps 1 to 4 | `aggregate_steps` model.rs:75, `denied` model.rs:47 | tests |
+ | 6.4 LIMITS | `token_count` defs.rs:552, `lex_within_caps` defs.rs:559 | tests |
+ | 6.4 steps 5, 6 | `fold_classes` model.rs:52 | `example_68`, `example_69` |
++| D4: final rule for rawSecretHit on every return; least SECRET index | `aggregate` model.rs:109, `first_secret` model.rs:98 | V: `first_secret_is_least`; `allow_is_exact` (ALLOW exactly when steps 1 to 4 pass, every class is READ and rawSecretHit is false) |
++| D4 example table | 9 rows, through `aggregate` | `example_114` to `example_122` |
+ | D3 example tables | 13 commands through `lex`, 4 through `aggregate` | `example_97` to `example_113` |
+ 
+ ## Section 7, wire protocol
+ 
+ | Clause | Formal definition |
+ |---|---|
+-| 7.1 u16, bytes, list | `rd_u16` defs.rs:565, `rd_bytes` defs.rs:569, `rd_items` defs.rs:576, `rd_list` defs.rs:592; `be16` model.rs:98, `enc_bytes` model.rs:102 |
++| 7.1 u16, bytes, list | `rd_u16` defs.rs:565, `rd_bytes` defs.rs:569, `rd_items` defs.rs:576, `rd_list` defs.rs:592; `be16` model.rs:129, `enc_bytes` model.rs:133 |
+ | 7.1 frame length, end of input, exit codes, flush | shim (`shim/main.rs`), tested, not proved |
+ | 7.1 responses obey the 65,536 limit | V: `response_fits`, `theorem_response_size`; `lex_fields_fit`: no 16-bit field is truncated |
+-| 7.2 status codes and precedence | `response` model.rs:171, `respond_path` model.rs:122, `respond_lex` model.rs:136, `respond_agg` model.rs:154 |
++| 7.2 status codes and precedence | `response` model.rs:202, `respond_path` model.rs:153, `respond_lex` model.rs:167, `respond_agg` model.rs:185 |
+ | 7.3 caps | `path_req_within_caps` defs.rs:658, `agg_req_within_caps` defs.rs:671, 24,576 in `respond_lex`, `lex_within_caps` defs.rs:559 |
+ | 7.4 | `parse_path` defs.rs:605, `respond_path` |
+-| 7.5 | `parse_cmd` defs.rs:622, `respond_lex`, `enc_tokens` model.rs:106, `enc_segments` model.rs:112 |
++| 7.5 | `parse_cmd` defs.rs:622, `respond_lex`, `enc_tokens` model.rs:137, `enc_segments` model.rs:143 |
+ | 7.6 | `parse_agg` defs.rs:636, `respond_agg`, `Verdict` defs.rs:695 |
+ 
+ ## Conventions that the prose leaves open
+diff --git a/core/aggregate.rs b/core/aggregate.rs
+index 964fb77..fa06927 100644
+--- a/core/aggregate.rs
++++ b/core/aggregate.rs
+@@ -4,7 +4,7 @@ use crate::defs::*;
+ use crate::invariants::*;
+ use crate::lexer::*;
+ use crate::text::*;
+-use crate::model::{aggregate, denied, fold_classes, AggResult}; // [L3]
++use crate::model::{aggregate, aggregate_steps, denied, first_secret, fold_classes, AggResult}; // [L3]
+ 
+ verus! {
+ 
+@@ -29,7 +29,8 @@ fn fold_x(cls: &Vec<u8>) -> (v: Verdict)
+     ensures
+         v == fold_classes(cls@, 0, Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF }), // [L3]
+         v.decision == 2 ==> all_read(cls@),
+-        has_secret(cls@) ==> v.decision == 0 && v.deny_kind == 1,
++        has_secret(cls@) ==> v.decision == 0 && v.deny_kind == 1 && least_secret(cls@, v.decisive as int),
++        v.cause == 0,
+ {
+     let mut v = Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF };
+     let mut k: usize = 0;
+@@ -40,6 +41,7 @@ fn fold_x(cls: &Vec<u8>) -> (v: Verdict)
+             fold_classes(cls@, 0, Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF }) == fold_classes(cls@, k as int, v), // [L3]
+             forall|j: int| 0 <= j < k ==> #[trigger] cls@[j] != 5,
+             v.decision == 2 ==> forall|j: int| 0 <= j < k ==> #[trigger] cls@[j] == 0,
++            v.cause == 0,
+         decreases cls@.len() - k,
+     {
+         let c = cls[k];
+@@ -57,15 +59,17 @@ fn fold_x(cls: &Vec<u8>) -> (v: Verdict)
+     v
+ }
+ 
+-pub fn aggregate_x(cmd: &Vec<u8>, raw_secret_hit: bool, cls: &Vec<u8>) -> (r: Outcome)
++/// Steps 1 to 6.
++fn aggregate_steps_x(cmd: &Vec<u8>, raw_secret_hit: bool, cls: &Vec<u8>) -> (r: Outcome)
+     requires
+         cls@.len() <= 64,
+         forall|j: int| 0 <= j < cls@.len() ==> #[trigger] cls@[j] <= 5,
+     ensures
+-        match r { Outcome::Status(s) => AggResult::Status(s), Outcome::Decided(v) => AggResult::Decided(v) } == aggregate(cmd@, raw_secret_hit, cls@), // [L3]
++        match r { Outcome::Status(s) => AggResult::Status(s), Outcome::Decided(v) => AggResult::Decided(v) } == aggregate_steps(cmd@, raw_secret_hit, cls@), // [L3]
+         r matches Outcome::Status(s) ==> s != 0,
+         r matches Outcome::Decided(v) && v.decision == 2 ==> clean_command(cmd@, cls@),
+-        reaches_step_5(cmd@, cls@) && has_secret(cls@) ==> (r matches Outcome::Decided(v) && v.decision == 0 && v.deny_kind == 1),
++        reaches_step_5(cmd@, cls@) && has_secret(cls@) ==> (r matches Outcome::Decided(v) && v.decision == 0
++            && v.deny_kind == 1 && v.cause == 0 && least_secret(cls@, v.decisive as int)),
+ {
+     let cs = match decode_utf8(cmd) {
+         None => return deny(2, 1, 0),
+@@ -90,4 +94,52 @@ pub fn aggregate_x(cmd: &Vec<u8>, raw_secret_hit: bool, cls: &Vec<u8>) -> (r: Ou
+     Outcome::Decided(fold_x(cls))
+ }
+ 
++/// Least index with class SECRET, or 0xFFFF.
++fn first_secret_x(cls: &Vec<u8>) -> (d: u16)
++    requires
++        cls@.len() <= 64,
++    ensures
++        d == first_secret(cls@, 0), // [L3]
++        has_secret(cls@) ==> least_secret(cls@, d as int),
++{
++    let mut k: usize = 0;
++    while k < cls.len()
++        invariant
++            k <= cls@.len() <= 64,
++            first_secret(cls@, 0) == first_secret(cls@, k as int), // [L3]
++            forall|j: int| 0 <= j < k ==> #[trigger] cls@[j] != 5,
++        decreases cls@.len() - k,
++    {
++        if cls[k] == 5 {
++            return k as u16;
++        }
++        k = k + 1;
++    }
++    0xFFFF
++}
++
++/// Steps 1 to 6, then the final rule for a raw secret hit on every return.
++pub fn aggregate_x(cmd: &Vec<u8>, raw_secret_hit: bool, cls: &Vec<u8>) -> (r: Outcome)
++    requires
++        cls@.len() <= 64,
++        forall|j: int| 0 <= j < cls@.len() ==> #[trigger] cls@[j] <= 5,
++    ensures
++        match r { Outcome::Status(s) => AggResult::Status(s), Outcome::Decided(v) => AggResult::Decided(v) } == aggregate(cmd@, raw_secret_hit, cls@), // [L3]
++        r matches Outcome::Status(s) ==> s != 0,
++        r matches Outcome::Decided(v) && v.decision == 2 ==> clean_command(cmd@, cls@) && !raw_secret_hit,
++        raw_secret_hit ==> (r matches Outcome::Decided(v) ==> v.decision == 0 && v.deny_kind == 1),
++        reaches_step_5(cmd@, cls@) && has_secret(cls@) ==> (r matches Outcome::Decided(v) && v.decision == 0
++            && v.deny_kind == 1 && least_secret(cls@, v.decisive as int)),
++{
++    match aggregate_steps_x(cmd, raw_secret_hit, cls) {
++        Outcome::Status(s) => Outcome::Status(s),
++        Outcome::Decided(r) => if !raw_secret_hit {
++            Outcome::Decided(r)
++        } else {
++            let decisive = if r.cause == 0 { first_secret_x(cls) } else { 0xFFFF };
++            Outcome::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: r.cause, lex_code: r.lex_code, decisive })
++        },
++    }
++}
++
+ } // verus!
+diff --git a/core/examples.rs b/core/examples.rs
+index 45b2e21..19967cb 100644
+--- a/core/examples.rs
++++ b/core/examples.rs
+@@ -822,4 +822,67 @@ proof fn example_113()
+     assert(aggregate(seq![0xFFu8, 0x01u8], false, Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 2, cause: 1, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
+ }
+ 
++// D4: `a`, rawSecretHit 0, classes [0]: decision 2, denyKind 0, cause 0, lexCode 00, index FFFF
++proof fn example_114()
++    ensures aggregate(seq![0x61u8], false, seq![0u8]) == AggResult::Decided(Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x61u8], false, seq![0u8]) == AggResult::Decided(Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `a`, rawSecretHit 1, classes [0]: decision 0, denyKind 1, cause 0, lexCode 00, index FFFF
++proof fn example_115()
++    ensures aggregate(seq![0x61u8], true, seq![0u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x61u8], true, seq![0u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `a\x7Cb`, rawSecretHit 1, classes [3, 1]: decision 0, denyKind 1, cause 0, lexCode 00, index FFFF
++proof fn example_116()
++    ensures aggregate(seq![0x61u8, 0x7Cu8, 0x62u8], true, seq![3u8, 1u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x61u8, 0x7Cu8, 0x62u8], true, seq![3u8, 1u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `a\x7Cb\x7Cc`, rawSecretHit 1, classes [3, 5, 5]: decision 0, denyKind 1, cause 0, lexCode 00, index 0001
++proof fn example_117()
++    ensures aggregate(seq![0x61u8, 0x7Cu8, 0x62u8, 0x7Cu8, 0x63u8], true, seq![3u8, 5u8, 5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0x0001 }),
++{
++    assert(aggregate(seq![0x61u8, 0x7Cu8, 0x62u8, 0x7Cu8, 0x63u8], true, seq![3u8, 5u8, 5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 0, lex_code: 0, decisive: 0x0001 })) by (compute_only);
++}
++
++// D4: `a\x00`, rawSecretHit 1, classes [5]: decision 0, denyKind 1, cause 3, lexCode 0C, index FFFF
++proof fn example_118()
++    ensures aggregate(seq![0x61u8, 0x00u8], true, seq![5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 3, lex_code: 12, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x61u8, 0x00u8], true, seq![5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 3, lex_code: 12, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `\xFF`, rawSecretHit 1, classes []: decision 0, denyKind 1, cause 1, lexCode 00, index FFFF
++proof fn example_119()
++    ensures aggregate(seq![0xFFu8], true, Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 1, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0xFFu8], true, Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 1, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `\x0B`, rawSecretHit 1, classes [5]: decision 0, denyKind 1, cause 2, lexCode 00, index FFFF
++proof fn example_120()
++    ensures aggregate(seq![0x0Bu8], true, seq![5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 2, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x0Bu8], true, seq![5u8]) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 2, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `2>/dev/null`, rawSecretHit 1, classes []: decision 0, denyKind 1, cause 4, lexCode 00, index FFFF
++proof fn example_121()
++    ensures aggregate(seq![0x32u8, 0x3Eu8, 0x2Fu8, 0x64u8, 0x65u8, 0x76u8, 0x2Fu8, 0x6Eu8, 0x75u8, 0x6Cu8, 0x6Cu8], true, Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 4, lex_code: 0, decisive: 0xFFFF }),
++{
++    assert(aggregate(seq![0x32u8, 0x3Eu8, 0x2Fu8, 0x64u8, 0x65u8, 0x76u8, 0x2Fu8, 0x6Eu8, 0x75u8, 0x6Cu8, 0x6Cu8], true, Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: 1, cause: 4, lex_code: 0, decisive: 0xFFFF })) by (compute_only);
++}
++
++// D4: `a`, rawSecretHit 1, classes []: CLASS_COUNT_MISMATCH
++proof fn example_122()
++    ensures aggregate(seq![0x61u8], true, Seq::<u8>::empty()) == AggResult::Status(5),
++{
++    assert(aggregate(seq![0x61u8], true, Seq::<u8>::empty()) == AggResult::Status(5)) by (compute_only);
++}
++
+ } // verus!
+diff --git a/core/invariants.rs b/core/invariants.rs
+index 79fad43..94d5ad8 100644
+--- a/core/invariants.rs
++++ b/core/invariants.rs
+@@ -21,6 +21,12 @@ pub open spec fn secret_denied(out: Seq<u8>) -> bool {
+     out.len() == 8 && out[0] == 0x00 && out[1] == 0x00 && out[3] == 0x01
+ }
+ 
++/// The `decisive` field is the least index with class SECRET.
++pub open spec fn decisive_is_least_secret(out: Seq<u8>, cls: Seq<u8>) -> bool {
++    let d = out[6] * 256 + out[7];
++    least_secret(cls, d)
++}
++
+ // ---------------------------------------------------------------- conditions named by I1 to I4
+ 
+ /// PROT(c) or PROT(p).
+@@ -54,7 +60,12 @@ pub open spec fn has_secret(cls: Seq<u8>) -> bool {
+     exists|k: int| 0 <= k < cls.len() && #[trigger] cls[k] == 5
+ }
+ 
+-/// Conclusion of I3.
++/// `d` is the least index with class SECRET.
++pub open spec fn least_secret(cls: Seq<u8>, d: int) -> bool {
++    0 <= d < cls.len() && cls[d] == 5 && forall|k: int| 0 <= k < d ==> #[trigger] cls[k] != 5
++}
++
++/// Conclusion of I3, together with `rawSecretHit = false`.
+ pub open spec fn clean_command(cmd: Seq<u8>, cls: Seq<u8>) -> bool {
+     &&& valid_utf8(cmd)
+     &&& !blank(cmd)
+@@ -85,13 +96,25 @@ pub open spec fn allow_condition(body: Seq<u8>, out: Seq<u8>) -> bool {
+ 
+ pub open spec fn i3_fail_closed(body: Seq<u8>, out: Seq<u8>) -> bool {
+     body.len() > 0 && body[0] == 0x03 && pipeline_allowed(out)
+-        ==> (parse_agg(body) matches Some(r) && clean_command(r.cmd, r.cls))
++        ==> (parse_agg(body) matches Some(r) && clean_command(r.cmd, r.cls) && !r.raw_secret_hit)
+ }
+ 
+-pub open spec fn i4_secret_dominance(body: Seq<u8>, out: Seq<u8>) -> bool {
++/// I4 part 1: every OK aggregation with rawSecretHit true.
++pub open spec fn i4_raw_hit(body: Seq<u8>, out: Seq<u8>) -> bool {
++    body.len() > 0 && body[0] == 0x03 && (parse_agg(body) matches Some(r) && r.raw_secret_hit)
++        && out.len() > 0 && out[0] == 0x00
++        ==> secret_denied(out)
++}
++
++/// I4 part 2: any SECRET class once steps 1 to 4 pass, whatever the raw flag.
++pub open spec fn i4_secret_class(body: Seq<u8>, out: Seq<u8>) -> bool {
+     body.len() > 0 && body[0] == 0x03
+         && (parse_agg(body) matches Some(r) && agg_req_within_caps(r) && reaches_step_5(r.cmd, r.cls) && has_secret(r.cls))
+-        ==> secret_denied(out)
++        ==> secret_denied(out) && decisive_is_least_secret(out, parse_agg(body)->0.cls)
++}
++
++pub open spec fn i4_secret_dominance(body: Seq<u8>, out: Seq<u8>) -> bool {
++    i4_raw_hit(body, out) && i4_secret_class(body, out)
+ }
+ 
+ /// `b` equals `a` with entries appended to deny, globalDeny or protected.
+@@ -147,25 +170,30 @@ pub proof fn theorem_i2(body: Vec<u8>, out: Vec<u8>, body2: Vec<u8>, out2: Vec<u
+     assert(policy_ok(r.pol));
+ }
+ 
+-/// I3. ALLOW only for a valid, non-blank, successfully lexed command whose classes are all READ.
++/// I3. ALLOW only for a valid, non-blank, successfully lexed command whose classes are all READ,
++/// and only when rawSecretHit is false.
+ pub proof fn theorem_i3(body: Vec<u8>, out: Vec<u8>)
+     requires
+         call_ensures(handle, (&body,), out),
+         body@.len() > 0 && body@[0] == 0x03,
+         pipeline_allowed(out@),
+     ensures
+-        parse_agg(body@) matches Some(r) && clean_command(r.cmd, r.cls),
++        parse_agg(body@) matches Some(r) && clean_command(r.cmd, r.cls) && !r.raw_secret_hit,
+ {
+ }
+ 
+-/// I4. A SECRET class, once steps 1 to 4 pass, gives (DENY, SECRET_PATH).
++/// I4. Part 1: every OK aggregation with rawSecretHit true gives (DENY, SECRET_PATH). Part 2: a SECRET class,
++/// once steps 1 to 4 pass, gives (DENY, SECRET_PATH) with the least SECRET index, whatever the raw flag.
+ pub proof fn theorem_i4(body: Vec<u8>, out: Vec<u8>)
+     requires
+         call_ensures(handle, (&body,), out),
+         body@.len() > 0 && body@[0] == 0x03,
+-        parse_agg(body@) matches Some(r) && agg_req_within_caps(r) && reaches_step_5(r.cmd, r.cls) && has_secret(r.cls),
++        parse_agg(body@) is Some,
+     ensures
+-        secret_denied(out@),
++        parse_agg(body@)->0.raw_secret_hit && out@.len() > 0 && out@[0] == 0x00 ==> secret_denied(out@),
++        agg_req_within_caps(parse_agg(body@)->0) && reaches_step_5(parse_agg(body@)->0.cmd, parse_agg(body@)->0.cls)
++            && has_secret(parse_agg(body@)->0.cls)
++            ==> secret_denied(out@) && decisive_is_least_secret(out@, parse_agg(body@)->0.cls),
+ {
+ }
+ 
+diff --git a/core/model.rs b/core/model.rs
+index 7051039..9a52d63 100644
+--- a/core/model.rs
++++ b/core/model.rs
+@@ -71,7 +71,8 @@ pub open spec fn fold_classes(cls: Seq<u8>, k: int, v: Verdict) -> Verdict
+     }
+ }
+ 
+-pub open spec fn aggregate(cmd: Seq<u8>, raw_secret_hit: bool, cls: Seq<u8>) -> AggResult {
++/// Steps 1 to 6: the original result `r`, before the final rule for a raw secret hit.
++pub open spec fn aggregate_steps(cmd: Seq<u8>, raw_secret_hit: bool, cls: Seq<u8>) -> AggResult {
+     if !valid_utf8(cmd) {
+         denied(2, 1, 0)
+     } else if blank(cmd) {
+@@ -93,6 +94,36 @@ pub open spec fn aggregate(cmd: Seq<u8>, raw_secret_hit: bool, cls: Seq<u8>) ->
+     }
+ }
+ 
++/// Least index from `k` on with class SECRET, or 0xFFFF.
++pub open spec fn first_secret(cls: Seq<u8>, k: int) -> int
++    decreases cls.len() - k,
++{
++    if 0 <= k < cls.len() {
++        if cls[k] == 5 { k } else { first_secret(cls, k + 1) }
++    } else {
++        0xFFFF
++    }
++}
++
++/// The aggregation: steps 1 to 6, then the final rule on every return.
++pub open spec fn aggregate(cmd: Seq<u8>, raw_secret_hit: bool, cls: Seq<u8>) -> AggResult {
++    match aggregate_steps(cmd, raw_secret_hit, cls) {
++        AggResult::Status(s) => AggResult::Status(s),
++        AggResult::Decided(r) => if !raw_secret_hit {
++            AggResult::Decided(r)
++        } else {
++            AggResult::Decided(Verdict {
++                decision: 0,
++                tier: 3,
++                deny_kind: 1,
++                cause: r.cause,
++                lex_code: r.lex_code,
++                decisive: if r.cause == 0 { first_secret(cls, 0) as u16 } else { 0xFFFF },
++            })
++        },
++    }
++}
++
+ // ---------------------------------------------------------------- response encoding
+ 
+ pub open spec fn be16(n: int) -> Seq<u8> {
+diff --git a/core/validate.rs b/core/validate.rs
+index ed84a59..c51a717 100644
+--- a/core/validate.rs
++++ b/core/validate.rs
+@@ -272,6 +272,51 @@ pub proof fn split_is_split(p: Seq<u8>)
+     }
+ }
+ 
++// ---------------------------------------------------------------- D4: the final rule of the aggregation
++
++/// `first_secret` is the least index with class SECRET, and 0xFFFF exactly when there is none.
++pub proof fn first_secret_is_least(cls: Seq<u8>, k: int)
++    requires
++        0 <= k <= cls.len() <= 64,
++    ensures
++        ({
++            let d = first_secret(cls, k);
++            ||| k <= d < cls.len() && cls[d] == 5 && forall|j: int| k <= j < d ==> #[trigger] cls[j] != 5
++            ||| d == 0xFFFF && forall|j: int| k <= j < cls.len() ==> #[trigger] cls[j] != 5
++        }),
++    decreases cls.len() - k,
++{
++    if k < cls.len() && cls[k] != 5 { first_secret_is_least(cls, k + 1); }
++}
++
++proof fn fold_allows(cls: Seq<u8>, k: int, v: Verdict)
++    requires
++        0 <= k <= cls.len(),
++        forall|j: int| 0 <= j < cls.len() ==> #[trigger] cls[j] <= 5,
++    ensures
++        fold_classes(cls, k, v).decision == 2 <==> v.decision == 2 && forall|j: int| k <= j < cls.len() ==> #[trigger] cls[j] == 0,
++    decreases cls.len() - k,
++{
++    if k < cls.len() {
++        let c = cls[k];
++        fold_allows(cls, k + 1, v);
++        fold_allows(cls, k + 1, Verdict { decision: 0, tier: 3, deny_kind: 2, cause: 0, lex_code: 0, decisive: k as u16 });
++        let t = if v.tier == 2 { 2 } else { c };
++        fold_allows(cls, k + 1, Verdict { decision: 1, tier: t, deny_kind: 0, cause: 0, lex_code: 0, decisive: k as u16 });
++    }
++}
++
++/// ALLOW holds exactly when steps 1 to 4 pass, every class is READ and rawSecretHit is false.
++pub proof fn allow_is_exact(cmd: Seq<u8>, raw: bool, cls: Seq<u8>)
++    requires
++        forall|j: int| 0 <= j < cls.len() ==> #[trigger] cls[j] <= 5,
++    ensures
++        (aggregate(cmd, raw, cls) matches AggResult::Decided(v) && v.decision == 2)
++            <==> (crate::invariants::reaches_step_5(cmd, cls) && crate::invariants::all_read(cls) && !raw),
++{
++    fold_allows(cls, 0, Verdict { decision: 2, tier: 0, deny_kind: 0, cause: 0, lex_code: 0, decisive: 0xFFFF });
++}
++
+ // ---------------------------------------------------------------- the canonical path of a valid path is valid
+ // So the empty key that `key` gives to invalid UTF-8 is never used by `eval`.
+ 
+@@ -773,6 +818,19 @@ proof fn i4_has_instances()
+     assert(r.cls[1] == 5);
+ }
+ 
++/// Command `\xFF` with rawSecretHit = 1 is answered OK, so part 1 of I4 has instances.
++proof fn i4_raw_has_instances()
++    ensures
++        exists|b: Seq<u8>| b.len() > 0 && b[0] == 0x03
++            && (#[trigger] parse_agg(b) matches Some(r) && r.raw_secret_hit) && response(b)[0] == 0x00,
++{
++    let b = seq![3u8, 0, 1, 0xFF, 1, 0, 0];
++    assert(b.subrange(3, 4) =~= seq![0xFFu8]);
++    assert(!valid_utf8(seq![0xFFu8])) by (compute_only);
++    let r = parse_agg(b)->0;
++    assert(r.raw_secret_hit && r.cls.len() == 0);
++}
++
+ /// The empty policy and its extension by one deny rule both let `/a` through.
+ proof fn i2_has_instances()
+     ensures
+diff --git a/core/wire.rs b/core/wire.rs
+index 498ee24..329eb34 100644
+--- a/core/wire.rs
++++ b/core/wire.rs
+@@ -288,6 +288,7 @@ pub fn put_u16(out: &mut Vec<u8>, n: usize)
+     ensures
+         final(out)@ == old(out)@ + be16(n as int), // [L3]
+         final(out)@.len() == old(out)@.len() + 2,
++        n <= 0xFFFF ==> final(out)@[old(out)@.len() as int] * 256 + final(out)@[old(out)@.len() as int + 1] == n,
+         forall|i: int| 0 <= i < old(out)@.len() ==> final(out)@[i] == old(out)@[i],
+ {
+     let ghost before = out@;
+diff --git a/tests/spec_tests.rs b/tests/spec_tests.rs
+index 138e1d4..c5403cb 100644
+--- a/tests/spec_tests.rs
++++ b/tests/spec_tests.rs
+@@ -182,7 +182,15 @@ fn o_lex(c: &[u8]) -> B {
+         Ok(s) => { let mut r = vec![0, 0, 0]; r.extend(be16(s.len())); for x in &s { r.extend(list(x)); } r }
+     }
+ }
+-fn o_agg(c: &[u8], raw: u8, cls: &[u8]) -> B {
++fn o_agg(c: &[u8], raw: u8, cls: &[u8]) -> B { // D4: the final rule on every OK return
++    let mut r = o_steps(c, raw, cls);
++    if raw == 1 && r[0] == 0 {
++        let d = if r[4] == 0 { cls.iter().position(|&x| x == 5).unwrap_or(0xffff) } else { 0xffff };
++        r = vec![0, 0, 3, 1, r[4], r[5]]; r.extend(be16(d));
++    }
++    r
++}
++fn o_steps(c: &[u8], raw: u8, cls: &[u8]) -> B {
+     if raw > 1 || cls.iter().any(|&x| x > 5) { return vec![1]; }
+     if c.len() > 24576 || cls.len() > 64 { return vec![3]; }
+     let v = |d: u8, t: u8, k: u8, ca: u8, l: u8, i: usize| { let mut r = vec![0, d, t, k, ca, l]; r.extend(be16(i)); r };
+@@ -298,12 +306,14 @@ fn main() {
+ 
+     // ---- section 6.4
+     let ag: &[(&[u8], u8, &[u8], &[u8])] = &[
+-        (b"a|b|c", 0, &[0, 2, 1], &[0, 1, 2, 0, 0, 0, 0, 2]), (b"a|b|c", 0, &[4, 1, 5], &[0, 0, 3, 1, 0, 0, 0, 2]), (b"a", 1, &[0], &[0, 2, 0, 0, 0, 0, 255, 255]),
+-        (b"\xFF", 1, &[], &[0, 0, 3, 2, 1, 0, 255, 255]), (b" \xE3\x80\x80", 1, &[], &[0, 0, 3, 2, 2, 0, 255, 255]), (b"", 0, &[], &[0, 0, 3, 2, 2, 0, 255, 255]),
++        (b"a|b|c", 0, &[0, 2, 1], &[0, 1, 2, 0, 0, 0, 0, 2]), (b"a|b|c", 0, &[4, 1, 5], &[0, 0, 3, 1, 0, 0, 0, 2]), (b"a", 1, &[0], &[0, 0, 3, 1, 0, 0, 255, 255]), (b"a", 0, &[0], &[0, 2, 0, 0, 0, 0, 255, 255]),
++        (b"\xFF", 1, &[], &[0, 0, 3, 1, 1, 0, 255, 255]), (b"\xFF", 0, &[], &[0, 0, 3, 2, 1, 0, 255, 255]), (b" \xE3\x80\x80", 1, &[], &[0, 0, 3, 1, 2, 0, 255, 255]), (b" \xE3\x80\x80", 0, &[], &[0, 0, 3, 2, 2, 0, 255, 255]), (b"", 0, &[], &[0, 0, 3, 2, 2, 0, 255, 255]),
+         (b"ls *", 0, &[], &[0, 0, 3, 1, 3, 11, 255, 255]), (b"a;", 0, &[], &[0, 0, 3, 2, 3, 4, 255, 255]), (b"a;", 1, &[], &[0, 0, 3, 1, 3, 4, 255, 255]),
+         (b">/dev/null", 0, &[], &[0, 0, 3, 2, 4, 0, 255, 255]), (b"a", 0, &[], &[5]), (b"a|b", 0, &[1, 1], &[0, 1, 1, 0, 0, 0, 0, 1]), (b"a|b", 0, &[3, 4], &[0, 0, 3, 2, 0, 0, 0, 0]),
+         (b"'\x00'", 0, &[], &[0, 0, 3, 2, 3, 12, 255, 255]), (b"'\x00'", 1, &[], &[0, 0, 3, 1, 3, 12, 255, 255]), (b"\x0B", 0, &[], &[0, 0, 3, 2, 2, 0, 255, 255]), (b"\xFF\x01", 0, &[], &[0, 0, 3, 2, 1, 0, 255, 255]),
+-        (b"a\x01", 0, &[0; 9], &[0, 0, 3, 2, 3, 12, 255, 255]), (b"a", 2, &[0], &[1]), (b"\xFF", 0, &[6], &[1]),
++        (b"a\x01", 0, &[0; 9], &[0, 0, 3, 2, 3, 12, 255, 255]), (b"a|b", 1, &[3, 1], &[0, 0, 3, 1, 0, 0, 255, 255]), (b"a|b|c", 1, &[3, 5, 5], &[0, 0, 3, 1, 0, 0, 0, 1]), (b"a|b|c", 0, &[3, 5, 5], &[0, 0, 3, 1, 0, 0, 0, 1]), (b"a\x00", 1, &[5], &[0, 0, 3, 1, 3, 12, 255, 255]),
++        (b"\x0B", 1, &[5], &[0, 0, 3, 1, 2, 0, 255, 255]), (b"2>/dev/null", 1, &[], &[0, 0, 3, 1, 4, 0, 255, 255]), (b"a", 1, &[], &[5]), (b"a", 1, &[5], &[0, 0, 3, 1, 0, 0, 0, 0]), (b"a", 1, &[6], &[1]),
++        (b"a", 2, &[0], &[1]), (b"\xFF", 0, &[6], &[1]),
+     ];
+     for (c, r, k, w) in ag { t.eq(&format!("agg {c:?} {k:?}"), &ask(gate, &[agg_req(c, *r, k)])[0], w); }
+ 
+diff --git a/tools/gen_examples.pl b/tools/gen_examples.pl
+index 1bcb8b7..725dbd2 100644
+--- a/tools/gen_examples.pl
++++ b/tools/gen_examples.pl
+@@ -51,6 +51,10 @@ lexerr('D3',@$_) for (['a\x00b',12,0,'LEX_CONTROL_CHAR'],["'a\\x1Fb'",12,0x1F,'L
+ lexed('D3','a\tb',[['a','b']]); lexed('D3',"'a\\nb'",[['a\nb']]); lexerr('D3','a\x0Db',8,13,'CONTROL');
+ ex('D3',"opcode 0x03, `$_->[0]`, rawSecretHit $_->[1]: denyKind $_->[2], cause $_->[3], lexCode $_->[4]",'aggregate('.sq($_->[0]).', '.($_->[1]?'true':'false').', Seq::<u8>::empty()) == AggResult::Decided(Verdict { decision: 0, tier: 3, deny_kind: '."$_->[2], cause: $_->[3], lex_code: $_->[4], decisive: 0xFFFF })")
+  for (["'\\x00'",0,2,3,12],["'\\x00'",1,1,3,12],['\x0B',0,2,2,0],['\xFF\x01',0,2,1,0]);
++# Step D4: the table of D4.md. Command, raw flag, classes, then status or decision, tier, denyKind, cause, lexCode, decisive.
++for my $r (['a',0,[0],2,0,0,0,0,0xFFFF],['a',1,[0],0,3,1,0,0,0xFFFF],['a\x7Cb',1,[3,1],0,3,1,0,0,0xFFFF],['a\x7Cb\x7Cc',1,[3,5,5],0,3,1,0,0,1],['a\x00',1,[5],0,3,1,3,12,0xFFFF],['\xFF',1,[],0,3,1,1,0,0xFFFF],['\x0B',1,[5],0,3,1,2,0,0xFFFF],['2>/dev/null',1,[],0,3,1,4,0,0xFFFF],['a',1,[],5]){
++ my($c,$raw,$k,@v)=@$r; my $want= @v==1 ? "AggResult::Status($v[0])" : sprintf('AggResult::Decided(Verdict { decision: %d, tier: %d, deny_kind: %d, cause: %d, lex_code: %d, decisive: 0x%04X })',@v);
++ ex('D4',"`$c`, rawSecretHit $raw, classes [".join(', ',@$k).']: '.(@v==1?'CLASS_COUNT_MISMATCH':sprintf('decision %d, denyKind %d, cause %d, lexCode %02X, index %04X',@v[0,2,3,4,5])),'aggregate('.sq($c).', '.($raw?'true':'false').', '.(@$k?'seq!['.join(', ',map{$_.'u8'}@$k).']':'Seq::<u8>::empty()').") == $want"); }
+ print "// GENERATED by tools/gen_examples.pl. Every printed example of sections 3, 4, 5.3, 6.2 and 6.4 of the\n// specification, evaluated on the formal definitions by the prover (`compute_only`: no SMT, no trust in the core).\n// In the comments `\\p` stands for the byte `|`.\nuse vstd::prelude::*;\nuse crate::defs::*;\nuse crate::model::*;\n\nverus! {\n\n";
+ print "/// The policy of section 5.3.\npub open spec fn policy_53() -> Policy {\n    ".pol([])."\n}\n\n/// The same with allow = [\"/demo/**\"].\npub open spec fn policy_53_allow() -> Policy {\n    ".pol(['/demo/**'])."\n}\n\n";
+ print @out, "} // verus!\n";
