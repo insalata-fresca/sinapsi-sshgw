@@ -1,0 +1,35 @@
+-- Rule 12 of section 6.3: first words that belong to the shell itself.
+from RattleGenerated.Prelude use Bool, List, [], false, ℕ, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_types.specs use listed, same
+from text.TextBytes use bytes
+
+-- Its grammar
+abbrev pub grammar : List (List ℕ)
+grammar = [
+    bytes "!", bytes "{", bytes "}", bytes "[[", bytes "]]", bytes "case", bytes "coproc",
+    bytes "do", bytes "done", bytes "elif", bytes "else", bytes "esac", bytes "fi", bytes "for",
+    bytes "function", bytes "if", bytes "in", bytes "select", bytes "then", bytes "time",
+    bytes "until", bytes "while",
+  ]
+
+-- Commands that change the shell for what comes later, or run words as a command
+abbrev pub commands : List (List ℕ)
+commands = [
+    bytes ".", bytes "alias", bytes "bg", bytes "bind", bytes "break", bytes "builtin", bytes "cd",
+    bytes "chdir", bytes "compgen", bytes "complete", bytes "compopt", bytes "continue",
+    bytes "declare", bytes "dirs", bytes "disown", bytes "enable", bytes "eval", bytes "exec",
+    bytes "exit", bytes "export", bytes "fc", bytes "fg", bytes "getopts", bytes "hash",
+    bytes "history", bytes "let", bytes "local", bytes "logout", bytes "mapfile", bytes "popd",
+    bytes "pushd", bytes "read", bytes "readarray", bytes "readonly", bytes "return", bytes "set",
+    bytes "shift", bytes "shopt", bytes "source", bytes "suspend", bytes "trap", bytes "typeset",
+    bytes "ulimit", bytes "umask", bytes "unalias", bytes "unset",
+  ]
+
+-- `w` is one of the strings that the program holds.
+abbrev pub is_one_of : List ℕ → List (RefValue (List ℕ)) → Bool
+is_one_of _ [] = false
+is_one_of w (x ∷ rest) = same x.now w || is_one_of w rest
+
+unfoldable pub is_shell_word : List ℕ → Bool
+is_shell_word w = listed w grammar || listed w commands

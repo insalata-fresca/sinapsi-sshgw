@@ -1,0 +1,192 @@
+//! `DENIED` (section 8.1).
+
+use crate::Name;
+use crate::places::same_bytes;
+use std::marker::Model;
+
+pub fn is_digit(b: u8) -> bool
+    ensures { result ≡ specs.is_digit b }
+{
+    48 <= b && b <= 57
+}
+
+fn all_digits(d: &[u8]) -> bool
+    ensures { result ≡ specs.all_digits d.now }
+{
+    for &b in d {
+        if !is_digit(b) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn has_high(v: &[u8]) -> bool
+    ensures { result ≡ specs.has_high v.now }
+{
+    for &b in v {
+        if 0x7F < b {
+            return true;
+        }
+    }
+    false
+}
+
+fn without_zeros(d: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.without_zeros d.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    for &b in d {
+        if out.len() == 0 {
+            if b == 48 {
+                continue;
+            }
+        }
+        out.push(b);
+    }
+    out
+}
+
+/// Whether the run is the number `d`, which has no zeros at its start any more.
+fn is_number(run: &[u8], d: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes (specs.without_zeros run.now) d.now }
+{
+    same_bytes(&without_zeros(run), d)
+}
+
+/// Whether a run of digits in `v` is this number, which has no zeros at its start any more.
+fn has_number(number: &[u8], v: &[u8]) -> bool
+    ensures { result ≡ specs.has_trimmed number.now (specs.runs [] v.now) }
+{
+    let mut run: Vec<u8> = Vec::new();
+    for &b in v {
+        if is_digit(b) {
+            run.push(b);
+            continue;
+        }
+        if run.len() != 0 {
+            if is_number(&run, number) {
+                return true;
+            }
+            run = Vec::new();
+        }
+    }
+    if run.len() == 0 {
+        return false;
+    }
+    is_number(&run, number)
+}
+
+/// Whether `part` starts at `i` in `s`.
+fn starts_at(part: &[u16], s: &[u16], i: usize) -> bool
+    requires { i ≤ length s.now }
+    ensures { result ≡ specs.starts_with part.now (drop i s.now) }
+{
+    let n = part.len();
+    if s.len() - i < n {
+        return false;
+    }
+    // The last unit first: it saves most of the long comparisons.
+    if n != 0 {
+        if s[i + (n - 1)] != part[n - 1] {
+            return false;
+        }
+    }
+    let mut j: usize = 0;
+    while j < part.len() {
+        if s.len() - i == j {
+            return false;
+        }
+        if s[i + j] != part[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+fn contains(part: &[u16], s: &[u16]) -> bool
+    ensures { result ≡ specs.contains part.now s.now }
+{
+    let mut i: usize = 0;
+    while i < s.len() {
+        if starts_at(part, s, i) {
+            return true;
+        }
+        i += 1;
+    }
+    starts_at(part, s, i)
+}
+
+fn read_name(d: &[u8]) -> Name
+    ensures { result ≡ specs.read_name d.now }
+{
+    if all_digits(d) { Name::Number(without_zeros(d)) } else { Name::Text(gate_text::key(d)) }
+}
+
+/// The entries of `server.words`, each read once. A contract sees them as they were written.
+#[derive(Drop)]
+pub struct Names {
+    written: Vec<Vec<u8>>,
+    read: Vec<Name>,
+    ghost same: { read ≡ specs.read_names written },
+}
+
+impl Model for Names {
+    ghost Value = { List (List ℕ) };
+    ghost Names = { λ written read. written };
+}
+
+impl Names {
+    pub fn new(written: Vec<Vec<u8>>) -> Names
+        ensures { result ≡ written }
+    {
+        let mut read = Vec::new();
+        for d in &written {
+            read.push(read_name(d));
+        }
+        Names { written, read }
+    }
+
+    /// The entries as they were written.
+    pub fn written(&self) -> &[Vec<u8>]
+        ensures { result.now ≡ self.now }
+    {
+        &self.written
+    }
+
+    /// `DENIED`
+    fn deny(&self, v: &[u8]) -> bool
+        ensures { result ≡ specs.denied v.now self.now }
+    {
+        denied_read(v, &self.read)
+    }
+}
+
+fn denied_by(d: &Name, v: &[u8], folded: &[u16]) -> bool
+    ensures { result ≡ specs.denied_by_read d.now v.now folded.now }
+{
+    match d {
+        Name::Number(number) => has_high(v) || has_number(number, v),
+        Name::Text(part) => contains(part, folded),
+    }
+}
+
+fn denied_read(v: &[u8], names: &[Name]) -> bool
+    ensures { result ≡ specs.denied_read v.now names.now }
+{
+    let folded = gate_text::key(v);
+    for d in names {
+        if denied_by(d, v, &folded) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `DENIED`, with `server.words`.
+pub fn denied(v: &[u8], words: &Names) -> bool
+    ensures { result ≡ specs.denied v.now words.now }
+{
+    words.deny(v)
+}

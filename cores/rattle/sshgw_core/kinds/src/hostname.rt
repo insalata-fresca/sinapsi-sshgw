@@ -1,0 +1,198 @@
+//! `HOSTNAME` (section 6.1).
+
+use core_types::bytes::{all_digits, between, is_alnum, is_digit, is_name_byte};
+
+fn is_hex(c: u8) -> bool
+    ensures { result ≡ specs.is_hex c }
+{
+    is_digit(c) || between(b'a', c, b'f') || between(b'A', c, b'F')
+}
+
+fn is_host_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_host_byte c }
+{
+    is_name_byte(c) || c == b':'
+}
+
+macro_rules! all_bytes {
+    ($all:ident, $test:ident, $class:path) => {
+        fn $all(bytes: &[u8]) -> bool
+            ensures { result ≡ specs.all $class bytes.now }
+        {
+            for &c in bytes {
+                if !$test(c) {
+                    return false;
+                }
+            }
+            true
+        }
+    };
+}
+
+all_bytes!(all_hex, is_hex, specs::is_hex);
+all_bytes!(all_host_bytes, is_host_byte, specs::is_host_byte);
+
+fn count(c: u8, bytes: &[u8]) -> usize
+    ensures value { result ≡ specs.count c bytes.now }
+    ensures bounded { result ≤ length bytes.now }
+{
+    let mut n = 0;
+    for &x in bytes {
+        if x == c {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `h` starts with `ffff:` after its zeros and colons, in any case of the letters.
+fn is_mapped(h: &[u8]) -> bool
+    ensures { result ≡ specs.starts_ffff (specs.after_zeros h.now) }
+{
+    let mut rest = h;
+    'zeros: while let Some((&c, more)) = rest.split_first() {
+        if c != b'0' && c != b':' {
+            break;
+        }
+        rest = more;
+    }
+    rest.len() >= 5
+        && (rest[0] == b'f' || rest[0] == b'F')
+        && (rest[1] == b'f' || rest[1] == b'F')
+        && (rest[2] == b'f' || rest[2] == b'F')
+        && (rest[3] == b'f' || rest[3] == b'F')
+        && rest[4] == b':'
+}
+
+/// The part before the first `:`, or all of it
+fn before_colon(h: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.before_colon h.now }
+{
+    let mut out = Vec::new();
+    for &c in h {
+        if c == b':' {
+            return out;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Without one `.` at the end
+fn without_dot(v: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.without_dot v.now }
+{
+    let mut out = Vec::new();
+    let mut rest = v;
+    'bytes: while let Some((&c, more)) = rest.split_first() {
+        if more.len() == 0 && c == b'.' {
+            return out;
+        }
+        out.push(c);
+        rest = more;
+    }
+    out
+}
+
+fn split_dots(v: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.split_dots [] v.now }
+{
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    for &c in v {
+        if c == b'.' {
+            parts.push(part);
+            part = Vec::new();
+        } else {
+            part.push(c);
+        }
+    }
+    parts.push(part);
+    parts
+}
+
+fn is_numeric(p: &[u8]) -> bool
+    ensures { result ≡ specs.is_numeric p.now }
+{
+    if p.len() >= 1 && all_digits(p) {
+        return true;
+    }
+    p.len() >= 2 && p[0] == b'0' && (p[1] == b'x' || p[1] == b'X') && all_hex(&p[2..])
+}
+
+fn number(p: &[u8]) -> usize
+    requires short { length p.now ≤ 3 }
+    requires digits { specs.all specs.is_digit p.now ≡ true }
+    ensures { result ≡ specs.number 0 p.now }
+{
+    let mut n = 0;
+    for &c in p {
+        n = n * 10 + (c - b'0') as usize;
+    }
+    n
+}
+
+/// 1 to 3 digits, no needless `0` in front, at most 255
+fn is_octet(p: &[u8]) -> bool
+    ensures { result ≡ specs.is_octet p.now }
+{
+    if p.len() == 0 || p.len() > 3 || !all_digits(p) {
+        return false;
+    }
+    if p.len() >= 2 && p[0] == b'0' {
+        return false;
+    }
+    number(p) <= 255
+}
+
+fn all_numeric(parts: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_numeric parts.now }
+{
+    for p in parts {
+        if !is_numeric(p) {
+            return false;
+        }
+    }
+    true
+}
+
+fn all_octets(parts: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_octet parts.now }
+{
+    for p in parts {
+        if !is_octet(p) {
+            return false;
+        }
+    }
+    true
+}
+
+fn any_empty(parts: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.any specs.is_empty parts.now }
+{
+    for p in parts {
+        if p.len() == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_normal(h: &[u8]) -> bool
+    ensures { result ≡ specs.is_normal h.now }
+{
+    if count(b':', h) >= 2 {
+        return count(b'.', h) == 0 && !is_mapped(h);
+    }
+    let parts = split_dots(&without_dot(&before_colon(h)));
+    !any_empty(&parts) && (!all_numeric(&parts) || parts.len() == 4 && all_octets(&parts))
+}
+
+pub fn hostname(h: &[u8]) -> bool
+    ensures { result ≡ specs.hostname h.now }
+{
+    let Some((&c, _)) = h.split_first() else {
+        return false;
+    };
+    h.len() <= 253 && all_host_bytes(h) && (is_alnum(c) || c == b':') && is_normal(h)
+}

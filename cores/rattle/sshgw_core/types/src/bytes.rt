@@ -1,0 +1,122 @@
+//! Byte strings, and the classes of bytes that the text names.
+
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    a == b
+}
+
+/// `w` is one of the strings.
+pub fn listed(w: &[u8], words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.listed w.now words.now }
+{
+    for x in words {
+        if same(x, w) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn contains(c: u8, bytes: &[u8]) -> bool
+    ensures { result ≡ specs.contains c bytes.now }
+{
+    for &x in bytes {
+        if x == c {
+            return true;
+        }
+    }
+    false
+}
+
+/// Bit `bit` (1, 2, 4, ..) is set in `flags`.
+pub fn has(flags: u16, bit: u16) -> bool
+    ensures { result ≡ specs.has flags bit }
+{
+    flags & bit != 0
+}
+
+pub fn between(low: u8, c: u8, high: u8) -> bool
+    ensures { result ≡ specs.between low c high }
+{
+    low <= c && c <= high
+}
+
+pub fn is_digit(c: u8) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    between(b'0', c, b'9')
+}
+
+pub fn is_upper(c: u8) -> bool
+    ensures { result ≡ specs.is_upper c }
+{
+    between(b'A', c, b'Z')
+}
+
+pub fn is_alnum(c: u8) -> bool
+    ensures { result ≡ specs.is_alnum c }
+{
+    is_digit(c) || is_upper(c) || between(b'a', c, b'z')
+}
+
+pub fn is_visible(c: u8) -> bool
+    ensures { result ≡ specs.is_visible c }
+{
+    between(0x21, c, 0x7E)
+}
+
+/// `A-Z a-z 0-9 . _ -`
+pub fn is_name_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_name_byte c }
+{
+    is_alnum(c) || c == b'.' || c == b'_' || c == b'-'
+}
+
+pub fn starts_with(c: u8, bytes: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with c bytes.now }
+{
+    bytes.len() > 0 && bytes[0] == c
+}
+
+pub fn after_first(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_first bytes.now }
+{
+    match bytes.split_first() {
+        Some((_, rest)) => rest,
+        None => bytes,
+    }
+}
+
+pub fn same_path(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.same_path a.now b.now }
+{
+    let mut right = b;
+    for x in a {
+        let Some((y, more)) = right.split_first() else { return false };
+        if !same(x, y) {
+            return false;
+        }
+        right = more;
+    }
+    right.len() == 0
+}
+
+macro_rules! all_bytes {
+    ($all:ident, $test:ident, $class:path) => {
+        pub fn $all(bytes: &[u8]) -> bool
+            ensures { result ≡ specs.all $class bytes.now }
+        {
+            for &c in bytes {
+                if !$test(c) {
+                    return false;
+                }
+            }
+            true
+        }
+    };
+}
+
+all_bytes!(all_digits, is_digit, specs::is_digit);
+all_bytes!(all_visible, is_visible, specs::is_visible);
+all_bytes!(all_name_bytes, is_name_byte, specs::is_name_byte);

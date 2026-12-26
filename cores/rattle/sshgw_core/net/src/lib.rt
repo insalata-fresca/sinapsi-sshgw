@@ -1,0 +1,351 @@
+//! The net (section 5), and how much text it has to judge (section 3.3).
+
+#![targets("x86_64-linux")]
+#![total]
+
+use gate_path::{Policy, eval, eval_folded, hidden, hidden_folded, join_path, starts_with};
+use gate_text::{Place, decode, fold, is_utf8, join_keys, key_from, next_place};
+
+ghost { from Rattle.gate_text.specs use is_utf8 as is_text, key as key_of };
+ghost { from Rattle.gate_path.specs use hidden as hidden_of };
+
+fn is_letter(b: u8) -> bool
+    ensures { result ≡ specs.is_letter b }
+{
+    (65 <= b && b <= 90) || (97 <= b && b <= 122)
+}
+
+fn all_letters(part: &[u8]) -> bool
+    ensures { result ≡ specs.all_letters part.now }
+{
+    for &b in part {
+        if !is_letter(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn first_slash(w: &[u8]) -> usize
+    ensures { result ≡ specs.first_slash w.now }
+{
+    let mut i: usize = 0;
+    while i < w.len() {
+        if w[i] == 47 {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+fn is_after_sign(w: &[u8], at: usize) -> bool
+    requires { at < length w.now }
+    ensures { result ≡ specs.is_after_sign w.now at }
+{
+    if at == 0 {
+        return false;
+    }
+    let b = w[at - 1];
+    b == 61 || b == 58 || b == 64
+}
+
+fn is_in_cluster(w: &[u8], at: usize) -> bool
+    requires { at < length w.now }
+    ensures { result ≡ specs.is_in_cluster w.now at }
+{
+    if at < 2 {
+        return false;
+    }
+    if 7 < at {
+        return false;
+    }
+    if !starts_with(&[45], w) {
+        return false;
+    }
+    if starts_with(&[45, 45], w) {
+        return false;
+    }
+    all_letters(w.split_at(at).0.split_at(1).1)
+}
+
+fn is_address(w: &[u8], at: usize) -> bool
+    requires { at < length w.now }
+    ensures { result ≡ specs.is_address w.now at }
+{
+    if at == 0 {
+        return false;
+    }
+    if w[at - 1] != 58 {
+        return false;
+    }
+    let c = w.split_at(at).1;
+    if !starts_with(&[47, 47], c) {
+        return false;
+    }
+    !starts_with(&[47, 47, 47], c)
+}
+
+/// `slash` is the place of the first `/`.
+fn is_place(w: &[u8], slash: usize, at: usize) -> bool
+    requires { at < length w.now × slash ≡ specs.first_slash w.now }
+    ensures { result ≡ specs.is_place w.now at }
+{
+    if is_address(w, at) {
+        return false;
+    }
+    if at == 0 {
+        return true;
+    }
+    if is_after_sign(w, at) {
+        return true;
+    }
+    if is_in_cluster(w, at) {
+        return true;
+    }
+    if at != slash {
+        return false;
+    }
+    starts_with(&[45], w)
+}
+
+/// Where the candidates start: all of them if there are at most 64, and else the first 65.
+pub fn starts(w: &[u8]) -> Vec<usize>
+    ensures { result ≡ take 65 (specs.starts w.now) }
+{
+    let slash = first_slash(w);
+    let mut out: Vec<usize> = Vec::new();
+    let mut at: usize = 0;
+    while at < w.len() {
+        if is_place(w, slash, at) {
+            out.push(at);
+            if out.len() == 65 {
+                return out;
+            }
+        }
+        at += 1;
+    }
+    out
+}
+
+fn has_slash(c: &[u8]) -> bool
+    ensures { result ≡ specs.has_slash c.now }
+{
+    for &b in c {
+        if b == 47 {
+            return true;
+        }
+    }
+    false
+}
+
+/// How many bytes of `./` and `../` stand at the start.
+fn dots(c: &[u8]) -> usize
+    ensures value { drop result c.now ≡ specs.without_dots c.now }
+    ensures bound { result ≤ length c.now }
+{
+    let mut i: usize = 0;
+    while i < c.len() {
+        if c.len() - i < 2 {
+            return i;
+        }
+        if c[i] != 46 {
+            return i;
+        }
+        if c[i + 1] == 47 {
+            i += 2;
+            continue;
+        }
+        if c[i + 1] != 46 {
+            return i;
+        }
+        if c.len() - i < 3 {
+            return i;
+        }
+        if c[i + 2] != 47 {
+            return i;
+        }
+        i += 3;
+    }
+    i
+}
+
+/// The judgement of a candidate.
+pub fn is_refused(c: &[u8], directory: &[u8], policy: &Policy) -> bool
+    ensures { result ≡ specs.is_refused c.now directory.now policy.now }
+{
+    if starts_with(&[47], c) {
+        return eval(c, policy).0 != 0;
+    }
+    if has_slash(c) {
+        if hidden(&join_path(&[], c.split_at(dots(c)).1), policy) {
+            return true;
+        }
+    } else {
+        if hidden(&join_path(&[47, 126], c), policy) {
+            return true;
+        }
+    }
+    if directory.len() == 0 {
+        return false;
+    }
+    hidden(&join_path(directory, c), policy)
+}
+
+/// What the net needs of the directory: it is followed by `/` here, and folded once.
+#[derive(Drop)]
+pub struct Folder {
+    path: Vec<u8>,
+    key: Vec<u16>,
+}
+
+/// None if the directory isn't UTF-8
+fn read_folder(directory: &[u8]) -> Option<Folder>
+    ensures {
+        (folder : types.Folder) → result ≡ Some folder →
+          (folder.path ≡ directory.now ++ [ 47 ]) × (is_text folder.path ≡ true) × (folder.key ≡ key_of folder.path)
+    }
+{
+    let path = join_path(directory, &[]);
+    match decode(&path) {
+        None => None,
+        Some(scalars) => Some(Folder { path, key: fold(&scalars) }),
+    }
+}
+
+/// `join_path` of the directory and `c` is refused. `key` is the key of `c`.
+fn is_hidden_below(folder: &Folder, c: &[u8], key: &[u16], policy: &Policy) -> bool
+    requires folder { (is_text folder.now.path ≡ true) × (folder.now.key ≡ key_of folder.now.path) }
+    requires c { (is_text c.now ≡ true) × (key.now ≡ key_of c.now) }
+    ensures { result ≡ hidden_of (folder.now.path ++ c.now) policy.now }
+{
+    hidden_folded(&joined(&folder.path, c), &join_keys(&folder.path, c, &folder.key, key), policy)
+}
+
+fn joined(a: &[u8], b: &[u8]) -> Vec<u8>
+    ensures { result ≡ a.now ++ b.now }
+{
+    let mut out = a.to_vec();
+    out.extend_from_slice(b);
+    out
+}
+
+/// The judgement of a candidate, given its key
+fn is_refused_folded(c: &[u8], key: &[u16], directory: &[u8], folder: &Folder, policy: &Policy) -> bool
+    requires c { (is_text c.now ≡ true) × (key.now ≡ key_of c.now) }
+    requires folder {
+        (folder.now.path ≡ directory.now ++ [ 47 ]) × (is_text folder.now.path ≡ true) × (folder.now.key ≡ key_of folder.now.path)
+    }
+    ensures { result ≡ specs.is_refused c.now directory.now policy.now }
+{
+    if starts_with(&[47], c) {
+        return eval_folded(c, key, policy).0 != 0;
+    }
+    if has_slash(c) {
+        let n = dots(c);
+        if n == 0 {
+            if hidden_folded(&joined(&[47], c), &join_keys(&[47], c, &[47], key), policy) {
+                return true;
+            }
+        } else {
+            if hidden(&join_path(&[], c.split_at(n).1), policy) {
+                return true;
+            }
+        }
+    } else {
+        if hidden_folded(&joined(&[47, 126, 47], c), &join_keys(&[47, 126, 47], c, &[47, 126, 47], key), policy) {
+            return true;
+        }
+    }
+    if directory.len() == 0 {
+        return false;
+    }
+    is_hidden_below(folder, c, key, policy)
+}
+
+/// 0 lets the word pass, 0x30 is `NET_LIMIT` and 0x31 is `NET_REFUSED`. The word is folded once, for all candidates.
+fn net_word(w: &[u8], directory: &[u8], folder: &Option<Folder>, policy: &Policy) -> u8
+    requires {
+        (it : types.Folder) → folder.now ≡ Some it →
+          (it.path ≡ directory.now ++ [ 47 ]) × (is_text it.path ≡ true) × (it.key ≡ key_of it.path)
+    }
+    ensures { result ≡ specs.net_word w.now directory.now policy.now }
+{
+    let places = starts(w);
+    if 64 < places.len() {
+        return 0x30;
+    }
+    if let Some(folder) = folder {
+        if let Some(scalars) = decode(w) {
+            let key = fold(&scalars);
+            let mut place = Place { scalar: 0, byte: 0, unit: 0 };
+            for &here in &places {
+                place = next_place(w, &scalars, place, here);
+                let c = w.split_at(here).1;
+                // A candidate starts where a scalar starts, so the other branch is never taken.
+                let bad = if place.byte == here {
+                    is_refused_folded(c, key_from(w, &scalars, &key, place), directory, folder, policy)
+                } else {
+                    is_refused(c, directory, policy)
+                };
+                if bad {
+                    return 0x31;
+                }
+            }
+            return 0;
+        }
+    }
+    for &at in &places {
+        if is_refused(w.split_at(at).1, directory, policy) {
+            return 0x31;
+        }
+    }
+    0
+}
+
+/// The code and the index of the first word that the net refuses.
+pub fn net(stage: &[Vec<u8>], directory: &[u8], policy: &Policy) -> Option<(u8, usize)>
+    ensures { result ≡ specs.net stage.now directory.now policy.now }
+{
+    let folder = read_folder(directory);
+    let mut i: usize = 1;
+    while i < stage.len() {
+        let code = net_word(&stage[i], directory, &folder, policy);
+        if code != 0 {
+            return Some((code, i));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Adds a word's load. There is no sum if it is above 32,768.
+pub fn add_load(before: usize, w: &[u8], directory: &[u8]) -> Option<usize>
+    requires { before ≤ 32768 }
+    ensures {
+        result ≡ cond (ltb 32768 (before + specs.word_load w.now directory.now)) None
+          (Some (before + specs.word_load w.now directory.now))
+    }
+{
+    let places = starts(w);
+    let mut total = before;
+    for &at in &places {
+        let c = w.split_at(at).1;
+        if 32768 < c.len() {
+            return None;
+        }
+        total += c.len() + 3;
+        if !starts_with(&[47], c) {
+            if directory.len() != 0 {
+                if 32768 < directory.len() {
+                    return None;
+                }
+                total += directory.len() + 1 + c.len();
+            }
+        }
+        if 32768 < total {
+            return None;
+        }
+    }
+    Some(total)
+}

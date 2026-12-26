@@ -1,0 +1,291 @@
+-- LEX keeps the same quotes as `after_bytes`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_lex.specs.Lex use
+    Lexed, Segments, all_digits, blanks, bound, digits, ended, expands, finish, is_blank, is_control, is_digit, is_null, lex,
+    lex_from, peek, redir, target
+from Rattle.gate_lex.specs.Quotes use AcceptedIsClosed, Quote, after_byte, after_bytes, outside
+
+-- The next `k` bytes are no quotes.
+abbrev harmless : (k : ℕ) → List ℕ → Bool
+harmless zero s = true
+harmless (suc k) [] = true
+harmless (suc k) (b ∷ rest) = not (eqb b 39 || eqb b 34) && harmless k rest
+
+harmless_more : (k m : ℕ) (s : List ℕ) → harmless k s ≡ true → harmless m (drop k s) ≡ true → harmless (k + m) s ≡ true
+harmless_more zero m s one two = subst (λ n. harmless n s ≡ true) (sum m) two
+  where
+    sum : (m : ℕ) → m ≡ 0 + m
+    sum m = omega
+harmless_more (suc k) m [] one two = none (suc k + m)
+  where
+    none : (n : ℕ) → harmless n [] ≡ true
+    none zero = refl
+    none (suc n) = refl
+harmless_more (suc k) m (b ∷ rest) one two =
+  let more = harmless_more k m rest grind_qf two in
+  let sum : suc k + m ≡ suc (k + m) = omega in
+  subst (λ n. harmless n (b ∷ rest) ≡ true) (sym sum) grind_qf
+
+harmless_digits : (s : List ℕ) → harmless (digits s) s ≡ true
+harmless_digits [] = refl
+harmless_digits (b ∷ rest) = go (is_digit b) refl (harmless_digits rest)
+  where
+    go : (test : Bool) → is_digit b ≡ test → harmless (digits rest) rest ≡ true → harmless (cond test (suc (digits rest)) 0) (b ∷ rest) ≡ true
+    go true is more = grind
+    go false is more = refl
+
+harmless_blanks : (s : List ℕ) → harmless (blanks s) s ≡ true
+harmless_blanks [] = refl
+harmless_blanks (b ∷ rest) = go (is_blank b) refl (harmless_blanks rest)
+  where
+    go : (test : Bool) → is_blank b ≡ test → harmless (blanks rest) rest ≡ true → harmless (cond test (suc (blanks rest)) 0) (b ∷ rest) ≡ true
+    go true is more = grind
+    go false is more = refl
+
+same_byte : (a n : ℕ) → eqb a n ≡ true → a ≡ n
+same_byte a n is = grind
+
+harmless_null : (s : List ℕ) → is_null s ≡ true → harmless 9 s ≡ true
+harmless_null [] is = refl
+harmless_null (a ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ e ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []) is = absurd grind_qf
+harmless_null (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ rest) is = grind_qf
+
+some_is : (j k : ℕ) → ◌≡◌ {A = Option ℕ} (Some j) (Some k) → j ≡ k
+some_is j k is = cc
+
+if_some : (test : Bool) (j k : ℕ) → ◌≡◌ {A = Option ℕ} (cond test (Some j) None) (Some k) → (test ≡ true) × (j ≡ k)
+if_some true j k is = (refl, some_is j k is)
+if_some false j k is = absurd grind_qf
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind_qf, grind_qf)
+
+harmless_target : (before : ℕ) (s : List ℕ) (k : ℕ) → target before s ≡ Some k → (m : ℕ) × (k ≡ before + m) × (harmless m s ≡ true)
+harmless_target before s k is =
+  let it = if_some (is_null (drop (blanks s) s) && bound (drop (blanks s + 9) s)) (before + blanks s + 9) k is in
+  let null = (both (is_null (drop (blanks s) s)) (bound (drop (blanks s + 9) s)) it.0).0 in
+  (blanks s + 9, omega (it.1), harmless_more (blanks s) 9 s (harmless_blanks s) (harmless_null (drop (blanks s) s) null))
+
+harmless_redir : (allow_fd : Bool) (s : List ℕ) (k : ℕ) → redir allow_fd s ≡ Some k → harmless k s ≡ true
+harmless_redir allow_fd [] k is =
+  let it = harmless_target 0 [] k is in subst (λ n. harmless n [] ≡ true) (omega (it.1)) it.2
+harmless_redir allow_fd (b ∷ rest) k is = go (eqb b 38) (eqb b 62) refl refl is
+  where
+    go : (amp more : Bool) → eqb b 38 ≡ amp → eqb b 62 ≡ more →
+      cond amp
+        (cond (allow_fd && ltb 0 (digits rest) && bound (drop (1 + digits rest) (b ∷ rest))) (Some (1 + digits rest)) None)
+        (cond more (target 1 rest) (target 0 (b ∷ rest))) ≡ Some k → harmless k (b ∷ rest) ≡ true
+    go true more is_amp is_more is =
+      let it = if_some (allow_fd && ltb 0 (digits rest) && bound (drop (1 + digits rest) (b ∷ rest))) (1 + digits rest) k is in
+      let count : suc (digits rest) ≡ k = omega (it.1) in
+      let later = harmless_digits rest in
+      let this : not (eqb b 39 || eqb b 34) ≡ true = grind in
+      subst (λ n. harmless n (b ∷ rest) ≡ true) count grind_qf
+    go false true is_amp is_more is =
+      let it = harmless_target 1 rest k is in
+      let count : suc it.0 ≡ k = omega (it.1) in
+      let later = it.2 in
+      let this : not (eqb b 39 || eqb b 34) ≡ true = grind in
+      subst (λ n. harmless n (b ∷ rest) ≡ true) count grind_qf
+    go false false is_amp is_more is =
+      let it = harmless_target 0 (b ∷ rest) k is in subst (λ n. harmless n (b ∷ rest) ≡ true) (omega (it.1)) it.2
+
+-- ---- Where LEX and `after_bytes` stand, before the same bytes
+
+data Together (quote : ℕ) : (passed : Bool) (skip : ℕ) (rest : List ℕ) → Type 0 where
+  same : (rest : List ℕ) → Together quote false 0 rest
+  -- LEX looks at the byte after a "\" that takes nothing with it.
+  looks : (rest : List ℕ) → quote ≡ 34 → eqb (peek rest) 34 ≡ false → eqb (peek rest) 92 ≡ false → Together quote true 0 rest
+  passes : (rest : List ℕ) → quote ≡ 34 → Together quote true 1 rest
+  skips : (skip : ℕ) (rest : List ℕ) → quote ≡ 0 → harmless (suc skip) rest ≡ true → Together quote false (suc skip) rest
+
+skipping : (skip : ℕ) (rest : List ℕ) → harmless skip rest ≡ true → Together 0 false skip rest
+skipping zero rest is = same rest
+skipping (suc skip) rest is = skips skip rest refl is
+
+split_cond : {A : Type 0} (test : Bool) {x y z : A} → cond test x y ≡ z → ((test ≡ true) × (x ≡ z)) ⊎ ((test ≡ false) × (y ≡ z))
+split_cond true is = inl (refl, is)
+split_cond false is = inr (refl, is)
+
+no_error : {A : Type 0} (code : ℕ × ℕ) (out : Segments) → ◌≡◌ {A = Lexed} (Err code) (Ok out) → A
+no_error code out is = absurd grind_qf
+
+finished : (segs : Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok : Bool) (quote : ℕ) (expand : Bool) (out : Segments) →
+  finish segs seg tok in_tok quote expand ≡ Ok out → quote ≡ 0
+finished segs seg tok in_tok quote expand out is =
+  elim (split_cond (not (eqb quote 0)) is) [
+    | inl it ↦ no_error (9, 0) out it.1
+    | inr it ↦ let e = it.0 in grind
+  ]
+
+split_option : (found : Option ℕ) (code : ℕ × ℕ) (next : ℕ → Lexed) (out : Segments) →
+  ◌≡◌ {A = Lexed} (elim found [ None ↦ Err code | Some k ↦ next k ]) (Ok out) → (k : ℕ) × (found ≡ Some k) × (next k ≡ Ok out)
+split_option None code next out is = no_error code out is
+split_option (Some k) code next out is = (k, refl, is)
+
+-- A "&>" whose REDIR takes `k` bytes after the ">"
+harmless_amp : (rest : List ℕ) (k : ℕ) → eqb (peek rest) 62 ≡ true → redir false (drop 1 rest) ≡ Some k → harmless (suc k) rest ≡ true
+harmless_amp [] k is redirs = refl
+harmless_amp (b ∷ rest) k is redirs =
+  let more = harmless_redir false rest k redirs in
+  let this : not (eqb b 39 || eqb b 34) ≡ true = grind in grind_qf
+
+step_to : (state next : Quote) (b : ℕ) (rest : List ℕ) → after_byte state b ≡ next → (after_bytes next rest).0 ≡ 0 →
+  (after_bytes state (b ∷ rest)).0 ≡ 0
+step_to state next b rest is later = ap (λ (state : Quote). (after_bytes state rest).0) is ∙ later
+
+after_slash : (quote : ℕ) (rest : List ℕ) → quote ≡ 34 → eqb (peek rest) 34 ≡ false →
+  Together quote true (cond (eqb (peek rest) 92) 1 0) rest
+after_slash quote rest is not_quote = go (eqb (peek rest) 92) refl
+  where
+    go : (test : Bool) → eqb (peek rest) 92 ≡ test → Together quote true (cond test 1 0) rest
+    go true same_one = passes rest is
+    go false differs = looks rest is not_quote differs
+
+-- What `after_byte` does in each case that LEX tells apart
+opens : (quote b : ℕ) → not (eqb quote 0) ≡ false → (eqb b 39 || eqb b 34) ≡ true → after_byte (quote, false) b ≡ (b, false)
+opens quote b one two = grind_qf
+
+stays_out : (quote b : ℕ) → not (eqb quote 0) ≡ false → (eqb b 39 || eqb b 34) ≡ false → after_byte (quote, false) b ≡ (0, false)
+stays_out quote b one two = grind_qf
+
+takes_next : (quote b : ℕ) → not (eqb quote 0) ≡ true → (eqb quote 34 && eqb b 92) ≡ true → after_byte (quote, false) b ≡ (quote, true)
+takes_next quote b one two = grind_qf
+
+ends_quote : (quote b : ℕ) → not (eqb quote 0) ≡ true → (eqb quote 34 && eqb b 92) ≡ false → eqb b quote ≡ true →
+  after_byte (quote, false) b ≡ (0, false)
+ends_quote quote b one two three = grind_qf
+
+stays_in : (quote b : ℕ) → not (eqb quote 0) ≡ true → (eqb quote 34 && eqb b 92) ≡ false → eqb b quote ≡ false →
+  after_byte (quote, false) b ≡ (quote, false)
+stays_in quote b one two three = grind_qf
+
+is_double : (quote b : ℕ) → (eqb quote 34 && eqb b 92) ≡ true → quote ≡ 34
+is_double quote b is = grind
+
+closed : (rest : List ℕ) (segs : Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok quoted : Bool) (quote : ℕ)
+  (expand after_eq passed : Bool) (skip : ℕ) (out : Segments) → Together quote passed skip rest →
+  lex_from segs seg tok in_tok quoted quote expand after_eq skip rest ≡ Ok out → (after_bytes (quote, passed) rest).0 ≡ 0
+closed [] segs seg tok in_tok quoted quote expand after_eq passed skip out at is = finished segs seg tok in_tok quote expand out is
+closed (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq passed skip out (passes _ double) is =
+  closed rest segs seg tok in_tok quoted quote expand after_eq false 0 out (same rest) is
+closed (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq passed skip out (skips k _ none safe) is =
+  let this : after_byte (quote, false) b ≡ (0, false) = first quote b none (both (not (eqb b 39 || eqb b 34)) (harmless k rest) safe).0 in
+  let moved : lex_from segs seg tok in_tok quoted 0 expand after_eq k rest ≡ Ok out =
+    subst (λ q. lex_from segs seg tok in_tok quoted q expand after_eq k rest ≡ Ok out) none is in
+  step_to (quote, false) (0, false) b rest this
+    (closed rest segs seg tok in_tok quoted 0 expand after_eq false k out
+      (skipping k rest (both (not (eqb b 39 || eqb b 34)) (harmless k rest) safe).1) moved)
+  where
+    first : (quote b : ℕ) → quote ≡ 0 → not (eqb b 39 || eqb b 34) ≡ true → after_byte (quote, false) b ≡ (0, false)
+    first quote b none safe = let zero_one : eqb quote 0 ≡ true = grind in grind_qf
+closed (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq passed skip out (looks _ double not_quote not_slash) is =
+  elim (split_cond (not (eqb quote 0)) is) [
+    | inr it ↦ absurd (clash quote double it.0)
+    | inl it ↦ elim (split_cond (eqb quote 34 && eqb b 92) it.1) [
+      | inl it ↦ absurd (grind_qf only (it.0, not_slash))
+      | inr it ↦ elim (split_cond (eqb b quote) it.1) [
+        | inl it ↦ absurd (clash' quote b double not_quote it.0)
+        | inr it ↦ elim (split_cond (eqb quote 34 && (eqb b 36 || eqb b 96)) it.1) [
+          | inl it ↦ no_error (2, b) out it.1
+          | inr it ↦ closed rest segs seg (tok ++ [ b ]) true quoted quote expand false false 0 out (same rest) it.1
+        ]
+      ]
+    ]
+  ]
+  where
+    clash : (quote : ℕ) → quote ≡ 34 → not (eqb quote 0) ≡ false → ⊥
+    clash quote is test = grind
+    clash' : (quote b : ℕ) → quote ≡ 34 → eqb b 34 ≡ false → eqb b quote ≡ true → ⊥
+    clash' quote b is one two = grind
+closed (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq passed skip out (same _) is =
+  elim (split_cond (not (eqb quote 0)) is) [
+    | inl some ↦ elim (split_cond (eqb quote 34 && eqb b 92) some.1) [
+      | inl slash ↦ elim (split_cond (eqb (peek rest) 34) slash.1) [
+        | inl it ↦ no_error (1, 0) out it.1
+        | inr it ↦ step_to (quote, false) (quote, true) b rest (takes_next quote b some.0 slash.0)
+            (closed rest segs seg (tok ++ [ 92 ]) true quoted quote expand false true (cond (eqb (peek rest) 92) 1 0) out
+              (after_slash quote rest (is_double quote b slash.0) it.0) it.1)
+      ]
+      | inr plain ↦ elim (split_cond (eqb b quote) plain.1) [
+        | inl it ↦ step_to (quote, false) (0, false) b rest (ends_quote quote b some.0 plain.0 it.0)
+            (closed rest segs seg tok in_tok quoted 0 expand false false 0 out (same rest) it.1)
+        | inr it ↦ elim (split_cond (eqb quote 34 && (eqb b 36 || eqb b 96)) it.1) [
+          | inl bad ↦ no_error (2, b) out bad.1
+          | inr good ↦ step_to (quote, false) (quote, false) b rest (stays_in quote b some.0 plain.0 it.0)
+              (closed rest segs seg (tok ++ [ b ]) true quoted quote expand false false 0 out (same rest) good.1)
+        ]
+      ]
+    ]
+    | inr none ↦ elim (split_cond (eqb b 39 || eqb b 34) none.1) [
+      | inl it ↦ step_to (quote, false) (b, false) b rest (opens quote b none.0 it.0)
+          (closed rest segs seg tok true true b expand false false 0 out (same rest) it.1)
+      | inr out_of ↦
+        let this = stays_out quote b none.0 out_of.0 in
+        elim (split_cond (eqb b 32 || eqb b 9) out_of.1) [
+        | inl it ↦ step_to (quote, false) (0, false) b rest this
+            (closed rest segs (ended seg tok in_tok) [] false false 0 expand false false 0 out (same rest) it.1)
+        | inr it ↦ elim (split_cond (eqb b 38) it.1) [
+          | inl amp ↦ elim (split_cond (eqb (peek rest) 62) amp.1) [
+            | inr bad ↦ no_error (3, 0) out bad.1
+            | inl good ↦
+              let (k, redirs, next) = split_option (redir false (drop 1 rest)) (3, 0)
+                (λ k. lex_from segs (ended seg tok in_tok) [] false false 0 expand false (suc k) rest) out good.1 in
+              step_to (quote, false) (0, false) b rest this
+                (closed rest segs (ended seg tok in_tok) [] false false 0 expand false false (suc k) out
+                  (skipping (suc k) rest (harmless_amp rest k good.0 redirs)) next)
+          ]
+          | inr it ↦ elim (split_cond (eqb b 59) it.1) [
+            | inl bad ↦ no_error (4, 0) out bad.1
+            | inr it ↦ elim (split_cond (eqb b 124) it.1) [
+              | inl pipe ↦ elim (split_cond (eqb (length (ended seg tok in_tok)) 0) pipe.1) [
+                | inl bad ↦ no_error (5, 0) out bad.1
+                | inr good ↦ step_to (quote, false) (0, false) b rest this
+                    (closed rest (segs ++ [ ended seg tok in_tok ]) [] [] false false 0 expand false false 0 out (same rest) good.1)
+              ]
+              | inr it ↦ elim (split_cond (eqb b 62) it.1) [
+                | inl arrow ↦ elim (split_cond (quoted || not (all_digits tok)) arrow.1) [
+                  | inl bad ↦ no_error (6, 0) out bad.1
+                  | inr good ↦
+                    let (k, redirs, next) = split_option (redir true rest) (6, 0)
+                      (λ k. lex_from segs seg [] false false 0 expand false k rest) out good.1 in
+                    step_to (quote, false) (0, false) b rest this
+                      (closed rest segs seg [] false false 0 expand false false k out
+                        (skipping k rest (harmless_redir true rest k redirs)) next)
+                ]
+                | inr it ↦ elim (split_cond (eqb b 35) it.1) [
+                  | inl hash ↦ elim (split_cond in_tok hash.1) [
+                    | inl good ↦ step_to (quote, false) (0, false) b rest this
+                        (closed rest segs seg (tok ++ [ b ]) in_tok quoted 0 expand false false 0 out (same rest) good.1)
+                    | inr bad ↦ no_error (7, 0) out bad.1
+                  ]
+                  | inr it ↦ elim (split_cond (is_control b) it.1) [
+                    | inl bad ↦ no_error (8, b) out bad.1
+                    | inr good ↦ step_to (quote, false) (0, false) b rest this
+                        (closed rest segs seg (tok ++ [ b ]) true quoted 0 (expand || expands b in_tok after_eq) (eqb b 61) false 0 out
+                          (same rest) good.1)
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  ]
+
+pub accepted_is_closed : AcceptedIsClosed
+accepted_is_closed part segments is = closed part [] [] [] false false 0 false false false 0 segments (same part) is

@@ -1,0 +1,218 @@
+-- Statement 3
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_split.types use Stage
+from Rattle.gate_lex.specs use EndsOutside, Quote, after_byte, after_bytes, is_digit, outside, peek
+from Rattle.gate_path.specs use In
+from Rattle.gate_split.specs.Cutting use Cut, Next, cut, cut_from, first_odd, keep, leave, odd_at, read
+from Rattle.gate_split.specs.Lemmas.Parts use Claim, claim_stays, claims, same_next
+from Rattle.gate_split.specs.Lemmas.Turns use Fits, Known, Stays, Turn, Way, cuts, does, puts, state, turn_keep, turn_read
+from Rattle.gate_split.specs.Statements use AmpersandRefused, DigitsRefused, TildeRefused
+from Rattle.gate_split.specs.Words use Read, check_text, is_too_large, load, read_command, read_parts
+
+-- The two bytes before the end of `before`, where `two` and `one` stand before it
+abbrev last_two : (two one : ℕ) → (before : List ℕ) → ℕ × ℕ
+last_two two one [] = (two, one)
+last_two two one (b ∷ before) = last_two one b before
+
+last_two_are : (two one a b : ℕ) (before : List ℕ) → last_two two one (before ++ [ a, b ]) ≡ (a, b)
+last_two_are two one a b [] = refl
+last_two_are two one a b (x ∷ before) = last_two_are one x a b before
+
+-- `c` sets `odd` behind these two bytes, whatever follows.
+abbrev Strikes : (c : ℕ) → ℕ × ℕ → Type 0
+Strikes c pair = (next : ℕ) → odd_at pair.0 pair.1 c next ≢ 0
+
+odd_grows : (this later : ℕ) → later ≢ 0 → first_odd this later ≢ 0
+odd_grows this later some none = go (eqb this 0) refl none
+  where
+    go : (test : Bool) → eqb this 0 ≡ test → cond test later this ≡ 0 → ⊥
+    go true is none = some none
+    go false is none = grind
+
+odd_starts : (this later : ℕ) → this ≢ 0 → first_odd this later ≢ 0
+odd_starts this later some none = go (eqb this 0) refl none
+  where
+    go : (test : Bool) → eqb this 0 ≡ test → cond test later this ≡ 0 → ⊥
+    go true is none = some grind
+    go false is none = some none
+
+does_grows : (way : Way) (b : ℕ) (it : Cut) → it.odd ≢ 0 → (does way b it).odd ≢ 0
+does_grows (puts odd) b it some = odd_grows odd it.odd some
+does_grows cuts b it some = some
+
+-- ---- A byte that sets `odd` because of the bytes before it
+
+strikes_here : (from : Quote) (whole : Cut) (two one b c : ℕ) (rest : List ℕ) (t : Turn from whole two one b rest) →
+  b ≡ c → c ≢ 59 → c ≢ 38 → from.0 ≡ 0 → Strikes c (two, one) → whole.odd ≢ 0
+strikes_here from whole two one b c rest t same no_semi no_amp out strikes none =
+  go t.way t.known (ap (λ (it : Cut). it.odd) (sym t.is) ∙ none)
+  where
+    later : Cut
+    later = cut_from t.after t.quote' one b rest
+    go : (way : Way) → Known way from two one b t.after t.quote' rest → (does way b later).odd ≡ 0 → ⊥
+    go (puts odd) known none =
+      odd_starts odd later.odd
+        (λ zero_one. strikes (peek rest) (ap (λ b. odd_at two one b (peek rest)) (sym same) ∙ sym ((known.1 out).2) ∙ zero_one)) none
+    go cuts (_, _, inl (semi, _)) none = no_semi (sym same ∙ semi)
+    go cuts (_, _, inr (amp, _)) none = no_amp (sym same ∙ amp)
+
+step_grows : (from : Quote) (whole : Cut) (two one b : ℕ) (rest : List ℕ) (t : Turn from whole two one b rest) →
+  (cut_from t.after t.quote' one b rest).odd ≢ 0 → whole.odd ≢ 0
+step_grows from whole two one b rest t some none =
+  does_grows t.way b (cut_from t.after t.quote' one b rest) some (ap (λ (it : Cut). it.odd) (sym t.is) ∙ none)
+
+empty_not : {A : Type 0} (before after : List ℕ) (x : ℕ) → before ++ x ∷ after ≡ [] → A
+empty_not [] after x is = absurd (let count = ap length is in omega)
+empty_not (b ∷ before) after x is = absurd (let count = ap length is in omega)
+
+strikes_in : (c : ℕ) → c ≢ 59 → c ≢ 38 → (rest before after : List ℕ) (next : Next) (quote two one : ℕ) → Fits next quote rest →
+  before ++ c ∷ after ≡ rest → (after_bytes (state next quote) before).0 ≡ 0 → Strikes c (last_two two one before) →
+  (cut_from next quote two one rest).odd ≢ 0
+strikes_in c no_semi no_amp [] before after next quote two one fits is out strikes = empty_not before after c is
+strikes_in c no_semi no_amp (b ∷ rest) [] after read quote two one fits is out strikes =
+  strikes_here (quote, false) (cut_from read quote two one (b ∷ rest)) two one b c rest (turn_read quote two one b rest)
+    (sym (ap peek is)) no_semi no_amp out strikes
+strikes_in c no_semi no_amp (b ∷ rest) [] after keep quote two one fits is out strikes = absurd (omega)
+strikes_in c no_semi no_amp (b ∷ rest) [] after leave quote two one fits is out strikes = absurd (no_amp (ap peek is ∙ byte b fits.1))
+  where
+    byte : (b : ℕ) → eqb b 38 ≡ true → b ≡ 38
+    byte b is = grind
+strikes_in c no_semi no_amp (b ∷ rest) (x ∷ before) after read quote two one fits is out strikes =
+  let t = turn_read quote two one b rest in
+  let same : x ≡ b = ap peek is in
+  step_grows (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest t
+    (strikes_in c no_semi no_amp rest before after t.after t.quote' one b t.fits (ap (drop 1) is)
+      (ap (λ (q : Quote). (after_bytes q before).0) (t.moves ∙ ap (after_byte (quote, false)) (sym same)) ∙ out)
+      (subst (λ x. Strikes c (last_two one x before)) same strikes))
+strikes_in c no_semi no_amp (b ∷ rest) (x ∷ before) after keep quote two one fits is out strikes =
+  let t = turn_keep quote two one b rest fits in
+  let same : x ≡ b = ap peek is in
+  step_grows (quote, true) (cut_from keep quote two one (b ∷ rest)) two one b rest t
+    (strikes_in c no_semi no_amp rest before after t.after t.quote' one b t.fits (ap (drop 1) is)
+      (ap (λ (q : Quote). (after_bytes q before).0) (t.moves ∙ ap (after_byte (quote, true)) (sym same)) ∙ out)
+      (subst (λ x. Strikes c (last_two one x before)) same strikes))
+strikes_in c no_semi no_amp (b ∷ rest) (x ∷ before) after leave quote two one fits is out strikes =
+  let same : x ≡ b = ap peek is in
+  strikes_in c no_semi no_amp rest before after read quote one b tt (ap (drop 1) is)
+    (ap (λ (q : Quote). (after_bytes q before).0) (ap (λ q. (q, false)) fits.0 ∙ sym (plain x (ap (λ x. eqb x 38) same ∙ fits.1))) ∙ out)
+    (subst (λ x. Strikes c (last_two one x before)) same strikes)
+  where
+    plain : (x : ℕ) → eqb x 38 ≡ true → after_byte outside x ≡ outside
+    plain x is = rw (byte x is) refl
+      where
+        byte : (x : ℕ) → eqb x 38 ≡ true → x ≡ 38
+        byte x is = grind
+
+-- ---- What a refusal does to the whole
+
+odd_refuses : (command directory : List ℕ) (stages : List Stage) → (cut command).1 ≢ 0 → read_command command directory ≢ Ok stages
+odd_refuses command directory stages some is = go (not (eqb (check_text command) 0)) (not (eqb (cut command).1 0)) refl is
+  where
+    last : Read
+    last = elim (read_parts (cut command).0) [
+      | Err stop ↦ Err stop
+      | Ok stages ↦
+          cond (is_too_large stages) (Err (0x25, 0)) (cond (ltb 32768 (load stages directory)) (Err (0x26, 0)) (Ok stages))
+      ]
+    go : (bad odd : Bool) → not (eqb (cut command).1 0) ≡ odd →
+      ◌≡◌ {A = Read} (cond bad (Err (check_text command, 0)) (cond odd (Err (0x23, (cut command).1)) last)) (Ok stages) → ⊥
+    go true odd test is = absurd grind_qf
+    go false true test is = absurd grind_qf
+    go false false test is = some grind
+
+pub digits_refused : DigitsRefused
+digits_refused before after two one directory stages d1 d2 out =
+  odd_refuses (before ++ [ two, one, 62 ] ++ after) directory stages
+    (strikes_in 62 (λ is. omega) (λ is. omega) (before ++ [ two, one, 62 ] ++ after) (before ++ [ two, one ]) after read 0 0 0 tt
+      (append_assoc before [ two, one ] (62 ∷ after) ∙ sym (append_assoc before [ two, one, 62 ] after)) out
+      (subst (Strikes 62) (sym (last_two_are 0 0 two one before)) (λ next is. absurd (clash (sym (six next) ∙ is)))))
+  where
+    six : (next : ℕ) → odd_at two one 62 next ≡ 6
+    six next = rw (d1, d2) refl
+    clash : ◌≡◌ {A = ℕ} 6 0 → ⊥
+    clash is = omega
+
+last_is : (two one a : ℕ) (before : List ℕ) → (last_two two one (before ++ [ a ])).1 ≡ a
+last_is two one a [] = refl
+last_is two one a (x ∷ before) = last_is one x a before
+
+pub tilde_refused : TildeRefused
+tilde_refused before after directory stages out =
+  odd_refuses (before ++ [ 58, 126 ] ++ after) directory stages
+    (strikes_in 126 (λ is. omega) (λ is. omega) (before ++ [ 58, 126 ] ++ after) (before ++ [ 58 ]) after read 0 0 0 tt
+      (append_assoc before [ 58 ] (126 ∷ after) ∙ sym (append_assoc before [ 58, 126 ] after)) out
+      (λ next is. absurd (clash (sym (eleven (last_two 0 0 (before ++ [ 58 ])).0 (last_two 0 0 (before ++ [ 58 ])).1 next (last_is 0 0 58 before)) ∙ is))))
+  where
+    eleven : (two one next : ℕ) → one ≡ 58 → odd_at two one 126 next ≡ 11
+    eleven two one next colon = rw colon refl
+    clash : ◌≡◌ {A = ℕ} 11 0 → ⊥
+    clash is = omega
+
+-- ---- "&>" in a part
+
+abbrev InPart : Quote → (part : List ℕ) → Type 0
+InPart from part = (before : List ℕ) × (after : List ℕ) × (before ++ [ 38, 62 ] ++ after ≡ part) × ((after_bytes from before).0 ≡ 0)
+
+-- If the end of the first part or one of the later parts holds it, `odd` isn't 0.
+abbrev Caught : Quote → Cut → Type 0
+Caught from it =
+  (InPart from it.first → it.odd ≢ 0) × ((part : List ℕ) → In part it.later → InPart outside part → it.odd ≢ 0)
+
+caught_turn : (from : Quote) (two one b : ℕ) (rest : List ℕ) (way : Way) (after : Next) (quote : ℕ) (it : Cut) →
+  state after quote ≡ after_byte from b → Known way from two one b after quote rest → Claim after quote it rest →
+  Caught (state after quote) it → Caught from (does way b it)
+caught_turn from two one b rest (puts odd) after quote it moves known claim caught =
+  (first, λ part there holds. odd_grows odd it.odd (caught.1 part there holds))
+  where
+    first : InPart from (b ∷ it.first) → first_odd odd it.odd ≢ 0
+    first ([], after', is, out) =
+      let next : eqb (peek rest) 62 ≡ true =
+        same_next (state after quote) it.first it.later rest 62 (claim_stays after quote it rest known.0 claim) (λ is. omega)
+          (ap (λ l. eqb (peek (drop 1 l)) 62) (sym is)) in
+      odd_starts odd it.odd (λ none. clash odd ((known.1 out).2 ∙ three b (peek rest) (sym (ap peek is)) next) none)
+      where
+        three : (b next : ℕ) → b ≡ 38 → eqb next 62 ≡ true → odd_at two one b next ≡ 3
+        three b next amp is = rw (amp, is) refl
+        clash : (odd : ℕ) → odd ≡ 3 → odd ≡ 0 → ⊥
+        clash odd one two = omega
+    first (x ∷ before, after', is, out) =
+      odd_grows odd it.odd (caught.0 (before, after', ap (drop 1) is,
+        ap (λ (q : Quote). (after_bytes q before).0) (moves ∙ ap (after_byte from) (sym (ap peek is))) ∙ out))
+caught_turn from two one b rest cuts after quote it moves known claim caught =
+  ((λ holds. empty_not holds.0 (62 ∷ holds.1) 38 (sym (append_assoc holds.0 [ 38, 62 ] holds.1) ∙ holds.2)), later)
+  where
+    later : (part : List ℕ) → In part (it.first ∷ it.later) → InPart outside part → it.odd ≢ 0
+    later part (inl same) holds = caught.0 (subst (λ q. InPart q it.first) (sym known.1) (subst (InPart outside) same holds))
+    later part (inr there) holds = caught.1 part there holds
+
+caught : (rest : List ℕ) (next : Next) (quote two one : ℕ) → Fits next quote rest →
+  Caught (state next quote) (cut_from next quote two one rest)
+caught [] next quote two one fits =
+  ((λ holds. empty_not holds.0 (62 ∷ holds.1) 38 (sym (append_assoc holds.0 [ 38, 62 ] holds.1) ∙ holds.2)), λ part there holds. absurd there)
+caught (b ∷ rest) read quote two one fits =
+  let t = turn_read quote two one b rest in
+  subst (Caught (quote, false)) (sym t.is)
+    (caught_turn (quote, false) two one b rest t.way t.after t.quote' (cut_from t.after t.quote' one b rest) t.moves t.known
+      (claims rest t.after t.quote' one b t.fits) (caught rest t.after t.quote' one b t.fits))
+caught (b ∷ rest) keep quote two one fits =
+  let t = turn_keep quote two one b rest fits in
+  subst (Caught (quote, true)) (sym t.is)
+    (caught_turn (quote, true) two one b rest t.way t.after t.quote' (cut_from t.after t.quote' one b rest) t.moves t.known
+      (claims rest t.after t.quote' one b t.fits) (caught rest t.after t.quote' one b t.fits))
+caught (b ∷ rest) leave quote two one fits =
+  subst (λ q. Caught (q, false) (cut_from read quote one b rest)) fits.0 (caught rest read quote one b tt)
+
+pub ampersand_refused : AmpersandRefused
+ampersand_refused command part before after directory stages there is out =
+  let it = caught command read 0 0 0 tt in
+  odd_refuses command directory stages (elim there [
+    | inl same ↦ it.0 (before, after, is ∙ same, out)
+    | inr later ↦ it.1 part later (before, after, is, out)
+  ])

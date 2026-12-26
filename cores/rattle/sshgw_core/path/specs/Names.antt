@@ -1,0 +1,101 @@
+-- DENIED (section 8.1)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_path.types use Name, Number, Text -- for the helpers at the end
+use Rattle.gate_text.specs as text
+from Rattle.gate_path.specs.Places use same_bytes, starts_with
+
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (b ∷ rest) = is_digit b && all_digits rest
+
+abbrev pub has_high : List ℕ → Bool
+has_high [] = false
+has_high (b ∷ rest) = ltb 0x7F b || has_high rest
+
+abbrev pub without_zeros : List ℕ → List ℕ
+without_zeros [] = []
+without_zeros (b ∷ rest) = cond (eqb b 48) (without_zeros rest) (b ∷ rest)
+
+-- The runs of digits, each as long as it can be. `run` is what was read of one that isn't over.
+abbrev pub runs : (run : List ℕ) → List ℕ → List (List ℕ)
+runs run [] = cond (eqb (length run) 0) [] [ run ]
+runs run (b ∷ rest) =
+  cond (is_digit b) (runs (run ++ [ b ]) rest)
+  (cond (eqb (length run) 0) (runs [] rest) (run ∷ runs [] rest))
+
+-- Whether one of these numbers equals `d`, both without the zeros at their start
+abbrev pub has_number : (d : List ℕ) → List (List ℕ) → Bool
+has_number d [] = false
+has_number d (run ∷ rest) = same_bytes (without_zeros run) (without_zeros d) || has_number d rest
+
+-- Whether `part` is a contiguous part of the second list
+abbrev pub contains : (part : List ℕ) → List ℕ → Bool
+contains part [] = starts_with part []
+contains part (x ∷ rest) = starts_with part (x ∷ rest) || contains part rest
+
+-- `folded` is KEY(v).
+abbrev pub denied_by : (d v folded : List ℕ) → Bool
+denied_by d v folded =
+  cond (all_digits d) (has_high v || has_number d (runs [] v)) (contains (text.key d) folded)
+
+-- DENIED, with `server.words`. An empty entry never comes here: it is BAD_SERVER.
+abbrev pub denied : (v : List ℕ) → (words : List (List ℕ)) → Bool
+denied v [] = false
+denied v (d ∷ rest) = denied_by d v (text.key v) || denied v rest
+
+-- ---- The same, said without a way to compute it
+
+abbrev pub Digits : List ℕ → Type 0
+Digits [] = ⊤
+Digits (b ∷ rest) = (48 ≤ b) × (b ≤ 57) × Digits rest
+
+-- The last byte of `before`, or the first one of `after`, is no digit.
+abbrev pub NoDigitAtEnd : List ℕ → Type 0
+NoDigitAtEnd before = (front : List ℕ) (b : ℕ) → before ≡ front ++ [ b ] → (b < 48) ⊎ (57 < b)
+
+abbrev pub NoDigitAtStart : List ℕ → Type 0
+NoDigitAtStart [] = ⊤
+NoDigitAtStart (b ∷ _) = (b < 48) ⊎ (57 < b)
+
+-- `run` is a run of digits in `v`: at least one digit, and none before or after it.
+abbrev pub IsRun : (run v : List ℕ) → Type 0
+IsRun run v = (before : List ℕ) × (after : List ℕ) × (before ++ run ++ after ≡ v) × (run ≢ [])
+  × Digits run × NoDigitAtEnd before × NoDigitAtStart after
+
+abbrev pub RunsAreRuns : Type 0
+RunsAreRuns = (d v : List ℕ) → (has_number d (runs [] v) ≡ true)
+  ↔ ((run : List ℕ) × IsRun run v × (without_zeros run ≡ without_zeros d))
+
+abbrev pub ContainsMeansPart : Type 0
+ContainsMeansPart = (part s : List ℕ) → (contains part s ≡ true)
+  ↔ ((before : List ℕ) × (after : List ℕ) × (before ++ part ++ after ≡ s))
+
+-- ======== For the program's helper functions only: what `denied` needs of each entry, read once
+
+abbrev pub read_name : List ℕ → Name
+read_name d = cond (all_digits d) (Number (without_zeros d)) (Text (text.key d))
+
+abbrev pub read_names : List (List ℕ) → List Name
+read_names [] = []
+read_names (d ∷ rest) = read_name d ∷ read_names rest
+
+-- `has_number`, for a number without zeros at its start
+abbrev pub has_trimmed : (number : List ℕ) → List (List ℕ) → Bool
+has_trimmed number [] = false
+has_trimmed number (run ∷ rest) = same_bytes (without_zeros run) number || has_trimmed number rest
+
+abbrev pub denied_by_read : Name → (v folded : List ℕ) → Bool
+denied_by_read (Number number) v folded = has_high v || has_trimmed number (runs [] v)
+denied_by_read (Text part) v folded = contains part folded
+
+abbrev pub denied_read : (v : List ℕ) → (names : List Name) → Bool
+denied_read v [] = false
+denied_read v (d ∷ rest) = denied_by_read d v (text.key v) || denied_read v rest

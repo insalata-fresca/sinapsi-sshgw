@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
+from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use length-drop, length-take, take-length, take_left, take_of_length-le
+use Rattle.gate_net.specs as specs
+use Rattle.gate_text.specs as text
+from Rattle.gate_text.specs use lower
+from Rattle.gate_net.crate.needs use
+    net_word-loop-at-init-goal, net_word-loop-here-init-goal, net_word-returns-goal, net_word-returns-in-Some-goal, starts-returns-goal, starts-returns-then-len-eq65-goal
+from Rattle.gate_net.crate.invariants use inside
+
+pub places_next : (w : List ℕ) (at n : ℕ) → at < n →
+  specs.places w at (n - at) ≡ cond (specs.is_place w at) (at ∷ specs.places w (at + 1) (n - (at + 1))) (specs.places w (at + 1) (n - (at + 1)))
+places_next w at n below =
+  let one : n - at ≡ suc (n - (at + 1)) = omega in
+  let two : suc at ≡ at + 1 = omega in
+  rw one (ap (λ next. cond (specs.is_place w at) (at ∷ specs.places w next (n - (at + 1))) (specs.places w next (n - (at + 1)))) two)
+
+places_inside : (w : List ℕ) (at count n : ℕ) → at + count ≤ n → inside n (specs.places w at count) ≡ true
+places_inside w at zero n fits = refl
+places_inside w at (suc count) n fits = go (specs.is_place w at) (places_inside w (suc at) count n omega)
+  where
+    go : (test : Bool) → inside n (specs.places w (suc at) count) ≡ true →
+      inside n (cond test (at ∷ specs.places w (suc at) count) (specs.places w (suc at) count)) ≡ true
+    go true more = let one : ltb at n ≡ true = grind in grind_qf
+    go false more = more
+
+inside_take : (n k : ℕ) (list : List ℕ) → inside n list ≡ true → inside n (take k list) ≡ true
+inside_take n zero list is = refl
+inside_take n (suc k) [] is = refl
+inside_take n (suc k) (at ∷ rest) is = let more = inside_take n k rest (grind_qf) in grind_qf
+
+pub starts_inside : (w : List ℕ) (k : ℕ) → inside (length w) (take k (specs.starts w)) ≡ true
+starts_inside w k = inside_take (length w) k (specs.starts w) (places_inside w 0 (length w) (length w) omega)
+
+-- `starts` stops at its 65th place, or has them all.
+full : (out more all : List ℕ) → length out ≡ 65 → out ++ more ≡ all → out ≡ take 65 all
+full out more all count is =
+  sym (take_left out more) ∙ ap (λ n. take n (out ++ more)) count ∙ ap (take 65) is
+
+pub starts-returns-then-len-eq65 {𝓁} : starts-returns-then-len-eq65-goal {𝓁}
+starts-returns-then-len-eq65 known =
+  let w = known.args.w.now in
+  let at = known.loop-at.at in
+  let below : at < length w = omega (known.loop-at-test.is, known.len.ensures.value) in
+  let here : specs.is_place w at ≡ true = sym known.is_place.ensures.value ∙ known.if-is_place.is in
+  let more = specs.places w (at + 1) (length w - (at + 1)) in
+  let step : specs.places w at (length w - at) ≡ at ∷ more = places_next w at (length w) below ∙ ap (λ (test : Bool). cond test (at ∷ more) more) here in
+  let all : (known.loop-at.out ++ [ at ]) ++ more ≡ specs.starts w =
+    append_assoc known.loop-at.out [ at ] more ∙ ap (λ l. known.loop-at.out ++ l) (sym step) ∙ known.loop-at.invariant.0 in
+  let new = known.push.ensures.value in
+  full known.borrow-push.new more (specs.starts w) (sym known.len-then-is_place.ensures.value ∙ known.if-len-eq65.is)
+    (ap (λ l. l ++ more) new ∙ all)
+
+pub starts-returns {𝓁} : starts-returns-goal {𝓁}
+starts-returns known =
+  let w = known.args.w.now in
+  let out = known.loop-at.out in
+  let none : length w - known.loop-at.at ≡ 0 = omega (known.loop-at-test.is, known.len.ensures.value) in
+  let all : out ≡ specs.starts w =
+    sym (append-nil out) ∙ ap (λ n. out ++ specs.places w known.loop-at.at n) (sym none) ∙ known.loop-at.invariant.0 in
+  let short : length out ≤ 65 = omega (known.loop-at.invariant.1) in
+  sym (take_of_length-le out short) ∙ ap (take 65) all
+
+few : (all : List ℕ) → length (take 65 all) ≤ 64 → (take 65 all ≡ all) × (length all ≤ 64)
+few all short =
+  let count = length-take 65 all in
+  let fits : length all ≤ 64 = omega in
+  let room : length all ≤ 65 = omega in
+  (take_of_length-le all room, fits)
+
+pub net_word-loop-at-init {𝓁} : net_word-loop-at-init-goal {𝓁}
+net_word-loop-at-init known =
+  let w = known.args.w.now in
+  let all = specs.starts w in
+  let taken = known.starts-places.ensures.value in
+  let short : length (take 65 all) ≤ 64 = omega (known.if-len.is, known.len.ensures.value, ap length taken) in
+  let same : known.into_iter-2.result ≡ all = known.into_iter-2.ensures.value ∙ taken ∙ (few all short).0 in
+  (ap (λ (l : List ℕ). specs.some_refused w l known.args.directory.now known.args.policy.now) same,
+    ap (inside (length w)) (known.into_iter-2.ensures.value ∙ taken) ∙ starts_inside w 65)
+
+pub net_word-loop-here-init {𝓁} : net_word-loop-here-init-goal {𝓁}
+net_word-loop-here-init known =
+  let w = known.args.w.now in
+  let all = specs.starts w in
+  let taken = known.starts-places.ensures.value in
+  let short : length (take 65 all) ≤ 64 = omega (known.if-len.is, known.len.ensures.value, ap length taken) in
+  let same : known.into_iter.result ≡ all = known.into_iter.ensures.value ∙ taken ∙ (few all short).0 in
+  (ap (λ (l : List ℕ). specs.some_refused w l known.args.directory.now known.args.policy.now) same,
+    ap (inside (length w)) (known.into_iter.ensures.value ∙ taken) ∙ starts_inside w 65, refl, refl)
+
+passes : (many bad : Bool) → many ≡ false → bad ≡ false → ◌≡◌ {A = ℕ} 0 (cond many 0x30 (cond bad 0x31 0))
+passes many bad one two = grind_qf
+
+pub net_word-returns {𝓁} : net_word-returns-goal {𝓁}
+net_word-returns known =
+  let w = known.args.w.now in
+  let all = specs.starts w in
+  let short : length (take 65 all) ≤ 64 =
+    omega (known.if-len.is, known.len.ensures.value, ap length known.starts-places.ensures.value) in
+  let count = (few all short).1 in
+  let ended : specs.some_refused w all known.args.directory.now known.args.policy.now ≡ false =
+    grind only (known.loop-at.invariant.0, known.next-2.ensures.value, known.in-None-next-2.is) in
+  passes (ltb 64 (length all)) (specs.some_refused w all known.args.directory.now known.args.policy.now) (grind only (count)) ended
+
+pub net_word-returns-in-Some {𝓁} : net_word-returns-in-Some-goal {𝓁}
+net_word-returns-in-Some known =
+  let w = known.args.w.now in
+  let all = specs.starts w in
+  let short : length (take 65 all) ≤ 64 =
+    omega (known.if-len.is, known.len.ensures.value, ap length known.starts-places.ensures.value) in
+  let count = (few all short).1 in
+  let ended : specs.some_refused w all known.args.directory.now known.args.policy.now ≡ false =
+    grind only (known.loop-here.invariant.0, known.next.ensures.value, known.in-None-next.is) in
+  passes (ltb 64 (length all)) (specs.some_refused w all known.args.directory.now known.args.policy.now) (grind only (count)) ended
+
+pub one_left : (c : List ℕ) (i : ℕ) → length c - i < 2 → specs.without_dots (drop i c) ≡ drop i c
+one_left c i short = go (drop i c) (omega (length-drop i c))
+  where
+    go : (l : List ℕ) → length l < 2 → specs.without_dots l ≡ l
+    go [] short = refl
+    go (a ∷ []) short = refl
+    go (a ∷ b ∷ l) short = absurd omega
+
+pub root_key : text.key [ 47 ] ≡ [ 47 ]
+unfolding lower
+root_key = refl
+
+pub home_key : text.key [ 47, 126, 47 ] ≡ [ 47, 126, 47 ]
+unfolding lower
+home_key = refl
+
+pub ruleset default_tactic = (auto, root_key, home_key, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
+  places_next, starts_inside, one_left)

@@ -1,8 +1,144 @@
 # Upgrading
 
+## From v0.3.1 to v0.4.0
+
+Save the old binary, core, rules and settings together. Run the new `sinapsi-sshgw check` with the proposed settings before switching. This starts the core offline. Check the files, their SHA-256 values, the combined `tableId` and each server line. Fix errors and repeat until exit 0. The rules are not complete. [What was tested](../README.md#limits-and-tests) with a real SSH server is small.
+
+- Replace `SSHGW_AUTHZ_MODE=shadow` with `SSHGW_AUTHZ_MODE=enforce`. Shadow ran refused commands. The setting may also be empty or missing, and case and surrounding spaces don't matter. Any other value stops the start now. Use `check` before a change and `SSHGW_CORE=compare` to try a new core. Differences refuse the request.
+- Remove `SSHGW_CORE_COMPARE`, even when false. For old external mode with comparison on or unset, set `SSHGW_CORE=compare`. For false, set `SSHGW_CORE=external`. This trusts that program alone. An exam cannot find every mistake.
+- Both modes need a new protocol 3 executable that answers `hello` and all five operations after it. Update `SSHGW_CORE_PATH` (absolute) and `SSHGW_CORE_SHA256`. For the default `SSHGW_CORE=go`, unset both. `SSHGW_CORE_TIMEOUT_MS` now defaults to 10000 and accepts 100 to 60000.
+- Replace custom JSON rules with [table files](../rules/README.md). Leave `SSHGW_RULES` unset for the embedded set or supply the whole set in order, separated by colons. Check policy sizes again. The whole table and each question must fit in 262144 bytes.
+- Check spelling and case. Unknown `SSHGW_*` names and unknown or repeated keys in the server list, `readFilePolicy`, `writeRuns` and the site file stop startup and `check`. In Kubernetes, a Service called `sshgw` puts names like `SSHGW_SERVICE_HOST` into the pods beside it: give it another name or set `enableServiceLinks: false`. A server line with `no host key pin` means the gateway has no fingerprint to verify. Legacy server keys `pty` and `whitelist` are accepted but have no effect.
+- The archive holds `rules/00-policy.txt`, `rules/10-text.txt`, `rules/20-system.txt` and `rules/30-services.txt`, in that order. Verify them with `sha256sum -c SHA256SUMS` from the extracted folder. Editing these copies affects the gateway only if `SSHGW_RULES` names them.
+
+### Review read access before switching
+
+**On servers with `writable` or `writeDenyTokens`, more files can be read here than with v0.3.1.** v0.3.1 refused these there, and now they can be read unless another rule blocks them:
+
+- System settings under `/etc/cron*`, `/etc/pve` and `/etc/systemd`
+- State under `/var/lib` of packages (`apt`, `dpkg`), containers and machines (`containers/storage/volumes`, `docker/containers`, `docker/volumes`, `kubelet`, `libvirt`, `lxc`, `lxcfs`, `pve*`, `rancher`, `vz`), databases and storage (`ceph`, `mysql`, `postgresql`), networks and the firewall (`headscale`, `iptables`, `netbird`, `tailscale`, `ufw`, `zerotier-one`) and the system (`cloud`, `extrausers`, `polkit-1`, `systemd`)
+- Everything in folders called `hooks` or `snippets`
+- The folders `bin` and `sbin` themselves. What is in them could be read before
+
+Site `deniedWords` and server `writeDenyTokens` apply together. This field closes all of these places again, as v0.3.1 did. Merge it with any existing refusals, or keep only the lines that you need.
+
+```json
+{"readFilePolicy":{"deny":[
+  "/etc/cron*","/etc/cron*/**","/etc/pve","/etc/pve/**","/etc/systemd","/etc/systemd/**","/var/lib/apt",
+  "/var/lib/apt/**","/var/lib/ceph","/var/lib/ceph/**","/var/lib/cloud","/var/lib/cloud/**",
+  "/var/lib/containers/storage/volumes","/var/lib/containers/storage/volumes/**","/var/lib/docker/containers",
+  "/var/lib/docker/containers/**","/var/lib/docker/volumes","/var/lib/docker/volumes/**","/var/lib/dpkg",
+  "/var/lib/dpkg/**","/var/lib/extrausers","/var/lib/extrausers/**","/var/lib/headscale","/var/lib/headscale/**",
+  "/var/lib/iptables","/var/lib/iptables/**","/var/lib/kubelet","/var/lib/kubelet/**","/var/lib/libvirt",
+  "/var/lib/libvirt/**","/var/lib/lxc","/var/lib/lxc/**","/var/lib/lxcfs","/var/lib/lxcfs/**","/var/lib/mysql",
+  "/var/lib/mysql/**","/var/lib/netbird","/var/lib/netbird/**","/var/lib/polkit-1","/var/lib/polkit-1/**",
+  "/var/lib/postgresql","/var/lib/postgresql/**","/var/lib/pve*","/var/lib/pve*/**","/var/lib/rancher",
+  "/var/lib/rancher/**","/var/lib/systemd","/var/lib/systemd/**","/var/lib/tailscale","/var/lib/tailscale/**",
+  "/var/lib/ufw","/var/lib/ufw/**","/var/lib/vz","/var/lib/vz/**","/var/lib/zerotier-one","/var/lib/zerotier-one/**",
+  "**/hooks","**/hooks/**","**/snippets","**/snippets/**","**/bin","**/sbin"
+]}}
+```
+
+A broad `readFilePolicy.allow` can open files refused by default, including databases. Protected files stay blocked. Narrow the allowlist or add explicit refusals. For example, this permits the demo folder while excluding its database files and state folder.
+
+```json
+{"readFilePolicy":{"allow":["/srv/demo/**"],"deny":["/srv/demo/**.db","/srv/demo/**.sqlite","/srv/demo/state","/srv/demo/state/**"]}}
+```
+
+Many former read commands are no longer accepted. Split long commands into separate requests. The whole command can have **16 stages and 256 words**, down from 64 and 512. Check tools and options against the matching table file.
+
+| Task | Supported example |
+|---|---|
+| Extract printable text with `strings`, which now takes standard input only | `cat /srv/demo/sample \| strings -a` |
+| Inspect bytes with `od`, now limited to one file and `-x`, `-a` or `-b` | `od -x /srv/demo/sample` |
+| Show bytes alongside text | `hexdump -C /srv/demo/sample` |
+| Replace `ps aux` or `ps -ef` with a list of selected fields | `ps -e -o pid,user,comm` or `ps -eo pid,user,pcpu,rss,comm` |
+| `pgrep` needs a name | `pgrep demo` or `pgrep -x demo` for an exact match |
+| `last` with options such as `last -n 5` | Plain `last` still works where installed |
+| `hostnamectl` needs a subcommand | `hostnamectl status` |
+| `w` | No full replacement. Use `who` for logged-in users |
+| `tail -f`, `journalctl -f`, `docker logs -f` | No live follow. Use `tail -n 20 /srv/demo/sample`, `journalctl -n 20` or `docker logs --tail 20 demo` for a snapshot |
+| `grep -r`, `find` or `ls -R` on `/var/log` itself | Name the folder below it, `grep -r demo /var/log/nginx`. A walk through all of `/var/log` would also pass the protected folders in it |
+| `systemctl status` without a unit | `systemctl status demo` or `systemctl list-units --failed` |
+| `top -bn1`, `docker stats --no-stream`, `lsof` to list open files | No replacement in the shipped table |
+
+### Review writes and uploads
+
+On a writable server, omitting `writeAllow` used to permit all built-in writes. Now it permits none. List command names or prefixes such as `systemctl restart`. An entry with an argument such as `systemctl restart demo.service` cannot match. Put the unit in `writeUnits` and the value in `writeRuns[].args`. For journal cleanup use `journalctl` in `writeAllow` and the full option name in `writeRuns[].options`. An option prefix like `--vacuum-` cannot match.
+
+**An existing file with the execute bit set can now be written** if an entry covers it and the other checks pass. Keep executable files outside granted paths. Start each `uploadPaths` entry with a folder in `writeRoots` and a slash. Configure a host pin and `uploadEventTarget` before enabling uploads.
+
+Startup and `check` ask the selected core about up to six samples per literal command entry and each literal upload path. “Runs without asking” describes the core decision for that sample. “Not confirmed” means a different order or spelling may still run without asking. Review these lines even on exit 0. The check cannot verify remote folders, the listener or broker delivery. Patterns with `*` or `?` are marked unchecked.
+
+### Example server before
+
+```json
+[{
+  "name": "demo", "host": "192.0.2.10", "port": 22, "username": "demo",
+  "privateKey": "/etc/sshgw/keys/demo",
+  "hostKeyFingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "writable": true, "writeRoots": ["/srv/demo"], "writeUnits": [],
+  "writeAllow": ["touch"]
+}]
+```
+
+### Example server after
+
+```json
+[{
+  "name": "demo", "host": "192.0.2.10", "port": 22, "username": "demo",
+  "privateKey": "/etc/sshgw/keys/demo",
+  "hostKeyFingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "writable": true, "writeRoots": ["/srv/demo"], "writeUnits": [],
+  "writeAllow": ["touch"],
+  "writeRuns": [
+    {"command": "touch", "effect": 2, "options": [], "args": ["/srv/demo/status"]}
+  ]
+}]
+```
+
+Replace the sample pin with the verified host fingerprint. `writeAllow` lists command prefixes separated into words at spaces. With `writable` false no prefix is enabled. An allowed write needs approval unless it matches a complete `writeRuns` entry. The last argument pattern repeats for additional arguments. The public gateway cannot grant approvals. Without matching entries no command can write. Keep the [acknowledged audit publisher](../README.md#audited-writes) in place.
+
+### Example upload configuration
+
+Uploads need `writeRoots` even with `writable` false. A path previously accepted, for example under `/etc` or for a script, may now need approval. The check can exit 0 in that case. The public gateway cannot give approval.
+
+Save this list as `servers.json`. Replace the host, account, key path and sample pin with verified values. The example allows one destination.
+
+```json
+[{
+  "name": "demo", "host": "192.0.2.10", "port": 22, "username": "demo",
+  "privateKey": "/etc/sshgw/keys/demo",
+  "hostKeyFingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "writable": false, "writeRoots": ["/srv/demo"],
+  "uploadEventTarget": "demo", "uploadPaths": ["/srv/demo/note"]
+}]
+```
+
+Set these environment variables for a local policy peer. Use the [site file](../site.json.example) with your own exclusions and a [publisher](../README.md#audited-writes) with a matching seed file and public user key. Replace `PUBLIC_USER_KEY` with that public key. Keep the seed outside the environment.
+
+```text
+SSHGW_SITE_FILE=./site.json.example
+SSHGW_CONFIG_FILE=./servers.json
+SSHGW_REQUIRE_HOST_KEY_PIN=true
+NATS_URL=nats://127.0.0.1:4222
+SSHGW_AUTHZ_NATS_SEED_PATH=/etc/sshgw/keys/publisher.seed
+SSHGW_AUTHZ_NATS_NKEY=PUBLIC_USER_KEY
+SSHGW_UPLOAD_ADDR=127.0.0.1:9205
+SSHGW_UPLOAD_PEP_IP=127.0.0.1
+SSHGW_UPLOAD_MAX_BYTES=4194304
+SSHGW_UPLOAD_TTL_SECONDS=60
+```
+
+Run `sinapsi-sshgw check`. Look for the upload path and its decision. Protect the listener. Outside literal loopback, set `SSHGW_UPLOAD_TLS_CERT` and `SSHGW_UPLOAD_TLS_KEY` to the server certificate and key files. Set `SSHGW_UPLOAD_CLIENT_CA` to require client certificates. For optional OpenCloud downloads set `SSHGW_OPENCLOUD_HOST` and, for a private CA, `SSHGW_OPENCLOUD_CA`. Unset `SSHGW_UPLOAD_ADDR` to disable uploads.
+
+### Check alerts and rollback
+
+Only disagreements use `question=core-comparison`. Refused reads and some refused writes now appear only in decision events. Check that alerts also watch those events. Examples include a word refused by the server (`SERVER_WORD`), a protected path (`NET_REFUSED`) and an unlisted unit (`BAD_ARGUMENT`). Check alert rules for `class`, `code`, `detail`, `stage`, `word`, `core` and `tableId`. The rules digest now identifies the complete table. Write records include the permission used. To roll back, stop the gateway and restore the saved binary, core, rules and settings together.
+
 ## To v0.3.1
 
-A second set of files that can hold a credential is protected. They are refused for reads, writes and uploads, also with an explicit allowlist. [The rules](../rules/rules.json) list them under `protectedPaths` and `credentialPackages`. No command needs another option and there is no new setting.
+A second set of files that can hold a credential is protected. They are refused for reads, writes and uploads, also with an explicit allowlist. The rules shipped with that release list them under `protectedPaths` and `credentialPackages`. No command needs another option and there is no new setting.
 
 **Check first:** `readFilePolicy.allow` and `readFilePolicy.deny` can hold 55 globs combined for each server, down from 107. Built-in rules use 201 of 256 slots. A server with more stops startup with a message that names 55 globs. Then check the size of each glob (at most 256 bytes) and remove duplicates within each list. Combine `deny` globs only if the whole folder should be denied. Keep `allow` entries as narrow as before.
 
@@ -33,7 +169,7 @@ To go back, start the old program with your old settings.
 
 ## To v0.3.0
 
-More files that can hold a credential are protected. They are refused for reads, writes and uploads, also with an explicit allowlist. [The rules](../rules/rules.json) list them under `protectedPaths` and `credentialPackages`. No command needs another option.
+More files that can hold a credential are protected. They are refused for reads, writes and uploads, also with an explicit allowlist. The rules shipped with that release list them under `protectedPaths` and `credentialPackages`. No command needs another option.
 
 These kinds of files can't be read any more:
 
@@ -55,7 +191,7 @@ What to expect:
 - The same names are protected below any other folder, for example in the root of a container.
 - `readFilePolicy.allow` and `readFilePolicy.deny` can hold 107 globs combined, down from 180 ([55 from v0.3.1](#to-v031)). Built-in rules use 149 of 256 slots. If startup stops with a message that names 107 globs, check the size of each glob (at most 256 bytes) and remove duplicates within each list. Combine `deny` globs only if the whole folder should be denied. Keep `allow` entries as narrow as before.
 
-Events and write audits hide more of a command that can hold a credential. This leaves the answer to the caller, the fields of the event and the digests of a command as they were. The new file rules change `rules_sha256` in events, in `/healthz` and in the start line. Alert rules that match the text of `command`, `verb` or `reason` may need a change. See [what events show](../README.md#decisions-cores-and-rules).
+Events and write audits hide more of a command that can hold a credential. This leaves the answer to the caller, the fields of the event and the digests of a command as they were. The new file rules change `rules_sha256` in events, in `/healthz` and in the start line. Alert rules that match the text of `command`, `verb` or `reason` may need a change. See [what events show](../README.md#limits-and-tests).
 
 To go back, start the old program with your old settings.
 
@@ -64,7 +200,7 @@ To go back, start the old program with your old settings.
 Nothing to do if you run v0.1.0 and don't choose a core: the Go answers, the health response and the log lines stay the same.
 
 - The new settings are `SSHGW_CORE`, `SSHGW_CORE_PATH`, `SSHGW_CORE_SHA256`, `SSHGW_CORE_TIMEOUT_MS` and `SSHGW_CORE_COMPARE`. An unknown setting starting with `SSHGW_CORE` stops startup and names the setting.
-- External cores are compared with Go by default. A wrong core can allow too much and the [exam cannot find every mistake](../conformance/README.md). Only `SSHGW_CORE_COMPARE=false` turns comparison off. Either explicit value requires `SSHGW_CORE=external`.
+- External cores are compared with Go by default. A wrong core can allow too much and the exam cannot find every mistake. Only `SSHGW_CORE_COMPARE=false` turns comparison off. Either explicit value requires `SSHGW_CORE=external`.
 - Only an external core adds `external` to `GET /healthz` and `external=…` to the `listening on` line. The health object contains `name`, `version`, `compare`, `running`, `state`, `restarts`, `agreements`, `disagreements`, `busy` and `failures`. The `cores` map identifies the core or pair for each operation.
 - `SSHGW_CORE_TIMEOUT_MS` limits each question (default 1000, range 10 to 5000). If the external core sends a malformed reply or misses its own deadline, the gateway refuses new questions for its operations and returns 503 from `/healthz` until recovery. `failures` also counts non-OK replies other than `LIMIT_EXCEEDED`, disagreements and caller cancellations after a question starts. A caller cancellation while waiting for a slot does not count. On their own, a valid non-OK reply, a disagreement between well-formed replies or a caller cancellation refuses only that question and does not trigger backoff. The gateway attempts at most five restarts per minute with growing pauses.
 - `busy` counts only questions refused with `decision core busy` after waiting 10 seconds for a free slot. Caller cancellations and earlier deadlines do not count.
@@ -116,11 +252,11 @@ Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits b
 - Count one refusal when a writable server or a server with `writeDenyTokens` sends both a decision event and a write audit event for a limit or failed core.
 - Collect stdout even without a broker. Each write audit produces a JSON line and, without a broker, a `WRITE_AUDIT_BACKFILL_REQUIRED` log entry.
 - Keep counting ordinary denials and approval requests on token-only servers as single decisions. A refusal by the token filter itself remains a write audit.
-- Keep secrets out of commands. Decision events now hide recognized credentials, including a password inside a URL, in `data.command`, `data.verb` and `data.reason`. Earlier versions hid less. A secret without a recognized sign can still appear. See [what events show](../README.md#decisions-cores-and-rules).
+- Keep secrets out of commands. Decision events now hide recognized credentials, including a password inside a URL, in `data.command`, `data.verb` and `data.reason`. Earlier versions hid less. A secret without a recognized sign can still appear. See [what events show](../README.md#limits-and-tests).
 
 ### Large core messages
 
-Check the [protocol](../spec/protocol.md#limits) if a large request fails. The gateway still applies its input checks first.
+Check the protocol limits shipped with that release if a large request fails. The gateway still applies its input checks first.
 
 - Keep each message body within 65,536 bytes for `paths`, `words` and `verdict`, or 262,144 bytes for other operations.
 - Limit each command, stage word and returned write path to 24,576 bytes.

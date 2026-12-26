@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 func TestInitialize(t *testing.T) {
@@ -85,9 +84,11 @@ func TestToolsList(t *testing.T) {
 
 func TestHealth(t *testing.T) {
 	w := httptest.NewRecorder()
-	Handler(testTools(t)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	tools := testTools(t)
+	Handler(tools).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	names, _ := json.Marshal(tools.CoreNames())
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" ||
-		strings.TrimSpace(w.Body.String()) != `{"cores":{"commands":"go","names":"go","parents":"go","paths":"go","uploads":"go","verdict":"go","words":"go","writes":"go"},"registry_loaded":true,"rules_sha256":"`+rules.Checksum+`","status":"ok"}` {
+		!strings.Contains(w.Body.String(), `"cores":`+string(names)) || !strings.Contains(w.Body.String(), tools.rules.ID()) {
 		t.Fatalf("health returned %d: %s", w.Code, w.Body)
 	}
 }
@@ -128,7 +129,7 @@ func postMCP(t *testing.T, body string, versions ...string) *httptest.ResponseRe
 func TestToolBodyLimit(t *testing.T) {
 	fake := &fakeTransport{}
 	gateway := Handler(fixtureTools(t, fake, false, nil))
-	command := strings.Repeat(`\u0078`, 8189)
+	command := strings.Repeat(`\u0078`, 4094) + " " + strings.Repeat(`\u0078`, 4094)
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute-command","arguments":{` +
 		`"cmdString":"ls ` + command + `","command":"ls ` + command + `","cmd":"ls ` + command + `"}}}`
 	if len(body) <= 64<<10 || len(body) >= maxRequestBytes {
@@ -158,11 +159,10 @@ func TestExactJSONFieldsBeforeDispatch(t *testing.T) {
 	var verdicts int
 	fake := &fakeTransport{}
 	tools := fixtureTools(t, fake, false, nil)
-	authorize := tools.authorize
-	tools.authorize = func(ctx context.Context, command, dir string, p core.Policy) core.CommandAnswer {
+	tools.decider = core.NewDecider(testEngine(func(ctx context.Context, b []byte) ([]byte, error) {
 		verdicts++
-		return authorize(ctx, command, dir, p)
-	}
+		return (core.GoCore{}).Exchange(ctx, b)
+	}))
 	for _, c := range []struct {
 		name, method, params, errorCode string
 	}{

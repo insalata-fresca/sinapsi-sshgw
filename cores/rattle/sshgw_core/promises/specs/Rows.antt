@@ -1,0 +1,33 @@
+-- P4a for the whole answer: rows can be left out.
+from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, ◌∷◌, ◌≡◌
+from Rattle.core_bad.specs.Rules use is_bad
+from Rattle.core_checks.specs.Rows use rows_of
+from Rattle.core_judge.specs.Decide use decide
+from Rattle.core_judge.specs.Names use DENY
+from Rattle.core_promises.specs.Asked use HasStages, reply
+from Rattle.core_reading.specs.Words use verb_name
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use In
+from Rattle.gate_split.types use Stage
+
+-- The verb name of a stage (section 7.1)
+abbrev pub verb_of_stage : Stage → List ℕ
+verb_of_stage stage = elim stage.words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]
+
+-- The question with only the rows whose verb is in the set. `verbDirs` stays the same.
+abbrev pub with_rows : (is_in : List ℕ → Bool) → Question → Question
+with_rows is_in question = record question { table = rows_of is_in question.table }
+
+-- This is what the gateway rests on when it sends only the rows that a command names (section 11.5).
+pub record P4a : Type 0 where
+  -- If the table isn't bad, the smaller one isn't bad.
+  pub not_bad : (is_in : List ℕ → Bool) (question : Question)
+      → is_bad question.table ≡ false → is_bad (with_rows is_in question).table ≡ false
+  -- With the rows of every verb in the command the answer is the same.
+  pub same : (is_in : List ℕ → Bool) (question : Question)
+      → ((stages : List Stage) → HasStages question stages → (stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ true)
+      → decide (with_rows is_in question) ≡ decide question
+  -- Without the rows of one of them the answer is `DENY`.
+  pub other : (is_in : List ℕ → Bool) (question : Question) (stages : List Stage) → HasStages question stages
+      → (stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ false
+      → (reply (with_rows is_in question)).decision ≡ DENY

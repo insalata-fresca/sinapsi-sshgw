@@ -1,0 +1,53 @@
+//! Writing a response (sections 11.1 and 11.2).
+
+use core_judge::{Answer, Check};
+
+pub fn put_all(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+pub fn put_u16(out: &mut Vec<u8>, n: usize)
+    ensures { out.new ≡ out.old ++ specs.u16 n }
+{
+    out.push((n / 256 % 256) as u8);
+    out.push((n % 256) as u8);
+}
+
+/// `bytes`
+pub fn put_string(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.string bytes.now }
+{
+    put_u16(out, bytes.len());
+    put_all(out, bytes);
+}
+
+pub fn put_answer(out: &mut Vec<u8>, answer: &Answer)
+    ensures { out.new ≡ out.old ++ specs.answer_bytes answer.now }
+{
+    out.push(answer.decision);
+    out.push(answer.class);
+    out.push(answer.code);
+    out.push(answer.detail);
+    put_u16(out, answer.stage);
+    put_u16(out, answer.word);
+    put_u16(out, answer.ticket);
+}
+
+fn put_check(out: &mut Vec<u8>, check: &Check)
+    ensures { out.new ≡ out.old ++ specs.check_bytes check.now }
+{
+    put_string(out, &check.path);
+    out.push(if check.folder { 1 } else { 0 });
+}
+
+/// `list(check)`
+pub fn put_checks(out: &mut Vec<u8>, checks: &[Check])
+    ensures { out.new ≡ out.old ++ specs.checks_bytes checks.now }
+{
+    put_u16(out, checks.len());
+    for check in checks {
+        put_check(out, check);
+    }
+}

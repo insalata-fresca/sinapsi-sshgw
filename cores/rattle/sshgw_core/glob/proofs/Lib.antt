@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Meaning
+pub mod Places
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
@@ -11,37 +12,135 @@ from native.List use get_elem?, get_or
 from std.List use map
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
-from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
+from native.List use
+    drop-append_of_le, drop-drop, drop-take, drop_left, drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, get_or-replicate,
+    get_or-set-ne, get_or-set_same, length-append, length-drop, length-replicate, length-set, lengths, replicate, set, take-append-drop
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 use Rattle.gate_glob.specs as specs
-
+from Rattle.gate_glob.crate.proofs.Places use
+    fits_ran_out, fits_short, inside_no_end, lead_differs, misfit_at, more_units, no_pair_no_match, no_start, other_unit, rest_over, start_place, start_within, too_short, turn,
+    widen_within
+from Rattle.gate_glob.crate.needs use
+    covers-loop-p-init-goal, fits-returns-then-len-j-goal, last_fits-returns-goal, last_fits-returns-then-len-n-goal, matches-loop-p-init-goal, matches-loop-p-preserved-goal, places-loop-m-init-goal, places-loop-m-preserved-goal,
+    places-returns-then-not-fits-goal, scan-overflow_add-i-goal
+from Rattle.gate_glob.crate.proofs.Meaning use covers_left, matches_left
 from Rattle.gate_glob.types use Tok
 
-pub length-advance_from : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool) →
-  length old ≡ length key + 1 → length (specs.advance_from tok last key old) ≡ length key
-length-advance_from tok last [] old same = refl
-length-advance_from tok last (x ∷ xs) [] same = absurd omega
-length-advance_from tok last (x ∷ xs) (before ∷ []) same = absurd omega
-length-advance_from tok last (x ∷ xs) (before ∷ here ∷ old) same =
-  let more = length-advance_from tok (specs.next tok last before here x) xs (here ∷ old) omega in omega
+pub any_of_read : (globs : List (List ℕ)) (key : List ℕ) → specs.any_read (specs.read_all globs) key ≡ specs.any globs key
+any_of_read [] key = refl
+any_of_read (glob ∷ globs) key = let more = any_of_read globs key in grind_qf
 
-pub length-advance : (tok : Tok) (key : List ℕ) (old : List Bool) →
-  length old ≡ length key + 1 → length (specs.advance tok key old) ≡ length key + 1
-length-advance tok key old same =
-  let more = length-advance_from tok (specs.repeats tok && get_or old 0 false) key old same in omega
-
-pub length-blank_row : (key : List ℕ) → length (specs.blank_row key) ≡ length key
-length-blank_row [] = refl
-length-blank_row (_ ∷ rest) = let more = length-blank_row rest in omega
-
-pub advance_step : (tok : Tok) (last : Bool) (key : List ℕ) (old : List Bool) (j x : ℕ) (before here : Bool) →
-  get_elem? key j ≡ Some x → get_elem? old j ≡ Some before → get_elem? old (j + 1) ≡ Some here →
-  specs.advance_from tok last (drop j key) (drop j old)
-    ≡ specs.next tok last before here x
-      ∷ specs.advance_from tok (specs.next tok last before here x) (drop (j + 1) key) (drop (j + 1) old)
-advance_step tok last key old j x before here kx ob oh =
-  rw (drop_next key j kx, drop_next old j ob, drop_next old (j + 1) oh) refl
+pub skipped : (toks : List Tok) (key : List ℕ) → specs.has_pairs (specs.pairs_in key) None toks ≡ false → specs.matches toks key ≡ false
+skipped toks key missing = matches_left toks key ∙ no_pair_no_match specs.ends toks key missing
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le,
-  length-advance, length-blank_row, advance_step, get_elem?-eq-get_or)
+  any_of_read, get_elem?-eq-get_or, inside_no_end, lead_differs, skipped)
+
+pub fits-returns-then-len-j {𝓁} : fits-returns-then-len-j-goal {𝓁}
+fits-returns-then-len-j known =
+  let run = known.args.run.now in
+  let key = known.args.key.now in
+  let j = known.loop-j.j in
+  let some : j < length run = omega (known.loop-j-test.is, known.len.ensures.value) in
+  let none : length key ≤ known.args.i + j = omega (known.if-len-j.is, known.len-2.ensures.value) in
+  sym (fits_ran_out run key known.args.i j some none) ∙ known.loop-j.invariant.0
+
+pub scan-overflow_add-i {𝓁} : scan-overflow_add-i-goal {𝓁}
+scan-overflow_add-i known =
+  let key = known.args.key.now in
+  let short = fits_short known.args.run.now (drop known.loop-i.i key) (sym known.fits.ensures.value ∙ known.if-fits.is) in
+  omega (short, length-drop known.loop-i.i key, known.loop-i-test.is, known.len.ensures.value, known.len-then-fits.ensures.value,
+    known.ranges.key-length)
+
+pub places-returns-then-not-fits {𝓁} : places-returns-then-not-fits-goal {𝓁}
+places-returns-then-not-fits known base =
+  let toks = known.args.toks.now in
+  let key = known.args.key.now in
+  let count : known.run_end-m.result ≡ specs.run_length toks = omega (known.run_end-m.ensures.value) in
+  let misses : specs.fits (take known.run_end-m.result toks) key ≡ false =
+    ap (λ l. specs.fits l key) (sym known.split_at.ensures.front) ∙ sym known.fits.ensures.value ∙ known.if-not-fits.is in
+  ap (specs.any_at base key) known.new-at.ensures.value ∙ sym (no_start base toks key known.run_end-m.result count misses)
+
+pub places-loop-m-init {𝓁} : places-loop-m-init-goal {𝓁}
+places-loop-m-init known =
+  let toks = known.args.toks.now in
+  let key = known.args.key.now in
+  let m = known.run_end-m.result in
+  let count : m ≡ specs.run_length toks = omega (known.run_end-m.ensures.value) in
+  let there : specs.fits (take m toks) key ≡ true =
+    ap (λ l. specs.fits l key) (sym known.split_at.ensures.front) ∙ sym known.fits.ensures.value ∙ known.if-not-fits.is in
+  let at : known.borrow-push.new ≡ [ m ] = known.push.ensures.value ∙ ap (λ l. l ++ [ m ]) known.new-at.ensures.value in
+  ((λ base. ap (specs.any_at (specs.left_to base (drop m toks)) key) at ∙ start_place base toks key m count there),
+    ap (specs.all_within (length key)) at ∙ start_within toks key m count there,
+    rest_over toks 0 m known.run_end-m.ensures.value,
+    known.run_end-m.ensures.bound)
+
+pub places-loop-m-preserved {𝓁} : places-loop-m-preserved-goal {𝓁}
+places-loop-m-preserved known =
+  let toks = known.args.toks.now in
+  let key = known.args.key.now in
+  let m = known.loop-m.m in
+  let k = known.k.result in
+  let e = known.run_end-e.result in
+  let tok = known.element-toks.value in
+  let at = known.loop-m.at in
+  let (means, within, none, bound) = known.loop-m.invariant in
+  let cut : known.split_at-3.result.1.now ≡ drop k (take e toks) = known.split_at-3.ensures.rest ∙ ap (drop k) known.split_at-2.ensures.front in
+  let same : known.deref.result.now ≡ at = known.deref.ensures.value in
+  let new : known.widen-at.result ≡ specs.widen (specs.stop_of tok) (drop k (take e toks)) key 1 0 at =
+    known.widen-at.ensures.value
+    ∙ ap (λ stop. specs.widen stop known.split_at-3.result.1.now key 1 0 known.deref.result.now) known.stop_of.ensures.value
+    ∙ ap (λ run. specs.widen (specs.stop_of tok) run key 1 0 known.deref.result.now) cut
+    ∙ ap (specs.widen (specs.stop_of tok) (drop k (take e toks)) key 1 0) same in
+  ((λ base. ap (specs.any_at (specs.left_to base (drop e toks)) key) new
+      ∙ turn base toks key at m k e tok known.element-toks.is none known.k.is known.run_end-e.ensures.value ∙ means base),
+    ap (specs.all_within (length key)) new ∙ widen_within (specs.stop_of tok) (drop k (take e toks)) key 1 0 at within,
+    rest_over toks k e known.run_end-e.ensures.value,
+    known.run_end-e.ensures.bound)
+
+pub matches-loop-p-init {𝓁} : matches-loop-p-init-goal {𝓁}
+matches-loop-p-init known =
+  let toks = known.args.toks.now in
+  let key = known.args.key.now in
+  let same : known.into_iter.result ≡ known.places.result = known.into_iter.ensures.value in
+  (ap (specs.any_at specs.ends key) same ∙ known.places.ensures.value specs.ends ∙ sym (matches_left toks key),
+    ap (specs.all_within (length key)) same ∙ known.places.ensures.within)
+
+pub matches-loop-p-preserved {𝓁} : matches-loop-p-preserved-goal {𝓁}
+matches-loop-p-preserved known =
+  let key = known.args.key.now in
+  let p = known.in-Some.field-0.now in
+  let rest = known.borrow-next.new in
+  let split : known.loop-p.p-iterator ≡ p ∷ rest = grind only (known.next.ensures.value, known.in-Some.is) in
+  let (means, within) = known.loop-p.invariant in
+  let parts : (leb p (length key) && specs.all_within (length key) rest) ≡ true = ap (specs.all_within (length key)) (sym split) ∙ within in
+  let less : p ≤ length key = grind only (parts) in
+  let differ : p ≢ length key = λ is. known.if-p-len.is (is ∙ sym known.len.ensures.value) in
+  let none : specs.ends (drop p key) ≡ false = elim known.if-len-eq1.branch [
+    | inl way ↦ other_unit key p way.element-key.value way.element-key.is way.if-key-eq10.is
+    | inr way ↦ more_units key p less differ (λ is. way.if-len-eq1.is (ap (λ n. n - p) known.len-2.ensures.value ∙ is))
+  ] in
+  (ap (λ test. test || specs.any_at specs.ends key rest) (sym none) ∙ ap (specs.any_at specs.ends key) (sym split) ∙ means,
+    second (leb p (length key)) (specs.all_within (length key) rest) parts)
+  where
+    second : (a b : Bool) → (a && b) ≡ true → b ≡ true
+    second a b is = grind_qf
+
+pub covers-loop-p-init {𝓁} : covers-loop-p-init-goal {𝓁}
+covers-loop-p-init known =
+  let toks = known.args.toks.now in
+  let key = known.args.key.now in
+  let same : known.into_iter.result ≡ known.places.result = known.into_iter.ensures.value in
+  (ap (specs.any_at specs.stops key) same ∙ known.places.ensures.value specs.stops ∙ sym (covers_left toks key),
+    ap (specs.all_within (length key)) same ∙ known.places.ensures.within)
+
+pub last_fits-returns-then-len-n {𝓁} : last_fits-returns-then-len-n-goal {𝓁}
+last_fits-returns-then-len-n known _ =
+  too_short known.args.run.now (drop known.args.i known.args.key.now)
+    (omega (known.if-len-n.is, known.len.ensures.value, known.len-n.ensures.value, length-drop known.args.i known.args.key.now))
+
+pub last_fits-returns {𝓁} : last_fits-returns-goal {𝓁}
+last_fits-returns known misses =
+  misfit_at known.args.run.now known.args.key.now known.args.i (known.len-n.result - 1) known.element-key.value known.element-run.value
+    known.element-run.is known.element-key.is (sym known.allows.ensures.value ∙ misses)

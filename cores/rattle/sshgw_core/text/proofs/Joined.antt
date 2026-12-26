@@ -1,0 +1,137 @@
+-- The key of two strings joined is that of the first and then that of the second.
+from RattleGenerated.Prelude use ThisTarget
+mod Joined ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use drop_left, get_elem?, length-append, length-map, take-append-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_text.crate.proofs.Meaning use decode_inverts_encode
+from Rattle.gate_text.specs use Scalars, decode, encode, encode_one, is_utf8, key, key_of, lower, units, units_of
+
+pub encode_append : (s t : List ℕ) → encode (s ++ t) ≡ encode s ++ encode t
+encode_append [] t = refl
+encode_append (c ∷ s) t = ap (λ l. encode_one c ++ l) (encode_append s t) ∙ sym (append_assoc (encode_one c) (encode s) (encode t))
+
+abbrev pub units_one : ℕ → List ℕ
+units_one c = cond (ltb c 0x10000) [ c ] [ 0xD800 + (c - 0x10000) / 1024 % 1024, 0xDC00 + (c - 0x10000) % 1024 ]
+
+pub units_append : (s t : List ℕ) → units (s ++ t) ≡ units s ++ units t
+units_append [] t = refl
+units_append (c ∷ s) t = ap (λ l. units_one c ++ l) (units_append s t) ∙ sym (append_assoc (units_one c) (units s) (units t))
+
+map_append : (f : ℕ → ℕ) (s t : List ℕ) → map f (s ++ t) ≡ map f s ++ map f t
+map_append f [] t = refl
+map_append f (x ∷ s) t = ap (λ l. f x ∷ l) (map_append f s t)
+
+pub key_of_append : (s t : List ℕ) → key_of (s ++ t) ≡ key_of s ++ key_of t
+key_of_append s t = ap (map lower) (units_append s t) ∙ map_append lower (units s) (units t)
+
+scalars_append : (s t : List ℕ) → Scalars s → Scalars t → Scalars (s ++ t)
+scalars_append [] t one two = two
+scalars_append (c ∷ s) t one two = (one.0, scalars_append s t one.1 two)
+
+scalars_after : (s t : List ℕ) → Scalars (s ++ t) → Scalars t
+scalars_after [] t all = all
+scalars_after (c ∷ s) t all = scalars_after s t all.1
+
+pub key_known : (bytes s : List ℕ) → decode bytes ≡ Some s → key bytes ≡ key_of s
+key_known bytes s is = rw is refl
+
+is_text : (bytes s : List ℕ) → decode bytes ≡ Some s → is_utf8 bytes ≡ true
+is_text bytes s is = rw is refl
+
+scalars_of : (bytes : List ℕ) → is_utf8 bytes ≡ true → (s : List ℕ) × (decode bytes ≡ Some s)
+scalars_of bytes is = go (decode bytes) refl is
+  where
+    go : (it : Option (List ℕ)) → decode bytes ≡ it → elim it [ None ↦ false | Some _ ↦ true ] ≡ true → (s : List ℕ) × (decode bytes ≡ Some s)
+    go None same is = absurd grind_qf
+    go (Some s) same is = (s, same)
+
+pub joined : (a b : List ℕ) → is_utf8 a ≡ true → is_utf8 b ≡ true → key (a ++ b) ≡ key a ++ key b
+joined a b one two =
+  let (s, first) = scalars_of a one in
+  let (t, second) = scalars_of b two in
+  let (s_good, s_bytes) = (decode_inverts_encode a s).0 first in
+  let (t_good, t_bytes) = (decode_inverts_encode b t).0 second in
+  let bytes : encode (s ++ t) ≡ a ++ b = encode_append s t ∙ ap (λ l. l ++ encode t) s_bytes ∙ ap (λ l. a ++ l) t_bytes in
+  let whole = (decode_inverts_encode (a ++ b) (s ++ t)).1 (scalars_append s t s_good t_good, bytes) in
+  key_known (a ++ b) (s ++ t) whole ∙ key_of_append s t
+  ∙ ap (λ l. l ++ key_of t) (sym (key_known a s first)) ∙ ap (λ l. key a ++ l) (sym (key_known b t second))
+
+-- What stands behind the first `n` scalars
+rest_decodes : (bytes s : List ℕ) (n : ℕ) → decode bytes ≡ Some s → decode (drop (length (encode (take n s))) bytes) ≡ Some (drop n s)
+rest_decodes bytes s n is =
+  let (good, same) = (decode_inverts_encode bytes s).0 is in
+  let parts : take n s ++ drop n s ≡ s = take-append-drop n s in
+  let split : encode (take n s) ++ encode (drop n s) ≡ bytes = sym (encode_append (take n s) (drop n s)) ∙ ap encode parts ∙ same in
+  let behind : encode (drop n s) ≡ drop (length (encode (take n s))) bytes =
+    sym (drop_left (encode (take n s)) (encode (drop n s))) ∙ ap (drop (length (encode (take n s)))) split in
+  (decode_inverts_encode (drop (length (encode (take n s))) bytes) (drop n s)).1
+    (scalars_after (take n s) (drop n s) (subst Scalars (sym parts) good), behind)
+
+pub rest_text : (bytes s : List ℕ) (n : ℕ) → decode bytes ≡ Some s → is_utf8 (drop (length (encode (take n s))) bytes) ≡ true
+rest_text bytes s n is = is_text (drop (length (encode (take n s))) bytes) (drop n s) (rest_decodes bytes s n is)
+
+pub rest_key : (bytes s : List ℕ) (n : ℕ) → decode bytes ≡ Some s →
+  drop (length (units (take n s))) (key_of s) ≡ key (drop (length (encode (take n s))) bytes)
+rest_key bytes s n is =
+  let parts : take n s ++ drop n s ≡ s = take-append-drop n s in
+  let long : length (key_of (take n s)) ≡ length (units (take n s)) = length-map (units (take n s)) lower in
+  ap (drop (length (units (take n s)))) (ap key_of (sym parts) ∙ key_of_append (take n s) (drop n s))
+  ∙ ap (λ m. drop m (key_of (take n s) ++ key_of (drop n s))) (sym long)
+  ∙ drop_left (key_of (take n s)) (key_of (drop n s))
+  ∙ sym (key_known (drop (length (encode (take n s))) bytes) (drop n s) (rest_decodes bytes s n is))
+
+pub place_inside : (bytes s : List ℕ) (n : ℕ) → decode bytes ≡ Some s → length (encode (take n s)) ≤ length bytes
+place_inside bytes s n is =
+  let (good, same) = (decode_inverts_encode bytes s).0 is in
+  let split : encode (take n s) ++ encode (drop n s) ≡ bytes = sym (encode_append (take n s) (drop n s)) ∙ ap encode (take-append-drop n s) ∙ same in
+  omega (ap length split, length-append (encode (take n s)) (encode (drop n s)))
+
+-- One scalar further
+pub encode_next : (s : List ℕ) (i c : ℕ) → get_elem? s i ≡ Some c → length (encode (take (i + 1) s)) ≡ length (encode (take i s)) + length (encode_one c)
+encode_next s i c at =
+  let whole : encode (take (i + 1) s) ≡ encode (take i s) ++ encode_one c =
+    ap encode (take_next s i at) ∙ encode_append (take i s) [ c ] ∙ ap (λ l. encode (take i s) ++ l) (append-nil (encode_one c)) in
+  ap length whole ∙ length-append (encode (take i s)) (encode_one c)
+
+pub units_next : (s : List ℕ) (i c : ℕ) → get_elem? s i ≡ Some c → length (units (take (i + 1) s)) ≡ length (units (take i s)) + length (units_one c)
+units_next s i c at =
+  let whole : units (take (i + 1) s) ≡ units (take i s) ++ units_one c =
+    ap units (take_next s i at) ∙ units_append (take i s) [ c ] ∙ ap (λ l. units (take i s) ++ l) (append-nil (units_one c)) in
+  ap length whole ∙ length-append (units (take i s)) (units_one c)
+
+pub size_one : (c : ℕ) → c < 0x80 → 1 ≡ length (encode_one c)
+size_one c a = grind_qf
+
+pub size_two : (c : ℕ) → 0x80 ≤ c → c < 0x800 → 2 ≡ length (encode_one c)
+size_two c a b = grind_qf
+
+pub size_three : (c : ℕ) → 0x800 ≤ c → c < 0x10000 → 3 ≡ length (encode_one c)
+size_three c a b = grind_qf
+
+pub size_four : (c : ℕ) → 0x10000 ≤ c → 4 ≡ length (encode_one c)
+size_four c a = grind_qf
+
+pub units_single : (c : ℕ) → c < 0x10000 → 1 ≡ length (units_one c)
+units_single c a = grind_qf
+
+pub units_pair : (c : ℕ) → 0x10000 ≤ c → 2 ≡ length (units_one c)
+units_pair c a = grind_qf
+
+pub few_units : (s : List ℕ) → length (units s) ≤ length (encode s)
+few_units [] = omega
+few_units (c ∷ s) =
+  let rest = few_units s in
+  let one : length (units_one c) ≤ length (encode_one c) = grind in
+  omega (rest, one, length-append (units_one c) (units s), length-append (encode_one c) (encode s))
+
+pub units_inside : (s : List ℕ) (n : ℕ) → length (units (take n s)) ≤ length (key_of s)
+units_inside s n =
+  let split : units (take n s) ++ units (drop n s) ≡ units s = sym (units_append (take n s) (drop n s)) ∙ ap units (take-append-drop n s) in
+  omega (ap length split, length-append (units (take n s)) (units (drop n s)), length-map (units s) lower)

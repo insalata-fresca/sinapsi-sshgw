@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use None, max, ◌≡◌
+use Rattle.core_checks.specs as specs
+from Rattle.core_types.specs use has
+use Rattle.core_checks.crate.given as given
+
+abbrev pub checks-chain_has {𝓁} : given.checks-chain_has-given {𝓁, _}
+checks-chain_has = record { loop-link = λ now. specs.any (λ link. has link.flags now.flag) now.link-iterator ≡ specs.any (λ link. has link.flags now.flag) now.chain.now }
+
+abbrev pub checks-uses_have {𝓁} : given.checks-uses_have-given {𝓁, _}
+checks-uses_have = record { loop-u = λ now. specs.any (λ u. has u.flags now.flag) now.u-iterator ≡ specs.any (λ u. has u.flags now.flag) now.uses.now }
+
+abbrev pub checks-has_target {𝓁} : given.checks-has_target-given {𝓁, _}
+checks-has_target = record { loop-a = λ now. specs.any specs.is_target now.a-iterator ≡ specs.any specs.is_target now.arguments.now }
+
+abbrev pub checks-effect {𝓁} : given.checks-effect-given {𝓁, _}
+checks-effect = record {
+  loop-link = λ now. max now.most (specs.highest_node now.link-iterator) ≡ specs.highest_node now.reading.now.chain;
+  loop-u = λ now. max now.most (specs.highest_use now.u-iterator) ≡ specs.effect now.reading.now;
+}
+
+abbrev pub checks-forbidden_word {𝓁} : given.checks-forbidden_word-given {𝓁, _}
+checks-forbidden_word = record {
+  loop-link = λ now. specs.forbidden_node now.found now.link-iterator ≡ specs.forbidden_node None now.reading.now.chain;
+  loop-u = λ now. specs.forbidden_use now.found now.u-iterator ≡ specs.forbidden_use (specs.forbidden_node None now.reading.now.chain) now.reading.now.uses;
+}

@@ -1,0 +1,338 @@
+-- P1, P2, P5 and P6: the reading of an understood stage keeps the promises of `specs/Promises.antt`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, max, min, not, refl,
+    true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs.Checks use
+    earlier, effect, forbidden_node, forbidden_use, forbidden_word, highest_node, highest_use, is_target, problem, read_stage,
+    reads_pipe, recurses, sends, uses_have, walk_problem
+from Rattle.core_checks.specs.Lemmas.Grammar use
+    StageRead, ok_apart, role_of, stage_reads, value_of, values_of
+from Rattle.core_checks.specs.Lemmas.Lists use any_none, any_sound, each_both, each_so
+from Rattle.core_checks.specs.Lemmas.Order use settled_ascend, settled_ends, stage_placed
+from Rattle.core_checks.specs.Lemmas.Used use stage_used
+from Rattle.core_checks.specs.Promises use
+    HasTarget, IsRead, Kept, Promised, Settles, Use, a_node, a_value, an_operand, an_option, argument_of, is_group, links_of, node_effects,
+    none_left, operands_in, option_effects, options_of, skip_node, skip_option
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_kinds.specs use fits
+from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operands, settle, slot_at
+from Rattle.core_reading.specs.Reading use lacks_one, partners, read
+from Rattle.core_reading.specs.Walk use and_then
+from Rattle.core_reading.specs.Words use walk_stage
+from Rattle.core_reading.types use Role, Value, Walk
+from Rattle.core_types.specs use Each, FOLLOWS, GROUP, In, STDIN, any, has
+from Rattle.core_types.types use Arg, Argument, Link, Node, Opt, Reading, Stop, Table, Units, Used
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Operands and their slots
+
+pub record SettleRead (leaf : Node) (units : Units) (before : List Argument) (x : ℕ) (uses : List Use) (after : List Argument)
+    : Type 0 where
+  pub arguments : List Argument
+  pub settles : Settles leaf units x uses arguments
+  pub adds : after ≡ before ++ arguments
+
+pub settle_reads : (leaf : Node) (units : Units) (uses : List Use) (before : List Argument) (x : ℕ) (after : List Argument)
+    → settle leaf units before x (values_of uses) ≡ Ok after → SettleRead leaf units before x uses after
+settle_reads _ _ [] before x after e =
+    let same_list : after ≡ before = cc only e in
+    record { arguments = []; settles = none_left; adds = same_list ∙ sym (append-nil before) }
+settle_reads leaf units (a_node _ _ ∷ rest) before x after e =
+    let more = settle_reads leaf units rest before x after e in
+    record { arguments = more.arguments; settles = skip_node more.settles; adds = more.adds }
+settle_reads leaf units (an_option _ _ _ _ ∷ rest) before x after e =
+    let more = settle_reads leaf units rest before x after e in
+    record { arguments = more.arguments; settles = skip_option more.settles; adds = more.adds }
+settle_reads leaf units (a_value word start v arg ∷ rest) before x after e =
+    let more = settle_reads leaf units rest _ x after e in
+    record {
+      arguments = argument_of word start v arg ∷ more.arguments;
+      settles = grammar.Settles.one_value more.settles;
+      adds = more.adds ∙ append_assoc before _ _;
+    }
+settle_reads leaf units (an_operand word v ∷ rest) before x after e =
+    by_slot (λ before. settle_reads leaf units rest before (x + 1) after) (slot_at leaf.slots x) refl
+  where
+    by_fit : ((before : List Argument) → settle leaf units before (x + 1) (values_of rest) ≡ Ok after
+          → SettleRead leaf units before (x + 1) rest after)
+        → (slot : RefValue Arg) → slot_at leaf.slots x ≡ Some slot
+        → (test : Bool) → fits v slot.now (has leaf.flags STDIN) units ≡ test
+        → SettleRead leaf units before x (an_operand word v ∷ rest) after
+    by_fit _ slot found false fitting = absurd (grind_qf only (e, found, fitting))
+    by_fit later slot found true fitting =
+        let more = later (before ++ [ argument_of word 0 v slot.now ]) (grind_qf only (e, found, fitting)) in
+        record {
+          arguments = argument_of word 0 v slot.now ∷ more.arguments;
+          settles = grammar.Settles.one_operand slot.now found fitting more.settles;
+          adds = more.adds ∙ append_assoc before _ _;
+        }
+
+    by_slot : ((before : List Argument) → settle leaf units before (x + 1) (values_of rest) ≡ Ok after
+          → SettleRead leaf units before (x + 1) rest after)
+        → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+        → SettleRead leaf units before x (an_operand word v ∷ rest) after
+    by_slot _ None found = absurd (grind_qf only (e, found))
+    by_slot later (Some slot) found = by_fit later slot found (fits v slot.now (has leaf.flags STDIN) units) refl
+
+pub operands_settle : (walk : Walk) (units : Units) (arguments : List Argument)
+    → operands walk units ≡ Ok arguments
+    → settle walk.node.now units [] (cond (fills_first walk.uses) 1 0) walk.values ≡ Ok arguments
+unfolding operands
+operands_settle walk units arguments e =
+    let leaf = walk.node.now in
+    let s : ℕ = cond (fills_first walk.uses) 1 0 in
+    go (eqb leaf.kind GROUP) (ltb (count_operands walk.values + s) leaf.min) (ltb leaf.max (count_operands walk.values + s))
+      refl refl refl
+  where
+    go : (group few many : Bool) → eqb walk.node.now.kind GROUP ≡ group
+        → ltb (count_operands walk.values + cond (fills_first walk.uses) 1 0) walk.node.now.min ≡ few
+        → ltb walk.node.now.max (count_operands walk.values + cond (fills_first walk.uses) 1 0) ≡ many
+        → settle walk.node.now units [] (cond (fills_first walk.uses) 1 0) walk.values ≡ Ok arguments
+    go true _ _ a _ _ = grind_qf only (e, a)
+    go false true _ a b _ = absurd (grind_qf only (e, a, b))
+    go false false true a b c = absurd (grind_qf only (e, a, b, c))
+    go false false false a b c = grind_qf only (e, a, b, c)
+
+-- The number of operands is in the range of the leaf.
+count_is : (uses : List Use) → count_operands (values_of uses) ≡ operands_in uses
+count_is [] = refl
+count_is (a_node _ _ ∷ rest) = count_is rest
+count_is (an_option _ _ _ _ ∷ rest) = count_is rest
+count_is (a_value _ _ _ _ ∷ rest) = omega only (count_is rest)
+count_is (an_operand _ _ ∷ rest) = omega only (count_is rest)
+
+operands_counted : (walk : Walk) (units : Units) (arguments : List Argument) (uses : List Use)
+    → operands walk units ≡ Ok arguments → walk.values ≡ values_of uses → is_group walk.node.now ≡ false
+    → (walk.node.now.min ≤ operands_in uses + cond (fills_first walk.uses) 1 0)
+      × (operands_in uses + cond (fills_first walk.uses) 1 0 ≤ walk.node.now.max)
+unfolding operands
+operands_counted walk units arguments uses e same_values no_group =
+    go (ltb (count_operands walk.values + cond (fills_first walk.uses) 1 0) walk.node.now.min)
+      (ltb walk.node.now.max (count_operands walk.values + cond (fills_first walk.uses) 1 0)) refl refl
+  where
+    s : ℕ
+    s = cond (fills_first walk.uses) 1 0
+
+    same_count : count_operands walk.values ≡ operands_in uses
+    same_count = ap count_operands same_values ∙ count_is uses
+
+    go : (few many : Bool) → ltb (count_operands walk.values + s) walk.node.now.min ≡ few
+        → ltb walk.node.now.max (count_operands walk.values + s) ≡ many
+        → (walk.node.now.min ≤ operands_in uses + s) × (operands_in uses + s ≤ walk.node.now.max)
+    go true _ b _ = absurd (grind_qf only (e, no_group, b))
+    go false true b c = absurd (grind_qf only (e, no_group, b, c))
+    go false false b c =
+        let low : walk.node.now.min ≤ count_operands walk.values + s = grind only b in
+        let high : count_operands walk.values + s ≤ walk.node.now.max = grind only c in
+        (omega only (low, same_count), omega only (high, same_count))
+
+-- ---- The parts of a reading
+
+pub record ReadParts (table : Table) (stage : List (List ℕ)) (units : Units) (reading : Reading) : Type 0 where
+  pub walk : Walk
+  pub arguments : List Argument
+  pub walked : walk_stage table stage units ≡ Ok walk
+  pub settled : operands walk units ≡ Ok arguments
+  pub partnered : any (lacks_one walk.uses) walk.uses ≡ false
+  pub is : reading ≡ record { chain = walk.chain; uses = walk.uses; arguments = arguments }
+
+pub read_parts : (table : Table) (stage : List (List ℕ)) (units : Units) (reading : Reading)
+    → read table stage units ≡ Ok reading → ReadParts table stage units reading
+unfolding read partners
+read_parts table stage units reading e = by_walk (walk_stage table stage units) refl
+  where
+    by_partners : (walk : Walk) (arguments : List Argument)
+        → walk_stage table stage units ≡ Ok walk → operands walk units ≡ Ok arguments
+        → (test : Bool) → any (lacks_one walk.uses) walk.uses ≡ test → ReadParts table stage units reading
+    by_partners walk arguments walked settled true lacks = absurd (grind_qf only (e, walked, settled, lacks))
+    by_partners walk arguments walked settled false lacks = record {
+      walk = walk;
+      arguments = arguments;
+      walked = walked;
+      settled = settled;
+      partnered = lacks;
+      is = grind_qf only (e, walked, settled, lacks);
+    }
+
+    by_operands : (walk : Walk) → walk_stage table stage units ≡ Ok walk
+        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled → ReadParts table stage units reading
+    by_operands walk walked (Err _) settled = absurd (grind_qf only (e, walked, settled))
+    by_operands walk walked (Ok arguments) settled =
+        by_partners walk arguments walked settled (any (lacks_one walk.uses) walk.uses) refl
+
+    by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked → ReadParts table stage units reading
+    by_walk (Err _) walked = absurd (grind_qf only (e, walked))
+    by_walk (Ok walk) walked = by_operands walk walked (operands walk units) refl
+
+-- ---- Effects
+
+abbrev top : List ℕ → ℕ
+top [] = 0
+top (x ∷ rest) = max x (top rest)
+
+max_in : (x most : ℕ) (rest : List ℕ) → (most ≡ 0) ⊎ In most rest → In (max x most) (x ∷ rest)
+max_in x most rest found = go (leb most x) refl found
+  where
+    go : (test : Bool) → leb most x ≡ test → (most ≡ 0) ⊎ In most rest → In (max x most) (x ∷ rest)
+    go true is _ = inl (grind only is)
+    go false is (inl none) = absurd (grind only (is, none))
+    go false is (inr there) = let it : most ≡ max x most = grind only is in inr (subst (λ n. In n rest) it there)
+
+top_in : (xs : List ℕ) → (top xs ≡ 0) ⊎ In (top xs) xs
+top_in [] = inl refl
+top_in (x ∷ rest) = inr (max_in x (top rest) rest (top_in rest))
+
+top_above : (xs : List ℕ) → Each (λ x. x ≤ top xs) xs
+top_above [] = tt
+top_above (x ∷ rest) = (grind, each_so rest (λ y below. grind only below) (top_above rest))
+
+top_of_uses : (uses : List Used) → highest_use uses ≡ top (option_effects uses)
+top_of_uses [] = refl
+top_of_uses (u ∷ rest) = ap (max u.effect) (top_of_uses rest)
+
+top_of_both : (chain : List Link) (uses : List Used)
+    → max (highest_node chain) (highest_use uses) ≡ top (node_effects chain ++ option_effects uses)
+top_of_both [] uses = grind only (top_of_uses uses)
+top_of_both (link ∷ rest) uses = grind only (top_of_both rest uses)
+
+no_node : (chain : List Link) (found : Option ℕ) → forbidden_node found chain ≡ None
+    → (found ≡ None) × Each (λ e. e ≢ 3) (node_effects chain)
+no_node [] _ e = (e, tt)
+no_node (link ∷ rest) found e = go (eqb link.effect 3) refl (no_node rest _ e)
+  where
+    go : (test : Bool) → eqb link.effect 3 ≡ test
+        → (cond (eqb link.effect 3) (earlier found link.word) found ≡ None) × Each (λ e. e ≢ 3) (node_effects rest)
+        → (found ≡ None) × Each (λ e. e ≢ 3) (node_effects (link ∷ rest))
+    go true is (none, _) = absurd (by_found found (ap (λ test. cond test (earlier found link.word) found) (sym is) ∙ none))
+      where
+        by_found : (found : Option ℕ) → earlier found link.word ≡ None → ⊥
+        by_found None none = absurd (cc only none)
+        by_found (Some _) none = absurd (cc only none)
+    go false is (none, later) =
+        (ap (λ test. cond test (earlier found link.word) found) (sym is) ∙ none, ((λ it. grind_qf only (is, it)), later))
+
+no_use : (uses : List Used) (found : Option ℕ) → forbidden_use found uses ≡ None
+    → (found ≡ None) × Each (λ e. e ≢ 3) (option_effects uses)
+no_use [] _ e = (e, tt)
+no_use (u ∷ rest) found e = go (eqb u.effect 3) refl (no_use rest _ e)
+  where
+    go : (test : Bool) → eqb u.effect 3 ≡ test
+        → (cond (eqb u.effect 3) (earlier found u.word) found ≡ None) × Each (λ e. e ≢ 3) (option_effects rest)
+        → (found ≡ None) × Each (λ e. e ≢ 3) (option_effects (u ∷ rest))
+    go true is (none, _) = absurd (by_found found (ap (λ test. cond test (earlier found u.word) found) (sym is) ∙ none))
+      where
+        by_found : (found : Option ℕ) → earlier found u.word ≡ None → ⊥
+        by_found None none = absurd (cc only none)
+        by_found (Some _) none = absurd (cc only none)
+    go false is (none, later) =
+        (ap (λ test. cond test (earlier found u.word) found) (sym is) ∙ none, ((λ it. grind_qf only (is, it)), later))
+
+each_at : {P : ℕ → Type 0} (xs : List ℕ) → Each P xs → (x : ℕ) → In x xs → P x
+each_at [] _ _ there = absurd there
+each_at {P} (y ∷ rest) (here, _) x (inl is) = subst P (sym is) here
+each_at (y ∷ rest) (_, later) x (inr there) = each_at rest later x there
+
+-- ---- The checks that a reading has passed
+
+pub record Passed (pos : ℕ) (reading : Reading) : Type 0 where
+  pub never : forbidden_word reading ≡ None
+  pub piped : (ltb 0 pos && sends reading) ≡ false
+  pub walked : walk_problem pos reading ≡ None
+
+pub passes : (pos : ℕ) (reading : Reading) → problem pos reading ≡ None → Passed pos reading
+unfolding problem
+passes pos reading e = go (forbidden_word reading) refl
+  where
+    go : (found : Option ℕ) → forbidden_word reading ≡ found → Passed pos reading
+    go (Some _) found = absurd (grind_qf only (e, found))
+    go None found = record { never = found; piped = grind_qf only (e, found); walked = grind_qf only (e, found) }
+
+bounded : (pos : ℕ) (reading : Reading) → walk_problem pos reading ≡ None → recurses reading ≡ true
+    → ((0 < pos) × ((reads_pipe reading.chain ≡ true) × ¬ HasTarget reading.arguments))
+      ⊎ ((uses_have FOLLOWS reading.uses ≡ false) × HasTarget reading.arguments)
+unfolding walk_problem
+bounded pos reading e walks = go (any is_target reading.arguments) (reads_pipe reading.chain && ltb 0 pos)
+    (uses_have FOLLOWS reading.uses) refl refl refl
+  where
+    go : (target piped follows : Bool) → any is_target reading.arguments ≡ target
+        → (reads_pipe reading.chain && ltb 0 pos) ≡ piped → uses_have FOLLOWS reading.uses ≡ follows
+        → ((0 < pos) × ((reads_pipe reading.chain ≡ true) × ¬ HasTarget reading.arguments))
+          ⊎ ((uses_have FOLLOWS reading.uses ≡ false) × HasTarget reading.arguments)
+    go false true _ a b _ =
+        inl (grind only b, (grind_qf only b,
+          λ (it : HasTarget reading.arguments). grind_qf only (any_none is_target reading.arguments a it.0 it.1.0, it.1.1)))
+    go true _ false a _ c = inr (c, any_sound is_target reading.arguments a)
+    go true _ true a b c = absurd (grind_qf only (e, walks, a, c))
+    go false false true a b c = absurd (grind_qf only (e, walks, a, b, c))
+    go false false false a b c = absurd (grind_qf only (e, walks, a, b, c))
+
+kept_by : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (walk : Walk) (arguments : List Argument)
+    → walk_stage table stage units ≡ Ok walk → operands walk units ≡ Ok arguments
+    → Passed pos (record { chain = walk.chain; uses = walk.uses; arguments = arguments })
+    → Kept table units stage pos (record { chain = walk.chain; uses = walk.uses; arguments = arguments })
+unfolding forbidden_word
+kept_by table stage pos units walk arguments walked settled passed =
+    let read = stage_reads table units stage walk walked in
+    let effects = node_effects walk.chain ++ option_effects walk.uses in
+    let same_effect : max (highest_node walk.chain) (highest_use walk.uses) ≡ top effects = top_of_both walk.chain walk.uses in
+    let there : In (top effects) effects =
+      subst (λ (chain : List Link). In (top (node_effects chain ++ option_effects walk.uses)) (node_effects chain ++ option_effects walk.uses))
+        (sym (read.chain ∙ ap links_of read.is_read.is_uses))
+        (max_in _ _ _ (top_in (node_effects (links_of read.is_read.later) ++ option_effects walk.uses))) in
+    let (no_nodes, uses_other) = no_use walk.uses (forbidden_node None walk.chain) passed.never in
+    let nodes_other = (no_node walk.chain None no_nodes).1 in
+    let more = settle_reads walk.node.now units read.uses [] (cond (fills_first walk.uses) 1 0) arguments
+      (ap (settle walk.node.now units [] (cond (fills_first walk.uses) 1 0)) (sym read.values) ∙ operands_settle walk units arguments settled) in
+    let settles : Settles walk.node.now units (cond (fills_first walk.uses) 1 0) read.uses arguments =
+      subst (Settles walk.node.now units (cond (fills_first walk.uses) 1 0) read.uses) (sym more.adds) more.settles in
+    let (placed, sound) = stage_placed read.is_read in
+    record {
+      leaf = walk.node.now;
+      uses = read.uses;
+      is_read = read.is_read;
+      every_word = stage_used read.is_read;
+      chain = read.chain;
+      options = read.options;
+      settles = settles;
+      counted = operands_counted walk units arguments read.uses settled read.values;
+      ascending = settled_ascend 1 settles placed;
+      ends = settled_ends stage settles sound;
+      is_an_effect = subst (λ n. In n effects) (sym same_effect) there;
+      is_highest = subst (λ n. Each (λ e. e ≤ n) effects) (sym same_effect) (top_above effects);
+      is_no_never =
+          subst (λ n. n ≢ 3) (sym same_effect)
+            (each_at effects (each_both (node_effects walk.chain) (option_effects walk.uses) nodes_other uses_other) (top effects) there);
+      sends_nothing = λ later. grind only (passed.piped, later);
+      walks = bounded pos _ passed.walked;
+    }
+
+-- What `read_stage` says when it succeeds
+pub understood_parts : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (reading : Reading)
+    → read_stage table stage pos units ≡ Ok reading → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+unfolding read_stage
+understood_parts table stage pos units reading e = by_read (read table stage units) refl
+  where
+    by_problem : (other : Reading) → read table stage units ≡ Ok other
+        → (found : Option Stop) → problem pos other ≡ found
+        → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+    by_problem other is (Some _) found = absurd (grind_qf only (e, is, found))
+    by_problem other is None found =
+        let same_one : other ≡ reading = grind_qf only (e, is, found) in
+        (is ∙ ap Ok same_one, ap (problem pos) (sym same_one) ∙ found)
+
+    by_read : (result : Result Reading Stop) → read table stage units ≡ result
+        → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+    by_read (Err _) is = absurd (grind_qf only (e, is))
+    by_read (Ok other) is = by_problem other is (problem pos other) refl
+
+pub kept : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units)
+    → Promised table stage pos units (read_stage table stage pos units)
+kept table stage pos units reading e =
+    let (is_read, passed) = understood_parts table stage pos units reading e in
+    let parts = read_parts table stage units reading is_read in
+    subst (Kept table units stage pos) (sym parts.is)
+      (kept_by table stage pos units parts.walk parts.arguments parts.walked parts.settled
+        (passes pos _ (ap (problem pos) (sym parts.is) ∙ passed)))

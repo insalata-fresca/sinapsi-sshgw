@@ -1,0 +1,43 @@
+-- The answer to `decide` (section 2): the parts in their order
+from RattleGenerated.Prelude use Err, List, None, Ok, Result, Some, [], cond, eqb, length, ◌++◌, ◌∷◌
+from Rattle.core_judge.specs.Approvals use approve
+from Rattle.core_judge.specs.Combine use combine, refusal
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use DENY, NOTHING
+from Rattle.core_judge.specs.Stages use judge_stages
+from Rattle.core_judge.specs.Writes use checks_in
+from Rattle.core_judge.types use Answer, Check
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs use UNKNOWN
+from Rattle.core_types.types use Reading, Stop
+from Rattle.gate_split.specs use read_command
+from Rattle.gate_split.types use Stage
+
+-- `checks` over all stages, in word order (section 8.4)
+abbrev pub checks_of : List (Result Reading Stop) → List Check
+checks_of [] = []
+checks_of (Ok reading ∷ rest) = checks_in reading.arguments ++ checks_of rest
+checks_of (Err _ ∷ rest) = checks_of rest
+
+-- Step 4: the class of each stage
+abbrev pub judge_all : Question → List Stage → List (Result Reading Stop)
+judge_all question stages =
+    judge_stages question.table question.policy question.server question.directory (length stages) stages
+
+-- Steps 5 and 6. `checks` is empty with `DENY`.
+unfoldable pub decide_stages : Question → List Stage → Answer × List Check
+decide_stages question stages =
+    let judged = judge_all question stages in
+    let answer = approve (combine judged) question judged in
+    (answer, cond (eqb answer.decision DENY) [] (checks_of judged))
+
+-- Steps 1 to 3 end the question at the first refusal: the directory, then the text and the words. They name no stage,
+-- and all of section 3 has the class `UNKNOWN`.
+unfoldable pub decide : Question → Answer × List Check
+decide question = elim (directory_problem question.directory question.server question.policy) [
+  | Some problem ↦ (refusal problem.class problem.code NOTHING, [])
+  | None ↦ elim (read_command question.command question.directory) [
+    | Err (code, detail) ↦ (record (refusal UNKNOWN code NOTHING) { detail = detail }, [])
+    | Ok stages ↦ decide_stages question stages
+    ]
+  ]

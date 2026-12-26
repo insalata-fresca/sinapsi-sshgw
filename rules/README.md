@@ -1,42 +1,19 @@
 # Gateway rules
 
-`rules.json` is embedded at build time. Its SHA-256 covers the exact file bytes,
-including whitespace. Format `sshgw`, version `1`, requires every section named
-in `schema.go`. Unknown fields, duplicate keys or names, missing sections and
-empty lists fail validation.
+The built-in table has four files in [table](table/). The first supplies path policy. The others describe tools, options, arguments and effects. Read the [format and examples](../spec/table-format.md) before editing.
 
-A name is a string or an object with `name`, optional `source` and optional
-`origin` set to `example`. A verb has kind `leaf` with optional `writeFlags`,
-or `subcommands` with `read` and optional `mutating`. A verb, option table row,
-grammar or refusal may also carry `source`. Short option strings list individual
-letters. Long option lists use the same spelling as adjacent rows.
+To add a tool, start with the four matching files for your version and append a fifth file with the new rows. Include sources, trials and examples. Check the complete set in the order it will be read:
 
-To add a protected path, append a row such as
-`{"name":"/srv/example/private/**","source":"example policy"}` to
-`protectedPaths`. Path globs support `*`, `**` and `?`. Name fragments and
-endings are literal. The engine implements matching boundaries, command syntax,
-tool-specific interpretation and precedence. No rule supplies a Go regular
-expression.
+```sh
+go run ./cmd/table -check rules/table/00-policy.txt rules/table/10-text.txt rules/table/20-system.txt rules/table/30-services.txt demo.txt
+export SSHGW_RULES=rules/table/00-policy.txt:rules/table/10-text.txt:rules/table/20-system.txt:rules/table/30-services.txt:demo.txt
+./sinapsi-sshgw check
+```
 
-Each row of `protectedPaths`, `globalDeny` and `globalAllowOverride` takes one
-of the 256 slots that built-in and server lists share. A new row lowers
-[the limit for server lists](../docs/upgrading.md#to-v031) by one. It also needs
-a refused file and an ordinary neighbour in
-`internal/gate/stored_credentials_test.go`.
+Set the site and server file variables first. `SSHGW_RULES` replaces the entire built-in set. Keep it under owner control. Startup checks the format and the complete table. Use `cmd/table -check` to run the examples too.
 
-Run `go run ./cmd/rules-check rules/rules.json` and `go test ./...` before
-rebuilding. Check the digest with `sinapsi-sshgw version` and `/healthz`.
+The gateway prints each file's SHA-256. The `tableId` hashes all bytes in order, including comments and line endings, with nothing between files. The complete table must fit in a 262144-byte body. Each command carries the rows for its verbs. Server lists also take space in the command body.
 
-Names and map keys cannot have outer whitespace. Full option spellings start
-with a dash. Grammar tables, engine options, ffprobe and tailscale store bare
-names or letters because their parsers remove the dashes. A read verb cannot
-also be a mutating verb. Write roots begin and end with a slash. Order matters
-in `writeRoots`. The first matching prefix decides the depth check.
+A row defines what can be asked. [Standing permissions](../spec/table-format.md#5-entries-for-writes-that-run-without-asking) live in each server's `writeRuns` and `uploadPaths`. Keep them narrow. A final argument pattern repeats for additional values. A pattern on a file says nothing about its content.
 
-Some names remain in tool-specific checks under `internal/gate`. In `write.go`,
-`protectedTree`, `executableTarget` and `appFile` handle system directories
-(including /etc, /etc/pve, cron, systemd, polkit and sudoers), scripts, compose
-files and container storage. In `disclosure.go`, `sensitiveOperand` handles
-.env names, k3s.yaml, /proc command lines and environments, .git/config and
-.git-credentials. In `sanitize.go`, `assignmentKey` also recognises sensitive
-assignments in output. These checks depend on position, syntax or context.
+To return to the embedded set, unset `SSHGW_RULES`, check and restart.

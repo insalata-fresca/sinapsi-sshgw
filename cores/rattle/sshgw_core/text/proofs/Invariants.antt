@@ -1,12 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.gate_text.crate.given use decode-given, is_blank-given, key-given, lower-given
+from Rattle.gate_text.crate.given use decode-given, folded-fold-given, folded-join_keys-given, folded-next_place-given, is_blank-given, lower-given, units-given
 from Rattle.gate_text.specs use decode_from, lookup
 use Rattle.gate_text.specs as specs
+from Rattle.gate_text.crate.proofs.Halves use first
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, eqb, length, ℕ, ◌*◌, ◌++◌,
+    Bool, List, None, Option, Some, [], cond, drop, eqb, length, take, ℕ, ◌*◌, ◌++◌,
     ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.List use map
 
@@ -24,12 +25,34 @@ decode = record {
 
 abbrev pub lower {𝓁} : lower-given {𝓁, _}
 lower = record {
-  loop-row = λ now. lookup now.row-iterator now.u ≡ specs.lower now.u;
+  loop-high = λ now.
+    (now.low < now.high) × (now.high ≤ 1172)
+    × ((now.low ≡ 0) ⊎ (first now.low ≤ now.u)) × ((now.high ≡ 1172) ⊎ (now.u < first now.high));
+  loop-high-measure = λ now. now.high - now.low;
 }
 
-abbrev pub key {𝓁} : key-given {𝓁, _}
-key = record {
-  loop-c = λ now. now.out ++ specs.key_of now.c-iterator ≡ specs.key now.bytes.now;
+abbrev pub folded-fold {𝓁} : folded-fold-given {𝓁, _}
+folded-fold = record {
+  loop-c = λ now. now.out ++ specs.key_of now.c-iterator ≡ specs.key_of now.scalars.now;
+}
+
+abbrev pub folded-next_place {𝓁} : folded-next_place-given {𝓁, _}
+folded-next_place = record {
+  loop-place = λ now.
+    (now.place.byte ≡ length (specs.encode (take now.place.scalar now.scalars.now)))
+    × (now.place.unit ≡ length (specs.units (take now.place.scalar now.scalars.now)));
+  loop-place-measure = λ now. length now.scalars - now.place.scalar;
+}
+
+abbrev pub folded-join_keys {𝓁} : folded-join_keys-given {𝓁, _}
+folded-join_keys = record {
+  loop-u = λ now. now.out ++ now.u-iterator ≡ now.a_key.now;
+  loop-v = λ now. now.out ++ now.v-iterator ≡ now.a_key.now ++ now.b_key.now;
+}
+
+abbrev pub units {𝓁} : units-given {𝓁, _}
+units = record {
+  loop-c = λ now. now.out ++ specs.units now.c-iterator ≡ specs.units_of now.bytes.now;
 }
 
 abbrev pub is_blank {𝓁} : is_blank-given {𝓁, _}

@@ -1,0 +1,178 @@
+-- One byte of CUT that is read or kept, in the two ways that it can go
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.gate_lex.specs use Quote, after_byte, after_bytes, outside, peek
+from Rattle.gate_split.specs.Cutting use Cut, Next, cut_from, ends_part, first_odd, keep, leave, odd_at, read, with_byte, with_odd
+
+-- The quote that is open where CUT stands
+abbrev pub state : Next → (quote : ℕ) → Quote
+state read quote = (quote, false)
+state keep quote = (quote, true)
+state leave quote = outside
+
+-- When it stands so
+abbrev pub Fits : Next → (quote : ℕ) → List ℕ → Type 0
+Fits read quote rest = ⊤
+Fits keep quote rest = quote ≡ 34
+Fits leave quote rest = (quote ≡ 0) × (eqb (peek rest) 38 ≡ true)
+
+abbrev pub Stays : Next → Type 0
+Stays read = ⊤
+Stays keep = ⊤
+Stays leave = ⊥
+
+pub data Way : Type 0 where
+  puts : (odd : ℕ) → Way
+  cuts : Way
+
+abbrev pub does : Way → (b : ℕ) → Cut → Cut
+does (puts odd) b it = with_odd odd (with_byte b it)
+does cuts b it = ends_part it
+
+-- What is known of the byte in each way
+abbrev pub Known : Way → (before : Quote) → (two one b : ℕ) → (after : Next) → (quote : ℕ) → (rest : List ℕ) → Type 0
+Known (puts odd) before two one b after quote rest =
+  Stays after
+  × (before.0 ≡ 0 → (eqb b 59 ≡ false) × ((eqb b 38 && eqb (peek rest) 38) ≡ false) × (odd ≡ odd_at two one b (peek rest)))
+Known cuts before two one b after quote rest =
+  (before.0 ≡ 0) × (state after quote ≡ outside) × (((b ≡ 59) × (after ≡ read)) ⊎ ((b ≡ 38) × (after ≡ leave)))
+
+pub record Turn (before : Quote) (whole : Cut) (two one b : ℕ) (rest : List ℕ) : Type 0 where
+  pub after : Next
+  pub quote' : ℕ
+  pub fits : Fits after quote' rest
+  pub moves : state after quote' ≡ after_byte before b
+  pub way : Way
+  pub is : whole ≡ does way b (cut_from after quote' one b rest)
+  pub known : Known way before two one b after quote' rest
+
+pub turn_keep : (quote two one b : ℕ) (rest : List ℕ) → quote ≡ 34 →
+  Turn (quote, true) (cut_from keep quote two one (b ∷ rest)) two one b rest
+turn_keep quote two one b rest fits = record {
+  after = read; quote' = quote; fits = tt; moves = refl; way = puts 0; is = refl;
+  known = (tt, λ none. absurd (clash fits none));
+}
+  where
+    clash : quote ≡ 34 → quote ≡ 0 → ⊥
+    clash is none = omega
+
+open_true : {A : Type 0} (test : Bool) {x y : A} → test ≡ true → cond test x y ≡ x
+open_true true is = refl
+open_true false is = absurd grind_qf
+
+open_false : {A : Type 0} (test : Bool) {x y : A} → test ≡ false → cond test x y ≡ y
+open_false true is = absurd grind_qf
+open_false false is = refl
+
+mod _ (quote two one b : ℕ) where
+  not_none : not (eqb quote 0) ≡ true → quote ≡ 0 → ⊥
+  not_none is none = grind
+
+  is_none : not (eqb quote 0) ≡ false → quote ≡ 0
+  is_none is = grind
+
+  slash_moves : (more : Bool) → (eqb quote 34 && eqb b 92 && more) ≡ true → (quote ≡ 34) × (◌≡◌ {A = Quote} (quote, true) (after_byte (quote, false) b))
+  slash_moves more is = (grind, let some : eqb quote 0 ≡ false = grind in grind_qf)
+
+  quoted_moves : not (eqb quote 0) ≡ true → (eqb quote 34 && eqb b 92) ≡ false →
+    ◌≡◌ {A = Quote} (cond (eqb b quote) 0 quote, false) (after_byte (quote, false) b)
+  quoted_moves one two = grind_qf
+
+  opens_moves : not (eqb quote 0) ≡ false → (eqb b 39 || eqb b 34) ≡ true → ◌≡◌ {A = Quote} (b, false) (after_byte (quote, false) b)
+  opens_moves one two = grind_qf
+
+  plain_moves : not (eqb quote 0) ≡ false → (eqb b 39 || eqb b 34) ≡ false → ◌≡◌ {A = Quote} outside (after_byte (quote, false) b)
+  plain_moves one two = grind_qf
+
+  quote_is_plain : (next : ℕ) → (eqb b 39 || eqb b 34) ≡ true →
+    (eqb b 59 ≡ false) × ((eqb b 38 && eqb next 38) ≡ false) × (0 ≡ odd_at two one b next)
+  quote_is_plain next is = elim (cases) [
+    | inl it ↦ rw it (refl, refl, refl)
+    | inr it ↦ rw it (refl, refl, refl)
+  ]
+    where
+      cases : (b ≡ 39) ⊎ (b ≡ 34)
+      cases = grind
+
+  -- A "\" at the very end takes nothing with it.
+  last_slash : (rest : List ℕ) → (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ false →
+    (eqb quote 34 && eqb b 92) ≡ true → rest ≡ []
+  last_slash [] one two = refl
+  last_slash (x ∷ more) one two = absurd (let some : eqb (length (x ∷ more)) 0 ≡ false = grind in grind_qf)
+
+  pub turn_read : (rest : List ℕ) → Turn (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest
+  turn_read rest =
+    go (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) (not (eqb quote 0)) (eqb b 39 || eqb b 34) (eqb b 59)
+      (eqb b 38 && eqb (peek rest) 38) refl refl refl refl refl
+    where
+      from_quoted : (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ false → not (eqb quote 0) ≡ true →
+        (test : Bool) → (eqb quote 34 && eqb b 92) ≡ test → Turn (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest
+      from_quoted e1 e2 true e3 =
+        let (is_double, moves) = slash_moves true (with_true (eqb quote 34) (eqb b 92) e3) in
+        subst (λ rest. Turn (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest) (sym (last_slash rest e1 e3))
+          (record {
+            after = keep; quote' = quote; fits = is_double; moves = moves; way = puts 0;
+            is = open_false (eqb quote 34 && eqb b 92 && false) (no_more (eqb quote 34) (eqb b 92)) ∙ open_true (not (eqb quote 0)) e2;
+            known = (tt, λ none. absurd (not_none e2 none));
+          })
+        where
+          with_true : (x y : Bool) → (x && y) ≡ true → (x && y && true) ≡ true
+          with_true x y is = grind_qf
+          no_more : (x y : Bool) → (x && y && false) ≡ false
+          no_more x y = grind_qf
+      from_quoted e1 e2 false e3 = record {
+        after = read; quote' = cond (eqb b quote) 0 quote; fits = tt; moves = quoted_moves e2 e3; way = puts 0;
+        is = open_false (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1 ∙ open_true (not (eqb quote 0)) e2;
+        known = (tt, λ none. absurd (not_none e2 none));
+      }
+      go : (slash quoted opens semi amp : Bool) → (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) ≡ slash →
+        not (eqb quote 0) ≡ quoted → (eqb b 39 || eqb b 34) ≡ opens → eqb b 59 ≡ semi → (eqb b 38 && eqb (peek rest) 38) ≡ amp →
+        Turn (quote, false) (cut_from read quote two one (b ∷ rest)) two one b rest
+      go true quoted opens semi amp e1 e2 e3 e4 e5 =
+        let (is_double, moves) = slash_moves (not (eqb (length rest) 0)) e1 in
+        record {
+          after = keep; quote' = quote; fits = is_double; moves = moves; way = puts 0;
+          is = open_true (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1;
+          known = (tt, λ none. absurd (clash is_double none));
+        }
+        where
+          clash : quote ≡ 34 → quote ≡ 0 → ⊥
+          clash is none = omega
+      go false true opens semi amp e1 e2 e3 e4 e5 = from_quoted e1 e2 (eqb quote 34 && eqb b 92) refl
+      go false false true semi amp e1 e2 e3 e4 e5 = record {
+        after = read; quote' = b; fits = tt; moves = opens_moves e2 e3; way = puts 0;
+        is = open_false (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1 ∙ open_false (not (eqb quote 0)) e2
+          ∙ open_true (eqb b 39 || eqb b 34) e3;
+        known = (tt, λ none. quote_is_plain (peek rest) e3);
+      }
+      go false false false true amp e1 e2 e3 e4 e5 = record {
+        after = read; quote' = 0; fits = tt; moves = plain_moves e2 e3; way = cuts;
+        is = open_false (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1 ∙ open_false (not (eqb quote 0)) e2
+          ∙ open_false (eqb b 39 || eqb b 34) e3 ∙ open_true (eqb b 59) e4;
+        known = (is_none e2, refl, inl (semicolon e4, refl));
+      }
+        where
+          semicolon : eqb b 59 ≡ true → b ≡ 59
+          semicolon is = grind
+      go false false false false true e1 e2 e3 e4 e5 = record {
+        after = leave; quote' = 0; fits = (refl, second (eqb b 38) (eqb (peek rest) 38) e5); moves = plain_moves e2 e3; way = cuts;
+        is = open_false (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1 ∙ open_false (not (eqb quote 0)) e2
+          ∙ open_false (eqb b 39 || eqb b 34) e3 ∙ open_false (eqb b 59) e4 ∙ open_true (eqb b 38 && eqb (peek rest) 38) e5;
+        known = (is_none e2, refl, inr (ampersand (eqb (peek rest) 38) e5, refl));
+      }
+        where
+          second : (x y : Bool) → (x && y) ≡ true → y ≡ true
+          second x y is = grind_qf
+          ampersand : (y : Bool) → (eqb b 38 && y) ≡ true → b ≡ 38
+          ampersand y is = grind
+      go false false false false false e1 e2 e3 e4 e5 = record {
+        after = read; quote' = 0; fits = tt; moves = plain_moves e2 e3; way = puts (odd_at two one b (peek rest));
+        is = open_false (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) e1 ∙ open_false (not (eqb quote 0)) e2
+          ∙ open_false (eqb b 39 || eqb b 34) e3 ∙ open_false (eqb b 59) e4 ∙ open_false (eqb b 38 && eqb (peek rest) 38) e5;
+        known = (tt, λ none. (e4, e5, refl));
+      }

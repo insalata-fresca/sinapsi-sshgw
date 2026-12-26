@@ -1,0 +1,226 @@
+//! The verb and the walk through the words (sections 7.1 and 7.2).
+
+use crate::operands::{operands, partners};
+use crate::options::{cluster, long_option};
+use crate::*;
+use core_types::bytes::*;
+use core_types::{BARE, DASHDASH, GROUP, INTERLEAVE, LITERAL, Reading, Table, Units, WORD_STYLE};
+
+/// What follows the last `/`, or all of `w`
+fn verb_name(w: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.verb_name [] w.now }
+{
+    let mut name = Vec::new();
+    for &c in w {
+        if c == b'/' {
+            name = Vec::new();
+        } else {
+            name.push(c);
+        }
+    }
+    name
+}
+
+/// `d ++ "/" ++ name`, or `"/" ++ name` when `d` is `/`
+fn in_dir(d: &[u8], name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.in_dir d.now name.now }
+{
+    let mut full = if same(d, &[b'/']) { Vec::new() } else { d.to_vec() };
+    full.push(b'/');
+    full.extend_from_slice(name);
+    full
+}
+
+fn dir_allowed(dirs: &[Vec<u8>], w: &[u8], name: &[u8]) -> bool
+    ensures { result ≡ specs.dir_allowed dirs.now w.now name.now }
+{
+    if !contains(b'/', w) {
+        return true;
+    }
+    for d in dirs {
+        if same(&in_dir(d, name), w) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The node with this path
+fn find_node<'a>(nodes: &'a [Node], path: &[Vec<u8>]) -> Option<&'a Node>
+    ensures { result ≡ specs.find_node path.now nodes.now }
+{
+    for node in nodes {
+        if same_path(&node.path, path) {
+            return Some(node);
+        }
+    }
+    None
+}
+
+fn child_path(parent: &[Vec<u8>], w: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ parent.now ++ [ w.now ] }
+{
+    let mut path = Vec::new();
+    for x in parent {
+        path.push(x.to_vec());
+    }
+    path.push(w.to_vec());
+    path
+}
+
+fn start(node: &Node) -> Walk<'_>
+    ensures { result ≡ specs.start node }
+{
+    let mut chain = Vec::new();
+    chain.push(link(0, node));
+    Walk { node, ended: false, has_operand: false, chain, uses: Vec::new(), values: Vec::new() }
+}
+
+fn subcommand<'a>(nodes: &'a [Node], mut walk: Walk<'a>, i: usize, w: &[u8]) -> Result<Walk<'a>, Stop>
+    ensures { result ≡ specs.subcommand nodes.now walk i w.now }
+{
+    let Some(node) = find_node(nodes, &child_path(&walk.node.path, w)) else {
+        return Err(unknown(UNKNOWN_SUBCOMMAND, 0, i));
+    };
+    walk.node = node;
+    walk.chain.push(link(i, node));
+    Ok(walk)
+}
+
+fn operand<'a>(mut walk: Walk<'a>, i: usize, w: &'a [u8]) -> Walk<'a>
+    ensures { result ≡ specs.operand walk i w }
+{
+    walk.has_operand = true;
+    walk.values.push(Value { word: i, start: 0, value: w, role: None });
+    walk
+}
+
+/// The word `--`, when it doesn't come after another one
+fn dashes(mut walk: Walk<'_>, i: usize) -> Result<Walk<'_>, Stop>
+    ensures { result ≡ specs.dashes walk i }
+{
+    if walk.has_operand && !has(walk.node.flags, INTERLEAVE) {
+        return Err(unknown(OPTION_AFTER_OPERAND, 0, i));
+    }
+    if walk.node.kind == GROUP || !has(walk.node.flags, DASHDASH) {
+        return Err(unknown(DASHDASH_REFUSED, 0, i));
+    }
+    walk.ended = true;
+    Ok(walk)
+}
+
+fn option_word<'a>(
+    walk: Walk<'a>,
+    units: Units<'_>,
+    i: usize,
+    w: &'a [u8],
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.option_word walk units i w next }
+{
+    if walk.has_operand && !has(walk.node.flags, INTERLEAVE) {
+        return Err(unknown(OPTION_AFTER_OPERAND, 0, i));
+    }
+    let letters = after_first(w);
+    if starts_with(b'-', letters) || has(walk.node.flags, WORD_STYLE) {
+        long_option(walk, units, i, w, next)
+    } else {
+        cluster(walk, units, i, letters, next)
+    }
+}
+
+fn one_word<'a>(walked: Result<Walk<'a>, Stop>) -> Result<Taken<'a>, Stop>
+    ensures { result ≡ specs.one_word walked }
+{
+    let walk = walked?;
+    Ok(Taken { walk, two: false })
+}
+
+/// Word `i`. `next` is the word after it.
+fn step<'a>(
+    nodes: &'a [Node],
+    units: Units<'_>,
+    walk: Walk<'a>,
+    i: usize,
+    w: &'a [u8],
+    next: Option<&'a Vec<u8>>,
+) -> Result<Taken<'a>, Stop>
+    requires { i + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.step nodes.now units walk i w next }
+{
+    if has(walk.node.flags, LITERAL) {
+        return one_word(Ok(operand(walk, i, w)));
+    }
+    if !walk.ended && same(w, &[b'-', b'-']) {
+        return one_word(dashes(walk, i));
+    }
+    if !walk.ended && w.len() >= 2 && starts_with(b'-', w) {
+        return option_word(walk, units, i, w, next);
+    }
+    if walk.node.kind == GROUP {
+        return one_word(subcommand(nodes, walk, i, w));
+    }
+    one_word(Ok(operand(walk, i, w)))
+}
+
+fn walk_words<'a>(
+    nodes: &'a [Node],
+    units: Units<'_>,
+    mut walk: Walk<'a>,
+    words: &'a [Vec<u8>],
+) -> Result<Walk<'a>, Stop>
+    requires { length words.now + 1 < 2 ^ 64 }
+    ensures { result ≡ specs.walk_words nodes.now units walk 1 words.now }
+{
+    let mut i = 1;
+    let mut rest = words;
+    while let Some((w, more)) = rest.split_first() {
+        let taken = step(nodes, units, walk, i, w, more.first())?;
+        walk = taken.walk;
+        if taken.two {
+            let Some((_, after)) = more.split_first() else { return Ok(walk) };
+            i += 2;
+            rest = after;
+        } else {
+            i += 1;
+            rest = more;
+        }
+    }
+    Ok(walk)
+}
+
+fn finish(walk: Walk<'_>) -> Result<Walk<'_>, Stop>
+    ensures { result ≡ specs.finish walk }
+{
+    if walk.node.kind == GROUP && !has(walk.node.flags, BARE) {
+        return Err(unknown(MISSING_SUBCOMMAND, 0, NO_WORD));
+    }
+    Ok(walk)
+}
+
+fn walk_stage<'a>(table: &'a Table, stage: &'a [Vec<u8>], units: Units<'_>) -> Result<Walk<'a>, Stop>
+    ensures { result ≡ specs.walk_stage table.now stage.now units }
+{
+    let Some((w, rest)) = stage.split_first() else {
+        return Err(unknown(UNKNOWN_VERB, 0, 0));
+    };
+    let name = verb_name(w);
+    if !dir_allowed(&table.dirs, w, &name) {
+        return Err(unknown(VERB_DIRECTORY, 0, 0));
+    }
+    let Some(node) = find_node(&table.nodes, &child_path(&[], &name)) else {
+        return Err(unknown(UNKNOWN_VERB, 0, 0));
+    };
+    let walk = walk_words(&table.nodes, units, start(node), rest)?;
+    finish(walk)
+}
+
+/// Sections 7.1 to 7.5: a reading, or what stops it. A stage has at least one word: without one, `UNKNOWN_VERB`.
+pub fn read<'a>(table: &'a Table, stage: &'a [Vec<u8>], units: Units<'_>) -> Result<Reading<'a>, Stop>
+    ensures { result ≡ specs.read table.now stage.now units }
+{
+    let walk = walk_stage(table, stage, units)?;
+    let arguments = operands(&walk, units)?;
+    partners(Reading { chain: walk.chain, uses: walk.uses, arguments })
+}

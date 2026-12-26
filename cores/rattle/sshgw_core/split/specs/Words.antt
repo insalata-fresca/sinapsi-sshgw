@@ -1,0 +1,90 @@
+-- The text, the stages and the size (sections 3.1 to 3.3)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_split.types use Stage
+from Rattle.gate_split.specs.Cutting use cut
+use Rattle.gate_text.specs as text
+from Rattle.gate_lex.specs use lex
+from Rattle.gate_net.specs use word_load
+
+-- ---- 3.1
+
+-- U+0000 to U+001F and U+007F to U+009F
+abbrev pub is_control : ℕ → Bool
+is_control c = leb c 0x1F || (leb 0x7F c && leb c 0x9F)
+
+abbrev pub has_control : List ℕ → Bool
+has_control [] = false
+has_control (c ∷ rest) = is_control c || has_control rest
+
+-- INVALID_UTF8, BLANK, CONTROL_CHARACTER, or 0
+abbrev pub check_text : (command : List ℕ) → ℕ
+check_text command = elim (text.decode command) [
+  | None ↦ 0x20
+  | Some scalars ↦ cond (text.is_blank scalars) 0x21 (cond (has_control scalars) 0x22 0)
+  ]
+
+-- ---- 3.2
+
+-- The stages of one part, each with its `pos`
+abbrev pub numbered : (pos : ℕ) → List (List (List ℕ)) → List Stage
+numbered pos [] = []
+numbered pos (words ∷ rest) = record { words = words; pos = pos } ∷ numbered (pos + 1) rest
+
+-- An error is its code and its detail.
+abbrev pub Read : Type 0
+Read = Result (List Stage) (ℕ × ℕ)
+
+abbrev pub followed_by : List Stage → Read → Read
+followed_by stages (Err stop) = Err stop
+followed_by stages (Ok more) = Ok (stages ++ more)
+
+-- LEX for each part, from the first to the last: SPLIT_ERROR with the code of LEX, or NO_STAGE
+abbrev pub read_parts : (parts : List (List ℕ)) → Read
+read_parts [] = Ok []
+read_parts (part ∷ rest) = elim (lex part) [
+  | Err stop ↦ Err (0x23, stop.0)
+  | Ok segments ↦ cond (eqb (length segments) 0) (Err (0x24, 0)) (followed_by (numbered 0 segments) (read_parts rest))
+  ]
+
+-- ---- 3.3
+
+abbrev pub word_count : List Stage → ℕ
+word_count [] = 0
+word_count (stage ∷ rest) = length stage.words + word_count rest
+
+abbrev pub is_long : (words : List (List ℕ)) → Bool
+is_long [] = false
+is_long (w ∷ rest) = ltb 4096 (length w) || is_long rest
+
+abbrev pub has_long_word : List Stage → Bool
+has_long_word [] = false
+has_long_word (stage ∷ rest) = is_long stage.words || has_long_word rest
+
+abbrev pub is_too_large : List Stage → Bool
+is_too_large stages = ltb 16 (length stages) || ltb 256 (word_count stages) || has_long_word stages
+
+abbrev pub words_load : (words : List (List ℕ)) → (directory : List ℕ) → ℕ
+words_load [] directory = 0
+words_load (w ∷ rest) directory = word_load w directory + words_load rest directory
+
+-- All words except word 0 of each stage
+abbrev pub load : List Stage → (directory : List ℕ) → ℕ
+load [] directory = 0
+load (stage ∷ rest) directory = words_load (drop 1 stage.words) directory + load rest directory
+
+-- ---- All of section 3: the stages, or the code and the detail of the first refusal that applies
+
+abbrev pub read_command : (command directory : List ℕ) → Read
+read_command command directory =
+  cond (not (eqb (check_text command) 0)) (Err (check_text command, 0))
+  (cond (not (eqb (cut command).1 0)) (Err (0x23, (cut command).1))
+  (elim (read_parts (cut command).0) [
+    | Err stop ↦ Err stop
+    | Ok stages ↦
+        cond (is_too_large stages) (Err (0x25, 0)) (cond (ltb 32768 (load stages directory)) (Err (0x26, 0)) (Ok stages))
+  ]))

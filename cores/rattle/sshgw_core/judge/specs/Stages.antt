@@ -1,0 +1,53 @@
+-- The class of a stage (section 9.1)
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, ℕ, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs use effect, read_stage, sends
+from Rattle.core_judge.specs.Names use SECRET, SERVER_WORD, first_index, stop
+from Rattle.core_judge.specs.Writes use server_problem
+from Rattle.core_request.types use Server
+from Rattle.core_types.specs use FORBIDDEN
+from Rattle.core_types.types use Reading, Stop, Table, Units
+from Rattle.gate_net.specs use net
+from Rattle.gate_path.specs use denied
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+
+-- `server.units` and `policy.unitDeny`, for the kind `LISTED`
+abbrev pub units_of : Server → Policy → Units
+units_of server policy = record { names = record { now = server.units }; deny = record { now = policy.unit_deny } }
+
+-- The reading of a stage that is understood and that the server allows, or what refuses the stage. The first of these
+-- counts: a denied word (word 0 included), the net, the reading with the checks of 7.6, the limits of the server.
+unfoldable pub judge_stage :
+    Table → Policy → Server → (directory : List ℕ) → (count : ℕ) → Stage → Result Reading Stop
+judge_stage table policy server directory count stage =
+    elim (first_index (λ w. denied w server.words) 0 stage.words) [
+    | Some word ↦ Err (stop FORBIDDEN SERVER_WORD 0 word)
+    | None ↦ elim (net stage.words directory policy) [
+      | Some (code, word) ↦ Err (stop SECRET code 0 word)
+      | None ↦ elim (read_stage table stage.words stage.pos (units_of server policy)) [
+        | Err problem ↦ Err problem
+        | Ok reading ↦ elim (server_problem reading count directory server policy) [
+          | Some problem ↦ Err problem
+          | None ↦ Ok reading
+          ]
+        ]
+      ]
+    ]
+
+-- Each stage in its order. `count` is the number of all stages.
+abbrev pub judge_stages :
+    Table → Policy → Server → (directory : List ℕ) → (count : ℕ) → List Stage → List (Result Reading Stop)
+judge_stages _ _ _ _ _ [] = []
+judge_stages table policy server directory count (stage ∷ rest) =
+    judge_stage table policy server directory count stage ∷ judge_stages table policy server directory count rest
+
+-- The class: the effect, or that of the refusal
+abbrev pub class_of : Result Reading Stop → ℕ
+class_of (Ok reading) = effect reading
+class_of (Err problem) = problem.class
+
+-- The stage is understood, and a node of its chain or a used option has `SENDS`.
+abbrev pub does_send : Result Reading Stop → Bool
+does_send (Ok reading) = sends reading
+does_send (Err _) = false

@@ -4,7 +4,7 @@ package main
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/binary"
 	"io"
 	"os"
@@ -12,8 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	p "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
 func read() []byte {
@@ -51,13 +50,10 @@ func main() {
 	}
 	f.Close()
 	mode := strings.TrimSpace(string(trailer[:]))
-	g := core.GoCore{}
-	ctx := context.Background()
-	question := read()
-	b, _ := g.Exchange(ctx, question)
-	h, _ := p.DecodeHello(b)
+	b := p.Core(read())
+	h, _ := p.DecodeResponse(p.Hello, b)
 	h.Name = "fixture"
-	h.Ops = p.Ops[:3]
+	b, _ = p.EncodeResponse(p.Hello, h)
 	if strings.HasPrefix(mode, "leave-") {
 		group, err := syscall.Getpgid(os.Getppid())
 		if err != nil || syscall.Setpgid(0, group) != nil {
@@ -65,23 +61,17 @@ func main() {
 		}
 	}
 	switch mode {
-	case "echo-rules":
-		_, h.Rules, _ = p.DecodeHelloQuestion(question[1:])
+	case "protocol":
+		b[2] = 2
+	case "rules":
+		b[len(b)-12] ^= 1
 	case "leave-start":
 		time.Sleep(4 * time.Second)
 	case "hello-late":
 		time.Sleep(time.Minute)
-	case "protocol":
-		h.Protocol++
-	case "rules":
-		h.Rules[0] ^= 1
-	case "all", "no-read", "bad-commands", "bad-writes", "bad-names", "bad-uploads", "bad-parents", "different-upload", "different-parent", "tell-commands", "tell-writes":
-		h.Ops = p.Ops
-	case "no-rules":
-		h.Rules = [32]byte{}
-	}
-	b, _ = h.Encode()
-	switch mode {
+	case "missing-op":
+		b = b[:len(b)-1]
+		b[len(b)-5] = 4
 	case "empty":
 		b = b[:len(b)-3]
 		binary.BigEndian.PutUint16(b[len(b)-2:], 0)
@@ -109,8 +99,13 @@ func main() {
 		time.Sleep(time.Minute)
 	}
 	q := read()
-	op := p.Op(q[0])
-	b, _ = g.Exchange(ctx, q)
+	op := q[0]
+	b = p.Core(q)
+	request, _ := p.DecodeRequest(q)
+	if (op == p.TableOp || op == p.File && request.Path == "/") && mode != "bad-table" && mode != "no-read" {
+		os.Stdout.Write(frame(b))
+		return
+	}
 	switch mode {
 	case "leave-question":
 		time.Sleep(4 * time.Second)
@@ -123,7 +118,7 @@ func main() {
 	case "zero":
 		b = nil
 	case "oversize":
-		binary.Write(os.Stdout, binary.BigEndian, uint32(p.MaxStage1Frame+1))
+		binary.Write(os.Stdout, binary.BigEndian, uint32(p.MaxFrame+1))
 		return
 	case "short":
 		os.Stdout.Write(frame(b)[:2])
@@ -141,72 +136,32 @@ func main() {
 	case "status-body":
 		b = []byte{1, 1}
 	case "status":
-		b = p.Refusal(p.StatusLimit)
+		b = []byte{p.LimitExceeded}
 	case "malformed":
 		b = []byte{0}
-	case "contradiction":
-		if op == p.OpPaths {
-			b = []byte{0, 0, 0, 2, '/', 'x'}
-		} else {
-			q, _ = p.WordsRequest("abc")
-			b, _ = g.Exchange(ctx, q)
+	case "other-table", "bad-table":
+		b[1] ^= 1
+	case "other-question":
+		b = p.Core(mustEncode(p.Request{Op: p.File, TableID: request.TableID, Path: "/different"}))
+	case "different", "different-upload", "different-parent":
+		if mode == "different" || mode == "different-upload" && op == p.Upload || mode == "different-parent" && op == p.Parent {
+			r := p.Response{TableID: request.TableID, Answer: p.Answer{Decision: p.Deny, Class: p.Forbidden, Code: p.ServerWord, Stage: p.Absent, Word: p.Absent, Ticket: p.Absent}}
+			if op == p.Decide {
+				r.Stage = 0
+				r.Word = 0
+			}
+			b, _ = p.EncodeResponse(op, r)
 		}
-	case "lex-detail":
-		b = []byte{0, 1, 1}
-	case "verdict":
-		if op == p.OpVerdict {
-			b = []byte{0, p.Deny, p.TierUnknown, p.DenyClassification, p.CauseStages, 0, 0, 0}
-		}
-	case "different-parent":
-		if op == p.OpParents {
-			b = p.FlagAnswer(false)
-		}
-	case "different-upload":
-		if op == p.OpUploads {
-			b = p.FlagAnswer(false)
-		}
-	case "different":
-		if op == p.OpPaths {
-			b = []byte{0, byte(p.PathWildcard), 0, 0}
-		} else {
-			b = []byte{0, 1, 0}
-		}
+	case "no-checks":
+		r, _ := p.DecodeResponse(op, b)
+		r.Checks = nil
+		b, _ = p.EncodeResponse(op, r)
 	case "stderr":
 		os.Stderr.Write(bytes.Repeat([]byte("fixture-private"), 20000))
 		b = []byte{99}
 	case "cancel":
-		if bytes.Contains(q, []byte("first")) {
+		if request.Path == "/first" {
 			time.Sleep(time.Second)
-		}
-	case "bad-commands":
-		if op == p.OpCommands {
-			b, _ = (p.CommandsAnswer{Stages: []p.StageAnswer{{}}, DirectorySecret: true, DirectoryReason: "fixture-private"}).Encode()
-		}
-	case "bad-writes":
-		if op == p.OpWrites {
-			b, _ = (p.WritesAnswer{IsWrite: true, PathsKnown: true}).Encode()
-		}
-	case "tell-commands", "tell-writes":
-		// A reason in words that Go would not use.
-		if op == p.OpCommands && mode == "tell-commands" {
-			question, _ := p.DecodeCommandsQuestion(q[1:])
-			var a p.CommandsAnswer
-			for range question.Stages {
-				a.Stages = append(a.Stages, p.StageAnswer{Class: p.ClassForbidden, Reason: "no: " + question.Command})
-			}
-			b, _ = a.Encode()
-		}
-		if op == p.OpWrites && mode == "tell-writes" {
-			question, _ := p.DecodeWritesQuestion(q[1:])
-			b, _ = (p.WritesAnswer{IsWrite: true, Refusal: "no: " + question.Command}).Encode()
-		}
-	case "bad-names":
-		if op == p.OpNames {
-			b = p.NamesAnswer(16)
-		}
-	case "bad-uploads", "bad-parents":
-		if mode == "bad-"+op.String() {
-			b = []byte{0, 2}
 		}
 	}
 	os.Stdout.Write(frame(b))
@@ -219,4 +174,12 @@ func main() {
 	if mode == "hang-exit" {
 		time.Sleep(time.Minute)
 	}
+}
+
+func mustEncode(q p.Request) []byte {
+	b, err := p.EncodeRequest(q)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }

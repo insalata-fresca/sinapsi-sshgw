@@ -1,0 +1,84 @@
+-- CLEAN, HIDDEN, JOIN, UP and APP (sections 4.2 and 4.3).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_path.specs.Eval use canonical, eval, is_parent, is_skipped, prot, split
+
+-- ---- 4.2
+
+-- Drop empty parts and ".", let ".." remove the part before it, and drop a ".." that has none.
+abbrev pub clean_parts : (before : List (List ℕ)) → (parts : List (List ℕ)) → List (List ℕ)
+clean_parts before [] = before
+clean_parts before (part ∷ rest) =
+  cond (is_skipped part) (clean_parts before rest)
+  (cond (is_parent part) (clean_parts (take (length before - 1) before) rest)
+  (clean_parts (before ++ [ part ]) rest))
+
+-- CLEAN, for a `p` that starts with "/"
+abbrev pub clean : (p : List ℕ) → List ℕ
+clean p = canonical (clean_parts [] (split [] p))
+
+-- HIDDEN, for a `p` that starts with "/"
+abbrev pub hidden : (p : List ℕ) → Policy → Bool
+hidden p policy =
+  (prot policy (text.key p) || prot policy (text.key (clean p)))
+  || ((glob.any policy.global_deny (text.key (clean p)) || glob.any policy.deny (text.key (clean p)))
+    && not (glob.any policy.global_allow (text.key (clean p))))
+
+-- JOIN
+abbrev pub join_path : (d p : List ℕ) → List ℕ
+join_path d p = d ++ [ 47 ] ++ p
+
+-- ---- 4.3
+
+abbrev pub starts_with : (first s : List ℕ) → Bool
+starts_with [] s = true
+starts_with (x ∷ xs) [] = false
+starts_with (x ∷ xs) (y ∷ ys) = eqb y x && starts_with xs ys
+
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+same_bytes (x ∷ xs) (y ∷ ys) = eqb x y && same_bytes xs ys
+
+-- A-Z a-z 0-9 _ . / -
+abbrev pub is_plain : ℕ → Bool
+is_plain b =
+  (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57)
+  || eqb b 95 || eqb b 46 || eqb b 47 || eqb b 45
+
+abbrev pub all_plain : List ℕ → Bool
+all_plain [] = true
+all_plain (b ∷ rest) = is_plain b && all_plain rest
+
+-- Point 1
+abbrev pub is_written_plainly : (p : List ℕ) → Bool
+is_written_plainly p = leb 2 (length p) && leb (length p) 4096 && starts_with [ 47 ] p && all_plain p
+
+-- Point 4: no exception counts here.
+abbrev pub is_denied_anywhere : (p : List ℕ) → Policy → Bool
+is_denied_anywhere p policy =
+  glob.any policy.global_deny (text.key p) || glob.any policy.deny (text.key p)
+  || glob.any policy.no_upload (text.key p) || glob.any policy.protected (text.key p)
+
+-- UP
+abbrev pub up : (p : List ℕ) → Policy → Bool
+up p policy =
+  is_written_plainly p && same_bytes (clean p) p && eqb (eval p policy).0 0 && not (is_denied_anywhere p policy)
+
+-- Whether `p` starts with `r ++ "/"` for some `r` in `roots`
+abbrev pub is_below : (roots : List (List ℕ)) → (p : List ℕ) → Bool
+is_below [] p = false
+is_below (r ∷ rest) p = starts_with (r ++ [ 47 ]) p || is_below rest p
+
+-- APP, with `server.roots`
+abbrev pub app : (p : List ℕ) → (roots : List (List ℕ)) → Policy → Bool
+app p roots policy =
+  up p policy && is_below roots p && glob.any policy.writable (text.key p) && not (glob.any policy.no_write (text.key p))

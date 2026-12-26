@@ -1,0 +1,55 @@
+-- P4 for patterns: what fits a pattern fits each larger one.
+from RattleGenerated.Prelude use Bool, List, [], inl, inr, length, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core_kinds.specs.Lemmas.Sound use pattern_complete, pattern_sound
+from Rattle.core_kinds.specs.Language use
+    InLanguage, IsItem, IsPattern, Items, StandsFor, in_class, no_more, one_more
+from Rattle.core_types.specs use In, Pairwise, SmallerPart, Within, nothing, removed, smaller
+from Rattle.core_kinds.specs.Sets use fits_pattern
+from Rattle.core_types.types use Part, Repeat
+from Rattle.core_types.types.Repeat use AnyNumber, Maybe, Once, OneOrMore
+from std.Path use ap, subst, sym, ◌∙◌
+
+in_more : (w : List ℕ) (small large : List (List ℕ)) → Within ◌≡◌ small large → In w small → In w large
+in_more _ _ _ nothing there = there
+in_more w small _ (removed {large = large} _ more) there = inr (in_more w small large more there)
+in_more w _ _ (smaller {small = small} {large = large} same more) (inl is) = inl (is ∙ same)
+in_more w _ _ (smaller {small = small} {large = large} same more) (inr there) = inr (in_more w small large more there)
+
+item_more : (small large : Part) (v : List ℕ) → SmallerPart small large → IsItem small v → IsItem large v
+item_more small large v is (x, cut, how) =
+    (x, cut ∙ ap (◌++ x) (sym is.lead), elim how [
+    | inl word ↦ inl (in_more x small.words large.words is.words word)
+    | inr (c, one, inl ranged) ↦ inr (c, one, inl (ap (λ class. in_class class c) is.class ∙ ranged))
+    | inr (c, one, inr listed) ↦ inr (c, one, inr (subst (In c) (sym is.bytes) listed))
+    ])
+
+items_more : (small large : Part) (v : List ℕ) → SmallerPart small large → Items small v → Items large v
+items_more small large v is (no_more none) = no_more none
+items_more small large v is (one_more {a = a} {b = b} cut item items) =
+    one_more cut (item_more small large a is item) (items_more small large b is items)
+
+stands_more : (small large : Part) (repeat : Repeat) (v : List ℕ)
+    → SmallerPart small large → StandsFor small repeat v → StandsFor large repeat v
+stands_more small large Once v is item = item_more small large v is item
+stands_more small large Maybe v is (inl none) = inl none
+stands_more small large Maybe v is (inr item) = inr (item_more small large v is item)
+stands_more small large AnyNumber v is items = items_more small large v is items
+stands_more small large OneOrMore v is (a, b, cut, item, items) =
+    (a, b, cut, item_more small large a is item, items_more small large b is items)
+
+pub language_more : (small large : List Part) (v : List ℕ)
+    → Pairwise SmallerPart small large → InLanguage small v → InLanguage large v
+language_more [] [] _ _ there = there
+language_more [] (_ ∷ _) _ pairs _ = absurd pairs
+language_more (_ ∷ _) [] _ pairs _ = absurd pairs
+language_more (part ∷ small) (part' ∷ large) v (is, pairs) (a, b, cut, stands, there) =
+    (a, b, cut,
+      subst (λ repeat. StandsFor part' repeat a) (sym is.repeat) (stands_more part part' part.repeat a is stands),
+      language_more small large b pairs there)
+
+-- P4 for the kind `PATTERN`, of the function that runs
+pub pattern_more : (small large : List Part) (v : List ℕ)
+    → Pairwise SmallerPart small large → fits_pattern small v ≡ true → fits_pattern large v ≡ true
+pattern_more small large v pairs fits =
+    let (short, there) = pattern_sound small v fits in
+    pattern_complete large v (short, language_more small large v pairs there)

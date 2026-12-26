@@ -17,7 +17,6 @@ import (
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshgw"
@@ -37,52 +36,80 @@ func main() {
 
 func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Printf("sinapsi-sshgw %s commit=%s rules_sha256=%s\n", version, commit, rules.Checksum)
+		r, err := rules.Load()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("sinapsi-sshgw %s commit=%s rules_sha256=%s\n", version, commit, r.ID())
 		return nil
 	}
 	addr, err := listenAddress()
 	if err != nil {
 		return err
 	}
-	if len(os.Args) > 1 {
+	check := len(os.Args) == 2 && os.Args[1] == "check"
+	if len(os.Args) > 1 && !check {
 		if len(os.Args) != 2 || os.Args[1] != "healthcheck" {
-			return errors.New("usage: sinapsi-sshgw [healthcheck|version]")
+			return errors.New("usage: sinapsi-sshgw [check|healthcheck|version]")
 		}
 		return healthcheck(addr)
 	}
 
-	opts, err := config.FromEnvironment()
-	if err != nil {
+	if err := config.CheckEnvironment(os.Environ()); err != nil {
 		return err
+	}
+	var problems []error
+	if sshgw.ShadowFromEnvironment() {
+		problems = append(problems, errors.New(sshgw.NoShadow))
 	}
 	decider, err := core.FromEnvironment()
 	if err != nil {
-		return err
+		problems = append(problems, err)
+	} else {
+		defer decider.Close()
+		h := decider.Health()
+		switch {
+		case h == nil:
+			fmt.Println("decision core: built-in Go")
+		case h.Compare:
+			fmt.Printf("decision core: Go and external %s %s compared\n", h.Name, h.Version)
+		default:
+			fmt.Printf("decision core: external %s %s decides alone\n", h.Name, h.Version)
+		}
 	}
-	defer decider.Close()
-	reg, err := registry.Load(opts.ServerRegistryPath, os.Getenv("SSHGW_SITE_FILE"))
+	r, err := rules.Load()
 	if err != nil {
-		return err
+		problems = append(problems, err)
+	} else {
+		for _, source := range r.Sources {
+			fmt.Fprintln(os.Stdout, "rules", source)
+		}
+		fmt.Fprintln(os.Stdout, "tableId", r.ID())
+	}
+	opts, err := config.FromEnvironment()
+	if err != nil {
+		problems = append(problems, err)
+	}
+	reg, err := registry.LoadOffline(opts.ServerRegistryPath, os.Getenv("SSHGW_SITE_FILE"))
+	if err != nil {
+		problems = append(problems, err)
+	}
+	publisher, err := sshgw.PublisherFromEnvironment()
+	if err != nil {
+		problems = append(problems, err)
+	}
+	upload, err := config.UploadFromEnvironment()
+	if err != nil {
+		problems = append(problems, err)
+	}
+	if len(problems) > 0 {
+		return errors.Join(problems...)
 	}
 	client, err := sshclient.New(opts)
 	if err != nil {
 		return err
 	}
-	publisher, err := sshgw.PublisherFromEnvironment()
-	if err != nil {
-		return err
-	}
-	var emit func(sshgw.DecisionEvent)
-	if publisher != nil {
-		emit = publisher.Emit
-	}
-	tools, err := sshgw.NewToolsWithDecider(reg, client, opts, sshgw.ShadowFromEnvironment(), emit, decider)
-	if err != nil {
-		return err
-	}
-
-	tools.SetWritePublisher(publisher)
-	upload, err := config.UploadFromEnvironment()
+	tools, err := sshgw.Start(reg, client, opts, decider, r, publisher, os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -97,6 +124,12 @@ func run() error {
 			ReadTimeout: timeout, WriteTimeout: timeout + 10*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	}
 
+	if check {
+		return nil
+	}
+	if err := reg.Resolve(); err != nil {
+		return err
+	}
 	server := &http.Server{
 		Handler:           sshgw.Handler(tools),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -137,17 +170,11 @@ func run() error {
 	extra := ""
 	if health := decider.Health(); health != nil {
 		if !health.Compare {
-			var operations []string
-			for _, op := range protocol.Ops {
-				if names[op.String()] == "external:"+health.Name {
-					operations = append(operations, op.String())
-				}
-			}
-			log.Printf("decision core %s decides alone for %s", health.Name, strings.Join(operations, ", "))
+			log.Printf("decision core %s decides alone for table, decide, file, upload, parent", health.Name)
 		}
 		extra = fmt.Sprintf(" external=%+v", *health)
 	}
-	log.Printf("listening on %s rules_sha256=%s cores=%v%s", listener.Addr(), rules.Checksum, names, extra)
+	log.Printf("listening on %s rules_sha256=%s cores=%v%s", listener.Addr(), r.ID(), names, extra)
 	servers := []*http.Server{server}
 	results := make(chan error, 2)
 	if data != nil {

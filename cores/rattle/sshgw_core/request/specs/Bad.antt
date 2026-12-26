@@ -1,0 +1,48 @@
+-- `BAD_POLICY` (section 11.3) and `BAD_SERVER` (section 8.1)
+from RattleGenerated.Prelude use Bool, List, eqb, leb, length, not, ℕ, ◌&&◌, ◌||◌, ◌∷◌, []
+from Rattle.core_request.specs.Limits use glob_lists
+from Rattle.core_request.types use Run, Server
+from Rattle.core_types.specs use all, is_empty, same, starts_with
+from Rattle.gate_path.specs use clean
+from Rattle.gate_path.types use Policy
+from Rattle.gate_text.specs use is_utf8
+
+-- ---- BAD_POLICY
+
+-- Stage 1, section 5.1: a `safe` entry has only bytes `0x20..0x7E`, and no `A..Z`.
+abbrev pub is_safe_byte : ℕ → Bool
+is_safe_byte b = leb 0x20 b && (leb b 0x7E && not (leb 0x41 b && leb b 0x5A))
+
+-- A glob isn't valid UTF-8, or an entry of `safe` isn't valid.
+unfoldable pub is_bad_policy : Policy → Bool
+is_bad_policy policy = not (all (all is_utf8) (glob_lists policy) && all (all is_safe_byte) policy.safe)
+
+-- ---- BAD_SERVER
+
+abbrev pub is_some : List ℕ → Bool
+is_some s = not (is_empty s)
+
+abbrev pub is_text : List ℕ → Bool
+is_text s = is_some s && is_utf8 s
+
+-- An entry of `roots` starts with `/`, isn't `/` and equals its CLEAN.
+abbrev pub is_root : List ℕ → Bool
+is_root root = starts_with 47 root && (not (same root [ 47 ]) && same (clean root) root)
+
+-- Neither an entry of `writes` nor one of its words is empty.
+abbrev pub is_write : List (List ℕ) → Bool
+is_write entry = not (eqb (length entry) 0) && all is_some entry
+
+-- An entry of `runs` has words and no empty one, the effect 1 or 2, no empty option name and no empty glob, and every
+-- string in it is valid UTF-8.
+abbrev pub is_run : Run → Bool
+is_run run =
+    not (eqb (length run.words) 0) && (all is_text run.words && ((eqb run.effect 1 || eqb run.effect 2)
+    && (all is_text run.options && all is_text run.args)))
+
+-- With `only` false, `writes` has to be empty.
+unfoldable pub is_bad_server : Server → Bool
+is_bad_server server =
+    not (all is_text server.words && (all is_text server.units && (all is_root server.roots
+    && (all is_write server.writes && ((server.only || eqb (length server.writes) 0)
+    && (all is_run server.runs && all is_text server.uploads))))))

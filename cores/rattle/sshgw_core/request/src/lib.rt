@@ -1,0 +1,103 @@
+//! The questions (section 11.2), and what makes one a refusal by status: the limits of section 11.4 beside those of a
+//! table, a bad policy (11.3) and a bad server (8.1).
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod bad;
+pub mod limits;
+pub mod wire;
+
+use core_types::Table;
+use gate_path::{Names, Policy};
+
+/// An entry of `runs` (section 8.1)
+#[derive(Drop)]
+pub struct Run {
+    pub words: Vec<Vec<u8>>,
+    pub effect: u8,
+    pub options: Vec<Vec<u8>>,
+    pub args: Vec<Vec<u8>>,
+}
+
+/// The lists of one server (section 8.1)
+#[derive(Drop)]
+pub struct Server {
+    pub words: Names,
+    pub units: Vec<Vec<u8>>,
+    pub roots: Vec<Vec<u8>>,
+    pub only: bool,
+    pub writes: Vec<Vec<Vec<u8>>>,
+    pub runs: Vec<Run>,
+    pub uploads: Vec<Vec<u8>>,
+}
+
+/// An approval (section 9.3)
+#[derive(Drop)]
+pub struct Ticket {
+    pub kind: u8,
+    pub context: Vec<u8>,
+    pub directory: Vec<u8>,
+    pub text: Vec<u8>,
+    pub expires: usize,
+    pub used: bool,
+}
+
+/// `hello`. Nothing of it changes the answer.
+#[derive(Drop)]
+pub struct Hello {
+    pub protocol: usize,
+    pub zero: Vec<u8>,
+}
+
+/// `table`
+#[derive(Drop)]
+pub struct Rows {
+    pub id: Vec<u8>,
+    pub table: Table,
+}
+
+/// `decide`
+#[derive(Drop)]
+pub struct Question {
+    pub id: Vec<u8>,
+    pub table: Table,
+    pub policy: Policy,
+    pub server: Server,
+    pub context: Vec<u8>,
+    pub now: usize,
+    pub tickets: Vec<Ticket>,
+    pub directory: Vec<u8>,
+    pub command: Vec<u8>,
+}
+
+/// `file`
+#[derive(Drop)]
+pub struct File {
+    pub id: Vec<u8>,
+    pub policy: Policy,
+    pub server: Server,
+    pub path: Vec<u8>,
+}
+
+/// `upload`
+#[derive(Drop)]
+pub struct Upload {
+    pub id: Vec<u8>,
+    pub policy: Policy,
+    pub server: Server,
+    pub context: Vec<u8>,
+    pub now: usize,
+    pub tickets: Vec<Ticket>,
+    pub path: Vec<u8>,
+    pub content: Vec<u8>,
+}
+
+/// `parent`
+#[derive(Drop)]
+pub struct Parent {
+    pub id: Vec<u8>,
+    pub policy: Policy,
+    pub server: Server,
+    pub file: Vec<u8>,
+    pub parent: Vec<u8>,
+}

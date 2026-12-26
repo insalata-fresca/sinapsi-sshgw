@@ -1,0 +1,47 @@
+-- Facts about lists.
+from RattleGenerated.Prelude use
+    Bool, List, [], false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core_types.specs use Each, In, any, listed, same
+from Rattle.core_types.specs.Lemmas.Bytes use same_sound
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub each_both : {P : A → Type 0} (xs ys : List A) → Each P xs → Each P ys → Each P (xs ++ ys)
+  each_both [] _ _ second = second
+  each_both (_ ∷ rest) ys (here, later) second = (here, each_both rest ys later second)
+
+  pub each_so : {P Q : A → Type 0} (xs : List A) → ((x : A) → P x → Q x) → Each P xs → Each Q xs
+  each_so [] _ _ = tt
+  each_so (x ∷ rest) so (here, later) = (so x here, each_so rest so later)
+
+  pub in_front : (x : A) (xs ys : List A) → In x xs → In x (xs ++ ys)
+  in_front _ [] _ there = absurd there
+  in_front _ (_ ∷ _) _ (inl is) = inl is
+  in_front x (_ ∷ rest) ys (inr there) = inr (in_front x rest ys there)
+
+  pub in_back : (x : A) (xs ys : List A) → In x ys → In x (xs ++ ys)
+  in_back _ [] _ there = there
+  in_back x (_ ∷ rest) ys there = inr (in_back x rest ys there)
+
+  -- A test that some item passes, and one that none does
+  pub any_sound : (test : A → Bool) (xs : List A) → any test xs ≡ true → (x : A) × (In x xs × (test x ≡ true))
+  any_sound _ [] e = absurd (grind_qf only e)
+  any_sound test (x ∷ rest) e = go (test x) refl (any_sound test rest)
+    where
+      go : (here : Bool) → test x ≡ here → (any test rest ≡ true → (x : A) × (In x rest × (test x ≡ true)))
+          → (y : A) × (In y (x ∷ rest) × (test y ≡ true))
+      go true here _ = (x, (inl refl, here))
+      go false here later = let (y, (there, passes)) = later (grind_qf only (e, here)) in (y, (inr there, passes))
+
+  pub any_none : (test : A → Bool) (xs : List A) → any test xs ≡ false → (x : A) → In x xs → test x ≡ false
+  any_none _ [] _ _ there = absurd there
+  any_none test (y ∷ rest) e x (inl is) = ap test is ∙ grind_qf only e
+  any_none test (y ∷ rest) e x (inr there) = any_none test rest (grind_qf only e) x there
+
+pub listed_sound : (w : List ℕ) (words : List (List ℕ)) → listed w words ≡ true → In w words
+listed_sound _ [] e = absurd (grind only e)
+listed_sound w (x ∷ rest) e = go (listed_sound w rest) (same x w) refl
+  where
+    go : (listed w rest ≡ true → In w rest) → (test : Bool) → same x w ≡ test → In w (x ∷ rest)
+    go _ true is = inl (sym (same_sound x w is))
+    go later false is = inr (later (grind_qf only (e, is)))

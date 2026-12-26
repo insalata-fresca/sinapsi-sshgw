@@ -1,0 +1,96 @@
+-- What the program does with its input and output, as a claim about its system calls. `Serving` holds after each call,
+-- and `Exits` when the program ends. The model: `calls` is the list of all system calls so far with what they moved and
+-- their results. A call that never returns isn't in it.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, length, ltb, take, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, pos
+from Rattle.core_program.specs.Frames use Serves, Unfinished, WrongLength
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, input_of, is_transfer, output_of
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use all
+
+abbrev pub is_read : Exchange → Bool
+is_read = is_transfer "read" 0
+
+abbrev pub is_write : Exchange → Bool
+is_write = is_transfer "write" 1
+
+abbrev pub is_ours : Exchange → Bool
+is_ours call = is_read call || is_write call
+
+-- It read at least one byte of the input, or wrote one of the output. So it didn't fail.
+abbrev pub has_moved : Exchange → Bool
+has_moved call = ltb 0 (length (input_of 0 call) + length (output_of 1 call))
+
+-- Complete frames have been read, and after them `tail`. Of their answers, all but `waiting` has been written.
+-- There was no other call, and each one moved at least one byte.
+pub record State (tail waiting : List ℕ) (calls : List Exchange) : Type 0 where
+  pub input : List ℕ
+  pub output : List ℕ
+  pub serves : Serves input output
+  pub has_read : bytes_in 0 calls ≡ input ++ tail
+  pub has_written : bytes_out 1 calls ++ waiting ≡ output
+  pub only_ours : all is_ours calls ≡ true
+  pub all_moved : all has_moved calls ≡ true
+
+-- `calls` is `earlier` and one more call.
+abbrev pub EndsWith : List Exchange → (List Exchange → Exchange → Type 0) → Type 0
+EndsWith calls Holds = (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds earlier last
+
+-- The input ended after `tail`: a read of at least one byte gave none.
+abbrev pub AtEnd : (tail : List ℕ) → List Exchange → Type 0
+AtEnd tail calls = EndsWith calls λ earlier last.
+    State tail [] earlier × (is_read last ≡ true) × (last.result ≡ pos 0)
+
+-- The last call failed: an error, or a write that took no byte.
+abbrev pub HasFailed : List Exchange → Type 0
+HasFailed calls = EndsWith calls λ _ last.
+    ((is_ours last ≡ true) × ((error : ℕ) × (last.result ≡ negsuc error)))
+    ⊎ ((is_write last ≡ true) × (last.result ≡ pos 0))
+
+-- The program reads only when every complete frame that it has read has its whole answer written out.
+abbrev pub MayRead : List Exchange → Type 0
+MayRead calls = (tail : List ℕ) × State tail [] calls × Unfinished tail
+
+-- It writes only when an answer is waiting, and then it has read no byte of the next frame.
+abbrev pub MayWrite : List Exchange → Type 0
+MayWrite calls = (waiting : List ℕ) × State [] waiting calls × (0 < length waiting)
+
+-- At all times: the last call was one that had to be made, and it left one of four states behind.
+pub record Serving (calls : List Exchange) : Type 0 where
+  pub was_due : EndsWith calls λ earlier last.
+      ((is_read last ≡ true) × MayRead earlier) ⊎ ((is_write last ≡ true) × MayWrite earlier)
+  pub now : ((tail : List ℕ) × State tail [] calls)
+      ⊎ (((waiting : List ℕ) × State [] waiting calls)
+      ⊎ (((tail : List ℕ) × AtEnd tail calls)
+      ⊎ HasFailed calls))
+
+-- 0: the input ended between two frames. 2: a length out of range, or the input ended inside a frame.
+-- In both cases all complete frames before it are answered. 1: a call failed, which the text leaves open.
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls =
+    ((status ≡ 0) × AtEnd [] calls)
+    ⊎ (((status ≡ 2)
+      × (((tail : List ℕ) × State tail [] calls × WrongLength tail)
+        ⊎ ((tail : List ℕ) × AtEnd tail calls × (0 < length tail) × Unfinished tail)))
+    ⊎ ((status ≡ 1) × HasFailed calls))
+
+-- ---- What the parts of the loop say to each other
+
+-- `bytes` have been read since `before`, and nothing else has happened.
+pub record Took (bytes : List ℕ) (before after : List Exchange) : Type 0 where
+  pub reads : bytes_in 0 after ≡ bytes_in 0 before ++ bytes
+  pub writes : bytes_out 1 after ≡ bytes_out 1 before
+  pub only_ours : all is_ours after ≡ all is_ours before
+  pub all_moved : all has_moved after ≡ all has_moved before
+
+-- As long as fewer than `size` more bytes are read, the frame isn't finished.
+abbrev pub MayFill : (size : ℕ) → List Exchange → Type 0
+MayFill size calls =
+    (tail : List ℕ) × State tail [] calls × ((part : List ℕ) → length part < size → Unfinished (tail ++ part))
+
+-- The first `n` bytes of the buffer were read, and that is all of it, or then the input ended.
+abbrev pub Filled : (n : ℕ) → (buffer : List ℕ) → (before after : List Exchange) → Type 0
+Filled n buffer before after =
+    (middle : List Exchange) × Took (take n buffer) before middle
+    × (((n ≡ length buffer) × (middle ≡ after))
+      ⊎ ((n < length buffer) × ((last : Exchange) × (middle ++ [ last ] ≡ after) × (is_read last ≡ true) × (last.result ≡ pos 0))))

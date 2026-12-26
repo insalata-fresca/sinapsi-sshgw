@@ -1,0 +1,524 @@
+-- Every answer fits a frame.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ, ◌&&◌, ◌*◌,
+    ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core_bad.specs.Rules use is_bad
+from Rattle.core_answer.specs.Answer use has_none, name, no_limit, version
+from Rattle.core_answer.specs.Encode use u32
+from Rattle.core_request.specs.Bad use is_bad_policy, is_bad_server
+from Rattle.core_request.specs.Limits use parent_within, upload_within
+from Rattle.core_judge.specs.Decide use decide
+from Rattle.core_answer.specs.Answer use
+    OK, answer, answer_decide, answer_file, answer_hello, answer_parent, answer_table, answer_upload, operation, respond
+from Rattle.core_answer.specs.Encode use answer_bytes, check_bytes, checks_bytes, each_check, flag, string, u16
+from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_checks.specs.Lemmas.Lists use each_so
+from Rattle.core_checks.specs.Promises use Ascending, IsEnd, Kept
+from Rattle.core_decode.specs.Wire use Reader, Rest, list, number64, raw, table, whole
+use Rattle.core_decode.specs.Wire as wire
+from Rattle.core_judge.specs.Approvals use approve
+from Rattle.core_judge.specs.Combine use combine
+from Rattle.core_judge.specs.Decide use checks_of, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use DENY
+from Rattle.core_judge.specs.Others use file_answer, holds_control, parent_answer, upload_answer
+from Rattle.core_judge.specs.Stages use units_of
+from Rattle.core_judge.specs.Writes use checks_in
+from Rattle.core_judge.types use Answer, Check
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
+from Rattle.core_promises.specs.Size use ChecksFit, EveryAnswerFits
+from Rattle.core_promises.specs.Lemmas.Allowed use each_from, in_list, is_reading
+from Rattle.core_promises.specs.Lemmas.Bytes use then_parts, whole_small
+from Rattle.core_promises.specs.Lemmas.Decided use decide_with, decided, has_stages, over_stages
+from Rattle.core_promises.specs.Lemmas.Files use q4
+from Rattle.core_promises.specs.Lemmas.LeftOut use decide_early, decide_unread
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, passes, stage_of
+from Rattle.core_promises.specs.Lemmas.Together use Text, text_of
+from Rattle.core_promises.specs.Lemmas.Weight use bytes_both, bytes_weight, lex_weight, stages_weight, words_weight
+from Rattle.core_request.specs.Limits use file_within, question_within, rows_within
+use Rattle.core_request.specs.Wire as request
+from Rattle.core_request.types use File, Hello, Parent, Question, Rows, Upload
+from Rattle.core_types.specs.Bytes use has
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Names use FOLDER, WRITE
+from Rattle.core_types.types use Argument, Reading, Stop
+from Rattle.gate_lex.specs use Segments, lex
+from Rattle.gate_path.specs.Eval use canonical, eval, has_wildcard, is_parent, is_skipped, join, resolve, split
+from Rattle.gate_path.specs.Names use denied
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.specs.Cutting use cut
+from Rattle.gate_split.specs.Statements use Stand
+from Rattle.gate_split.specs.Words use followed_by, is_too_large, numbered, read_command, read_parts, word_count
+from Rattle.gate_split.specs.Lemmas.Parts use parts_stand
+from Rattle.gate_split.types use Stage
+from Rattle.gate_text.specs use is_utf8
+from native.List use get_elem?, get_or, length-append, length-drop, length-take_of_le, replicate
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The files to check
+
+abbrev one_each : ℕ → ℕ
+one_each _ = 1
+
+weight_is_length : (xs : List ℕ) → bytes_weight one_each xs ≡ length xs
+weight_is_length [] = refl
+weight_is_length (_ ∷ xs) = omega only (weight_is_length xs)
+
+-- Each word with three bytes more: the length of its string and the flag
+abbrev room : List (List ℕ) → ℕ
+room [] = 0
+room (w ∷ rest) = length w + 3 + room rest
+
+room_is : (words : List (List ℕ)) → room words ≡ words_weight one_each words + 3 * length words
+room_is [] = refl
+room_is (w ∷ rest) = omega only (room_is rest, weight_is_length w)
+
+room_drop : (n : ℕ) (words : List (List ℕ)) → room (drop n words) ≤ room words
+room_drop zero words = omega
+room_drop (suc n) [] = omega
+room_drop (suc n) (w ∷ rest) = omega only (room_drop n rest)
+
+drop_more : (n m : ℕ) (words : List (List ℕ)) → n ≤ m → room (drop m words) ≤ room (drop n words)
+drop_more zero m words _ = room_drop m words
+drop_more (suc n) zero _ less = absurd (omega only less)
+drop_more (suc n) (suc m) [] _ = omega
+drop_more (suc n) (suc m) (w ∷ rest) less = drop_more n m rest (omega only less)
+
+abbrev room_of : List Argument → ℕ
+room_of [] = 0
+room_of (a ∷ rest) = length a.value.now + 3 + room_of rest
+
+-- The arguments stand in different words, one after the other.
+args_fit : (arguments : List Argument) (stage : List (List ℕ)) (n : ℕ)
+    → Each (λ (a : Argument). n ≤ a.word) arguments → Ascending arguments → Each (IsEnd stage) arguments
+    → room_of arguments ≤ room (drop n stage)
+args_fit [] _ _ _ _ _ = omega
+args_fit (a ∷ rest) stage n (least, _) (above, ascending) ((w, (at, value)), ends) =
+    let later = args_fit rest stage (a.word + 1) (each_so rest (λ b more. omega only more) above) ascending ends in
+    let here : room (drop a.word stage) ≡ length w + 3 + room (drop (a.word + 1) stage) = ap room (drop_next stage a.word at) in
+    let short : length a.value.now ≤ length w = omega only (ap length value, length-drop a.start w) in
+    omega only (later, here, short, drop_more n a.word stage least)
+
+checks_room : (arguments : List Argument) → length (each_check (checks_in arguments)) ≤ room_of arguments
+checks_room [] = omega
+checks_room (a ∷ rest) = go (has a.flags WRITE) refl (checks_room rest)
+  where
+    go : (test : Bool) → has a.flags WRITE ≡ test → length (each_check (checks_in rest)) ≤ room_of rest
+        → length (each_check (checks_in (a ∷ rest))) ≤ length a.value.now + 3 + room_of rest
+    go false flag later =
+        let same : checks_in (a ∷ rest) ≡ checks_in rest = grind_qf only flag in omega only (ap (λ c. length (each_check c)) same, later)
+    go true flag later =
+        let one : Check = record { path = a.value.now; folder = has a.flags FOLDER } in
+        let same : checks_in (a ∷ rest) ≡ one ∷ checks_in rest = grind_qf only flag in
+        omega only (ap (λ c. length (each_check c)) same, later, length-append (string a.value.now ++ [ flag_of one ]) (each_check (checks_in rest)),
+          length-append (string a.value.now) [ flag_of one ])
+      where
+        flag_of : Check → ℕ
+        flag_of check = cond check.folder 1 0
+
+-- ---- The words of a stage are bytes of the command.
+
+part_fits : (parts : List (List ℕ)) (before rest : List ℕ) → Stand before parts rest → (part : List ℕ) → In part parts → length part ≤ length rest
+part_fits [] _ _ stands _ _ = absurd stands
+part_fits (first ∷ []) _ _ stands _ (inl is) = omega only (ap length is, ap length stands.0)
+part_fits (first ∷ []) _ _ _ _ (inr none) = absurd none
+part_fits (first ∷ next ∷ later) before rest (sep, after, _, whole, _, _, _, more) part there =
+    let size = length-append (first ++ sep) after in
+    let size' = length-append first sep in
+    elim there [
+    | inl is ↦ omega only (ap length is, ap length whole, size, size')
+    | inr in_later ↦ omega only (part_fits (next ∷ later) (before ++ first ++ sep) after more part in_later, ap length whole, size)
+    ]
+
+numbered_words : (segments : Segments) (pos : ℕ) (stage : Stage) → In stage (numbered pos segments)
+    → words_weight one_each stage.words ≤ stages_weight one_each segments
+numbered_words [] _ _ there = absurd there
+numbered_words (words ∷ rest) pos stage (inl is) = omega only (ap (λ (s : Stage). words_weight one_each s.words) is)
+numbered_words (words ∷ rest) pos stage (inr there) = omega only (numbered_words rest (pos + 1) stage there)
+
+in_either : {A : Type 0} (x : A) (one two : List A) → In x (one ++ two) → In x one ⊎ In x two
+in_either _ [] _ there = inr there
+in_either x (y ∷ one) two (inl is) = inl (inl is)
+in_either x (y ∷ one) two (inr there) = elim (in_either x one two there) [ inl a ↦ inl (inr a) | inr b ↦ inr b ]
+
+stage_fits : (parts : List (List ℕ)) (stages : List Stage) → read_parts parts ≡ Ok stages → (stage : Stage) → In stage stages
+    → (part : List ℕ) × In part parts × (words_weight one_each stage.words ≤ length part)
+stage_fits [] stages e stage there =
+    let none : stages ≡ [] = cc only e in absurd (subst (In stage) none there)
+stage_fits (first ∷ rest) stages e stage there = go (lex first) refl (read_parts rest) refl (stage_fits rest)
+  where
+    go : (l : _) → lex first ≡ l → (r : _) → read_parts rest ≡ r
+        → ((stages : List Stage) → read_parts rest ≡ Ok stages → (stage : Stage) → In stage stages
+          → (part : List ℕ) × In part rest × (words_weight one_each stage.words ≤ length part))
+        → (part : List ℕ) × In part (first ∷ rest) × (words_weight one_each stage.words ≤ length part)
+    go (Err _) l _ _ _ = absurd (grind_qf only (e, l))
+    go (Ok segments) l r is_r later = by_some (eqb (length segments) 0) refl r is_r
+      where
+        by_some : (none : Bool) → eqb (length segments) 0 ≡ none → (r : _) → read_parts rest ≡ r
+            → (part : List ℕ) × In part (first ∷ rest) × (words_weight one_each stage.words ≤ length part)
+        by_some true none _ _ = absurd (grind_qf only (e, l, none))
+        by_some false none (Err _) is_r = absurd (grind_qf only (e, l, none, is_r))
+        by_some false none (Ok more) is_r =
+            let whole : numbered 0 segments ++ more ≡ stages = grind_qf only (e, l, none, is_r) in
+            elim (in_either stage (numbered 0 segments) more (subst (In stage) (sym whole) there)) [
+            | inl here ↦ (first, inl refl,
+                omega only (numbered_words segments 0 stage here, lex_weight one_each first segments l, weight_is_length first))
+            | inr in_more ↦ let (part, in_rest, fits_) = later more is_r stage in_more in (part, inr in_rest, fits_)
+            ]
+
+pub words_of_stage : (stages : List Stage) (stage : Stage) → In stage stages → length stage.words ≤ word_count stages
+words_of_stage [] _ there = absurd there
+words_of_stage (x ∷ rest) stage (inl is) = omega only (ap (λ (s : Stage). length s.words) is)
+words_of_stage (x ∷ rest) stage (inr there) = omega only (words_of_stage rest stage there)
+
+-- With `DENY` there is nothing to check.
+denied_empty : (question : Question) → (reply question).decision ≡ DENY → checks question ≡ []
+denied_empty question denied =
+    go (directory_problem question.directory question.server question.policy) refl (read_command question.command question.directory) refl
+  where
+    go : (a : Option Stop) → directory_problem question.directory question.server question.policy ≡ a
+        → (b : Result (List Stage) (ℕ × ℕ)) → read_command question.command question.directory ≡ b → checks question ≡ []
+    go (Some p) a _ _ = ap (λ (it : Answer × List Check). it.1) (decide_early question p a)
+    go None a (Err p) b = ap (λ (it : Answer × List Check). it.1) (decide_unread question p a b)
+    go None a (Ok stages) b =
+        let is = decide_with question stages b a in
+        let (first, second) = over_stages question stages in
+        let judged = judge_all question stages in
+        let same : (approve (combine judged) question judged).decision ≡ DENY =
+          ap (λ (a : Answer). a.decision) (sym first) ∙ ap (λ (it : Answer × List Check). it.0.decision) (sym is) ∙ denied in
+        let test : eqb (approve (combine judged) question judged).decision DENY ≡ true = grind only same in
+        ap (λ (it : Answer × List Check). it.1) is ∙ second ∙ ap (λ t. cond t [] (checks_of judged)) test
+
+limits_of : (question : Question) → question_within question ≡ true → length question.command ≤ 8192
+unfolding question_within
+limits_of question within = let short : leb (length question.command) 8192 ≡ true = grind_qf only within in grind only short
+
+-- The bytes of `checks`, and how many there are
+abbrev Small : List Check → Type 0
+Small list = (length (each_check list) ≤ 8960) × (length list ≤ 8960) × Each (λ (check : Check). length check.path < 65536) list
+
+small_of : (list : List Check) → length (each_check list) ≤ 8960 → Small list
+small_of list all = (all, omega only (all, count list), paths list (omega only all))
+  where
+    count : (list : List Check) → length list ≤ length (each_check list)
+    count [] = omega
+    count (check ∷ rest) =
+        omega only (count rest, length-append (check_bytes check) (each_check rest), length-append (string check.path) [ flag check.folder ])
+    paths : (list : List Check) → length (each_check list) < 65536 → Each (λ (check : Check). length check.path < 65536) list
+    paths [] _ = tt
+    paths (check ∷ rest) all =
+        let size = length-append (check_bytes check) (each_check rest) in
+        let size' = length-append (string check.path) [ flag check.folder ] in
+        (omega only (all, size, size'), paths rest (omega only (all, size)))
+
+pub checks_small : (question : Question) → Accepted question → Small (checks question)
+checks_small question accepted = go (eqb (reply question).decision DENY) refl
+  where
+    empty : checks question ≡ [] → Small (checks question)
+    empty none = subst Small (sym none) (small_of [] omega)
+    go : (test : Bool) → eqb (reply question).decision DENY ≡ test → Small (checks question)
+    go true is = empty (denied_empty question (grind only is))
+    go false is =
+        let possible : Possible question = λ denied. grind only (is, denied) in
+        let (stages, staged) = has_stages question possible in
+        let (which, _, _) = q4 question accepted possible stages staged in
+        elim which [
+        | inl (none, _) ↦ empty none
+        | inr (k, reading, writer, is_checks) ↦
+            let in_judged : In (Ok reading) (judge_all question stages) = in_list _ k (Ok reading) writer.0 in
+            let (stage, in_stages, is_stage) =
+              stage_of question.table question.policy question.server question.directory (length stages) stages (Ok reading) in_judged in
+            let passed = passes question.table question.policy question.server question.directory (length stages) stage reading (sym is_stage) in
+            let it = kept question.table stage.words stage.pos (units_of question.server question.policy) reading passed.is_read in
+            let whole = text_of question.command question.directory stages staged in
+            let (part, in_parts, bytes) = stage_fits (cut question.command).0 stages whole.read stage in_stages in
+            let short = part_fits (cut question.command).0 [] question.command (parts_stand question.command) part in_parts in
+            let few : word_count stages ≤ 256 = let test : ltb 256 (word_count stages) ≡ false = grind_qf only whole.size in grind only test in
+            let args = args_fit reading.arguments stage.words 0 (each_from reading.arguments λ _ _. omega) it.ascending it.ends in
+            subst Small (sym is_checks) (small_of (checks_in reading.arguments)
+              (omega only (checks_room reading.arguments, args, room_is stage.words, bytes, short, words_of_stage stages stage in_stages, few,
+                limits_of question accepted.within)))
+        ]
+
+pub checks_fit : ChecksFit
+checks_fit question accepted = let (_, count, paths) = checks_small question accepted in (omega only count, paths)
+
+-- ---- The canonical path
+
+-- Each part with the slash in front of it
+abbrev slashes : List (List ℕ) → ℕ
+slashes [] = 0
+slashes (part ∷ rest) = length part + 1 + slashes rest
+
+slashes_both : (a b : List (List ℕ)) → slashes (a ++ b) ≡ slashes a + slashes b
+slashes_both [] _ = omega
+slashes_both (x ∷ a) b = omega only (slashes_both a b)
+
+slashes_take : (n : ℕ) (a : List (List ℕ)) → slashes (take n a) ≤ slashes a
+slashes_take zero _ = omega
+slashes_take (suc n) [] = omega
+slashes_take (suc n) (x ∷ a) = omega only (slashes_take n a)
+
+split_size : (bytes field : List ℕ) → slashes (split field bytes) ≡ length field + 1 + length bytes
+split_size [] field = omega
+split_size (b ∷ rest) field = go (eqb b 47) refl
+    (split_size rest []) (split_size rest (field ++ [ b ]))
+  where
+    go : (test : Bool) → eqb b 47 ≡ test → slashes (split [] rest) ≡ length {A = ℕ} [] + 1 + length rest
+        → slashes (split (field ++ [ b ]) rest) ≡ length (field ++ [ b ]) + 1 + length rest
+        → slashes (split field (b ∷ rest)) ≡ length field + 1 + length (b ∷ rest)
+    go true is one _ =
+        let same : split field (b ∷ rest) ≡ field ∷ split [] rest = grind_qf only is in omega only (ap slashes same, one)
+    go false is _ two =
+        let same : split field (b ∷ rest) ≡ split (field ++ [ b ]) rest = grind_qf only is in
+        omega only (ap slashes same, two, length-append field [ b ])
+
+resolve_size : (fields stack out : List (List ℕ)) → resolve stack fields ≡ Some out → slashes out ≤ slashes stack + slashes fields
+resolve_size [] stack out e = let same : stack ≡ out = cc only e in omega only (ap slashes same)
+resolve_size (field ∷ rest) stack out e =
+    go (is_skipped field) refl (is_parent field) refl (eqb (length stack) 0) refl (λ stack. resolve_size rest stack out)
+  where
+    go : (a : Bool) → is_skipped field ≡ a → (b : Bool) → is_parent field ≡ b → (c : Bool) → eqb (length stack) 0 ≡ c
+        → ((stack : List (List ℕ)) → resolve stack rest ≡ Some out → slashes out ≤ slashes stack + slashes rest)
+        → slashes out ≤ slashes stack + (length field + 1 + slashes rest)
+    go true a _ _ _ _ later = omega only (later stack (grind_qf only (e, a)))
+    go false a true b true c _ = absurd (grind_qf only (e, a, b, c))
+    go false a true b false c later =
+        omega only (later (take (length stack - 1) stack) (grind_qf only (e, a, b, c)), slashes_take (length stack - 1) stack)
+    go false a false b _ _ later = omega only (later (stack ++ [ field ]) (grind_qf only (e, a, b)), slashes_both stack [ field ])
+
+join_size : (parts : List (List ℕ)) → length (join parts) ≤ slashes parts
+join_size [] = omega
+join_size (part ∷ []) = omega
+join_size (part ∷ next ∷ rest) = omega only (join_size (next ∷ rest), length-append part (47 ∷ join (next ∷ rest)))
+
+pub canonical_size : (path : List ℕ) (policy : Policy) → length (eval path policy).1 ≤ length path + 2
+canonical_size path policy = go (resolve [] (split [] path)) refl
+  where
+    go : (found : Option (List (List ℕ))) → resolve [] (split [] path) ≡ found → length (eval path policy).1 ≤ length path + 2
+    go None found = let none : (eval path policy).1 ≡ [] = grind_qf only found in omega only (ap length none)
+    go (Some stack) found =
+        let which : ((eval path policy).1 ≡ []) ⊎ ((eval path policy).1 ≡ canonical stack) = by (is_utf8 path) refl (has_wildcard path) refl _ refl in
+        let whole = resolve_size (split [] path) [] stack found in
+        elim which [
+        | inl none ↦ omega only (ap length none)
+        | inr is ↦ omega only (ap length is, join_size stack, whole, split_size path [], start)
+        ]
+      where
+        start : slashes [] ≡ 0
+        start = refl
+        by : (a : Bool) → is_utf8 path ≡ a → (b : Bool) → has_wildcard path ≡ b
+            → (c : Bool) → (eqb (length path) 0 || not (eqb (get_or path 0 0) 47)) ≡ c
+            → ((eval path policy).1 ≡ []) ⊎ ((eval path policy).1 ≡ canonical stack)
+        by _ _ _ _ true c = inl (grind_qf only c)
+        by false a _ _ false c = inl (grind_qf only (a, c))
+        by true a true b false c = inl (grind_qf only (a, b, c))
+        by true a false b false c = inr (grind_qf only (a, b, c, found))
+
+-- ---- Each operation
+
+file_size : (question : File) → file_within question ≡ true → length (file_answer question).1 ≤ 4098
+unfolding file_within file_answer
+file_size question within =
+    let short : leb (length question.path) 4096 ≡ true = grind_qf only within in
+    let path : length question.path ≤ 4096 = grind only short in
+    let which : ((file_answer question).1 ≡ []) ⊎ ((file_answer question).1 ≡ (eval question.path question.policy).1) =
+      go (is_utf8 question.path) refl (holds_control question.path) refl (denied question.path question.server.words) refl (eqb (eval question.path question.policy).0 0) refl in
+    elim which [
+    | inl none ↦ omega only (ap length none)
+    | inr is ↦ omega only (ap length is, path, canonical_size question.path question.policy)
+    ]
+  where
+    go : (a : Bool) → is_utf8 question.path ≡ a → (h : Bool) → holds_control question.path ≡ h
+        → (b : Bool) → denied question.path question.server.words ≡ b → (c : Bool) → eqb (eval question.path question.policy).0 0 ≡ c
+        → ((file_answer question).1 ≡ []) ⊎ ((file_answer question).1 ≡ (eval question.path question.policy).1)
+    go false a _ _ _ _ _ _ = inl (grind_qf only a)
+    go true a true h _ _ _ _ = inl (grind_qf only (a, h))
+    go true a false h true b _ _ = inl (grind_qf only (a, h, b))
+    go true a false h false b false c = inl (grind_qf only (a, h, b, c))
+    go true a false h false b true c = inr (grind_qf only (a, h, b, c))
+
+raw_size : (size : ℕ) (rest more : Rest) (value : List ℕ) → raw size rest ≡ Some (value, more) → length value ≡ size
+raw_size size rest more value e = go (leb size (length rest.now)) refl
+  where
+    go : (test : Bool) → leb size (length rest.now) ≡ test → length value ≡ size
+    go false is = absurd (grind_qf only (e, is))
+    go true is =
+        let same : take size rest.now ≡ value = grind_qf only (e, is) in
+        let some : size ≤ length rest.now = grind only is in
+        ap length (sym same) ∙ length-take_of_le size rest.now some
+
+id_rows : (rest : Rest) (it : Rows) (more : Rest) → request.rows rest ≡ Some (it, more) → length it.id ≡ 32
+unfolding request.rows
+id_rows rest it more e =
+    let (id, r1, is, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (_, r2, _, e) = then_parts (table r1) _ (it, more) e in
+    let same : id ≡ it.id = cc only e in ap length (sym same) ∙ raw_size 32 rest r1 id is
+
+id_question : (rest : Rest) (it : Question) (more : Rest) → request.question rest ≡ Some (it, more) → length it.id ≡ 32
+unfolding request.question
+id_question rest it more e =
+    let (id, r1, is, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (_, r2, _, e) = then_parts (table r1) _ (it, more) e in
+    let (_, r3, _, e) = then_parts (request.policy r2) _ (it, more) e in
+    let (_, r4, _, e) = then_parts (request.server r3) _ (it, more) e in
+    let (_, r5, _, e) = then_parts (wire.string r4) _ (it, more) e in
+    let (_, r6, _, e) = then_parts (number64 r5) _ (it, more) e in
+    let (_, r7, _, e) = then_parts (list request.ticket r6) _ (it, more) e in
+    let (_, r8, _, e) = then_parts (wire.string r7) _ (it, more) e in
+    let (_, r9, _, e) = then_parts (wire.string r8) _ (it, more) e in
+    let same : id ≡ it.id = cc only e in ap length (sym same) ∙ raw_size 32 rest r1 id is
+
+id_file : (rest : Rest) (it : File) (more : Rest) → request.file rest ≡ Some (it, more) → length it.id ≡ 32
+unfolding request.file
+id_file rest it more e =
+    let (id, r1, is, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (_, r2, _, e) = then_parts (request.policy r1) _ (it, more) e in
+    let (_, r3, _, e) = then_parts (request.server r2) _ (it, more) e in
+    let (_, r4, _, e) = then_parts (wire.string r3) _ (it, more) e in
+    let same : id ≡ it.id = cc only e in ap length (sym same) ∙ raw_size 32 rest r1 id is
+
+id_upload : (rest : Rest) (it : Upload) (more : Rest) → request.upload rest ≡ Some (it, more) → length it.id ≡ 32
+unfolding request.upload
+id_upload rest it more e =
+    let (id, r1, is, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (_, r2, _, e) = then_parts (request.policy r1) _ (it, more) e in
+    let (_, r3, _, e) = then_parts (request.server r2) _ (it, more) e in
+    let (_, r4, _, e) = then_parts (wire.string r3) _ (it, more) e in
+    let (_, r5, _, e) = then_parts (number64 r4) _ (it, more) e in
+    let (_, r6, _, e) = then_parts (list request.ticket r5) _ (it, more) e in
+    let (_, r7, _, e) = then_parts (wire.string r6) _ (it, more) e in
+    let (_, r8, _, e) = then_parts (wire.string r7) _ (it, more) e in
+    let same : id ≡ it.id = cc only e in ap length (sym same) ∙ raw_size 32 rest r1 id is
+
+id_parent : (rest : Rest) (it : Parent) (more : Rest) → request.parent rest ≡ Some (it, more) → length it.id ≡ 32
+unfolding request.parent
+id_parent rest it more e =
+    let (id, r1, is, e) = then_parts (raw 32 rest) _ (it, more) e in
+    let (_, r2, _, e) = then_parts (request.policy r1) _ (it, more) e in
+    let (_, r3, _, e) = then_parts (request.server r2) _ (it, more) e in
+    let (_, r4, _, e) = then_parts (wire.string r3) _ (it, more) e in
+    let (_, r5, _, e) = then_parts (wire.string r4) _ (it, more) e in
+    let same : id ≡ it.id = cc only e in ap length (sym same) ∙ raw_size 32 rest r1 id is
+
+abbrev Good : List ℕ → Type 0
+Good said = (1 ≤ length said) × (length said ≤ 262144)
+
+mod _ {A : Type 0} (reader : Reader A) where
+  -- What a whole payload was read from
+  whole_read : (payload : Rest) (asked : A) → whole reader payload ≡ Some asked → (more : Rest) × (reader payload ≡ Some (asked, more))
+  whole_read payload asked e = go (reader payload) refl
+    where
+      go : (read : Option (A × Rest)) → reader payload ≡ read → (more : Rest) × (reader payload ≡ Some (asked, more))
+      go None is = absurd (grind_qf only (e, is))
+      go (Some (other, more)) is = by more.now refl
+        where
+          by : (left : List ℕ) → more.now ≡ left → (more : Rest) × (reader payload ≡ Some (asked, more))
+          by [] none =
+              let same : other ≡ asked = grind_qf only (e, is, none) in (more, is ∙ ap (λ a. some_ a more) same)
+            where
+              some_ : A → Rest → Option (A × Rest)
+              some_ a more = Some (a, more)
+          by (_ ∷ _) some = absurd (grind_qf only (e, is, some))
+
+  -- A status is one byte. With `OK` the rest has to fit.
+  respond_good : (within bad_table bad_policy bad_server : A → Bool) (next : A → List ℕ) (payload : Rest)
+      → ((asked : A) → whole reader payload ≡ Some asked → within asked ≡ true → bad_table asked ≡ false → bad_policy asked ≡ false
+        → bad_server asked ≡ false → length (next asked) < 262144)
+      → Good (respond reader within bad_table bad_policy bad_server next payload)
+  respond_good within bad_table bad_policy bad_server next payload fits_ = go (whole reader payload) refl
+    where
+      out : List ℕ
+      out = respond reader within bad_table bad_policy bad_server next payload
+      byte_ : (b : ℕ) → out ≡ [ b ] → Good out
+      byte_ b is = (omega only (ap length is), omega only (ap length is))
+      go : (asked : Option A) → whole reader payload ≡ asked → Good out
+      go None is = byte_ 1 (grind_qf only is)
+      go (Some asked) is = by (within asked) refl (bad_table asked) refl (bad_policy asked) refl (bad_server asked) refl
+        where
+          by : (a : Bool) → within asked ≡ a → (b : Bool) → bad_table asked ≡ b → (c : Bool) → bad_policy asked ≡ c
+              → (d : Bool) → bad_server asked ≡ d → Good out
+          by false a _ _ _ _ _ _ = byte_ 3 (grind_qf only (is, a))
+          by true a true b _ _ _ _ = byte_ 4 (grind_qf only (is, a, b))
+          by true a false b true c _ _ = byte_ 5 (grind_qf only (is, a, b, c))
+          by true a false b false c true d = byte_ 6 (grind_qf only (is, a, b, c, d))
+          by true a false b false c false d =
+              let said : out ≡ OK ∷ next asked = grind_qf only (is, a, b, c, d) in
+              (omega only (ap length said), omega only (ap length said, fits_ asked is a b c d))
+
+good_hello : (payload : Rest) → Good (answer_hello payload)
+unfolding answer_hello replicate
+good_hello payload = 
+    respond_good request.hello no_limit has_none has_none has_none
+      (λ _. u16 3 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144 ++ u16 5 ++ [ 0x20, 0x21, 0x22, 0x23, 0x24 ])
+      payload λ _ _ _ _ _ _. omega
+
+good_table : (payload : Rest) → Good (answer_table payload)
+unfolding answer_table
+good_table payload = 
+    respond_good request.rows rows_within (λ asked. is_bad asked.table) has_none has_none
+      (λ asked. asked.id ++ u16 (length asked.table.nodes)) payload λ asked is _ _ _ _.
+        let (more, read) = whole_read request.rows payload asked is in
+        omega only (id_rows payload asked more read, length-append asked.id (u16 (length asked.table.nodes)))
+
+good_file : (payload : Rest) → Good (answer_file payload)
+unfolding answer_file
+good_file payload = 
+    respond_good request.file file_within has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server)
+      (λ asked. asked.id ++ answer_bytes (file_answer asked).0 ++ string (file_answer asked).1) payload λ asked is within _ _ _.
+        let (more, read) = whole_read request.file payload asked is in
+        omega only (id_file payload asked more read, file_size asked within,
+          length-append (asked.id ++ answer_bytes (file_answer asked).0) (string (file_answer asked).1),
+          length-append asked.id (answer_bytes (file_answer asked).0))
+
+good_upload : (payload : Rest) → Good (answer_upload payload)
+unfolding answer_upload
+good_upload payload = 
+    respond_good request.upload upload_within has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server)
+      (λ asked. asked.id ++ answer_bytes (upload_answer asked)) payload λ asked is _ _ _ _.
+        let (more, read) = whole_read request.upload payload asked is in
+        omega only (id_upload payload asked more read, length-append asked.id (answer_bytes (upload_answer asked)))
+
+good_parent : (payload : Rest) → Good (answer_parent payload)
+unfolding answer_parent
+good_parent payload = 
+    respond_good request.parent parent_within has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server)
+      (λ asked. asked.id ++ answer_bytes (parent_answer asked)) payload λ asked is _ _ _ _.
+        let (more, read) = whole_read request.parent payload asked is in
+        omega only (id_parent payload asked more read, length-append asked.id (answer_bytes (parent_answer asked)))
+
+good_decide : (payload : Rest) → Good (answer_decide payload)
+unfolding answer_decide
+good_decide payload = 
+    respond_good request.question question_within (λ asked. is_bad asked.table) (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server)
+      (λ asked. asked.id ++ answer_bytes (decide asked).0 ++ checks_bytes (decide asked).1) payload λ asked is a b c d.
+        let (more, read) = whole_read request.question payload asked is in
+        let accepted : Accepted asked = record { within = a; good_table = b; good_policy = c; good_server = d; effects = whole_small payload asked is } in
+        let (bytes, _, _) = checks_small asked accepted in
+        omega only (id_question payload asked more read, bytes,
+          length-append (asked.id ++ answer_bytes (reply asked)) (checks_bytes (checks asked)), length-append asked.id (answer_bytes (reply asked)))
+
+pub every_answer_fits : EveryAnswerFits
+every_answer_fits [] = (omega, omega)
+every_answer_fits (op ∷ payload) =
+    go (eqb op 0x10) refl (eqb op 0x20) refl (eqb op 0x21) refl (eqb op 0x22) refl (eqb op 0x23) refl (eqb op 0x24) refl
+  where
+    rest : Rest
+    rest = record { now = payload }
+    out : List ℕ
+    out = operation op rest
+    go : (a : Bool) → eqb op 0x10 ≡ a → (b : Bool) → eqb op 0x20 ≡ b → (c : Bool) → eqb op 0x21 ≡ c → (d : Bool) → eqb op 0x22 ≡ d
+        → (e : Bool) → eqb op 0x23 ≡ e → (f : Bool) → eqb op 0x24 ≡ f → Good out
+    go true a _ _ _ _ _ _ _ _ _ _ = let same : answer_hello rest ≡ out = grind_qf only a in subst Good same (good_hello rest)
+    go false a true b _ _ _ _ _ _ _ _ = let same : answer_table rest ≡ out = grind_qf only (a, b) in subst Good same (good_table rest)
+    go false a false b true c _ _ _ _ _ _ = let same : answer_decide rest ≡ out = grind_qf only (a, b, c) in subst Good same (good_decide rest)
+    go false a false b false c true d _ _ _ _ = let same : answer_file rest ≡ out = grind_qf only (a, b, c, d) in subst Good same (good_file rest)
+    go false a false b false c false d true e _ _ =
+        let same : answer_upload rest ≡ out = grind_qf only (a, b, c, d, e) in subst Good same (good_upload rest)
+    go false a false b false c false d false e true f =
+        let same : answer_parent rest ≡ out = grind_qf only (a, b, c, d, e, f) in subst Good same (good_parent rest)
+    go false a false b false c false d false e false f =
+        let same : [ 2 ] ≡ out = grind_qf only (a, b, c, d, e, f) in subst Good same (omega, omega)

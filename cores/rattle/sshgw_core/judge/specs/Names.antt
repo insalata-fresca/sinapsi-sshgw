@@ -1,0 +1,72 @@
+-- The numbers of sections 2 and 9.4 that belong to sections 8 and 9
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, ℕ, ◌+◌, ◌∷◌
+from Rattle.core_types.types use Stop
+
+-- Decisions
+abbrev pub DENY : ℕ
+DENY = 0
+abbrev pub APPROVAL : ℕ
+APPROVAL = 1
+abbrev pub ALLOW : ℕ
+ALLOW = 2
+
+-- Classes. `FORBIDDEN` (3) and `UNKNOWN` (4) are in `core_types`.
+abbrev pub READ : ℕ
+READ = 0
+abbrev pub REVERSIBLE : ℕ
+REVERSIBLE = 1
+abbrev pub IRREVERSIBLE : ℕ
+IRREVERSIBLE = 2
+abbrev pub SECRET : ℕ
+SECRET = 5
+
+-- Codes
+abbrev pub UNDERSTOOD : ℕ
+UNDERSTOOD = 0x00
+abbrev pub CONTROL_CHARACTER : ℕ
+CONTROL_CHARACTER = 0x22
+abbrev pub BAD_DIRECTORY : ℕ
+BAD_DIRECTORY = 0x40
+abbrev pub DIRECTORY_REFUSED : ℕ
+DIRECTORY_REFUSED = 0x41
+abbrev pub SERVER_WORD : ℕ
+SERVER_WORD = 0x42
+abbrev pub PATH_RELATIVE : ℕ
+PATH_RELATIVE = 0x43
+abbrev pub PATH_REFUSED : ℕ
+PATH_REFUSED = 0x44
+abbrev pub WALK_REFUSED : ℕ
+WALK_REFUSED = 0x45
+abbrev pub WRITE_REFUSED : ℕ
+WRITE_REFUSED = 0x46
+abbrev pub WRITE_NOT_LISTED : ℕ
+WRITE_NOT_LISTED = 0x47
+abbrev pub WRITE_IN_DIRECTORY : ℕ
+WRITE_IN_DIRECTORY = 0x48
+abbrev pub UPLOAD_REFUSED : ℕ
+UPLOAD_REFUSED = 0x49
+abbrev pub PARENT_REFUSED : ℕ
+PARENT_REFUSED = 0x4A
+abbrev pub SEVERAL_WRITES : ℕ
+SEVERAL_WRITES = 0x4B
+abbrev pub RUNS_UNASKED : ℕ
+RUNS_UNASKED = 0x4C
+abbrev pub SENDS_BEFORE_WRITE : ℕ
+SENDS_BEFORE_WRITE = 0x4D
+
+-- `stage`, `word` or `ticket` when none is named
+abbrev pub NOTHING : ℕ
+NOTHING = 0xFFFF
+
+abbrev pub stop : (class code detail word : ℕ) → Stop
+stop class code detail word = record { class = class; code = code; detail = detail; word = word }
+
+-- The index of the first entry that passes the test. `i` is the index of the first one of the list.
+abbrev pub first_index : {A : Type 0} → (A → Bool) → (i : ℕ) → List A → Option ℕ
+first_index _ _ [] = None
+first_index test i (x ∷ rest) = cond (test x) (Some i) (first_index test (i + 1) rest)
+
+-- The first problem that there is
+abbrev pub or_else : Option Stop → Option Stop → Option Stop
+or_else None later = later
+or_else (Some first) _ = Some first

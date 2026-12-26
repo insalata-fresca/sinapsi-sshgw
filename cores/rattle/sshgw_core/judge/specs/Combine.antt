@@ -1,0 +1,91 @@
+-- All stages together (section 9.2)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, ltb, ℕ, ◌+◌, ◌||◌, ◌∷◌
+from Rattle.core_judge.specs.Names use
+    ALLOW, APPROVAL, DENY, IRREVERSIBLE, NOTHING, READ, REVERSIBLE, SECRET, SENDS_BEFORE_WRITE, SEVERAL_WRITES, UNDERSTOOD
+from Rattle.core_judge.specs.Stages use class_of, does_send
+from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
+from Rattle.core_types.specs use FORBIDDEN, UNKNOWN
+from Rattle.core_types.types use Reading, Stop
+from native.List use get_elem?
+
+-- A `Verdict` holds `v` with its class, and `d` in the field `stage`.
+abbrev pub nothing_yet : Verdict
+nothing_yet = record { decision = ALLOW; class = READ; stage = NOTHING }
+
+abbrev pub writes : (class : ℕ) → Bool
+writes class = eqb class REVERSIBLE || eqb class IRREVERSIBLE
+
+-- One turn of the loop, for a stage `k` whose class isn't `SECRET`. While `v` isn't `DENY`, its class is `IRREVERSIBLE`
+-- exactly when an earlier stage has that class.
+abbrev pub one_more : Verdict → (k class : ℕ) → Verdict
+one_more v k class =
+    cond (eqb v.decision DENY) v
+      (cond (eqb class FORBIDDEN || eqb class UNKNOWN) (record { decision = DENY; class = class; stage = k })
+        (cond (writes class)
+          (record {
+            decision = APPROVAL;
+            class = cond (eqb class IRREVERSIBLE || eqb v.class IRREVERSIBLE) IRREVERSIBLE REVERSIBLE;
+            stage = k;
+          })
+          v))
+
+-- The loop, from stage `k` on. `SECRET` stops it.
+abbrev pub verdict_of : Verdict → (k : ℕ) → List (Result Reading Stop) → Verdict
+verdict_of v _ [] = v
+verdict_of v k (stage ∷ rest) =
+    cond (eqb (class_of stage) SECRET) (record { decision = DENY; class = SECRET; stage = k })
+      (verdict_of (one_more v k (class_of stage)) (k + 1) rest)
+
+-- The indices of the stages that write
+abbrev pub writers : (k : ℕ) → List (Result Reading Stop) → List ℕ
+writers _ [] = []
+writers k (stage ∷ rest) = cond (writes (class_of stage)) (k ∷ writers (k + 1) rest) (writers (k + 1) rest)
+
+abbrev pub second : List ℕ → Option ℕ
+second [] = None
+second (_ ∷ []) = None
+second (_ ∷ k ∷ _) = Some k
+
+-- The smallest `j` below `d` for which stage `j` sends
+abbrev pub first_sender : (k d : ℕ) → List (Result Reading Stop) → Option ℕ
+first_sender _ _ [] = None
+first_sender k d (stage ∷ rest) =
+    cond (ltb k d) (cond (does_send stage) (Some k) (first_sender (k + 1) d rest)) None
+
+abbrev pub refusal : (class code stage : ℕ) → Answer
+refusal class code stage =
+    record { decision = DENY; class = class; code = code; detail = 0; stage = stage; word = NOTHING; ticket = NOTHING }
+
+-- A stage that isn't refused has `UNDERSTOOD`, 0 and no word, and so has an answer without a `d`.
+abbrev pub understood : Verdict → Answer
+understood v = record {
+  decision = v.decision; class = v.class; code = UNDERSTOOD; detail = 0; stage = v.stage; word = NOTHING;
+  ticket = NOTHING;
+}
+
+-- `code`, `detail` and `word` come from stage `d`.
+unfoldable pub from_stage : Verdict → List (Result Reading Stop) → Answer
+from_stage v judged = elim (get_elem? judged v.stage) [
+  | None ↦ understood v
+  | Some (Ok _) ↦ understood v
+  | Some (Err problem) ↦
+      record {
+        decision = v.decision; class = v.class; code = problem.code; detail = problem.detail; stage = v.stage;
+        word = problem.word; ticket = NOTHING;
+      }
+  ]
+
+-- With `APPROVAL`, first more than one write, then what sends before the write
+unfoldable pub combine : List (Result Reading Stop) → Answer
+combine judged =
+    let v = verdict_of nothing_yet 0 judged in
+    cond (eqb v.decision APPROVAL)
+      (elim (second (writers 0 judged)) [
+        | Some d ↦ refusal FORBIDDEN SEVERAL_WRITES d
+        | None ↦ elim (first_sender 0 v.stage judged) [
+          | Some j ↦ refusal FORBIDDEN SENDS_BEFORE_WRITE j
+          | None ↦ from_stage v judged
+          ]
+      ])
+      (from_stage v judged)

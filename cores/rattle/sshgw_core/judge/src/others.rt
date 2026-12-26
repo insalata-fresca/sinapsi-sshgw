@@ -1,0 +1,119 @@
+//! The questions `file`, `upload` and `parent` (section 9.5).
+
+use crate::tickets::first_ticket;
+use crate::*;
+use core_request::{File, Parent, Upload};
+use core_types::bytes::same;
+use gate_glob::exact;
+use gate_path::{app, denied, eval, up};
+use gate_split::has_control;
+use gate_text::{decode, is_utf8};
+
+const UPLOAD: u8 = 2;
+
+/// An answer that names no stage, no word and no ticket
+fn plain(decision: u8, class: u8, code: u8, detail: u8) -> Answer
+    ensures { result ≡ specs.plain decision class code detail }
+{
+    Answer { decision, class, code, detail, stage: NOTHING, word: NOTHING, ticket: NOTHING }
+}
+
+/// Whether the path is UTF-8 and holds a control character (section 3.1)
+fn holds_control(path: &[u8]) -> bool
+    ensures { result ≡ specs.holds_control path.now }
+{
+    match decode(path) {
+        None => false,
+        Some(scalars) => has_control(&scalars),
+    }
+}
+
+/// `file`, with the canonical path
+pub fn file(question: &File) -> (Answer, Vec<u8>)
+    ensures { result ≡ specs.file_answer question.now }
+{
+    let (verdict, canonical) = eval(&question.path, &question.policy);
+    if !is_utf8(&question.path) {
+        return (plain(DENY, SECRET, PATH_REFUSED, verdict), Vec::new());
+    }
+    if holds_control(&question.path) {
+        return (plain(DENY, UNKNOWN, CONTROL_CHARACTER, 0), Vec::new());
+    }
+    if denied(&question.path, &question.server.words) {
+        return (plain(DENY, FORBIDDEN, SERVER_WORD, 0), Vec::new());
+    }
+    if verdict != 0 {
+        return (plain(DENY, SECRET, PATH_REFUSED, verdict), Vec::new());
+    }
+    (plain(ALLOW, READ, UNDERSTOOD, 0), canonical)
+}
+
+/// The index of the first glob of `uploads` that fits the path
+fn first_upload(globs: &[Vec<u8>], path: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.first_index (λ g. specs.exact g path.now) 0 globs.now }
+    ensures bound { (i : ℕ) → result ≡ Some i → i < length globs.now }
+{
+    let mut i: usize = 0;
+    while i < globs.len() {
+        if exact(&globs[i], path) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn upload(question: &Upload) -> Answer
+    requires { length question.now.server.uploads ≤ 256 }
+    ensures { result ≡ specs.upload_answer question.now }
+{
+    let path = &question.path;
+    if !up(path, &question.policy) {
+        return plain(DENY, FORBIDDEN, UPLOAD_REFUSED, 0);
+    }
+    if denied(path, &question.server.words) {
+        return plain(DENY, FORBIDDEN, SERVER_WORD, 0);
+    }
+    let ticket =
+        first_ticket(&question.tickets, UPLOAD, &question.context, &question.content, path, question.now);
+    if let Some(i) = ticket {
+        return Answer { ticket: i, ..plain(ALLOW, IRREVERSIBLE, UNDERSTOOD, 0) };
+    }
+    if app(path, &question.server.roots, &question.policy) {
+        if let Some(i) = first_upload(&question.server.uploads, path) {
+            return plain(ALLOW, IRREVERSIBLE, RUNS_UNASKED, i as u8);
+        }
+    }
+    plain(APPROVAL, IRREVERSIBLE, UNDERSTOOD, 0)
+}
+
+/// The length of what stands before the last `/`, or 0 if there is none
+fn folder_length(file: &[u8]) -> usize
+    ensures value { take result file.now ≡ specs.folder_of file.now }
+    ensures bound { result ≤ length file.now }
+{
+    let mut n = file.len();
+    while n > 0 {
+        n -= 1;
+        if file[n] == b'/' {
+            return n;
+        }
+    }
+    0
+}
+
+pub fn parent(question: &Parent) -> Answer
+    ensures { result ≡ specs.parent_answer question.now }
+{
+    let file = &question.file;
+    if !app(file, &question.server.roots, &question.policy) {
+        return plain(DENY, FORBIDDEN, PARENT_REFUSED, 0);
+    }
+    if denied(file, &question.server.words) {
+        return plain(DENY, FORBIDDEN, SERVER_WORD, 0);
+    }
+    if !same(&question.parent, file.split_at(folder_length(file)).0) {
+        return plain(DENY, FORBIDDEN, PARENT_REFUSED, 0);
+    }
+    plain(ALLOW, READ, UNDERSTOOD, 0)
+}

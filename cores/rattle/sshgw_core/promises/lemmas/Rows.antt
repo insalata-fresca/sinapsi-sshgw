@@ -1,0 +1,216 @@
+-- Where the arguments of a reading come from: each one from an `Arg` of the table. In a table that isn't bad only a `PATH`
+-- has `TARGET` or `WRITE`, a value `-` is never written, and what writes has an effect.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, min, not, refl, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_bad.specs.Rules use is_bad, option_writes, rule_10, rule_7, writes_without_effect, wrong_arg, wrong_option_arg
+from Rattle.core_bad.specs.Rules use writes as arg_writes
+from Rattle.core_checks.specs.Checks use effect
+from Rattle.core_checks.specs.Lemmas.Lists use any_none, each_both, each_so, in_back, in_front
+from Rattle.core_checks.specs.Promises use
+    Cluster, Fits, Kept, Settles, Use, Words, a_node, a_value, an_operand, an_option, links_of, node_effects, option_effects,
+    options_of
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_kinds.specs.Kinds use fits, is_path
+from Rattle.core_promises.specs.Asked use SmallEffects
+from Rattle.core_reading.specs.Operands use slot_at
+from Rattle.core_reading.specs.Walk use Word
+from Rattle.core_types.specs.Bytes use any, has, same
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Names use FOLDER, PATH, STDIN, TARGET, WRITE
+from Rattle.core_types.types use Arg, Argument, Node, Opt, Reading, Table, Units
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What a use says of the table. A value stands beside the use of its option.
+abbrev pub Fine : (nodes : List Node) → Units → (uses : List Use) → Use → Type 0
+Fine nodes _ _ (a_node _ node) = In node nodes
+Fine nodes _ _ (an_option _ _ o _) = (node : Node) × In node nodes × In o node.options
+Fine nodes units uses (a_value _ _ v arg) =
+    (node : Node) × (o : Opt) × In node nodes × In o node.options × (arg ≡ o.arg) × Fits v arg node units
+    × ((number word : ℕ) × (value : Option Word) × In (an_option number word o value) uses)
+Fine _ _ _ (an_operand _ _) = ⊤
+
+mod _ {nodes : List Node} {units : Units} where
+  -- More uses around it change nothing.
+  fine_in : {uses more : List Use} → ((u : Use) → In u uses → In u more) → (x : Use) → Fine nodes units uses x → Fine nodes units more x
+  fine_in _ (a_node _ _) it = it
+  fine_in _ (an_option _ _ _ _) it = it
+  fine_in wider (a_value _ _ _ _) (node, o, a, b, c, d, (number, word, value, there)) =
+      (node, o, a, b, c, d, (number, word, value, wider _ there))
+  fine_in _ (an_operand _ _) it = it
+
+  later_too : {uses : List Use} (u : Use) (xs : List Use) → Each (Fine nodes units uses) xs → Each (Fine nodes units (u ∷ uses)) xs
+  later_too {uses} u xs = each_so xs (fine_in {uses = uses} {more = u ∷ uses} λ _ there. inr there)
+
+  cluster_fine : {node : Node} {number i j : ℕ} {letters : List ℕ} {next : Option (List ℕ)} {uses : List Use}
+      → In node nodes → Cluster node units number i j letters next uses → Each (Fine nodes units uses) uses
+  cluster_fine _ grammar.Cluster.no_more = tt
+  cluster_fine {node = node} here (grammar.Cluster.letter {uses = uses} o there _ _ more) =
+      ((node, here, there), later_too _ uses (cluster_fine here more))
+  cluster_fine {node = node} here (grammar.Cluster.last_letter o there _ _) = ((node, here, there), tt)
+  cluster_fine {node = node} {number = number} {i = i} here (grammar.Cluster.letter_with v o there _ _ fitting) =
+      ((node, here, there), ((node, o, here, there, refl, fitting, (number, i, _, inl refl)), tt))
+  cluster_fine {node = node} {number = number} {i = i} here (grammar.Cluster.letter_before v o there _ _ _ fitting) =
+      ((node, here, there), ((node, o, here, there, refl, fitting, (number, i, _, inl refl)), tt))
+
+  both_fine : (first uses : List Use) → Each (Fine nodes units first) first → Each (Fine nodes units uses) uses
+      → Each (Fine nodes units (first ++ uses)) (first ++ uses)
+  both_fine first uses a b =
+      each_both first uses (each_so first (fine_in {uses = first} {more = first ++ uses} λ u there. in_front u first uses there) a)
+        (each_so uses (fine_in {uses = uses} {more = first ++ uses} λ u there. in_back u first uses there) b)
+
+  -- `leaf` is `node`, or a later word names it.
+  abbrev pub IsLeaf : (node leaf : Node) → List Use → Type 0
+  IsLeaf node leaf uses = (leaf ≡ node) ⊎ ((word : ℕ) × In (a_node word leaf) uses)
+
+  leaf_later : {node leaf : Node} {uses : List Use} (u : Use) → IsLeaf node leaf uses → IsLeaf node leaf (u ∷ uses)
+  leaf_later _ (inl is) = inl is
+  leaf_later _ (inr (word, there)) = inr (word, inr there)
+
+  leaf_back : {node leaf : Node} (first uses : List Use) → IsLeaf node leaf uses → IsLeaf node leaf (first ++ uses)
+  leaf_back _ _ (inl is) = inl is
+  leaf_back first uses (inr (word, there)) = inr (word, in_back _ first uses there)
+
+  pub words_fine : {number : ℕ} {node leaf : Node} {ended : Bool} {i : ℕ} {words : List (List ℕ)} {uses : List Use}
+      → In node nodes → Words nodes units number node ended i words leaf uses
+      → In leaf nodes × Each (Fine nodes units uses) uses × IsLeaf node leaf uses
+  words_fine here (grammar.Words.the_end _) = (here, tt, inl refl)
+  words_fine here (grammar.Words.subcommand {leaf = leaf} {i = i} {uses = uses} w next _ there _ more) =
+      let (a, b, c) = words_fine there more in
+      (a, (there, later_too _ uses b), elim c [
+        | inl is ↦ inr (i, inl (ap (a_node i) is))
+        | inr (word, in_uses) ↦ inr (word, inr in_uses)
+        ])
+  words_fine here (grammar.Words.operand {uses = uses} w _ more) =
+      let (a, b, c) = words_fine here more in (a, (tt, later_too _ uses b), leaf_later _ c)
+  words_fine here (grammar.Words.dashes _ _ more) = words_fine here more
+  words_fine {node = node} here (grammar.Words.option {uses = uses} o there _ more) =
+      let (a, b, c) = words_fine here more in (a, ((node, here, there), later_too _ uses b), leaf_later _ c)
+  words_fine {number = number} {node = node} {i = i} here (grammar.Words.option_with {uses = uses} o v there _ fitting more) =
+      let (a, b, c) = words_fine here more in
+      (a, ((node, here, there), ((node, o, here, there, refl, fitting, (number, i, _, inl refl)), later_too {uses = a_value i (length o.name + 1) v o.arg ∷ uses} _ uses (later_too (a_value i (length o.name + 1) v o.arg) uses b))),
+        leaf_later {uses = a_value i (length o.name + 1) v o.arg ∷ uses} _ (leaf_later (a_value i (length o.name + 1) v o.arg) c))
+  words_fine {number = number} {node = node} {i = i} here (grammar.Words.option_before {uses = uses} o v there _ _ fitting more) =
+      let (a, b, c) = words_fine here more in
+      (a, ((node, here, there), ((node, o, here, there, refl, fitting, (number, i, _, inl refl)), later_too {uses = a_value (i + 1) 0 v o.arg ∷ uses} _ uses (later_too (a_value (i + 1) 0 v o.arg) uses b))),
+        leaf_later {uses = a_value (i + 1) 0 v o.arg ∷ uses} _ (leaf_later (a_value (i + 1) 0 v o.arg) c))
+  words_fine here (grammar.Words.cluster {first = first} {uses = uses} letters _ derivation more) =
+      let (a, b, c) = words_fine here more in (a, both_fine first uses (cluster_fine here derivation) b, leaf_back first uses c)
+  words_fine here (grammar.Words.cluster_before {first = first} {uses = uses} letters v _ derivation more) =
+      let (a, b, c) = words_fine here more in (a, both_fine first uses (cluster_fine here derivation) b, leaf_back first uses c)
+
+  -- ---- Arguments
+
+  -- The row of an argument: a slot of the last node, or the `Arg` of an option that is used.
+  abbrev pub Row : (uses : List Use) → Argument → Type 0
+  Row uses a =
+      (arg : Arg) × (node : Node) × In node nodes × (a.kind ≡ arg.kind) × (a.flags ≡ arg.flags) × Fits a.value.now arg node units
+      × ((In arg node.slots × ((word : ℕ) × In (a_node word node) uses))
+        ⊎ ((o : Opt) × In o node.options × (arg ≡ o.arg)
+          × ((number word : ℕ) × (value : Option Word) × In (an_option number word o value) uses)))
+
+  item_in : {A : Type 0} (xs : List A) (n : ℕ) (x : A) → get_elem? xs n ≡ Some x → In x xs
+  item_in [] _ _ there = absurd (cc only there)
+  item_in (y ∷ rest) zero x there = inl (sym (cc only there))
+  item_in (y ∷ rest) (suc n) x there = inr (item_in rest n x there)
+
+  slot_in : (slots : List Arg) (x : ℕ) (slot : Arg) → slot_at slots x ≡ Some (record { now = slot }) → In slot slots
+  slot_in slots x slot is = go (get_elem? slots (min x (length slots - 1))) refl
+    where
+      go : (found : Option Arg) → get_elem? slots (min x (length slots - 1)) ≡ found → In slot slots
+      go None found = absurd (grind_qf only (is, found))
+      go (Some other) found =
+          let same : other ≡ slot = grind_qf only (is, found) in
+          item_in slots (min x (length slots - 1)) slot (found ∙ ap Some same)
+
+  pub settled_rows : {leaf : Node} {x : ℕ} {uses : List Use} {arguments : List Argument} (all : List Use)
+      → Settles leaf units x uses arguments → In leaf nodes → ((word : ℕ) × In (a_node word leaf) all)
+      → Each (Fine nodes units all) uses → Each (Row all) arguments
+  settled_rows _ grammar.Settles.none_left _ _ _ = tt
+  settled_rows all (grammar.Settles.skip_node more) a b (_, fine) = settled_rows all more a b fine
+  settled_rows all (grammar.Settles.skip_option more) a b (_, fine) = settled_rows all more a b fine
+  settled_rows all (grammar.Settles.one_value {arg = arg} more) a b ((node, o, here, there, is, fitting, used), fine) =
+      ((arg, node, here, refl, refl, fitting, inr (o, there, is, used)), settled_rows all more a b fine)
+  settled_rows {leaf = leaf} {x = x} all (grammar.Settles.one_operand slot found fitting more) a b (_, fine) =
+      ((slot, leaf, a, refl, refl, fitting, inl (slot_in leaf.slots x slot found, b)), settled_rows all more a b fine)
+
+-- ---- Effects
+
+pub option_effect : (uses : List Use) (number word : ℕ) (o : Opt) (value : Option Word)
+    → In (an_option number word o value) uses → In o.effect (option_effects (options_of uses))
+option_effect [] _ _ _ _ there = absurd there
+option_effect (u ∷ rest) number word o value (inl is) =
+    subst (λ u. In o.effect (option_effects (options_of (u ∷ rest)))) is (inl refl)
+option_effect (a_node _ _ ∷ rest) number word o value (inr there) = option_effect rest number word o value there
+option_effect (an_option _ _ _ _ ∷ rest) number word o value (inr there) = inr (option_effect rest number word o value there)
+option_effect (a_value _ _ _ _ ∷ rest) number word o value (inr there) = option_effect rest number word o value there
+option_effect (an_operand _ _ ∷ rest) number word o value (inr there) = option_effect rest number word o value there
+
+pub node_effect : (uses : List Use) (word : ℕ) (node : Node)
+    → In (a_node word node) uses → In node.effect (node_effects (links_of uses))
+node_effect [] _ _ there = absurd there
+node_effect (u ∷ rest) word node (inl is) = subst (λ u. In node.effect (node_effects (links_of (u ∷ rest)))) is (inl refl)
+node_effect (a_node _ _ ∷ rest) word node (inr there) = inr (node_effect rest word node there)
+node_effect (an_option _ _ _ _ ∷ rest) word node (inr there) = node_effect rest word node there
+node_effect (a_value _ _ _ _ ∷ rest) word node (inr there) = node_effect rest word node there
+node_effect (an_operand _ _ ∷ rest) word node (inr there) = node_effect rest word node there
+
+pub at_in : {A : Type 0} {P : A → Type 0} (xs : List A) → Each P xs → (x : A) → In x xs → P x
+at_in [] _ _ there = absurd there
+at_in {P = P} (y ∷ rest) (here, _) x (inl is) = subst P (sym is) here
+at_in (y ∷ rest) (_, later) x (inr there) = at_in rest later x there
+
+mod _ (nodes : List Node) (units : Units) (small : SmallEffects nodes) where
+  node_small : {all : List Use} (uses : List Use) → Each (Fine nodes units all) uses → Each (λ e. e ≤ 3) (node_effects (links_of uses))
+  node_small [] _ = tt
+  node_small (a_node _ node ∷ rest) (here, fine) = ((at_in nodes small node here).0, node_small rest fine)
+  node_small (an_option _ _ _ _ ∷ rest) (_, fine) = node_small rest fine
+  node_small (a_value _ _ _ _ ∷ rest) (_, fine) = node_small rest fine
+  node_small (an_operand _ _ ∷ rest) (_, fine) = node_small rest fine
+
+  option_small : {all : List Use} (uses : List Use) → Each (Fine nodes units all) uses → Each (λ e. e ≤ 3) (option_effects (options_of uses))
+  option_small [] _ = tt
+  option_small (a_node _ _ ∷ rest) (_, fine) = option_small rest fine
+  option_small (an_option _ _ o _ ∷ rest) ((node, here, there), fine) =
+      (at_in node.options (at_in nodes small node here).1 o there, option_small rest fine)
+  option_small (a_value _ _ _ _ ∷ rest) (_, fine) = option_small rest fine
+  option_small (an_operand _ _ ∷ rest) (_, fine) = option_small rest fine
+
+  pub all_small : {all : List Use} (uses : List Use) → Each (Fine nodes units all) uses
+      → Each (λ e. e ≤ 3) (node_effects (links_of uses) ++ option_effects (options_of uses))
+  all_small uses fine = each_both (node_effects (links_of uses)) (option_effects (options_of uses)) (node_small uses fine) (option_small uses fine)
+
+-- ---- A reading of a table that isn't bad
+
+pub record FromRows (table : Table) (units : Units) (reading : Reading) : Type 0 where
+  pub uses : List Use
+  pub fine : Each (Fine table.nodes units uses) uses
+  pub rows : Each (Row {nodes = table.nodes} {units = units} uses) reading.arguments
+
+pub from_rows : (table : Table) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
+    → (it : Kept table units stage pos reading) → Each (Fine table.nodes units it.uses) it.uses
+      × Each (Row {nodes = table.nodes} {units = units} it.uses) reading.arguments
+from_rows table units stage pos reading it =
+    let read = it.is_read in
+    let (leaf_in, fine, is_leaf) = words_fine read.in_table read.words in
+    let all : Each (Fine table.nodes units (a_node 0 read.node ∷ read.later)) (a_node 0 read.node ∷ read.later) =
+      (read.in_table, each_so read.later (fine_in {uses = read.later} {more = a_node 0 read.node ∷ read.later} λ _ there. inr there) fine) in
+    let named : (word : ℕ) × In (a_node word it.leaf) (a_node 0 read.node ∷ read.later) = elim is_leaf [
+      | inl is ↦ (0, inl (ap (a_node 0) is))
+      | inr (word, there) ↦ (word, inr there)
+      ] in
+    let fine_uses = subst (λ uses. Each (Fine table.nodes units uses) uses) (sym read.is_uses) all in
+    let named_uses = subst (λ uses. (word : ℕ) × In (a_node word it.leaf) uses) (sym read.is_uses) named in
+    (fine_uses, settled_rows it.uses it.settles leaf_in named_uses fine_uses)
+
+pub effect_small : (table : Table) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
+    → SmallEffects table.nodes → Kept table units stage pos reading → effect reading ≤ 3
+effect_small table units stage pos reading small it =
+    let (fine, _) = from_rows table units stage pos reading it in
+    let effects = all_small table.nodes units small it.uses fine in
+    at_in _ (subst (λ chain. Each (λ e. e ≤ 3) (node_effects chain ++ option_effects reading.uses)) (sym it.chain)
+      (subst (λ uses. Each (λ e. e ≤ 3) (node_effects (links_of it.uses) ++ option_effects uses)) (sym it.options) effects))
+      (effect reading) it.is_an_effect

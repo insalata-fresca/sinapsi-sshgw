@@ -1,0 +1,91 @@
+-- Options (section 7.3). `i` is the word that spells the option, and `next` is the word after it, if there is one.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true, ℕ, ◌&&◌, ◌+◌,
+    ◌++◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_kinds.specs use fits
+from Rattle.core_reading.specs.Walk use Word, add_use, and_then, one, unknown
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_types.specs use
+    ATTACHED, BAD_ARGUMENT, DASH, MISSING_VALUE, NONE, OPTIONAL, OPTION_LIKE_VALUE, REPEATABLE, REPEATED_OPTION,
+    SEPARATE, STDIN, UNEXPECTED_VALUE, UNKNOWN_OPTION, VALUE_FORM, any, has, is_empty, same, starts_with
+from Rattle.core_types.types use Arg, Opt, Stop, Units, Used
+
+-- The option with this name. In a table that isn't bad there is at most one.
+abbrev pub find_option : List ℕ → List Opt → Option (RefValue Opt)
+find_option _ [] = None
+find_option name (o ∷ rest) = cond (same o.name name) (Some (record { now = o })) (find_option name rest)
+
+abbrev pub was_used : (node : ℕ) (name : List ℕ) → List Used → Bool
+was_used node name = any λ u. eqb u.node node && same u.name.now name
+
+-- `o` was already used on this node and lacks `REPEATABLE`.
+unfoldable pub is_repeated : Walk → Opt → Bool
+is_repeated walk o = not (has o.flags REPEATABLE) && was_used (length walk.chain) o.name walk.uses
+
+-- **Check of the value.** The value `v` is the end of word `at` from byte `start` on.
+unfoldable pub take_value :
+    Walk → Units → (i : ℕ) → RefValue Opt → (at start : ℕ) → (v : Word) → Result Walk Stop
+take_value walk units i o at start v =
+    cond (fits v.now o.now.arg (has walk.node.now.flags STDIN) units)
+      (Ok (record (add_use walk i o (Some v)) {
+        values = walk.values ++ [
+            record {
+              word = at;
+              start = start;
+              value = v;
+              role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags });
+            },
+          ];
+      }))
+      (Err (unknown BAD_ARGUMENT 0 at))
+
+-- **Separate value**
+unfoldable pub separate_value : Walk → Units → (i : ℕ) → RefValue Opt → (next : Option Word) → Result Taken Stop
+separate_value walk units i o next = elim next [
+  | None ↦ Err (unknown MISSING_VALUE 0 i)
+  | Some v ↦
+      cond (leb 2 (length v.now) && (starts_with 45 v.now && not (has o.now.arg.flags DASH)))
+        (Err (unknown OPTION_LIKE_VALUE 0 (i + 1)))
+        (and_then (take_value walk units i o (i + 1) 0 v) λ walk. Ok (record { walk = walk; two = true }))
+  ]
+
+-- Long form 5, and point 4 of the cluster form when `rest` is empty
+unfoldable pub no_attached : Walk → Units → (i : ℕ) → RefValue Opt → (next : Option Word) → Result Taken Stop
+no_attached walk units i o next =
+    cond (eqb o.now.mode NONE || eqb o.now.mode OPTIONAL) (Ok (one (add_use walk i o None)))
+      (cond (eqb o.now.mode ATTACHED) (Err (unknown MISSING_VALUE 0 i)) (separate_value walk units i o next))
+
+-- The index of the first `=`, or the length if there is none. The first byte is number `at`.
+abbrev pub equals_sign : List ℕ → (at : ℕ) → ℕ
+equals_sign [] at = at
+equals_sign (x ∷ rest) at = cond (eqb x 61) at (equals_sign rest (at + 1))
+
+-- **Long form**
+unfoldable pub long_option : Walk → Units → (i : ℕ) → (w : Word) → (next : Option Word) → Result Taken Stop
+long_option walk units i w next =
+    let at = equals_sign w.now 0 in
+    elim (find_option (take at w.now) walk.node.now.options) [
+    | None ↦ Err (unknown UNKNOWN_OPTION 0 i)
+    | Some o ↦
+        cond (is_repeated walk o.now) (Err (unknown REPEATED_OPTION 0 i))
+          (cond (eqb at (length w.now)) (no_attached walk units i o next)
+            (cond (eqb o.now.mode NONE) (Err (unknown UNEXPECTED_VALUE 0 i))
+              (cond (eqb o.now.mode SEPARATE) (Err (unknown VALUE_FORM 0 i))
+                (and_then (take_value walk units i o i (at + 1) (record { now = drop (at + 1) w.now }))
+                  λ walk. Ok (one walk)))))
+    ]
+
+-- **Cluster form.** `letters` are the bytes of the word from number `j` on.
+abbrev pub cluster : Walk → Units → (i j : ℕ) → (letters : List ℕ) → (next : Option Word) → Result Taken Stop
+cluster walk _ _ _ [] _ = Ok (one walk)
+cluster walk units i j (c ∷ rest) next =
+    elim (find_option [ 45, c ] walk.node.now.options) [
+    | None ↦ Err (unknown UNKNOWN_OPTION c i)
+    | Some o ↦
+        cond (is_repeated walk o.now) (Err (unknown REPEATED_OPTION 0 i))
+          (cond (eqb o.now.mode NONE) (cluster (add_use walk i o None) units i (j + 1) rest next)
+            (cond (is_empty rest) (no_attached walk units i o next)
+              (cond (eqb o.now.mode SEPARATE || starts_with 61 rest) (Err (unknown VALUE_FORM 0 i))
+                (and_then (take_value walk units i o i (j + 1) (record { now = rest })) λ walk. Ok (one walk)))))
+    ]

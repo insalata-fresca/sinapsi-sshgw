@@ -1,0 +1,36 @@
+-- The language of a pattern, as section 6.2 says it: there is a way to cut the value.
+from RattleGenerated.Prelude use Bool, List, [], ℕ, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, length
+from Rattle.core_types.specs use DIGIT, In, LOWER, UPPER, between, has
+from Rattle.core_types.types use Part, Repeat
+from Rattle.core_types.types.Repeat use AnyNumber, Maybe, Once, OneOrMore
+
+-- `LOWER` is `a-z`, `UPPER` is `A-Z`, `DIGIT` is `0-9`.
+abbrev pub in_class : (class c : ℕ) → Bool
+in_class class c =
+    (has class LOWER && between 97 c 122) || ((has class UPPER && between 65 c 90) || (has class DIGIT && between 48 c 57))
+
+-- An item is `lead ++ x`, where `x` is one of the words, or one byte of the class or of `bytes`.
+abbrev pub IsItem : Part → List ℕ → Type 0
+IsItem part piece =
+    (x : List ℕ) × (piece ≡ part.lead ++ x)
+      × (In x part.words ⊎ ((c : ℕ) × (x ≡ [ c ]) × ((in_class part.class c ≡ true) ⊎ In c part.bytes)))
+
+-- Any number of items, one after the other
+pub data Items (part : Part) : List ℕ → Type 0 where
+  no_more : {v : List ℕ} → v ≡ [] → Items part v
+  one_more : {a b v : List ℕ} → v ≡ a ++ b → IsItem part a → Items part b → Items part v
+
+abbrev pub StandsFor : Part → Repeat → List ℕ → Type 0
+StandsFor part Once piece = IsItem part piece
+StandsFor part Maybe piece = (piece ≡ []) ⊎ IsItem part piece
+StandsFor part AnyNumber piece = Items part piece
+StandsFor part OneOrMore piece = (a b : List ℕ) × (piece ≡ a ++ b) × IsItem part a × Items part b
+
+-- One piece for each part, in order
+abbrev pub InLanguage : List Part → List ℕ → Type 0
+InLanguage [] v = v ≡ []
+InLanguage (part ∷ rest) v =
+    (a b : List ℕ) × (v ≡ a ++ b) × StandsFor part part.repeat a × InLanguage rest b
+
+abbrev pub IsPattern : List Part → List ℕ → Type 0
+IsPattern parts v = (length v ≤ 1024) × InLanguage parts v

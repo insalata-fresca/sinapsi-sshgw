@@ -1,0 +1,60 @@
+-- What longer lists can do (the part of promise Q5 that these functions carry).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_path.types use Policy
+use Rattle.gate_text.specs as text
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_path.specs.Eval use eval
+from Rattle.gate_path.specs.Places use app, hidden, up
+
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In x [] = ⊥
+In x (y ∷ rest) = (x ≡ y) ⊎ In x rest
+
+-- Every entry of the first list is in the second one.
+abbrev pub Within : (few many : List (List ℕ)) → Type 0
+Within few many = (x : List ℕ) → In x few → In x many
+
+-- `new` has the entries of `old` and perhaps more in the lists that refuse, and no new ones in the lists that allow.
+-- `allow` may lose entries as long as another one is left.
+pub record Stricter (old new : Policy) : Type 0 where
+  pub protected : Within old.protected new.protected
+  pub global_deny : Within old.global_deny new.global_deny
+  pub deny : Within old.deny new.deny
+  pub no_write : Within old.no_write new.no_write
+  pub no_upload : Within old.no_upload new.no_upload
+  pub safe : Within new.safe old.safe
+  pub global_allow : Within new.global_allow old.global_allow
+  pub writable : Within new.writable old.writable
+  pub allow : Within new.allow old.allow
+  pub allow_kept : eqb (length new.allow) 0 ≡ eqb (length old.allow) 0
+
+-- What the stricter policy lets pass, the old one lets pass too.
+abbrev pub EvalNarrows : Type 0
+EvalNarrows = (old new : Policy) → Stricter old new → (p : List ℕ) → (eval p new).0 ≡ 0 → (eval p old).0 ≡ 0
+
+abbrev pub HiddenNarrows : Type 0
+HiddenNarrows = (old new : Policy) → Stricter old new → (p : List ℕ) → hidden p new ≡ false → hidden p old ≡ false
+
+abbrev pub UpNarrows : Type 0
+UpNarrows = (old new : Policy) → Stricter old new → (p : List ℕ) → up p new ≡ true → up p old ≡ true
+
+abbrev pub AppNarrows : Type 0
+AppNarrows = (old new : Policy) → Stricter old new → (p : List ℕ) (roots : List (List ℕ)) →
+  app p roots new ≡ true → app p roots old ≡ true
+
+-- The simplest case: entries added to `protected`, `globalDeny` and `deny`, and nothing else changed.
+abbrev pub longer : Policy → (protected global_deny deny : List (List ℕ)) → Policy
+longer policy protected global_deny deny = record policy {
+  protected = policy.protected ++ protected;
+  global_deny = policy.global_deny ++ global_deny;
+  deny = policy.deny ++ deny;
+}
+
+abbrev pub LongerIsStricter : Type 0
+LongerIsStricter = (policy : Policy) (protected global_deny deny : List (List ℕ)) →
+  Stricter policy (longer policy protected global_deny deny)

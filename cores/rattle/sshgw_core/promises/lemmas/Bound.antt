@@ -1,0 +1,675 @@
+-- The numbers `stage`, `word` and `ticket` fit two bytes: `word` is the index of a word of the stage, or 0xFFFF.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, not, refl, take, true, ℕ, ⊤, ◌&&◌,
+    ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs.Checks use
+    earlier, forbidden_node, forbidden_use, forbidden_word, problem, read_stage, recurses, walk_problem
+from Rattle.core_checks.specs.Lemmas.Grammar use stage_reads, values_of
+from Rattle.core_checks.specs.Lemmas.Kept use kept, read_parts, understood_parts
+from Rattle.core_checks.specs.Lemmas.Lists use each_both, each_so
+from Rattle.core_checks.specs.Promises use
+    Cluster, IsEnd, Kept, Use, Words, a_node, a_value, an_operand, an_option, links_of, options_of
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_judge.specs.Approvals use COMMAND, approve, first_ticket, run_of, ticket_covers, unasked, with_ticket
+from Rattle.core_judge.specs.Combine use
+    combine, first_sender, from_stage, nothing_yet, one_more, refusal, second, understood, verdict_of, writers, writes
+from Rattle.core_judge.specs.Decide use decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, NOTHING, SECRET, SENDS_BEFORE_WRITE, SEVERAL_WRITES, first_index
+from Rattle.core_judge.specs.Paths use full_path, is_judged, path_problem, paths_problem, place_problem
+from Rattle.core_judge.specs.Stages use class_of, does_send, judge_stage, judge_stages, units_of
+from Rattle.core_judge.specs.Writes use write_problem
+from Rattle.core_judge.types use Answer, Check, verdict-Verdict as Verdict
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, reply
+from Rattle.core_promises.specs.Size use NumbersFit
+from Rattle.core_promises.specs.Lemmas.Allowed use below_length, few_tickets, found_index, in_list
+from Rattle.core_promises.specs.Lemmas.Decided use decide_with, reply_is
+from Rattle.core_promises.specs.Lemmas.LeftOut use decide_early, decide_unread
+from Rattle.core_promises.specs.Lemmas.Stages use stage_of
+from Rattle.core_promises.specs.Lemmas.Size use words_of_stage
+from Rattle.core_promises.specs.Lemmas.Together use text_of
+from Rattle.core_promises.specs.Lemmas.Verdict use Judged, writers_are
+from Rattle.core_reading.specs.Operands use
+    argument, count_operands, fills_first, is_operand, operand_at, operands, settle, slot_at
+from Rattle.core_reading.specs.Options use
+    cluster, equals_sign, find_option, long_option, no_attached, separate_value, take_value
+from Rattle.core_reading.specs.Reading use partners, read
+from Rattle.core_reading.specs.Walk use Word, add_use, and_then, no_word, start
+from Rattle.core_reading.specs.Words use
+    dashes, dir_allowed, find_node, finish, one_word, option_word, step, subcommand, verb_name, walk_stage, walk_words
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_request.types use Question, Server
+from Rattle.core_types.specs.Bytes use after_first, has
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Names use FORBIDDEN, STDIN, UNKNOWN
+from Rattle.core_types.types use Arg, Argument, Link, Node, Opt, Reading, Stop, Table, Units, Used
+from Rattle.core_kinds.specs.Kinds use fits
+from Rattle.gate_net.specs.Net use net, net_from, net_word
+from Rattle.gate_path.specs.Eval use eval
+from Rattle.gate_path.specs.Names use denied
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.specs.Words use is_too_large, read_command, word_count
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Fits_two : ℕ → Type 0
+Fits_two n = n ≤ 65535
+
+-- ---- Stops of a reading at word `i`
+
+take_word : (walk : Walk) (units : Units) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word) (stop : Stop)
+    → take_value walk units i o at start v ≡ Err stop → stop.word ≡ at
+unfolding take_value
+take_word walk units i o at start v stop e = grind_qf
+
+mod _ (units : Units) (i : ℕ) (small : i < 65535) where
+  at_i : (stop : Stop) → stop.word ≡ i → Fits_two stop.word
+  at_i stop is = omega only (is, small)
+
+  separate_word : (walk : Walk) (o : RefValue Opt) (next : Option Word) (stop : Stop)
+      → separate_value walk units i o next ≡ Err stop → Fits_two stop.word
+  unfolding separate_value
+  separate_word walk o None stop e = let is : stop.word ≡ i = grind_qf only e in at_i stop is
+  separate_word walk o (Some v) stop e = go (take_value walk units i o (i + 1) 0 v) refl
+    where
+      next_ : stop.word ≡ i + 1 → Fits_two stop.word
+      next_ is = omega only (is, small)
+      go : (took : Result Walk Stop) → take_value walk units i o (i + 1) 0 v ≡ took → Fits_two stop.word
+      go (Err other) took =
+          let one = take_word walk units i o (i + 1) 0 v other took in
+          let is : stop.word ≡ i + 1 = grind_qf only (e, took, one) in next_ is
+      go (Ok _) took = let is : stop.word ≡ i + 1 = grind_qf only (e, took) in next_ is
+
+  ending_word : (walk : Walk) (o : RefValue Opt) (next : Option Word) (stop : Stop)
+      → no_attached walk units i o next ≡ Err stop → Fits_two stop.word
+  unfolding no_attached
+  ending_word walk o next stop e = go (separate_value walk units i o next) refl
+    where
+      go : (result : Result Taken Stop) → separate_value walk units i o next ≡ result → Fits_two stop.word
+      go (Ok _) is = let same : stop.word ≡ i = grind_qf only (e, is) in at_i stop same
+      go (Err other) is =
+          let bound = separate_word walk o next other is in
+          let which : (stop.word ≡ i) ⊎ (stop.word ≡ other.word) = grind_qf only (e, is) in
+          elim which [ inl same ↦ at_i stop same | inr same ↦ omega only (same, bound) ]
+
+  long_word : (walk : Walk) (w : Word) (next : Option Word) (stop : Stop)
+      → long_option walk units i w next ≡ Err stop → Fits_two stop.word
+  unfolding long_option
+  long_word walk w next stop e = by_option (find_option (take (equals_sign w.now 0) w.now) walk.node.now.options) refl
+    where
+      by_option : (found : Option (RefValue Opt)) → find_option (take (equals_sign w.now 0) w.now) walk.node.now.options ≡ found → Fits_two stop.word
+      by_option None found = let same : stop.word ≡ i = grind_qf only (e, found) in at_i stop same
+      by_option (Some o) found =
+          by (take_value walk units i o i (equals_sign w.now 0 + 1) (record { now = drop (equals_sign w.now 0 + 1) w.now })) refl
+            (no_attached walk units i o next) refl
+        where
+          by : (took : Result Walk Stop)
+              → take_value walk units i o i (equals_sign w.now 0 + 1) (record { now = drop (equals_sign w.now 0 + 1) w.now }) ≡ took
+              → (last : Result Taken Stop) → no_attached walk units i o next ≡ last → Fits_two stop.word
+          by (Err other) took (Err third) is =
+              let one = take_word walk units i o i _ _ other took in
+              let bound = ending_word walk o next third is in
+              let which : (stop.word ≡ i) ⊎ (stop.word ≡ third.word) = grind_qf only (e, found, took, one, is) in
+              elim which [ inl same ↦ at_i stop same | inr same ↦ omega only (same, bound) ]
+          by (Err other) took (Ok _) is =
+              let one = take_word walk units i o i _ _ other took in
+              let same : stop.word ≡ i = grind_qf only (e, found, took, one, is) in at_i stop same
+          by (Ok _) took (Err third) is =
+              let bound = ending_word walk o next third is in
+              let which : (stop.word ≡ i) ⊎ (stop.word ≡ third.word) = grind_qf only (e, found, took, is) in
+              elim which [ inl same ↦ at_i stop same | inr same ↦ omega only (same, bound) ]
+          by (Ok _) took (Ok _) is = let same : stop.word ≡ i = grind_qf only (e, found, took, is) in at_i stop same
+
+  cluster_word : (letters : List ℕ) (walk : Walk) (j : ℕ) (next : Option Word) (stop : Stop)
+      → cluster walk units i j letters next ≡ Err stop → Fits_two stop.word
+  cluster_word [] walk j next stop e = absurd (cc only e)
+  cluster_word (c ∷ rest) walk j next stop e =
+      by_option (λ walk j. cluster_word rest walk j next stop) (find_option [ 45, c ] walk.node.now.options) refl
+    where
+      by_option : ((walk : Walk) (j : ℕ) → cluster walk units i j rest next ≡ Err stop → Fits_two stop.word)
+          → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found → Fits_two stop.word
+      by_option _ None found = let same : stop.word ≡ i = grind_qf only (e, found) in at_i stop same
+      by_option later (Some o) found =
+          by (take_value walk units i o i (j + 1) (record { now = rest })) refl (no_attached walk units i o next) refl
+            (cluster (add_use walk i o None) units i (j + 1) rest next) refl
+        where
+          by : (took : Result Walk Stop) → take_value walk units i o i (j + 1) (record { now = rest }) ≡ took
+              → (last : Result Taken Stop) → no_attached walk units i o next ≡ last
+              → (more : Result Taken Stop) → cluster (add_use walk i o None) units i (j + 1) rest next ≡ more → Fits_two stop.word
+          by took is_took last is_last more is_more =
+              let which : (stop.word ≡ i) ⊎ ((took ≡ Err stop) ⊎ ((last ≡ Err stop) ⊎ (more ≡ Err stop))) =
+                grind_qf only (e, found, is_took, is_last, is_more) in
+              elim which [
+              | inl same ↦ at_i stop same
+              | inr which ↦ elim which [
+                | inl same ↦ at_i stop (take_word walk units i o i (j + 1) (record { now = rest }) stop (is_took ∙ same))
+                | inr which ↦ elim which [
+                  | inl same ↦ ending_word walk o next stop (is_last ∙ same)
+                  | inr same ↦ later (add_use walk i o None) (j + 1) (is_more ∙ same)
+                  ]
+                ]
+              ]
+
+  option_word_ : (walk : Walk) (w : Word) (next : Option Word) (stop : Stop)
+      → option_word walk units i w next ≡ Err stop → Fits_two stop.word
+  unfolding option_word
+  option_word_ walk w next stop e =
+      let which : (stop.word ≡ i) ⊎ ((long_option walk units i w next ≡ Err stop) ⊎ (cluster walk units i 1 (after_first w.now) next ≡ Err stop)) =
+        grind_qf only e in
+      elim which [
+      | inl same ↦ at_i stop same
+      | inr which ↦ elim which [
+        | inl is ↦ long_word walk w next stop is
+        | inr is ↦ cluster_word (after_first w.now) walk 1 next stop is
+        ]
+      ]
+
+  dashes_word : (walk : Walk) (stop : Stop) → one_word (dashes walk i) ≡ Err stop → stop.word ≡ i
+  unfolding dashes
+  dashes_word walk stop e = grind_qf only e
+
+  subcommand_word : (nodes : List Node) (walk : Walk) (w : List ℕ) (stop : Stop) → one_word (subcommand nodes walk i w) ≡ Err stop → stop.word ≡ i
+  unfolding subcommand
+  subcommand_word nodes walk w stop e = grind_qf only e
+
+  step_word : (nodes : List Node) (walk : Walk) (w : Word) (next : Option Word) (stop : Stop)
+      → step nodes units walk i w next ≡ Err stop → Fits_two stop.word
+  unfolding step
+  step_word nodes walk w next stop e =
+      let which : (one_word (dashes walk i) ≡ Err stop) ⊎ ((option_word walk units i w next ≡ Err stop) ⊎ (one_word (subcommand nodes walk i w.now) ≡ Err stop)) =
+        grind_qf only e in
+      elim which [
+      | inl is ↦ at_i stop (dashes_word walk stop is)
+      | inr which ↦ elim which [
+        | inl is ↦ option_word_ walk w next stop is
+        | inr is ↦ at_i stop (subcommand_word nodes walk w.now stop is)
+        ]
+      ]
+
+words_word : (nodes : List Node) (units : Units) (words : List (List ℕ)) (walk : Walk) (i : ℕ) (stop : Stop) → i + length words ≤ 65535
+    → walk_words nodes units walk i words ≡ Err stop → Fits_two stop.word
+words_word _ _ [] _ _ _ _ e = absurd (cc only e)
+words_word nodes units (w ∷ []) walk i stop few e =
+    step_word units i (omega only few) nodes walk (record { now = w }) None stop (go (step nodes units walk i (record { now = w }) None) refl)
+  where
+    go : (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) None ≡ stepped
+        → step nodes units walk i (record { now = w }) None ≡ Err stop
+    go (Err other) stepped = let same : other ≡ stop = grind_qf only (e, stepped) in stepped ∙ ap (λ s. err s) same
+      where
+        err : Stop → Result Taken Stop
+        err s = Err s
+    go (Ok _) stepped = absurd (grind_qf only (e, stepped))
+words_word nodes units (w ∷ x ∷ rest) walk i stop few e =
+    go (λ walk. words_word nodes units rest walk (i + 2) stop (omega only few)) (λ walk. words_word nodes units (x ∷ rest) walk (i + 1) stop (omega only few))
+      (step nodes units walk i (record { now = w }) (Some (record { now = x }))) refl
+  where
+    go : ((walk : Walk) → walk_words nodes units walk (i + 2) rest ≡ Err stop → Fits_two stop.word)
+        → ((walk : Walk) → walk_words nodes units walk (i + 1) (x ∷ rest) ≡ Err stop → Fits_two stop.word)
+        → (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) (Some (record { now = x })) ≡ stepped → Fits_two stop.word
+    go _ _ (Err other) stepped =
+        let same : other ≡ stop = grind_qf only (e, stepped) in
+        step_word units i (omega only few) nodes walk (record { now = w }) (Some (record { now = x })) stop (stepped ∙ ap (λ s. err s) same)
+      where
+        err : Stop → Result Taken Stop
+        err s = Err s
+    go two_later one_later (Ok taken) stepped = by_two taken.two refl
+      where
+        by_two : (two : Bool) → taken.two ≡ two → Fits_two stop.word
+        by_two true two = two_later taken.walk (grind_qf only (e, stepped, two))
+        by_two false two = one_later taken.walk (grind_qf only (e, stepped, two))
+
+stage_word : (table : Table) (stage : List (List ℕ)) (units : Units) (stop : Stop) → length stage ≤ 65535
+    → walk_stage table stage units ≡ Err stop → Fits_two stop.word
+unfolding walk_stage finish
+stage_word table [] units stop _ e = let same : stop.word ≡ 0 = grind_qf only e in omega only same
+stage_word table (w ∷ rest) units stop few e = by_node (find_node [ verb_name [] w ] table.nodes) refl
+  where
+    first : stop.word ≡ 0 → Fits_two stop.word
+    first same = omega only same
+    by_node : (found : Option (RefValue Node)) → find_node [ verb_name [] w ] table.nodes ≡ found → Fits_two stop.word
+    by_node None found = let same : stop.word ≡ 0 = grind_qf only (e, found) in first same
+    by_node (Some node) found = by_words (walk_words table.nodes units (start node) 1 rest) refl
+      where
+        by_words : (walked : Result Walk Stop) → walk_words table.nodes units (start node) 1 rest ≡ walked → Fits_two stop.word
+        by_words (Err other) walked =
+            let bound = words_word table.nodes units rest (start node) 1 other (omega only few) walked in
+            let which : (stop.word ≡ 0) ⊎ (stop.word ≡ other.word) = grind_qf only (e, found, walked) in
+            elim which [ inl same ↦ first same | inr same ↦ omega only (same, bound) ]
+        by_words (Ok walk) walked =
+            let which : (stop.word ≡ 0) ⊎ (stop.word ≡ 65535) = grind_qf only (e, found, walked) in
+            elim which [ inl same ↦ first same | inr same ↦ omega only same ]
+
+-- ---- The words that a reading names
+
+abbrev use_word : Use → ℕ
+use_word (a_node word _) = word
+use_word (an_option _ word _ _) = word
+use_word (a_value word _ _ _) = word
+use_word (an_operand word _) = word
+
+abbrev Below : (n : ℕ) → List Use → Type 0
+Below n = Each λ u. use_word u < n
+
+below_more : {n m : ℕ} (uses : List Use) → n ≤ m → Below n uses → Below m uses
+below_more uses less = each_so uses λ _ below. omega only (less, below)
+
+cluster_below : {node : Node} {units : Units} {number i j : ℕ} {letters : List ℕ} {next : Option (List ℕ)} {first : List Use}
+    → Cluster node units number i j letters next first → (n : ℕ) → (elim next [ None ↦ i < n | Some _ ↦ i + 1 < n ]) → Below n first
+cluster_below grammar.Cluster.no_more _ _ = tt
+cluster_below {next = next} (grammar.Cluster.letter _ _ _ _ more) n less = (here next less, cluster_below more n less)
+  where
+    here : {i : ℕ} (next : Option (List ℕ)) → (elim next [ None ↦ i < n | Some _ ↦ i + 1 < n ]) → i < n
+    here None less = less
+    here (Some _) less = omega only less
+cluster_below (grammar.Cluster.last_letter _ _ _ _) _ less = (less, tt)
+cluster_below (grammar.Cluster.letter_with _ _ _ _ _ _) _ less = (less, (less, tt))
+cluster_below (grammar.Cluster.letter_before _ _ _ _ _ _ _) _ less = (omega only less, (less, tt))
+
+words_below : {nodes : List Node} {units : Units} {number : ℕ} {node leaf : Node} {ended : Bool} {i : ℕ} {words : List (List ℕ)} {uses : List Use}
+    → Words nodes units number node ended i words leaf uses → Below (i + length words) uses
+words_below (grammar.Words.the_end _) = tt
+words_below (grammar.Words.subcommand {uses = uses} _ _ _ _ _ more) = (omega, below_more uses omega (words_below more))
+words_below (grammar.Words.operand {uses = uses} _ _ more) = (omega, below_more uses omega (words_below more))
+words_below {uses = uses} (grammar.Words.dashes _ _ more) = below_more uses omega (words_below more)
+words_below (grammar.Words.option {uses = uses} _ _ _ more) = (omega, below_more uses omega (words_below more))
+words_below (grammar.Words.option_with {uses = uses} _ _ _ _ _ more) = (omega, (omega, below_more uses omega (words_below more)))
+words_below (grammar.Words.option_before {uses = uses} _ _ _ _ _ _ more) = (omega, (omega, below_more uses omega (words_below more)))
+words_below (grammar.Words.cluster {first = first} {uses = uses} _ _ derivation more) =
+    each_both first uses (cluster_below derivation _ omega) (below_more uses omega (words_below more))
+words_below (grammar.Words.cluster_before {first = first} {uses = uses} _ _ _ derivation more) =
+    each_both first uses (cluster_below derivation _ omega) (below_more uses omega (words_below more))
+
+values_below : (n : ℕ) (uses : List Use) → Below n uses → Each (λ (v : Value). v.word < n) (values_of uses)
+values_below _ [] _ = tt
+values_below n (a_node _ _ ∷ rest) (_, below) = values_below n rest below
+values_below n (an_option _ _ _ _ ∷ rest) (_, below) = values_below n rest below
+values_below n (a_value _ _ _ _ ∷ rest) (here, below) = (here, values_below n rest below)
+values_below n (an_operand _ _ ∷ rest) (here, below) = (here, values_below n rest below)
+
+links_below : (n : ℕ) (uses : List Use) → Below n uses → Each (λ (l : Link). l.word < n) (links_of uses)
+links_below _ [] _ = tt
+links_below n (a_node _ _ ∷ rest) (here, below) = (here, links_below n rest below)
+links_below n (an_option _ _ _ _ ∷ rest) (_, below) = links_below n rest below
+links_below n (a_value _ _ _ _ ∷ rest) (_, below) = links_below n rest below
+links_below n (an_operand _ _ ∷ rest) (_, below) = links_below n rest below
+
+options_below : (n : ℕ) (uses : List Use) → Below n uses → Each (λ (u : Used). u.word < n) (options_of uses)
+options_below _ [] _ = tt
+options_below n (a_node _ _ ∷ rest) (_, below) = options_below n rest below
+options_below n (an_option _ _ _ _ ∷ rest) (here, below) = (here, options_below n rest below)
+options_below n (a_value _ _ _ _ ∷ rest) (_, below) = options_below n rest below
+options_below n (an_operand _ _ ∷ rest) (_, below) = options_below n rest below
+
+record WordsFit (chain : List Link) (uses : List Used) (values : List Value) : Type 0 where
+  of_links : Each (λ (l : Link). l.word ≤ 65535) chain
+  of_options : Each (λ (u : Used). u.word ≤ 65535) uses
+  of_values : Each (λ (v : Value). v.word ≤ 65535) values
+
+walk_fits : (table : Table) (units : Units) (stage : List (List ℕ)) (walk : Walk) → length stage ≤ 65535
+    → walk_stage table stage units ≡ Ok walk → WordsFit walk.chain walk.uses walk.values
+walk_fits table units stage walk few e =
+    let it = stage_reads table units stage walk e in
+    let read = it.is_read in
+    let long : length stage ≡ 1 + length read.rest = ap length read.is_stage ∙ omega in
+    let below : Below 65535 it.uses =
+      subst (Below 65535) (sym read.is_uses) (omega, below_more read.later (omega only (few, long)) (words_below read.words)) in
+    record {
+      of_links = subst (Each λ (l : Link). l.word ≤ 65535) (sym it.chain) (each_so (links_of it.uses) (λ _ b. omega only b) (links_below 65535 it.uses below));
+      of_options = subst (Each λ (u : Used). u.word ≤ 65535) (sym it.options) (each_so (options_of it.uses) (λ _ b. omega only b) (options_below 65535 it.uses below));
+      of_values = subst (Each λ (v : Value). v.word ≤ 65535) (sym it.values) (each_so (values_of it.uses) (λ _ b. omega only b) (values_below 65535 it.uses below));
+    }
+
+settle_word : (leaf : Node) (units : Units) (values : List Value) (before : List Argument) (x : ℕ) (stop : Stop)
+    → Each (λ (v : Value). v.word ≤ 65535) values → settle leaf units before x values ≡ Err stop → Fits_two stop.word
+settle_word _ _ [] _ _ _ _ e = absurd (cc only e)
+settle_word leaf units (v ∷ rest) before x stop (here, below) e =
+    go (λ before x. settle_word leaf units rest before x stop below) v.role refl (slot_at leaf.slots x) refl
+  where
+    Later : Type 0
+    Later = (before : List Argument) (x : ℕ) → settle leaf units before x rest ≡ Err stop → Fits_two stop.word
+    go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot → Fits_two stop.word
+    go later (Some role) has_role _ _ = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role))
+    go _ None no_role None slot = let same : stop.word ≡ v.word = grind_qf only (e, no_role, slot) in omega only (same, here)
+    go later None no_role (Some arg) slot = by_fit (fits v.value.now arg.now (has leaf.flags STDIN) units) refl
+      where
+        by_fit : (test : Bool) → fits v.value.now arg.now (has leaf.flags STDIN) units ≡ test → Fits_two stop.word
+        by_fit true test = later (before ++ [ argument v arg.now.kind arg.now.flags ]) (x + 1) (grind_qf only (e, no_role, slot, test))
+        by_fit false test = let same : stop.word ≡ v.word = grind_qf only (e, no_role, slot, test) in omega only (same, here)
+
+operand_word_ : (values : List Value) (n : ℕ) → Each (λ (v : Value). v.word ≤ 65535) values → Fits_two (operand_at n values)
+operand_word_ [] _ _ = omega
+operand_word_ (v ∷ rest) n (here, below) = go (is_operand v) refl (eqb n 0) refl (operand_word_ rest (n - 1) below) (operand_word_ rest n below)
+  where
+    go : (a : Bool) → is_operand v ≡ a → (b : Bool) → eqb n 0 ≡ b → Fits_two (operand_at (n - 1) rest) → Fits_two (operand_at n rest)
+        → Fits_two (operand_at n (v ∷ rest))
+    go true a true b _ _ = let same : operand_at n (v ∷ rest) ≡ v.word = grind_qf only (a, b) in omega only (same, here)
+    go true a false b one _ = let same : operand_at n (v ∷ rest) ≡ operand_at (n - 1) rest = grind_qf only (a, b) in omega only (same, one)
+    go false a _ _ _ two = let same : operand_at n (v ∷ rest) ≡ operand_at n rest = grind_qf only a in omega only (same, two)
+
+operands_word : (walk : Walk) (units : Units) (stop : Stop) → Each (λ (v : Value). v.word ≤ 65535) walk.values
+    → operands walk units ≡ Err stop → Fits_two stop.word
+unfolding operands
+operands_word walk units stop below e =
+    let which : (settle walk.node.now units [] (cond (fills_first walk.uses) 1 0) walk.values ≡ Err stop)
+        ⊎ ((stop.word ≡ 65535) ⊎ (stop.word ≡ operand_at (walk.node.now.max - cond (fills_first walk.uses) 1 0) walk.values)) = grind_qf only e in
+    elim which [
+    | inl is ↦ settle_word walk.node.now units walk.values [] (cond (fills_first walk.uses) 1 0) stop below is
+    | inr which ↦ elim which [
+      | inl same ↦ omega only same
+      | inr same ↦ omega only (same, operand_word_ walk.values (walk.node.now.max - cond (fills_first walk.uses) 1 0) below)
+      ]
+    ]
+
+abbrev Found_fits : Option ℕ → Type 0
+Found_fits None = ⊤
+Found_fits (Some n) = Fits_two n
+
+node_found : (chain : List Link) (found : Option ℕ) → Each (λ (l : Link). l.word ≤ 65535) chain → Found_fits found → Found_fits (forbidden_node found chain)
+node_found [] _ _ fits_ = fits_
+node_found (link ∷ rest) found (here, below) fits_ = node_found rest _ below (go (eqb link.effect 3) found fits_)
+  where
+    go : (test : Bool) (found : Option ℕ) → Found_fits found → Found_fits (cond test (earlier found link.word) found)
+    go false _ fits_ = fits_
+    go true None _ = here
+    go true (Some other) fits_ = let less : min link.word other ≤ other = grind in omega only (less, fits_)
+
+use_found : (uses : List Used) (found : Option ℕ) → Each (λ (u : Used). u.word ≤ 65535) uses → Found_fits found → Found_fits (forbidden_use found uses)
+use_found [] _ _ fits_ = fits_
+use_found (u ∷ rest) found (here, below) fits_ = use_found rest _ below (go (eqb u.effect 3) found fits_)
+  where
+    go : (test : Bool) (found : Option ℕ) → Found_fits found → Found_fits (cond test (earlier found u.word) found)
+    go false _ fits_ = fits_
+    go true None _ = here
+    go true (Some other) fits_ = let less : min u.word other ≤ other = grind in omega only (less, fits_)
+
+problem_word : (pos : ℕ) (reading : Reading) (stop : Stop) → Each (λ (l : Link). l.word ≤ 65535) reading.chain
+    → Each (λ (u : Used). u.word ≤ 65535) reading.uses → problem pos reading ≡ Some stop → Fits_two stop.word
+unfolding problem walk_problem forbidden_word
+problem_word pos reading stop links options e =
+    go (forbidden_use (forbidden_node None reading.chain) reading.uses) refl (use_found reading.uses _ options (node_found reading.chain None links tt))
+  where
+    go : (found : Option ℕ) → forbidden_use (forbidden_node None reading.chain) reading.uses ≡ found
+        → Found_fits (forbidden_use (forbidden_node None reading.chain) reading.uses) → Fits_two stop.word
+    go (Some word) found fits_ =
+        let same : stop.word ≡ word = grind_qf only (e, found) in
+        let bound : word ≤ 65535 = subst Found_fits found fits_ in omega only (same, bound)
+    go None found _ = let same : stop.word ≡ 65535 = grind_qf only (e, found) in omega only same
+
+read_word : (table : Table) (stage : List (List ℕ)) (units : Units) (stop : Stop) → length stage ≤ 65535
+    → read table stage units ≡ Err stop → Fits_two stop.word
+unfolding read partners
+read_word table stage units stop few e = by_walk (walk_stage table stage units) refl
+  where
+    by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked → Fits_two stop.word
+    by_walk (Err other) walked =
+        let same : other ≡ stop = grind_qf only (e, walked) in
+        subst (λ (s : Stop). Fits_two s.word) same (stage_word table stage units other few walked)
+    by_walk (Ok walk) walked = by_operands (operands walk units) refl
+      where
+        by_operands : (settled : Result (List Argument) Stop) → operands walk units ≡ settled → Fits_two stop.word
+        by_operands (Err other) settled =
+            let same : other ≡ stop = grind_qf only (e, walked, settled) in
+            subst (λ (s : Stop). Fits_two s.word) same (operands_word walk units other (walk_fits table units stage walk few walked).of_values settled)
+        by_operands (Ok _) settled = let same : stop.word ≡ 65535 = grind_qf only (e, walked, settled) in omega only same
+
+read_stage_word : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (stop : Stop) → length stage ≤ 65535
+    → read_stage table stage pos units ≡ Err stop → Fits_two stop.word
+unfolding read_stage
+read_stage_word table stage pos units stop few e = go (read table stage units) refl
+  where
+    go : (result : Result Reading Stop) → read table stage units ≡ result → Fits_two stop.word
+    go (Err other) is =
+        let same : other ≡ stop = grind_qf only (e, is) in
+        subst (λ (s : Stop). Fits_two s.word) same (read_word table stage units other few is)
+    go (Ok reading) is =
+        let found : problem pos reading ≡ Some stop = by (problem pos reading) refl in
+        let parts = read_parts table stage units reading is in
+        let words = walk_fits table units stage parts.walk few parts.walked in
+        problem_word pos reading stop
+          (subst (Each λ (l : Link). l.word ≤ 65535) (ap (λ (r : Reading). r.chain) (sym parts.is)) words.of_links)
+          (subst (Each λ (u : Used). u.word ≤ 65535) (ap (λ (r : Reading). r.uses) (sym parts.is)) words.of_options) found
+      where
+        by : (found : Option Stop) → problem pos reading ≡ found → problem pos reading ≡ Some stop
+        by None found = absurd (grind_qf only (e, is, found))
+        by (Some other) found = let same : other ≡ stop = grind_qf only (e, is, found) in found ∙ ap (λ s. some_ s) same
+          where
+            some_ : Stop → Option Stop
+            some_ s = Some s
+
+-- ---- A stage
+
+net_index : (words : List (List ℕ)) (i : ℕ) (directory : List ℕ) (policy : Policy) (code word : ℕ)
+    → net_from i words directory policy ≡ Some (code, word) → word < i + length words
+net_index [] _ _ _ _ _ e = absurd (cc only e)
+net_index (w ∷ rest) i directory policy code word e =
+    go (eqb (net_word w directory policy) 0) refl (net_index rest (i + 1) directory policy code word)
+  where
+    go : (test : Bool) → eqb (net_word w directory policy) 0 ≡ test
+        → (net_from (i + 1) rest directory policy ≡ Some (code, word) → word < i + 1 + length rest) → word < i + length (w ∷ rest)
+    go true is later = omega only (later (grind_qf only (e, is)))
+    go false is _ = let same : i ≡ word = grind_qf only (e, is) in omega only same
+
+net_bound : (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) (code word : ℕ)
+    → net words directory policy ≡ Some (code, word) → word < 1 + length words
+net_bound [] directory policy code word e = absurd (cc only e)
+net_bound (_ ∷ rest) directory policy code word e = omega only (net_index rest 1 directory policy code word e)
+
+place_word : (a : Argument) (c : List ℕ) (walks : Bool) (server : Server) (policy : Policy) (stop : Stop)
+    → place_problem a c walks server policy ≡ Some stop → stop.word ≡ a.word
+unfolding place_problem
+place_word a c walks server policy stop e = grind_qf
+
+path_word : (a : Argument) (walks : Bool) (directory : List ℕ) (server : Server) (policy : Policy) (stop : Stop)
+    → path_problem a walks directory server policy ≡ Some stop → stop.word ≡ a.word
+unfolding path_problem
+path_word a walks directory server policy stop e = go (full_path a.value.now directory) refl
+  where
+    go : (found : Option (List ℕ)) → full_path a.value.now directory ≡ found → stop.word ≡ a.word
+    go None found = grind_qf (place_word a [] walks server policy stop)
+    go (Some q) found = grind_qf (place_word a (eval q policy).1 walks server policy stop)
+
+paths_word : (arguments : List Argument) (walks : Bool) (directory : List ℕ) (server : Server) (policy : Policy) (stop : Stop)
+    → Each (λ (a : Argument). a.word ≤ 65535) arguments → paths_problem arguments walks directory server policy ≡ Some stop → Fits_two stop.word
+paths_word [] _ _ _ _ _ _ e = absurd (cc only e)
+paths_word (a ∷ rest) walks directory server policy stop (here, below) e =
+    go (is_judged a) refl (path_problem a walks directory server policy) refl (paths_word rest walks directory server policy stop below)
+  where
+    go : (test : Bool) → is_judged a ≡ test → (found : Option Stop) → path_problem a walks directory server policy ≡ found
+        → (paths_problem rest walks directory server policy ≡ Some stop → Fits_two stop.word) → Fits_two stop.word
+    go false is _ _ later = later (grind_qf only (e, is))
+    go true is None found later = later (grind_qf only (e, is, found))
+    go true is (Some other) found _ =
+        let same : other ≡ stop = grind_qf only (e, is, found) in
+        let word = path_word a walks directory server policy other found in omega only (ap (λ (s : Stop). s.word) same, word, here)
+
+write_word : (reading : Reading) (count : ℕ) (directory : List ℕ) (server : Server) (stop : Stop)
+    → write_problem reading count directory server ≡ Some stop → stop.word ≡ 65535
+unfolding write_problem
+write_word reading count directory server stop e = grind_qf
+
+judge_word : (table : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) (stage : Stage) (stop : Stop)
+    → length stage.words ≤ 256 → judge_stage table policy server directory count stage ≡ Err stop → Fits_two stop.word
+unfolding judge_stage
+judge_word table policy server directory count stage stop few e = by_word (first_index (λ w. denied w server.words) 0 stage.words) refl
+  where
+    units : Units
+    units = units_of server policy
+    by_limits : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
+        → (reading : Reading) → read_stage table stage.words stage.pos (units_of server policy) ≡ Ok reading → Fits_two stop.word
+    by_limits a b reading c =
+        let it = kept table stage.words stage.pos (units_of server policy) reading c in
+        let words : Each (λ (a : Argument). a.word ≤ 65535) reading.arguments = each_so reading.arguments inside it.ends in
+        let which : (paths_problem reading.arguments (recurses reading) directory server policy ≡ Some stop)
+            ⊎ (write_problem reading count directory server ≡ Some stop) =
+          by (paths_problem reading.arguments (recurses reading) directory server policy) refl (write_problem reading count directory server) refl in
+        elim which [
+        | inl is ↦ paths_word reading.arguments (recurses reading) directory server policy stop words is
+        | inr is ↦ omega only (write_word reading count directory server stop is)
+        ]
+      where
+        inside : (a : Argument) → IsEnd stage.words a → a.word ≤ 65535
+        inside a (w, (at, _)) = omega only (below_length stage.words a.word w at, few)
+        by : (p : Option Stop) → paths_problem reading.arguments (recurses reading) directory server policy ≡ p
+            → (w : Option Stop) → write_problem reading count directory server ≡ w
+            → (paths_problem reading.arguments (recurses reading) directory server policy ≡ Some stop)
+              ⊎ (write_problem reading count directory server ≡ Some stop)
+        by (Some other) p _ _ = let same : other ≡ stop = grind_qf only (e, a, b, c, p) in inl (p ∙ ap some_ same)
+          where
+            some_ : Stop → Option Stop
+            some_ s = Some s
+        by None p (Some other) w = let same : other ≡ stop = grind_qf only (e, a, b, c, p, w) in inr (w ∙ ap some_ same)
+          where
+            some_ : Stop → Option Stop
+            some_ s = Some s
+        by None p None w = absurd (grind_qf only (e, a, b, c, p, w))
+
+    by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
+        → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result → Fits_two stop.word
+    by_read a b (Err other) c =
+        let same : other ≡ stop = grind_qf only (e, a, b, c) in
+        subst (λ (s : Stop). Fits_two s.word) same (read_stage_word table stage.words stage.pos (units_of server policy) other (omega only few) c)
+    by_read a b (Ok reading) c = by_limits a b reading c
+
+    by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found → Fits_two stop.word
+    by_net a (Some (code, word)) b =
+        let same : stop.word ≡ word = grind_qf only (e, a, b) in omega only (same, net_bound stage.words directory policy code word b, few)
+    by_net a None b = by_read a b _ refl
+
+    by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found → Fits_two stop.word
+    by_word (Some word) a =
+        let same : stop.word ≡ word = grind_qf only (e, a) in
+        let found = found_index (λ w. denied w server.words) 0 stage.words word a in
+        omega only (same, found.is, below_length stage.words found.place found.item found.at, few)
+    by_word None a = by_net a _ refl
+
+-- ---- The answer
+
+abbrev Small_numbers : Answer → Type 0
+Small_numbers answer = (answer.stage ≤ 65535) × (answer.word ≤ 65535) × (answer.ticket ≤ 65535)
+
+verdict_stage : (judged : List Judged) (v : Verdict) (k : ℕ) → v.stage ≤ 65535 → k + length judged ≤ 65535 → (verdict_of v k judged).stage ≤ 65535
+verdict_stage [] _ _ fits_ _ = fits_
+verdict_stage (x ∷ rest) v k fits_ few =
+    go (eqb (class_of x) SECRET) refl (verdict_stage rest (one_more v k (class_of x)) (k + 1) (turn (eqb v.decision DENY)
+      (eqb (class_of x) FORBIDDEN || eqb (class_of x) UNKNOWN) (writes (class_of x)) refl refl refl) (omega only few))
+  where
+    turn : (a b c : Bool) → eqb v.decision DENY ≡ a → (eqb (class_of x) FORBIDDEN || eqb (class_of x) UNKNOWN) ≡ b → writes (class_of x) ≡ c
+        → (one_more v k (class_of x)).stage ≤ 65535
+    turn true _ _ a _ _ = let same : (one_more v k (class_of x)).stage ≡ v.stage = grind_qf only a in omega only (same, fits_)
+    turn false true _ a b _ = let same : (one_more v k (class_of x)).stage ≡ k = grind_qf only (a, b) in omega only (same, few)
+    turn false false true a b c = let same : (one_more v k (class_of x)).stage ≡ k = grind_qf only (a, b, c) in omega only (same, few)
+    turn false false false a b c = let same : (one_more v k (class_of x)).stage ≡ v.stage = grind_qf only (a, b, c) in omega only (same, fits_)
+    go : (test : Bool) → eqb (class_of x) SECRET ≡ test → (verdict_of (one_more v k (class_of x)) (k + 1) rest).stage ≤ 65535
+        → (verdict_of v k (x ∷ rest)).stage ≤ 65535
+    go true is _ = let same : (verdict_of v k (x ∷ rest)).stage ≡ k = grind_qf only is in omega only (same, few)
+    go false is later =
+        let same : verdict_of v k (x ∷ rest) ≡ verdict_of (one_more v k (class_of x)) (k + 1) rest = grind_qf only is in
+        subst (λ (v : Verdict). v.stage ≤ 65535) (sym same) later
+
+sender_below : (judged : List Judged) (k d j : ℕ) → first_sender k d judged ≡ Some j → j < d
+sender_below [] _ _ _ e = absurd (cc only e)
+sender_below (x ∷ rest) k d j e = go (ltb k d) refl (does_send x) refl (sender_below rest (k + 1) d j)
+  where
+    go : (a : Bool) → ltb k d ≡ a → (b : Bool) → does_send x ≡ b → (first_sender (k + 1) d rest ≡ Some j → j < d) → j < d
+    go false a _ _ _ = absurd (grind_qf only (e, a))
+    go true a true b _ = let same : k ≡ j = grind_qf only (e, a, b) in let less : k < d = grind only a in omega only (same, less)
+    go true a false b later = later (grind_qf only (e, a, b))
+
+second_in : (list : List ℕ) (d : ℕ) → second list ≡ Some d → In d list
+second_in [] _ e = absurd (cc only e)
+second_in (_ ∷ []) _ e = absurd (cc only e)
+second_in (_ ∷ k ∷ _) d e = inr (inl (sym (cc only e)))
+
+combine_small : (judged : List Judged) → length judged ≤ 65535 → ((r : Judged) → In r judged → (p : Stop) → r ≡ Err p → Fits_two p.word)
+    → Small_numbers (combine judged)
+unfolding combine from_stage
+combine_small judged few words =
+    go (second (writers 0 judged)) refl (first_sender 0 v.stage judged) refl (get_elem? judged v.stage) refl
+  where
+    v : Verdict
+    v = verdict_of nothing_yet 0 judged
+    stage_fits_ : v.stage ≤ 65535
+    stage_fits_ = verdict_stage judged nothing_yet 0 omega (omega only few)
+    go : (two : Option ℕ) → second (writers 0 judged) ≡ two → (sender : Option ℕ) → first_sender 0 v.stage judged ≡ sender
+        → (at : Option Judged) → get_elem? judged v.stage ≡ at → Small_numbers (combine judged)
+    go two is_two sender is_sender at is_at = by (eqb v.decision APPROVAL) refl two is_two sender is_sender
+      where
+        last : Small_numbers (from_stage v judged)
+        last = go_at at is_at
+          where
+            go_at : (at : Option Judged) → get_elem? judged v.stage ≡ at → Small_numbers (from_stage v judged)
+            go_at None is =
+                let same : from_stage v judged ≡ understood v = grind_qf only is in subst Small_numbers (sym same) (stage_fits_, omega, omega)
+            go_at (Some (Ok _)) is =
+                let same : from_stage v judged ≡ understood v = grind_qf only is in subst Small_numbers (sym same) (stage_fits_, omega, omega)
+            go_at (Some (Err p)) is =
+                let bound = words (Err p) (in_list judged v.stage (Err p) is) p refl in
+                let a : (from_stage v judged).stage ≡ v.stage = grind_qf only is in
+                let b : (from_stage v judged).word ≡ p.word = grind_qf only is in
+                let c : (from_stage v judged).ticket ≡ 65535 = grind_qf only is in
+                (omega only (a, stage_fits_), omega only (b, bound), omega only c)
+        by : (test : Bool) → eqb v.decision APPROVAL ≡ test → (two : Option ℕ) → second (writers 0 judged) ≡ two
+            → (sender : Option ℕ) → first_sender 0 v.stage judged ≡ sender → Small_numbers (combine judged)
+        by false test _ _ _ _ = let same : combine judged ≡ from_stage v judged = grind_qf only test in subst Small_numbers (sym same) last
+        by true test (Some d) two _ _ =
+            let same : combine judged ≡ refusal FORBIDDEN SEVERAL_WRITES d = grind_qf only (test, two) in
+            let (j, r, is_d, at, _) = writers_are judged 0 d (second_in (writers 0 judged) d two) in
+            subst Small_numbers (sym same) (omega only (is_d, below_length judged j r at, few), omega, omega)
+        by true test None two (Some j) sender =
+            let same : combine judged ≡ refusal FORBIDDEN SENDS_BEFORE_WRITE j = grind_qf only (test, two, sender) in
+            subst Small_numbers (sym same) (omega only (sender_below judged 0 v.stage j sender, stage_fits_), omega, omega)
+        by true test None two None sender =
+            let same : combine judged ≡ from_stage v judged = grind_qf only (test, two, sender) in subst Small_numbers (sym same) last
+
+approve_small : (answer : Answer) (question : Question) (judged : List Judged) → length question.tickets ≤ 64 → Small_numbers answer
+    → Small_numbers (approve answer question judged)
+unfolding approve
+approve_small answer question judged few small =
+    go (eqb answer.decision APPROVAL) refl
+      (first_ticket COMMAND question.context question.directory question.command question.now question.tickets) refl
+      (run_of question.server.runs judged answer.stage) refl
+  where
+    go : (test : Bool) → eqb answer.decision APPROVAL ≡ test
+        → (t : Option ℕ) → first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ t
+        → (r : Option ℕ) → run_of question.server.runs judged answer.stage ≡ r → Small_numbers (approve answer question judged)
+    go false same _ _ _ _ = let is : approve answer question judged ≡ answer = grind_qf only same in subst Small_numbers (sym is) small
+    go true same (Some i) t _ _ =
+        let is : approve answer question judged ≡ with_ticket answer i = grind_qf only (same, t) in
+        let found = found_index (ticket_covers COMMAND question.context question.directory question.command question.now) 0 question.tickets i t in
+        subst Small_numbers (sym is)
+          (small.0, small.1, omega only (found.is, below_length question.tickets found.place found.item found.at, few))
+    go true same None t (Some i) r =
+        let is : approve answer question judged ≡ unasked answer i = grind_qf only (same, t, r) in subst Small_numbers (sym is) small
+    go true same None t None r = let is : approve answer question judged ≡ answer = grind_qf only (same, t, r) in subst Small_numbers (sym is) small
+
+judged_length : (table : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) (stages : List Stage)
+    → length (judge_stages table policy server directory count stages) ≡ length stages
+judged_length _ _ _ _ _ [] = refl
+judged_length table policy server directory count (_ ∷ rest) = ap suc (judged_length table policy server directory count rest)
+
+pub numbers_fit : NumbersFit
+numbers_fit question accepted =
+    go (directory_problem question.directory question.server question.policy) refl (read_command question.command question.directory) refl
+  where
+    first : {it : Answer × List Check} → decide question ≡ it → Small_numbers it.0 → Small_numbers (reply question)
+    first is small = subst (λ (it : Answer × List Check). Small_numbers it.0) (sym is) small
+    go : (a : Option Stop) → directory_problem question.directory question.server question.policy ≡ a
+        → (b : Result (List Stage) (ℕ × ℕ)) → read_command question.command question.directory ≡ b → Small_numbers (reply question)
+    go (Some p) a _ _ = first (decide_early question p a) (omega, omega, omega)
+    go None a (Err p) b = first (decide_unread question p a b) (omega, omega, omega)
+    go None a (Ok stages) b =
+        let whole = text_of question.command question.directory stages b in
+        let many : length stages ≤ 16 = let test : ltb 16 (length stages) ≡ false = grind_qf only whole.size in grind only test in
+        let few : word_count stages ≤ 256 = let test : ltb 256 (word_count stages) ≡ false = grind_qf only whole.size in grind only test in
+        let size = judged_length question.table question.policy question.server question.directory (length stages) stages in
+        subst Small_numbers (sym (reply_is question stages (decide_with question stages b a)))
+          (approve_small (combine (judge_all question stages)) question (judge_all question stages) (few_tickets question accepted.within)
+            (combine_small (judge_all question stages) (omega only (size, many)) λ r there p is_err.
+              let (stage, in_stages, is_stage) =
+                stage_of question.table question.policy question.server question.directory (length stages) stages r there in
+              judge_word question.table question.policy question.server question.directory (length stages) stage p
+                (omega only (words_of_stage stages stage in_stages, few)) (sym is_stage ∙ is_err)))

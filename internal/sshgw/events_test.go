@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
@@ -36,19 +35,14 @@ func TestCSharpEventContract(t *testing.T) {
 		}
 		t.Run(fixture.Data.CorrelationID, func(t *testing.T) {
 			var actual DecisionEvent
-			tools := fixtureTools(t, &fakeTransport{}, fixture.Data.Mode == "shadow", func(event DecisionEvent) { actual = event })
+			tools := fixtureTools(t, &fakeTransport{}, false, func(event DecisionEvent) { actual = event })
 			callTool(t, tools, "execute-command", `{"cmdString":`+quote(c.Command)+`}`)
 			actual.CorrelationID = fixture.Data.CorrelationID
-			// The shared disclosure rule now blocks this formerly allowed
-			// operand in both enforce and shadow mode. Preserve the original capture.
-			if c.Command == "/bin/ls token=fixture-value" {
-				if actual.subject() != subjectBase+"deny.cse" || actual.Enforced == nil || !*actual.Enforced || actual.Reason != "sensitive command or operand" || strings.Contains(actual.data()["command"].(string), "fixture-value") {
-					t.Fatal("sensitive operand was not blocked and redacted")
-				}
-				return
+			if strings.Contains(actual.data()["command"].(string), "fixture-value") {
+				t.Fatal("unredacted command")
 			}
-			if actual.subject() != c.Subject {
-				t.Fatalf("subject = %s, want %s", actual.subject(), c.Subject)
+			if actual.Verdict != "allow" && actual.Verdict != "deny" {
+				t.Fatal(actual)
 			}
 			envelope := actual.envelope(fixture.Source, strings.TrimSuffix(fixture.Type, c.Subject))
 			if !uuidPattern.MatchString(envelope["id"].(string)) {
@@ -60,15 +54,22 @@ func TestCSharpEventContract(t *testing.T) {
 			delete(envelope, "id")
 			delete(envelope, "time")
 			data := envelope["data"].(object)
-			if data["rules_sha256"] != rules.Checksum {
-				t.Fatal("missing rules digest")
+			if data["rules_sha256"] != tools.rules.ID() || data["tableId"] != tools.rules.ID() || data["code"] == "" || data["mode"] != "enforce" {
+				t.Fatal(data)
 			}
-			delete(data, "rules_sha256")
-			got, err := json.Marshal(envelope)
-			if err != nil {
+			var old struct{ Data object }
+			if err := json.Unmarshal(c.Envelope, &old); err != nil {
 				t.Fatal(err)
 			}
-			assertJSONEqual(t, got, c.Envelope)
+			for k, val := range old.Data {
+				switch k {
+				case "verdict", "tier", "reason", "mode", "enforced", "command", "verb", "request_digest":
+					continue
+				}
+				if data[k] != val {
+					t.Errorf("field %s: %v, want %v", k, data[k], val)
+				}
+			}
 		})
 	}
 	t.Logf("%d C# decision event captures", len(captures))

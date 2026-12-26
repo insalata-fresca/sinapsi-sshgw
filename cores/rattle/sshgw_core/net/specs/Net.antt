@@ -1,0 +1,115 @@
+-- The net (section 5), and the load of a candidate (section 3.3)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_path.types use Policy
+use Rattle.gate_path.specs as path
+from Rattle.gate_path.specs use starts_with
+
+-- ---- Candidates: the suffixes of `w` that start at these places. Here `at` is below `length w`, so none is empty.
+
+-- 2. At `i + 1`, for each `i` where `w[i]` is "=", ":" or "@"
+abbrev pub is_after_sign : (w : List ℕ) (at : ℕ) → Bool
+is_after_sign w at =
+  ltb 0 at && (eqb (get_or w (at - 1) 0) 61 || eqb (get_or w (at - 1) 0) 58 || eqb (get_or w (at - 1) 0) 64)
+
+abbrev pub is_letter : ℕ → Bool
+is_letter b = (leb 65 b && leb b 90) || (leb 97 b && leb b 122)
+
+abbrev pub all_letters : List ℕ → Bool
+all_letters [] = true
+all_letters (b ∷ rest) = is_letter b && all_letters rest
+
+-- 3. If `w` starts with "-" but not with "--": from 2 to 7, if all of `w[1..at)` are letters
+abbrev pub is_in_cluster : (w : List ℕ) (at : ℕ) → Bool
+is_in_cluster w at =
+  starts_with [ 45 ] w && not (starts_with [ 45, 45 ] w) && leb 2 at && leb at 7 && all_letters (drop 1 (take at w))
+
+-- The place of the first "/", or the length if there is none
+abbrev pub first_slash : List ℕ → ℕ
+first_slash [] = 0
+first_slash (b ∷ rest) = cond (eqb b 47) 0 (suc (first_slash rest))
+
+-- 4. If `w` starts with "-": at the first "/"
+abbrev pub is_first_slash : (w : List ℕ) (at : ℕ) → Bool
+is_first_slash w at = starts_with [ 45 ] w && eqb at (first_slash w)
+
+-- No candidate: what follows a ":" and starts with "//" but not with "///"
+abbrev pub is_address : (w : List ℕ) (at : ℕ) → Bool
+is_address w at =
+  ltb 0 at && eqb (get_or w (at - 1) 0) 58
+  && starts_with [ 47, 47 ] (drop at w) && not (starts_with [ 47, 47, 47 ] (drop at w))
+
+abbrev pub is_place : (w : List ℕ) (at : ℕ) → Bool
+is_place w at =
+  (eqb at 0 || is_after_sign w at || is_in_cluster w at || is_first_slash w at) && not (is_address w at)
+
+-- The places among the next `count`, from `at` on. Each counts once.
+abbrev pub places : (w : List ℕ) (at count : ℕ) → List ℕ
+places w at zero = []
+places w at (suc count) = cond (is_place w at) (at ∷ places w (suc at) count) (places w (suc at) count)
+
+abbrev pub starts : (w : List ℕ) → List ℕ
+starts w = places w 0 (length w)
+
+-- ---- Judgement of a candidate `c`
+
+abbrev pub has_slash : List ℕ → Bool
+has_slash [] = false
+has_slash (b ∷ rest) = eqb b 47 || has_slash rest
+
+-- Without "./" and "../" at the start, as long as one of them is there
+abbrev pub without_dots : List ℕ → List ℕ
+without_dots [] = []
+without_dots (a ∷ []) = [ a ]
+without_dots (a ∷ b ∷ []) = cond (eqb a 46 && eqb b 47) [] [ a, b ]
+without_dots (a ∷ b ∷ c ∷ rest) =
+  cond (eqb a 46 && eqb b 47) (without_dots (c ∷ rest))
+  (cond (eqb a 46 && eqb b 46 && eqb c 47) (without_dots rest) (a ∷ b ∷ c ∷ rest))
+
+abbrev pub is_refused : (c directory : List ℕ) → Policy → Bool
+is_refused c directory policy =
+  cond (starts_with [ 47 ] c) (not (eqb (path.eval c policy).0 0))
+  (cond (has_slash c) (path.hidden ([ 47 ] ++ without_dots c) policy) (path.hidden ([ 47, 126, 47 ] ++ c) policy)
+    || (not (eqb (length directory) 0) && path.hidden (path.join_path directory c) policy))
+
+abbrev pub some_refused : (w : List ℕ) → (places : List ℕ) → (directory : List ℕ) → Policy → Bool
+some_refused w [] directory policy = false
+some_refused w (at ∷ rest) directory policy =
+  is_refused (drop at w) directory policy || some_refused w rest directory policy
+
+-- ---- A word and a stage
+
+-- 0x30 is NET_LIMIT and 0x31 is NET_REFUSED. 0 lets the word pass.
+abbrev pub net_word : (w directory : List ℕ) → Policy → ℕ
+net_word w directory policy =
+  cond (ltb 64 (length (starts w))) 0x30 (cond (some_refused w (starts w) directory policy) 0x31 0)
+
+-- The code and the index of the first such word. `i` is the index of the first word of the list.
+abbrev pub net_from : (i : ℕ) → (words : List (List ℕ)) → (directory : List ℕ) → Policy → Option (ℕ × ℕ)
+net_from i [] directory policy = None
+net_from i (w ∷ rest) directory policy =
+  cond (eqb (net_word w directory policy) 0) (net_from (i + 1) rest directory policy)
+    (Some (net_word w directory policy, i))
+
+-- The net judges every word of a stage except word 0.
+abbrev pub net : (stage : List (List ℕ)) → (directory : List ℕ) → Policy → Option (ℕ × ℕ)
+net stage directory policy = net_from 1 (drop 1 stage) directory policy
+
+-- ---- Load (section 3.3)
+
+abbrev pub candidate_load : (c directory : List ℕ) → ℕ
+candidate_load c directory =
+  length c + 3
+  + cond (not (starts_with [ 47 ] c) && not (eqb (length directory) 0)) (length directory + 1 + length c) 0
+
+abbrev pub loads : (w : List ℕ) → (places : List ℕ) → (directory : List ℕ) → ℕ
+loads w [] directory = 0
+loads w (at ∷ rest) directory = candidate_load (drop at w) directory + loads w rest directory
+
+-- Of a word with more than 64 candidates only the first 65 count.
+abbrev pub word_load : (w directory : List ℕ) → ℕ
+word_load w directory = loads w (take 65 (starts w)) directory

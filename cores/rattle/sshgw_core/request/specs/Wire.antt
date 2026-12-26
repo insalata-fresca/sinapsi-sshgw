@@ -1,0 +1,108 @@
+-- What follows the byte of an operation (section 11.2), field by field in the order of the wire. The readers of the
+-- numbers, strings and lists, and that of a table, are those of `core_decode`.
+from RattleGenerated.Prelude use List, None, Option, Some, cond, eqb, ℕ
+from Rattle.core_decode.specs use Reader, Rest, byte, flag, list, number, number64, raw, small, string, strings, table, then
+from Rattle.core_request.types use File, Hello, Parent, Question, Rows, Run, Server, Ticket, Upload
+from Rattle.gate_path.types use Policy
+
+-- Twelve lists. `global_allow` is `globalAllowOverride`.
+unfoldable pub policy : Reader Policy
+policy rest =
+    then (strings rest) λ protected rest. then (strings rest) λ safe rest.
+    then (strings rest) λ global_deny rest. then (strings rest) λ global_allow rest.
+    then (strings rest) λ allow rest. then (strings rest) λ deny rest.
+    then (strings rest) λ walk rest. then (strings rest) λ writable rest.
+    then (strings rest) λ no_write rest. then (strings rest) λ write_walk rest.
+    then (strings rest) λ no_upload rest. then (strings rest) λ unit_deny rest.
+    Some
+      (record {
+          protected = protected; safe = safe; global_deny = global_deny; global_allow = global_allow;
+          allow = allow; deny = deny; walk = walk; writable = writable; no_write = no_write;
+          write_walk = write_walk; no_upload = no_upload; unit_deny = unit_deny;
+        },
+        rest)
+
+-- Every value of `effect` is well formed.
+unfoldable pub run : Reader Run
+run rest =
+    then (strings rest) λ words rest. then (byte rest) λ effect rest.
+    then (strings rest) λ options rest. then (strings rest) λ args rest.
+    Some (record { words = words; effect = effect; options = options; args = args }, rest)
+
+unfoldable pub server : Reader Server
+server rest =
+    then (strings rest) λ words rest. then (strings rest) λ units rest.
+    then (strings rest) λ roots rest. then (flag rest) λ only rest.
+    then (list strings rest) λ writes rest. then (list run rest) λ runs rest.
+    then (strings rest) λ uploads rest.
+    Some
+      (record {
+          words = words; units = units; roots = roots; only = only; writes = writes; runs = runs;
+          uploads = uploads;
+        },
+        rest)
+
+-- The kinds are 1 and 2.
+unfoldable pub ticket : Reader Ticket
+ticket rest =
+    then (small 2 rest) λ kind rest. then (string rest) λ context rest.
+    then (string rest) λ directory rest. then (string rest) λ text rest.
+    then (number64 rest) λ expires rest. then (flag rest) λ used rest.
+    cond (eqb kind 0) None
+      (Some
+        (record {
+            kind = kind; context = context; directory = directory; text = text; expires = expires; used = used;
+          },
+          rest))
+
+-- ---- The six operations. `id` is `tableId`.
+
+unfoldable pub hello : Reader Hello
+hello rest =
+    then (number rest) λ protocol rest. then (raw 32 rest) λ zero rest.
+    Some (record { protocol = protocol; zero = zero }, rest)
+
+unfoldable pub rows : Reader Rows
+rows rest =
+    then (raw 32 rest) λ id rest. then (table rest) λ table rest.
+    Some (record { id = id; table = table }, rest)
+
+unfoldable pub question : Reader Question
+question rest =
+    then (raw 32 rest) λ id rest. then (table rest) λ table rest.
+    then (policy rest) λ policy rest. then (server rest) λ server rest.
+    then (string rest) λ context rest. then (number64 rest) λ now rest.
+    then (list ticket rest) λ tickets rest. then (string rest) λ directory rest.
+    then (string rest) λ command rest.
+    Some
+      (record {
+          id = id; table = table; policy = policy; server = server; context = context; now = now;
+          tickets = tickets; directory = directory; command = command;
+        },
+        rest)
+
+unfoldable pub file : Reader File
+file rest =
+    then (raw 32 rest) λ id rest. then (policy rest) λ policy rest.
+    then (server rest) λ server rest. then (string rest) λ path rest.
+    Some (record { id = id; policy = policy; server = server; path = path }, rest)
+
+unfoldable pub upload : Reader Upload
+upload rest =
+    then (raw 32 rest) λ id rest. then (policy rest) λ policy rest.
+    then (server rest) λ server rest. then (string rest) λ context rest.
+    then (number64 rest) λ now rest. then (list ticket rest) λ tickets rest.
+    then (string rest) λ path rest. then (string rest) λ content rest.
+    Some
+      (record {
+          id = id; policy = policy; server = server; context = context; now = now; tickets = tickets;
+          path = path; content = content;
+        },
+        rest)
+
+unfoldable pub parent : Reader Parent
+parent rest =
+    then (raw 32 rest) λ id rest. then (policy rest) λ policy rest.
+    then (server rest) λ server rest. then (string rest) λ file rest.
+    then (string rest) λ parent rest.
+    Some (record { id = id; policy = policy; server = server; file = file; parent = parent }, rest)

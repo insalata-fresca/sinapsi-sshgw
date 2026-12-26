@@ -1,0 +1,249 @@
+-- What a command that is possible has passed (section 2)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌⊎◌
+from Rattle.core_checks.specs.Checks use effect
+from Rattle.core_judge.specs.Approvals use COMMAND, approve, first_ticket, run_of, unasked, with_ticket
+from Rattle.core_judge.specs.Combine use
+    combine, first_sender, from_stage, nothing_yet, second, understood, verdict_of, writers, writes
+from Rattle.core_judge.specs.Decide use checks_of, decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, NOTHING
+from Rattle.core_judge.specs.Stages use class_of, does_send, judge_stage
+from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
+from Rattle.core_promises.specs.Asked use HasStages, Possible, StagesExist, checks, reply
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, passes, refusal_class, stage_of, judged_of
+from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged, no_writer, none_refused, none_sends, one_writer, writers_have
+from Rattle.core_request.types use Question
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.types use Reading, Stop
+from Rattle.gate_lex.specs.Lex use Segments, lex
+from Rattle.gate_split.specs.Cutting use cut
+from Rattle.gate_split.specs.Lemmas.Parts use parts_stand
+from Rattle.gate_split.specs.Statements use Stand
+from Rattle.gate_split.specs.Words use read_command, read_parts
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Section 9.2
+
+pub record Alive (judged : List Judged) : Type 0 where
+  pub is : combine judged ≡ from_stage (verdict_of nothing_yet 0 judged) judged
+  pub alive : (verdict_of nothing_yet 0 judged).decision ≢ DENY
+  pub no_second : (verdict_of nothing_yet 0 judged).decision ≡ APPROVAL → second (writers 0 judged) ≡ None
+  pub no_sender : (verdict_of nothing_yet 0 judged).decision ≡ APPROVAL
+      → first_sender 0 (verdict_of nothing_yet 0 judged).stage judged ≡ None
+
+pub from_stage_keeps : (v : Verdict) (judged : List Judged)
+    → ((from_stage v judged).decision ≡ v.decision) × ((from_stage v judged).class ≡ v.class)
+      × ((from_stage v judged).stage ≡ v.stage) × ((from_stage v judged).ticket ≡ NOTHING)
+unfolding from_stage
+from_stage_keeps v judged = go (get_elem? judged v.stage) refl
+  where
+    go : (found : Option Judged) → get_elem? judged v.stage ≡ found
+        → ((from_stage v judged).decision ≡ v.decision) × ((from_stage v judged).class ≡ v.class)
+          × ((from_stage v judged).stage ≡ v.stage) × ((from_stage v judged).ticket ≡ NOTHING)
+    go None is = (grind_qf only is, grind_qf only is, grind_qf only is, grind_qf only is)
+    go (Some (Ok _)) is = (grind_qf only is, grind_qf only is, grind_qf only is, grind_qf only is)
+    go (Some (Err _)) is = (grind_qf only is, grind_qf only is, grind_qf only is, grind_qf only is)
+
+-- A stage that is read has the code `UNDERSTOOD`.
+pub from_stage_code : (v : Verdict) (judged : List Judged) (reading : Reading)
+    → get_elem? judged v.stage ≡ Some (Ok reading) → from_stage v judged ≡ understood v
+unfolding from_stage
+from_stage_code v judged reading is = grind_qf only is
+
+pub alive_if : (judged : List Judged) → (combine judged).decision ≢ DENY → Alive judged
+unfolding combine
+alive_if judged alive =
+    by_approval (eqb (verdict_of nothing_yet 0 judged).decision APPROVAL) refl
+      (second (writers 0 judged)) refl (first_sender 0 (verdict_of nothing_yet 0 judged).stage judged) refl
+  where
+    v : Verdict
+    v = verdict_of nothing_yet 0 judged
+    by_approval : (test : Bool) → eqb (verdict_of nothing_yet 0 judged).decision APPROVAL ≡ test
+        → (two : Option ℕ) → second (writers 0 judged) ≡ two
+        → (sender : Option ℕ) → first_sender 0 (verdict_of nothing_yet 0 judged).stage judged ≡ sender
+        → Alive judged
+    by_approval true is (Some _) two _ _ = absurd (alive (grind_qf only (is, two)))
+    by_approval true is None two (Some _) sender = absurd (alive (grind_qf only (is, two, sender)))
+    by_approval true is None two None sender =
+        let same : combine judged ≡ from_stage (verdict_of nothing_yet 0 judged) judged = grind_qf only (is, two, sender) in
+        record {
+          is = same;
+          alive = λ denied. alive (ap (λ (a : Answer). a.decision) same
+            ∙ (from_stage_keeps (verdict_of nothing_yet 0 judged) judged).0 ∙ denied);
+          no_second = λ _. two;
+          no_sender = λ _. sender;
+        }
+    by_approval false is _ _ _ _ =
+        let same : combine judged ≡ from_stage (verdict_of nothing_yet 0 judged) judged = grind_qf only is in
+        let other : (verdict_of nothing_yet 0 judged).decision ≡ APPROVAL → ⊥ = λ approval. absurd (grind only (is, approval)) in
+        record {
+          is = same;
+          alive = λ denied. alive (ap (λ (a : Answer). a.decision) same
+            ∙ (from_stage_keeps (verdict_of nothing_yet 0 judged) judged).0 ∙ denied);
+          no_second = λ approval. absurd (other approval);
+          no_sender = λ approval. absurd (other approval);
+        }
+
+-- ---- Section 9.3
+
+pub approve_denies : (answer : Answer) (question : Question) (judged : List Judged)
+    → answer.decision ≡ DENY → (approve answer question judged).decision ≡ DENY
+unfolding approve
+approve_denies answer question judged is = grind_qf only is
+
+pub approve_allows : (answer : Answer) (question : Question) (judged : List Judged)
+    → (approve answer question judged).decision ≡ DENY → answer.decision ≡ DENY
+unfolding approve
+approve_allows answer question judged is =
+    go (eqb answer.decision APPROVAL) refl
+      (first_ticket COMMAND question.context question.directory question.command question.now question.tickets) refl
+      (run_of question.server.runs judged answer.stage) refl
+  where
+    go : (test : Bool) → eqb answer.decision APPROVAL ≡ test
+        → (t : Option ℕ)
+        → first_ticket COMMAND question.context question.directory question.command question.now question.tickets ≡ t
+        → (r : Option ℕ) → run_of question.server.runs judged answer.stage ≡ r → answer.decision ≡ DENY
+    go false same _ _ _ _ = grind_qf only (is, same)
+    go true same (Some _) t _ _ = absurd (grind_qf only (is, same, t))
+    go true same None t (Some _) r = absurd (grind_qf only (is, same, t, r))
+    go true same None t None r = grind_qf only (is, same, t, r)
+
+-- ---- Section 2
+
+pub record Decided (question : Question) (stages : List Stage) : Type 0 where
+  pub no_directory : directory_problem question.directory question.server question.policy ≡ None
+  pub is : decide question ≡ decide_stages question stages
+  pub alive : Alive (judge_all question stages)
+  -- No stage is refused.
+  pub fine : Each (λ r. ¬ IsRefusal (class_of r)) (judge_all question stages)
+
+-- The answer over all stages, without the word `decide`
+pub over_stages : (question : Question) (stages : List Stage)
+    → ((decide_stages question stages).0 ≡ approve (combine (judge_all question stages)) question (judge_all question stages))
+      × ((decide_stages question stages).1
+        ≡ cond (eqb (approve (combine (judge_all question stages)) question (judge_all question stages)).decision DENY) []
+          (checks_of (judge_all question stages)))
+unfolding decide_stages
+over_stages question stages = (refl, refl)
+
+pub decide_with : (question : Question) (stages : List Stage) → HasStages question stages
+    → directory_problem question.directory question.server question.policy ≡ None → decide question ≡ decide_stages question stages
+unfolding decide
+decide_with question stages has none = grind_qf only (has, none)
+
+decide_bad_directory : (question : Question) (problem : Stop)
+    → directory_problem question.directory question.server question.policy ≡ Some problem → (decide question).0.decision ≡ DENY
+unfolding decide
+decide_bad_directory question problem is = grind_qf only is
+
+pub decide_no_stages : (question : Question) (stop : ℕ × ℕ)
+    → read_command question.command question.directory ≡ Err stop → (decide question).0.decision ≡ DENY
+unfolding decide
+decide_no_stages question stop is =
+    go (directory_problem question.directory question.server question.policy) refl
+  where
+    go : (found : Option Stop) → directory_problem question.directory question.server question.policy ≡ found
+        → (decide question).0.decision ≡ DENY
+    go (Some _) found = grind_qf only found
+    go None found = grind_qf only (found, is)
+
+pub decided : (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → Decided question stages
+decided question possible stages has =
+    go (directory_problem question.directory question.server question.policy) refl
+  where
+    go : (found : Option Stop) → directory_problem question.directory question.server question.policy ≡ found
+        → Decided question stages
+    go (Some problem) found = absurd (possible (decide_bad_directory question problem found))
+    go None found =
+        let judged = judge_all question stages in
+        let same = decide_with question stages has found in
+        let live : (combine judged).decision ≢ DENY = λ denied.
+          possible (ap (λ (it : Answer × List _). it.0.decision) same
+            ∙ ap (λ (a : Answer). a.decision) (over_stages question stages).0
+            ∙ approve_denies (combine judged) question judged denied) in
+        let alive = alive_if judged live in
+        record {
+          no_directory = found;
+          is = same;
+          alive = alive;
+          fine = (none_refused judged nothing_yet 0 alive.alive).1;
+        }
+
+pub reply_is : (question : Question) (stages : List Stage) → decide question ≡ decide_stages question stages
+    → reply question ≡ approve (combine (judge_all question stages)) question (judge_all question stages)
+reply_is question stages is = ap (λ (it : Answer × List _). it.0) is ∙ (over_stages question stages).0
+
+-- A command that is possible has stages.
+pub has_stages : (question : Question) → Possible question → (stages : List Stage) × HasStages question stages
+has_stages question possible = go (read_command question.command question.directory) refl
+  where
+    go : (read : Result (List Stage) (ℕ × ℕ)) → read_command question.command question.directory ≡ read
+        → (stages : List Stage) × HasStages question stages
+    go (Err stop) is = absurd (possible (decide_no_stages question stop is))
+    go (Ok stages) is = (stages, is)
+
+-- And it has at least one, because no part is blank.
+no_empty : (parts : List (List ℕ)) (command : List ℕ) → Stand [] parts command → read_parts parts ≡ Ok [] → ⊥
+no_empty [] _ stands _ = stands
+no_empty (part ∷ rest) _ _ is = by_lex (lex part) refl
+  where
+    by_rest : (s : List (List ℕ)) (segments : Segments) → lex part ≡ Ok (s ∷ segments)
+        → (more : Result (List Stage) (ℕ × ℕ)) → read_parts rest ≡ more → ⊥
+    by_rest s segments lexed (Err _) more = absurd (grind_qf only (is, lexed, more))
+    by_rest s segments lexed (Ok _) more = absurd (grind_qf only (is, lexed, more))
+
+    by_lex : (lexed : Result Segments (ℕ × ℕ)) → lex part ≡ lexed → ⊥
+    by_lex (Err _) lexed = absurd (grind_qf only (is, lexed))
+    by_lex (Ok []) lexed = absurd (grind_qf only (is, lexed))
+    by_lex (Ok (s ∷ segments)) lexed = by_rest s segments lexed (read_parts rest) refl
+
+pub stages_exist : StagesExist
+stages_exist question possible = let (stages, has) = has_stages question possible in go stages has
+  where
+    command : List ℕ
+    command = question.command
+
+    go : (stages : List Stage) → HasStages question stages
+        → (first : Stage) × (rest : List Stage) × HasStages question (first ∷ rest)
+    go (first ∷ rest) has = (first, rest, has)
+    go [] has = by_parts (read_parts (cut command).0) refl
+      where
+        by_parts : (parts : Result (List Stage) (ℕ × ℕ)) → read_parts (cut command).0 ≡ parts
+            → (first : Stage) × (rest : List Stage) × HasStages question (first ∷ rest)
+        by_parts (Err _) parts = absurd (grind_qf only (has, parts))
+        by_parts (Ok stages) parts =
+            let none : stages ≡ [] = grind_qf only (has, parts) in
+            absurd (no_empty (cut command).0 command (parts_stand command) (parts ∙ ap Ok none))
+
+pub each_in : {A : Type 0} {P : A → Type 0} (xs : List A) → Each P xs → (x : A) → In x xs → P x
+each_in [] _ _ there = absurd there
+each_in {P = P} (y ∷ rest) (here, _) x (inl is) = subst P (sym is) here
+each_in (y ∷ rest) (_, later) x (inr there) = each_in rest later x there
+
+-- Each stage of a command that is possible has a reading and has passed everything.
+pub stage_passed : (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) → In stage stages
+    → (reading : Reading) × Passes question.table question.policy question.server question.directory (length stages) stage reading
+      × In (Ok reading) (judge_all question stages)
+stage_passed question possible stages has stage there =
+    go (judge_stage question.table question.policy question.server question.directory (length stages) stage) refl
+  where
+    listed : In (judge_stage question.table question.policy question.server question.directory (length stages) stage)
+        (judge_all question stages)
+    listed = judged_of question.table question.policy question.server question.directory (length stages) stages stage there
+    go : (result : Judged)
+        → judge_stage question.table question.policy question.server question.directory (length stages) stage ≡ result
+        → (reading : Reading) × Passes question.table question.policy question.server question.directory (length stages) stage reading
+          × In (Ok reading) (judge_all question stages)
+    go (Ok reading) is =
+        (reading, passes question.table question.policy question.server question.directory (length stages) stage reading is,
+          subst (λ r. In r (judge_all question stages)) is listed)
+    go (Err p) is = absurd (each_in (judge_all question stages) (decided question possible stages has).fine (Err p)
+        (subst (λ r. In r (judge_all question stages)) is listed)
+        (refusal_class question.table question.policy question.server question.directory (length stages) stage p is))

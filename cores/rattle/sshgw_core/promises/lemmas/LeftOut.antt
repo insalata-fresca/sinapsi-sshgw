@@ -1,0 +1,126 @@
+-- P4a for the whole answer
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core_bad.specs.Rules use is_bad
+from Rattle.core_checks.specs.Checks use read_stage
+from Rattle.core_checks.specs.Lemmas.LeftOut use rows_left_out
+from Rattle.core_checks.specs.Rows use IsRefused, rows_of
+from Rattle.core_judge.specs.Combine use refusal
+from Rattle.core_judge.specs.Decide use decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use DENY, NOTHING, first_index
+from Rattle.core_judge.specs.Stages use judge_stage, judge_stages, units_of
+from Rattle.core_promises.specs.Asked use HasStages, Possible, reply
+from Rattle.core_promises.specs.Rows use P4a, verb_of_stage, with_rows
+from Rattle.core_promises.specs.Lemmas.Decided use decide_with, stage_passed
+from Rattle.core_promises.specs.Lemmas.Table use same_answer
+from Rattle.core_promises.specs.Lemmas.Verdict use Judged
+from Rattle.core_reading.specs.Reading use read
+from Rattle.core_reading.specs.Words use verb_name, walk_stage
+from Rattle.core_request.types use Question, Server
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.specs.Names use UNKNOWN
+from Rattle.core_types.types use Reading, Stop, Table, Units
+from Rattle.gate_net.specs.Net use net
+from Rattle.gate_path.specs.Names use denied
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.specs.Words use read_command
+from Rattle.gate_split.types use Stage
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Only the reading looks at the table.
+pub judge_same : (table table' : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) (stage : Stage)
+    → read_stage table' stage.words stage.pos (units_of server policy) ≡ read_stage table stage.words stage.pos (units_of server policy)
+    → judge_stage table' policy server directory count stage ≡ judge_stage table policy server directory count stage
+unfolding judge_stage
+judge_same table table' policy server directory count stage same =
+    by_word (first_index (λ w. denied w server.words) 0 stage.words) refl (net stage.words directory policy) refl
+      (read_stage table stage.words stage.pos (units_of server policy)) refl
+  where
+    by_word : (a : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ a
+        → (b : Option (ℕ × ℕ)) → net stage.words directory policy ≡ b
+        → (c : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ c
+        → judge_stage table' policy server directory count stage ≡ judge_stage table policy server directory count stage
+    by_word (Some _) a _ _ _ _ = grind_qf only a
+    by_word None a (Some _) b _ _ = grind_qf only (a, b)
+    by_word None a None b (Err _) c = grind_qf only (a, b, c, same)
+    by_word None a None b (Ok _) c = grind_qf only (a, b, c, same)
+
+-- A stage without a word is refused whatever the table holds.
+no_words : (table table' : Table) (pos : ℕ) (units : Units) → read_stage table [] pos units ≡ read_stage table' [] pos units
+unfolding read_stage read walk_stage
+no_words table table' pos units = refl
+
+empty_unread : (table : Table) (pos : ℕ) (units : Units) (reading : Reading) → read_stage table [] pos units ≡ Ok reading → ⊥
+unfolding read_stage read walk_stage
+empty_unread table pos units reading is = cc only is
+
+pub decide_early : (question : Question) (problem : Stop) → directory_problem question.directory question.server question.policy ≡ Some problem
+    → decide question ≡ (refusal problem.class problem.code NOTHING, [])
+unfolding decide
+decide_early question problem is = grind_qf only is
+
+pub decide_unread : (question : Question) (stop : ℕ × ℕ) → directory_problem question.directory question.server question.policy ≡ None
+    → read_command question.command question.directory ≡ Err stop
+    → decide question ≡ (record (refusal UNKNOWN stop.0 NOTHING) { detail = stop.1 }, [])
+unfolding decide
+decide_unread question (code, detail) none is = grind_qf only (none, is)
+
+read_without : (is_in : List ℕ → Bool) (question : Question) (stage : Stage) → is_in (verb_of_stage stage) ≡ true
+    → read_stage (rows_of is_in question.table) stage.words stage.pos (units_of question.server question.policy)
+      ≡ read_stage question.table stage.words stage.pos (units_of question.server question.policy)
+read_without is_in question stage there = go stage.words there
+  where
+    go : (words : List (List ℕ)) → is_in (elim words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]) ≡ true
+        → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy)
+          ≡ read_stage question.table words stage.pos (units_of question.server question.policy)
+    go [] _ = no_words (rows_of is_in question.table) question.table stage.pos (units_of question.server question.policy)
+    go (w ∷ rest) there = rows_left_out.same is_in question.table w rest stage.pos (units_of question.server question.policy) there
+
+pub p4a : P4a
+p4a = record { not_bad = λ is_in question good. rows_left_out.not_bad is_in question.table good; same = same_decision; other = refused }
+  where
+    each_same : (is_in : List ℕ → Bool) (question : Question) (count : ℕ) (stages : List Stage)
+        → ((stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ true)
+        → judge_stages (rows_of is_in question.table) question.policy question.server question.directory count stages
+          ≡ judge_stages question.table question.policy question.server question.directory count stages
+    each_same _ _ _ [] _ = refl
+    each_same is_in question count (stage ∷ rest) there =
+        ap (λ r. r ∷ judge_stages (rows_of is_in question.table) question.policy question.server question.directory count rest)
+          (judge_same question.table (rows_of is_in question.table) question.policy question.server question.directory count stage
+            (read_without is_in question stage (there stage (inl refl))))
+        ∙ ap (λ list. judge_stage question.table question.policy question.server question.directory count stage ∷ list)
+          (each_same is_in question count rest λ other in_rest. there other (inr in_rest))
+
+    same_decision : (is_in : List ℕ → Bool) (question : Question)
+        → ((stages : List Stage) → HasStages question stages → (stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ true)
+        → decide (with_rows is_in question) ≡ decide question
+    same_decision is_in question there =
+        go (directory_problem question.directory question.server question.policy) refl (read_command question.command question.directory) refl
+      where
+        go : (a : Option Stop) → directory_problem question.directory question.server question.policy ≡ a
+            → (b : Result (List Stage) (ℕ × ℕ)) → read_command question.command question.directory ≡ b
+            → decide (with_rows is_in question) ≡ decide question
+        go (Some p) a _ _ = decide_early (with_rows is_in question) p a ∙ sym (decide_early question p a)
+        go None a (Err p) b = decide_unread (with_rows is_in question) p a b ∙ sym (decide_unread question p a b)
+        go None a (Ok stages) b =
+            decide_with (with_rows is_in question) stages b a
+            ∙ same_answer question (rows_of is_in question.table) stages (each_same is_in question (length stages) stages (there stages b))
+            ∙ sym (decide_with question stages b a)
+
+    refused : (is_in : List ℕ → Bool) (question : Question) (stages : List Stage) → HasStages question stages
+        → (stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ false → (reply (with_rows is_in question)).decision ≡ DENY
+    refused is_in question stages staged stage there other = go (eqb (reply (with_rows is_in question)).decision DENY) refl
+      where
+        never : (words : List (List ℕ)) (reading : Reading) → is_in (elim words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]) ≡ false
+            → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy) ≡ Ok reading → ⊥
+        never [] reading _ is = empty_unread (rows_of is_in question.table) stage.pos (units_of question.server question.policy) reading is
+        never (w ∷ rest) reading other is =
+            subst IsRefused is (rows_left_out.other is_in question.table w rest stage.pos (units_of question.server question.policy) other)
+        go : (test : Bool) → eqb (reply (with_rows is_in question)).decision DENY ≡ test → (reply (with_rows is_in question)).decision ≡ DENY
+        go true is = grind only is
+        go false is =
+            let possible : Possible (with_rows is_in question) = λ denied. grind only (is, denied) in
+            let (reading, passed, _) = stage_passed (with_rows is_in question) possible stages staged stage there in
+            absurd (never stage.words reading other passed.is_read)

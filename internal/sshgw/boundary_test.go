@@ -1,7 +1,6 @@
 package sshgw
 
 import (
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -21,34 +20,15 @@ func TestGateBoundary(t *testing.T) {
 			if strings.HasSuffix(name, "_test.go") {
 				continue
 			}
-			f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+			f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, imp := range f.Imports {
 				pkg, _ := strconv.Unquote(imp.Path.Value)
-				if !strings.HasSuffix(pkg, "/internal/gate") {
-					continue
+				if strings.HasSuffix(pkg, "/internal/gate") || strings.HasSuffix(pkg, "/internal/protocol") {
+					t.Errorf("%s: retired decision package %s", name, pkg)
 				}
-				if imp.Name != nil {
-					t.Errorf("%s: gate alias", name)
-				}
-				ast.Inspect(f, func(n ast.Node) bool {
-					sel, ok := n.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					id, ok := sel.X.(*ast.Ident)
-					if !ok || id.Name != "gate" {
-						return true
-					}
-					switch sel.Sel.Name {
-					case "ValidateDirectory", "ValidateCommand", "ValidatePath", "ValidateConnectionName", "Sanitize", "ContentSummary":
-					default:
-						t.Errorf("%s: gate.%s outside core", name, sel.Sel.Name)
-					}
-					return true
-				})
 			}
 		}
 	}

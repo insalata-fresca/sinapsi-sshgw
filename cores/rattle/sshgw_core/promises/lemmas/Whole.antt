@@ -1,0 +1,159 @@
+-- P1, P2, P3, P5, Q1, Q2, Q3, Q6 and Q10
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, true, ℕ, ◌&&◌, ◌+◌,
+    ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_checks.specs.Checks use effect, read_stage, recurses
+from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_judge.specs.Approvals use COMMAND, approve, first_ticket, run_of, ticket_covers, unasked, with_ticket
+from Rattle.core_judge.specs.Combine use first_sender
+from Rattle.core_judge.specs.Combine use combine, from_stage, nothing_yet, second, understood, verdict_of, writers, writes
+from Rattle.core_judge.specs.Decide use judge_all
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, NOTHING, READ, RUNS_UNASKED, UNDERSTOOD, first_index
+from Rattle.core_judge.specs.Paths use is_judged, path_problem, paths_problem
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.specs.Stages use class_of, does_send, units_of
+from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
+from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, reply
+from Rattle.core_promises.specs.Promises use ByEntry, ByTicket, OnlyWriter, P1P2P5, P3, Q1, Q10, Q2, Q3, Q6
+from Rattle.core_promises.specs.Lemmas.Decided use Decided, decided, each_in, from_stage_code, from_stage_keeps, reply_is, stage_passed
+from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged, approval_with, no_writer, none_sends, one_writer, writers_are, writers_have
+from Rattle.core_request.specs.Limits use question_within, server_within, tickets_within
+from Rattle.core_request.types use Question, Run, Server, Ticket
+from Rattle.core_types.specs.Bytes use same
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Lemmas.Bytes use and_both, same_sound
+from Rattle.core_types.types use Argument, Reading, Stop
+from Rattle.gate_net.specs.Net use is_refused, net
+from Rattle.gate_net.specs.Lemmas.Passes use nothing_refused_passes
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- P1, P2 and P5
+
+pub p1p2p5 : P1P2P5
+p1p2p5 question possible stages has stage there =
+    let (reading, passed, _) = stage_passed question possible stages has stage there in
+    (reading, passed.is_read,
+      kept question.table stage.words stage.pos (units_of question.server question.policy) reading passed.is_read)
+
+-- ---- P3
+
+pub each_path : (arguments : List Argument) (walks : Bool) (directory : List ℕ) (server : Server) (policy : Policy)
+    → paths_problem arguments walks directory server policy ≡ None
+    → (a : Argument) → In a arguments → is_judged a ≡ true → path_problem a walks directory server policy ≡ None
+each_path [] _ _ _ _ _ _ there _ = absurd there
+each_path (b ∷ rest) walks directory server policy none a (inl is) judged =
+    let first : is_judged b ≡ true = ap is_judged (sym is) ∙ judged in
+    ap (λ a. path_problem a walks directory server policy) is ∙ go (path_problem b walks directory server policy) refl first
+  where
+    go : (found : Option Stop) → path_problem b walks directory server policy ≡ found → is_judged b ≡ true
+        → path_problem b walks directory server policy ≡ None
+    go None found _ = found
+    go (Some _) found first = absurd (grind_qf only (none, found, first))
+each_path (b ∷ rest) walks directory server policy none a (inr there) judged =
+    each_path rest walks directory server policy (go (is_judged b) refl (path_problem b walks directory server policy) refl) a there judged
+  where
+    go : (test : Bool) → is_judged b ≡ test → (found : Option Stop) → path_problem b walks directory server policy ≡ found
+        → paths_problem rest walks directory server policy ≡ None
+    go false is _ _ = grind_qf only (none, is)
+    go true is None found = grind_qf only (none, is, found)
+    go true is (Some _) found = absurd (grind_qf only (none, is, found))
+
+-- A stage has one reading.
+pub same_reading : {a b : Reading} {r : Judged} → r ≡ Ok a → r ≡ Ok b → a ≡ b
+same_reading first second = cc only (first, second)
+
+pub p3 : P3
+p3 question possible stages has stage there reading is a in_arguments judged =
+    let (other, passed, _) = stage_passed question possible stages has stage there in
+    let same : other ≡ reading = same_reading passed.is_read is in
+    each_path reading.arguments (recurses reading) question.directory question.server question.policy
+      (ap (λ (r : Reading). paths_problem r.arguments (recurses r) question.directory question.server question.policy) (sym same) ∙ passed.no_path)
+      a in_arguments judged
+
+-- ---- Q1
+
+pub q1 : Q1
+q1 question possible stages has stage there w c is_word candidate =
+    let (_, passed, _) = stage_passed question possible stages has stage there in
+    go stage.words refl passed.no_net
+  where
+    go : (words : List (List ℕ)) → stage.words ≡ words → net stage.words question.directory question.policy ≡ None
+        → is_refused c question.directory question.policy ≡ false
+    go [] is _ = absurd (subst (λ words. In w (drop 1 words)) is is_word)
+    go (verb ∷ rest) is none =
+        nothing_refused_passes verb rest question.directory question.policy
+          (ap (λ words. net words question.directory question.policy) (sym is) ∙ none) w c
+          (subst (λ words. In w (drop 1 words)) is is_word) candidate
+
+-- ---- Q6
+
+pub q6 : Q6
+q6 question stages has r there refused = go (eqb (reply question).decision DENY) refl
+  where
+    go : (test : Bool) → eqb (reply question).decision DENY ≡ test → (reply question).decision ≡ DENY
+    go true is = grind only is
+    go false is =
+        let possible : Possible question = λ denied. grind only (is, denied) in
+        absurd (each_in (judge_all question stages) (decided question possible stages has).fine r there refused)
+
+-- ---- Q10
+
+-- Stage `d` writes, and no other one does.
+pub record Writes (judged : List Judged) (d : ℕ) : Type 0 where
+  pub list : writers 0 judged ≡ [ d ]
+  pub approval : (verdict_of nothing_yet 0 judged).decision ≡ APPROVAL
+  pub stage : (verdict_of nothing_yet 0 judged).stage ≡ d
+  pub class : writes (verdict_of nothing_yet 0 judged).class ≡ true
+
+-- `v` is `ALLOW` at the start.
+allows_first : nothing_yet.decision ≢ DENY
+allows_first is = absurd (omega only is)
+
+pub only_writer : (question : Question) (stages : List Stage) → Decided question stages
+    → (k : ℕ) (w : Judged) → get_elem? (judge_all question stages) k ≡ Some w → writes (class_of w) ≡ true
+    → Writes (judge_all question stages) k
+only_writer question stages it k w at is =
+    go (writers 0 judged) refl (subst (λ n. In n (writers 0 judged)) (omega) (writers_have judged 0 k w at is))
+  where
+    judged : List Judged
+    judged = judge_all question stages
+    single : (d : ℕ) → writers 0 (judge_all question stages) ≡ [ d ] → k ≡ d → Writes (judge_all question stages) k
+    single d one is_d =
+        let (approval, stage, class) = one_writer (judge_all question stages) nothing_yet 0 d it.fine allows_first one in
+        record { list = one ∙ ap (λ n. [ n ]) (sym is_d); approval = approval; stage = stage ∙ sym is_d; class = class }
+    go : (list : List ℕ) → writers 0 (judge_all question stages) ≡ list → In k (writers 0 (judge_all question stages))
+        → Writes (judge_all question stages) k
+    go [] list there = absurd (subst (In k) list there)
+    go (d ∷ []) list there = elim (subst (In k) list there) [ inl is ↦ single d list is | inr none ↦ absurd none ]
+    go (d ∷ e ∷ more) list _ =
+        let approval = approval_with (judge_all question stages) nothing_yet 0 d (e ∷ more) it.fine allows_first list in
+        absurd (cc only (it.alive.no_second approval, ap second list))
+
+pub q10 : Q10
+q10 question possible stages has j k r w at_k is before at_j =
+    let it = decided question possible stages has in
+    let one = only_writer question stages it k w at_k is in
+    none_sends (judge_all question stages) 0 k j r
+      (ap (λ d. first_sender 0 d (judge_all question stages)) (sym one.stage) ∙ it.alive.no_sender one.approval) at_j (omega only before)
+
+-- ---- Q3
+
+pub q3 : Q3
+q3 kind context directory text now t is =
+    let (one, a) = and_both (eqb t.kind kind) _ is in
+    let (two, b) = and_both (same t.context context) _ a in
+    let (three, c) = and_both (same t.directory directory) _ b in
+    let (four, d) = and_both (same t.text text) _ c in
+    let (five, e) = and_both (ltb now t.expires) _ d in
+    (grind_qf only e, grind only five,
+      λ kind' context' directory' text' now' is'.
+        let (_, a') = and_both (eqb t.kind kind') _ is' in
+        let (two', b') = and_both (same t.context context') _ a' in
+        let (three', c') = and_both (same t.directory directory') _ b' in
+        let (four', _) = and_both (same t.text text') _ c' in
+        (sym (same_sound _ _ two) ∙ same_sound _ _ two', sym (same_sound _ _ three) ∙ same_sound _ _ three',
+          sym (same_sound _ _ four) ∙ same_sound _ _ four'))

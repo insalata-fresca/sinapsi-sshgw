@@ -1,0 +1,233 @@
+-- With fewer units that are listed and more that are denied, a stage that is read has the same reading as before.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs.Checks use problem, read_stage
+from Rattle.core_checks.specs.Lemmas.Kept use operands_settle, read_parts
+from Rattle.core_kinds.specs.Kinds use fits, is_unit, without_service
+from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operands, settle, slot_at
+from Rattle.core_reading.specs.Options use
+    cluster, equals_sign, find_option, is_repeated, long_option, no_attached, separate_value, take_value
+from Rattle.core_reading.specs.Reading use lacks_one, partners, read
+from Rattle.core_reading.specs.Walk use Word, add_use, and_then, start
+from Rattle.core_reading.specs.Words use
+    dashes, dir_allowed, find_node, finish, one_word, option_word, step, subcommand, verb_name, walk_stage, walk_words
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_types.specs.Bytes use after_first, has, listed, same
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.specs.Names use STDIN
+from Rattle.core_types.specs.Lemmas.Bytes use same_itself
+from Rattle.core_checks.specs.Lemmas.Lists use listed_sound
+from Rattle.core_types.types use Arg, Argument, Node, Opt, Reading, Stop, Table, Units
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_path.specs.Statements use Within
+from Rattle.gate_path.specs.Lemmas.Lists use any_grows
+use Rattle.gate_text.specs as text
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub in_listed : (w : List ℕ) (words : List (List ℕ)) → In w words → listed w words ≡ true
+in_listed _ [] there = absurd there
+in_listed w (x ∷ rest) (inl is) = let here : same x w ≡ true = ap (same x) is ∙ same_itself x in grind_qf only here
+in_listed w (x ∷ rest) (inr there) = let later = in_listed w rest there in go (same x w) refl later
+  where
+    go : (test : Bool) → same x w ≡ test → listed w rest ≡ true → listed w (x ∷ rest) ≡ true
+    go true here _ = grind_qf only here
+    go false here later = grind_qf only (here, later)
+
+unit_narrows : (old new : Units) → ((x : List ℕ) → In x new.names.now → In x old.names.now) → Within old.deny.now new.deny.now
+    → (v : List ℕ) → is_unit v new ≡ true → is_unit v old ≡ true
+unfolding is_unit
+unit_narrows old new names deny v is =
+    let there : listed v new.names.now ≡ true = grind_qf only is in
+    let there' : listed v old.names.now ≡ true = in_listed v old.names.now (names v (listed_sound v new.names.now there)) in
+    let allowed : glob.any new.deny.now (text.key (without_service v)) ≡ false = grind_qf only is in
+    let allowed' : glob.any old.deny.now (text.key (without_service v)) ≡ false =
+      go (glob.any old.deny.now (text.key (without_service v))) refl allowed in
+    grind_qf only (is, there', allowed')
+  where
+    go : (test : Bool) → glob.any old.deny.now (text.key (without_service v)) ≡ test
+        → glob.any new.deny.now (text.key (without_service v)) ≡ false → glob.any old.deny.now (text.key (without_service v)) ≡ false
+    go false test _ = test
+    go true test allowed = absurd (cc only (any_grows old.deny.now new.deny.now (text.key (without_service v)) deny test, allowed))
+
+mod _ (old new : Units) (narrow : (v : List ℕ) → is_unit v new ≡ true → is_unit v old ≡ true) where
+  fits_still : (v : List ℕ) (arg : Arg) (stdin : Bool) → fits v arg stdin new ≡ true → fits v arg stdin old ≡ true
+  unfolding fits
+  fits_still v arg stdin fitting = grind_qf (narrow v)
+
+  take_still : (walk : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word) (after : Walk)
+      → take_value walk new i o at start v ≡ Ok after → take_value walk old i o at start v ≡ Ok after
+  unfolding take_value
+  take_still walk i o at start v after e = go (fits v.now o.now.arg (has walk.node.now.flags STDIN) new) refl
+    where
+      go : (test : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) new ≡ test → take_value walk old i o at start v ≡ Ok after
+      go false fitting = absurd (grind_qf only (e, fitting))
+      go true fitting = let more = fits_still v.now o.now.arg (has walk.node.now.flags STDIN) fitting in grind_qf only (e, fitting, more)
+
+  separate_still : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → separate_value walk new i o next ≡ Ok taken → separate_value walk old i o next ≡ Ok taken
+  unfolding separate_value
+  separate_still walk i o None taken e = absurd (grind_qf only e)
+  separate_still walk i o (Some v) taken e = go (take_value walk new i o (i + 1) 0 v) refl
+    where
+      go : (took : Result Walk Stop) → take_value walk new i o (i + 1) 0 v ≡ took → separate_value walk old i o (Some v) ≡ Ok taken
+      go (Err _) took = absurd (grind_qf only (e, took))
+      go (Ok after) took = let more = take_still walk i o (i + 1) 0 v after took in grind_qf only (e, took, more)
+
+  ending_still : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → no_attached walk new i o next ≡ Ok taken → no_attached walk old i o next ≡ Ok taken
+  unfolding no_attached
+  ending_still walk i o next taken e = grind_qf (separate_still walk i o next taken)
+
+  long_still : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → long_option walk new i w next ≡ Ok taken → long_option walk old i w next ≡ Ok taken
+  unfolding long_option
+  long_still walk i w next taken e = by_option (find_option (take (equals_sign w.now 0) w.now) walk.node.now.options) refl
+    where
+      by_take : (o : RefValue Opt) → find_option (take (equals_sign w.now 0) w.now) walk.node.now.options ≡ Some o
+          → (took : Result Walk Stop)
+          → take_value walk new i o i (equals_sign w.now 0 + 1) (record { now = drop (equals_sign w.now 0 + 1) w.now }) ≡ took
+          → long_option walk old i w next ≡ Ok taken
+      by_take o found (Err _) took = grind_qf (ending_still walk i o next taken)
+      by_take o found (Ok after) took =
+          grind_qf (ending_still walk i o next taken,
+            take_still walk i o i (equals_sign w.now 0 + 1) (record { now = drop (equals_sign w.now 0 + 1) w.now }) after took)
+      by_option : (found : Option (RefValue Opt))
+          → find_option (take (equals_sign w.now 0) w.now) walk.node.now.options ≡ found → long_option walk old i w next ≡ Ok taken
+      by_option None found = absurd (grind_qf only (e, found))
+      by_option (Some o) found = by_take o found _ refl
+
+  cluster_still : (letters : List ℕ) (walk : Walk) (i j : ℕ) (next : Option Word) (taken : Taken)
+      → cluster walk new i j letters next ≡ Ok taken → cluster walk old i j letters next ≡ Ok taken
+  cluster_still [] walk i j next taken e = e
+  cluster_still (c ∷ rest) walk i j next taken e =
+      by_option (λ walk j. cluster_still rest walk i j next taken) (find_option [ 45, c ] walk.node.now.options) refl
+    where
+      Later : Type 0
+      Later = (walk : Walk) (j : ℕ) → cluster walk new i j rest next ≡ Ok taken → cluster walk old i j rest next ≡ Ok taken
+      by_take : Later → (o : RefValue Opt) → find_option [ 45, c ] walk.node.now.options ≡ Some o
+          → (took : Result Walk Stop) → take_value walk new i o i (j + 1) (record { now = rest }) ≡ took
+          → cluster walk old i j (c ∷ rest) next ≡ Ok taken
+      by_take later o found (Err _) took = grind_qf (later (add_use walk i o None) (j + 1), ending_still walk i o next taken)
+      by_take later o found (Ok after) took =
+          grind_qf (later (add_use walk i o None) (j + 1), ending_still walk i o next taken,
+            take_still walk i o i (j + 1) (record { now = rest }) after took)
+      by_option : Later → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found
+          → cluster walk old i j (c ∷ rest) next ≡ Ok taken
+      by_option _ None found = absurd (grind_qf only (e, found))
+      by_option later (Some o) found = by_take later o found _ refl
+
+  option_still : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → option_word walk new i w next ≡ Ok taken → option_word walk old i w next ≡ Ok taken
+  unfolding option_word
+  option_still walk i w next taken e = grind_qf (long_still walk i w next taken, cluster_still (after_first w.now) walk i 1 next taken)
+
+  step_still : (nodes : List Node) (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → step nodes new walk i w next ≡ Ok taken → step nodes old walk i w next ≡ Ok taken
+  unfolding step
+  step_still nodes walk i w next taken e = grind_qf (option_still walk i w next taken)
+
+  words_still : (nodes : List Node) (words : List (List ℕ)) (walk : Walk) (i : ℕ) (after : Walk)
+      → walk_words nodes new walk i words ≡ Ok after → walk_words nodes old walk i words ≡ Ok after
+  words_still nodes [] walk i after e = e
+  words_still nodes (w ∷ []) walk i after e = go (step nodes new walk i (record { now = w }) None) refl
+    where
+      go : (stepped : Result Taken Stop) → step nodes new walk i (record { now = w }) None ≡ stepped
+          → walk_words nodes old walk i (w ∷ []) ≡ Ok after
+      go (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go (Ok taken) stepped = let more = step_still nodes walk i (record { now = w }) None taken stepped in grind_qf only (e, stepped, more)
+  words_still nodes (w ∷ x ∷ rest) walk i after e =
+      go (λ walk i. words_still nodes rest walk i after) (λ walk i. words_still nodes (x ∷ rest) walk i after)
+        (step nodes new walk i (record { now = w }) (Some (record { now = x }))) refl
+    where
+      go : ((walk : Walk) (i : ℕ) → walk_words nodes new walk i rest ≡ Ok after → walk_words nodes old walk i rest ≡ Ok after)
+          → ((walk : Walk) (i : ℕ) → walk_words nodes new walk i (x ∷ rest) ≡ Ok after → walk_words nodes old walk i (x ∷ rest) ≡ Ok after)
+          → (stepped : Result Taken Stop) → step nodes new walk i (record { now = w }) (Some (record { now = x })) ≡ stepped
+          → walk_words nodes old walk i (w ∷ x ∷ rest) ≡ Ok after
+      go _ _ (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go two_later one_later (Ok taken) stepped =
+          let more = step_still nodes walk i (record { now = w }) (Some (record { now = x })) taken stepped in
+          by_two more taken.two refl
+        where
+          by_two : step nodes old walk i (record { now = w }) (Some (record { now = x })) ≡ Ok taken
+              → (two : Bool) → taken.two ≡ two → walk_words nodes old walk i (w ∷ x ∷ rest) ≡ Ok after
+          by_two more true two =
+              let later = two_later taken.walk (i + 2) (grind_qf only (e, stepped, two)) in grind_qf only (more, two, later)
+          by_two more false two =
+              let later = one_later taken.walk (i + 1) (grind_qf only (e, stepped, two)) in grind_qf only (more, two, later)
+
+  stage_still : (table : Table) (stage : List (List ℕ)) (after : Walk)
+      → walk_stage table stage new ≡ Ok after → walk_stage table stage old ≡ Ok after
+  unfolding walk_stage
+  stage_still table [] after e = absurd (grind_qf only e)
+  stage_still table (w ∷ rest) after e = by_dir (dir_allowed table.dirs w (verb_name [] w)) refl
+    where
+      by_words : (node : RefValue Node) → dir_allowed table.dirs w (verb_name [] w) ≡ true
+          → find_node [ verb_name [] w ] table.nodes ≡ Some node
+          → (walked : Result Walk Stop) → walk_words table.nodes new (start node) 1 rest ≡ walked → walk_stage table (w ∷ rest) old ≡ Ok after
+      by_words node allowed found (Err _) walked = absurd (grind_qf only (e, allowed, found, walked))
+      by_words node allowed found (Ok walk) walked =
+          let more = words_still table.nodes rest (start node) 1 walk walked in grind_qf only (e, allowed, found, walked, more)
+      by_node : dir_allowed table.dirs w (verb_name [] w) ≡ true
+          → (found : Option (RefValue Node)) → find_node [ verb_name [] w ] table.nodes ≡ found → walk_stage table (w ∷ rest) old ≡ Ok after
+      by_node allowed None found = absurd (grind_qf only (e, allowed, found))
+      by_node allowed (Some node) found = by_words node allowed found _ refl
+      by_dir : (test : Bool) → dir_allowed table.dirs w (verb_name [] w) ≡ test → walk_stage table (w ∷ rest) old ≡ Ok after
+      by_dir false allowed = absurd (grind_qf only (e, allowed))
+      by_dir true allowed = by_node allowed _ refl
+
+  settle_still : (leaf : Node) (values : List Value) (before : List Argument) (x : ℕ) (after : List Argument)
+      → settle leaf new before x values ≡ Ok after → settle leaf old before x values ≡ Ok after
+  settle_still _ [] _ _ _ e = e
+  settle_still leaf (v ∷ rest) before x after e =
+      go (λ before x. settle_still leaf rest before x after) v.role refl (slot_at leaf.slots x) refl
+    where
+      Later : Type 0
+      Later = (before : List Argument) (x : ℕ) → settle leaf new before x rest ≡ Ok after → settle leaf old before x rest ≡ Ok after
+      by_fit : Later → v.role ≡ None → (slot : RefValue Arg) → slot_at leaf.slots x ≡ Some slot
+          → (test : Bool) → fits v.value.now slot.now (has leaf.flags STDIN) new ≡ test → settle leaf old before x (v ∷ rest) ≡ Ok after
+      by_fit _ no_role slot found false fitting = absurd (grind_qf only (e, no_role, found, fitting))
+      by_fit later no_role slot found true fitting =
+          let still = fits_still v.value.now slot.now (has leaf.flags STDIN) fitting in
+          let more = later (before ++ [ argument v slot.now.kind slot.now.flags ]) (x + 1) (grind_qf only (e, no_role, found, fitting)) in
+          grind_qf only (no_role, found, still, more)
+      go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+          → settle leaf old before x (v ∷ rest) ≡ Ok after
+      go later (Some role) has_role _ _ =
+          let more = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role)) in grind_qf only (has_role, more)
+      go _ None no_role None found = absurd (grind_qf only (e, no_role, found))
+      go later None no_role (Some slot) found = by_fit later no_role slot found _ refl
+
+  operands_still : (walk : Walk) (arguments : List Argument) → operands walk new ≡ Ok arguments → operands walk old ≡ Ok arguments
+  unfolding operands
+  operands_still walk arguments e =
+      let settled = settle_still walk.node.now walk.values [] (cond (fills_first walk.uses) 1 0) arguments (operands_settle walk new arguments e) in
+      let settled' = operands_settle walk new arguments e in
+      grind_qf only (e, settled, settled')
+
+  pub read_still : (table : Table) (stage : List (List ℕ)) (reading : Reading)
+      → read table stage new ≡ Ok reading → read table stage old ≡ Ok reading
+  unfolding read partners
+  read_still table stage reading e =
+      let parts = read_parts table stage new reading e in
+      let walked = stage_still table stage parts.walk parts.walked in
+      let settled = operands_still parts.walk parts.arguments parts.settled in
+      let is = parts.is in
+      grind_qf only (walked, settled, parts.partnered, is)
+
+  pub read_stage_still : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
+      → read_stage table stage pos new ≡ Ok reading → read_stage table stage pos old ≡ Ok reading
+  unfolding read_stage
+  read_stage_still table stage pos reading e = go (read table stage new) refl
+    where
+      go : (result : Result Reading Stop) → read table stage new ≡ result → read_stage table stage pos old ≡ Ok reading
+      go (Err _) is = absurd (grind_qf only (e, is))
+      go (Ok other) is = let more = read_still table stage other is in grind_qf only (e, is, more)
+
+pub reading_narrows : (old new : Units) → ((x : List ℕ) → In x new.names.now → In x old.names.now) → Within old.deny.now new.deny.now
+    → (table : Table) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
+    → read_stage table stage pos new ≡ Ok reading → read_stage table stage pos old ≡ Ok reading
+reading_narrows old new names deny = read_stage_still old new (unit_narrows old new names deny)

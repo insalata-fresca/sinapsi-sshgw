@@ -3,6 +3,8 @@
 #![targets("x86_64-linux")]
 #![total]
 
+use std::marker::Model;
+
 #[derive(Clone, Copy)]
 pub enum Tok {
     Lit(u16),
@@ -66,85 +68,286 @@ fn repeats(tok: Tok) -> bool
     }
 }
 
-#[inline(always)]
-fn next(tok: Tok, last: bool, before: bool, here: bool, x: u16) -> bool
-    ensures { result ≡ specs.next tok last before here x }
+/// The one unit that a repeating token doesn't take.
+fn stop_of(tok: Tok) -> u16
+    ensures { result ≡ specs.stop_of tok }
 {
-    let fits = allows(tok, x);
-    if repeats(tok) {
-        if here {
-            return true;
-        }
-        return last && fits;
+    match tok {
+        Tok::DStar => 10,
+        _ => 47,
     }
-    before && fits
 }
 
-/// From which prefixes of `key` the tokens before `tok` match, to which the tokens up to it match.
-fn advance(tok: Tok, key: &[u16], old: &[bool]) -> Vec<bool>
-    requires { length old.now ≡ length key.now + 1 }
-    ensures { result ≡ specs.advance tok key.now old.now }
+/// Where the tokens from `k` on that take one unit each end.
+fn run_end(toks: &[Tok], k: usize) -> usize
+    requires { k ≤ length toks.now }
+    ensures value { result ≡ k + specs.run_length (drop k toks.now) }
+    ensures bound { result ≤ length toks.now }
 {
-    let first = old[0];
-    let mut last = repeats(tok) && first;
-    let mut new = Vec::new();
-    new.push(last);
+    let mut m = k;
+    while m < toks.len() {
+        if repeats(toks[m]) {
+            return m;
+        }
+        m += 1;
+    }
+    m
+}
+
+/// Whether the tokens of `run`, one unit each, match the units from `i` on.
+fn fits(run: &[Tok], key: &[u16], i: usize) -> bool
+    requires { i ≤ length key.now }
+    ensures { result ≡ specs.fits run.now (drop i key.now) }
+{
     let mut j: usize = 0;
-    while j < key.len() {
-        last = next(tok, last, old[j], old[j + 1], key[j]);
-        new.push(last);
+    while j < run.len() {
+        if key.len() - i == j {
+            return false;
+        }
+        if !allows(run[j], key[i + j]) {
+            return false;
+        }
         j += 1;
     }
-    new
+    true
 }
 
-fn start(key: &[u16]) -> Vec<bool>
-    ensures { result ≡ specs.start key.now }
+/// Whether the last token of `run` fits when the run starts at `i`. It saves most of the long comparisons.
+fn last_fits(run: &[Tok], key: &[u16], i: usize) -> bool
+    requires { i ≤ length key.now }
+    ensures { result ≡ false → specs.fits run.now (drop i key.now) ≡ false }
 {
-    let mut row = Vec::new();
-    row.push(true);
-    for &_x in key {
-        row.push(false);
-    }
-    row
-}
-
-/// The whole key matches, or all of it but one final LF.
-fn accepts(key: &[u16], row: &[bool]) -> bool
-    requires { length row.now ≡ length key.now + 1 }
-    ensures { result ≡ specs.accepts key.now row.now }
-{
-    let n = key.len();
-    if row[n] {
+    let n = run.len();
+    if n == 0 {
         return true;
     }
-    if n == 0 {
+    if key.len() - i < n {
         return false;
     }
-    if key[n - 1] != 10 {
-        return false;
-    }
-    row[n - 1]
+    allows(run[n - 1], key[i + (n - 1)])
 }
 
-/// `MATCH`, on tokens and a key.
+/// The one unit with which `run` can start, or 0x10000 if it isn't fixed.
+fn lead_of(run: &[Tok]) -> u32
+    ensures { result ≡ specs.lead_of run.now }
+{
+    if run.len() == 0 {
+        return 0x10000;
+    }
+    match run[0] {
+        Tok::Lit(u) => u as u32,
+        _ => 0x10000,
+    }
+}
+
+/// Goes from `p` on up to the first `stop`, adds the end of each place where `run` fits, and gives the place where it stopped.
+fn scan(stop: u16, run: &[Tok], key: &[u16], p: usize, out: &mut Vec<usize>) -> usize
+    requires { p ≤ length key.now }
+    ensures value { out.new ≡ out.old ++ specs.scan stop run.now p (drop p key.now) }
+    ensures end { result ≡ p + specs.reach stop (drop p key.now) }
+{
+    let lead = lead_of(run);
+    let mut i = p;
+    while i < key.len() {
+        let x = key[i];
+        // Most units are not the first one of `run`, and need no call of `fits`.
+        if lead == x as u32 || lead == 0x10000 {
+            if last_fits(run, key, i) {
+                if fits(run, key, i) {
+                    out.push(i + run.len());
+                }
+            }
+        }
+        if x == stop {
+            return i;
+        }
+        i += 1;
+    }
+    if run.len() == 0 {
+        out.push(i);
+    }
+    i
+}
+
+/// The places after a repeating token and the `run` behind it, from the places `at` before it. A place inside of the part that was
+/// read last adds nothing.
+fn widen(stop: u16, run: &[Tok], key: &[u16], at: &[usize]) -> Vec<usize>
+    requires { specs.all_within (length key.now) at.now ≡ true }
+    ensures { result ≡ specs.widen stop run.now key.now 1 0 at.now }
+{
+    let mut out = Vec::new();
+    let mut from: usize = 1;
+    let mut end: usize = 0;
+    for &p in at {
+        if from <= p {
+            if p <= end {
+                continue;
+            }
+        }
+        end = scan(stop, run, key, p, &mut out);
+        from = p;
+    }
+    out
+}
+
+/// The places in `key` at which a match of all tokens can end.
+fn places(toks: &[Tok], key: &[u16]) -> Vec<usize>
+    ensures value { (base : List ℕ → Bool) → specs.any_at base key.now result ≡ specs.left_to base toks.now key.now }
+    ensures within { specs.all_within (length key.now) result ≡ true }
+{
+    let mut m = run_end(toks, 0);
+    let mut at: Vec<usize> = Vec::new();
+    if !fits(toks.split_at(m).0, key, 0) {
+        return at;
+    }
+    at.push(m);
+    while m < toks.len() {
+        if at.len() == 0 {
+            return at;
+        }
+        let k = m + 1;
+        let e = run_end(toks, k);
+        at = widen(stop_of(toks[m]), toks.split_at(e).0.split_at(k).1, key, &at);
+        m = e;
+    }
+    at
+}
+
+/// `MATCH`, on tokens and a key: the whole key matches, or all of it but one final LF.
 pub fn matches(toks: &[Tok], key: &[u16]) -> bool
     ensures { result ≡ specs.matches toks.now key.now }
 {
-    let mut row = start(key);
-    for &tok in toks {
-        row = advance(tok, key, &row);
+    for &p in &places(toks, key) {
+        if p == key.len() {
+            return true;
+        }
+        if key.len() - p == 1 {
+            if key[p] == 10 {
+                return true;
+            }
+        }
     }
-    accepts(key, &row)
+    false
 }
 
-/// `ANY`, given the input's key.
-pub fn any(globs: &[Vec<u8>], key: &[u16]) -> bool
-    ensures { result ≡ specs.any globs.now key.now }
+/// Rule 1 alone, on tokens and a string.
+fn covers(toks: &[Tok], key: &[u16]) -> bool
+    ensures { result ≡ specs.covers toks.now key.now }
 {
-    for glob in globs {
-        if matches(&tokenize(&gate_text::key(glob)), key) {
+    for &p in &places(toks, key) {
+        if p == key.len() {
             return true;
+        }
+    }
+    false
+}
+
+/// The mark of two units that stand side by side. Different pairs can share one.
+#[inline(always)]
+fn mark_of(a: u16, b: u16) -> usize
+    ensures value { result ≡ specs.mark_of a b }
+    ensures bound { result < 4096 }
+{
+    (a as usize * 67 + b as usize) % 4096
+}
+
+/// The marks of all pairs in the key, and that of 0 with its first unit.
+fn pairs_in(key: &[u16]) -> [bool; 4096]
+    ensures { result ≡ specs.pairs_in key.now }
+{
+    let mut seen = [false; 4096];
+    let mut last: u16 = 0;
+    for &x in key {
+        seen[mark_of(last, x)] = true;
+        last = x;
+    }
+    seen
+}
+
+/// Whether the key can have every two units that stand side by side in the glob. Without one of these pairs there is no match.
+fn has_pairs(toks: &[Tok], seen: &[bool; 4096]) -> bool
+    ensures { result ≡ specs.has_pairs seen.now None toks.now }
+{
+    let mut last: Option<u16> = None;
+    for &tok in toks {
+        match tok {
+            Tok::Lit(u) => {
+                if let Some(a) = last {
+                    if !seen[mark_of(a, u)] {
+                        return false;
+                    }
+                }
+                last = Some(u);
+            }
+            _ => {
+                last = None;
+            }
+        }
+    }
+    true
+}
+
+/// `EXACT`.
+pub fn exact(glob: &[u8], v: &[u8]) -> bool
+    ensures { result ≡ specs.exact glob.now v.now }
+{
+    covers(&tokenize(&gate_text::units(glob)), &gate_text::units(v))
+}
+
+/// A list of globs, read once. A contract sees the globs as they were written.
+#[derive(Drop)]
+pub struct Globs {
+    written: Vec<Vec<u8>>,
+    read: Vec<Vec<Tok>>,
+    ghost same: { read ≡ specs.read_all written },
+}
+
+impl Model for Globs {
+    ghost Value = { List (List ℕ) };
+    ghost Globs = { λ written read. written };
+}
+
+impl Globs {
+    pub fn new(written: Vec<Vec<u8>>) -> Globs
+        ensures { result ≡ written }
+    {
+        let mut read = Vec::new();
+        for glob in &written {
+            read.push(tokenize(&gate_text::key(glob)));
+        }
+        Globs { written, read }
+    }
+
+    /// The globs as they were written.
+    pub fn written(&self) -> &[Vec<u8>]
+        ensures { result.now ≡ self.now }
+    {
+        &self.written
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.written.len() == 0
+    }
+
+    /// `ANY`, given the input's key.
+    pub fn any(&self, key: &[u16]) -> bool
+        ensures { result ≡ specs.any self.now key.now }
+    {
+        any_read(&self.read, key)
+    }
+}
+
+fn any_read(read: &[Vec<Tok>], key: &[u16]) -> bool
+    ensures { result ≡ specs.any_read read.now key.now }
+{
+    let seen = pairs_in(key);
+    for toks in read {
+        if has_pairs(toks, &seen) {
+            if matches(toks, key) {
+                return true;
+            }
         }
     }
     false

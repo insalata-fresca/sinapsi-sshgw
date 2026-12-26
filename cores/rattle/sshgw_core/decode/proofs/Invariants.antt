@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use leb, length, ◌+◌, ◌≡◌
+use Rattle.core_decode.specs as specs
+use Rattle.core_decode.crate.given as given
+
+abbrev pub list {𝓁} : (g : _) → given.list-given {𝓁, _} g
+list g = record {
+  loop-left = λ now. specs.items_from g.T-Wire.reads now.items now.left now.rest ≡ specs.list g.T-Wire.reads now.args.rest;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub limits-each_within {𝓁} : given.limits-each_within-given {𝓁, _}
+limits-each_within = record { loop-s = λ now. specs.all (λ s. leb (length s) now.size) now.s-iterator ≡ specs.all (λ s. leb (length s) now.size) now.strings.now }
+
+abbrev pub limits-parts_within {𝓁} : given.limits-parts_within-given {𝓁, _}
+limits-parts_within = record { loop-part = λ now. specs.all specs.part_within now.part-iterator ≡ specs.all specs.part_within now.parts.now }
+
+abbrev pub limits-slots_within {𝓁} : given.limits-slots_within-given {𝓁, _}
+limits-slots_within = record { loop-arg = λ now. specs.all specs.arg_within now.arg-iterator ≡ specs.all specs.arg_within now.slots.now }
+
+abbrev pub limits-options_within {𝓁} : given.limits-options_within-given {𝓁, _}
+limits-options_within = record { loop-o = λ now. specs.all specs.option_within now.o-iterator ≡ specs.all specs.option_within now.options.now }
+
+abbrev pub limits-nodes_within {𝓁} : given.limits-nodes_within-given {𝓁, _}
+limits-nodes_within = record { loop-node = λ now. specs.all specs.node_within now.node-iterator ≡ specs.all specs.node_within now.nodes.now }
+
+abbrev pub limits-options_fit {𝓁} : given.limits-options_fit-given {𝓁, _}
+limits-options_fit = record { loop-node = λ now. leb (specs.sum (λ node. length node.options) now.node-iterator) now.budget ≡ leb (specs.sum (λ node. length node.options) now.nodes.now) now.args.budget }
+
+abbrev pub limits-spend_parts {𝓁} : given.limits-spend_parts-given {𝓁, _}
+limits-spend_parts = record { loop-part = λ now. specs.spend now.budget (specs.sum (λ part. length part.words) now.part-iterator) ≡ specs.spend now.args.budget (specs.sum (λ part. length part.words) now.parts.now) }
+
+abbrev pub limits-spend_slots {𝓁} : given.limits-spend_slots-given {𝓁, _}
+limits-spend_slots = record { loop-arg = λ now. specs.spend now.budget (specs.sum specs.strings_of_arg now.arg-iterator) ≡ specs.spend now.args.budget (specs.sum specs.strings_of_arg now.slots.now) }
+
+abbrev pub limits-spend_options {𝓁} : given.limits-spend_options-given {𝓁, _}
+limits-spend_options = record { loop-o = λ now. specs.spend now.budget (specs.sum (λ o. length o.plain + specs.strings_of_arg o.arg) now.o-iterator) ≡ specs.spend now.args.budget (specs.sum (λ o. length o.plain + specs.strings_of_arg o.arg) now.options.now) }
+
+abbrev pub limits-strings_fit {𝓁} : given.limits-strings_fit-given {𝓁, _}
+limits-strings_fit = record { loop-node = λ now. leb (specs.sum specs.strings_of now.node-iterator) now.budget ≡ leb (specs.sum specs.strings_of now.nodes.now) now.args.budget }

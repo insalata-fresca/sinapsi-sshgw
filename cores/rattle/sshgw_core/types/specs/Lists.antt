@@ -1,0 +1,23 @@
+-- Being in a list, and one list being a part of another one. The statements about smaller tables use them.
+from RattleGenerated.Prelude use List, [], ℕ, ⊤, ◌∷◌, ◌≡◌, ◌⊎◌
+
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In _ [] = ⊥
+In x (y ∷ rest) = (x ≡ y) ⊎ In x rest
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = ⊤
+Each Holds (x ∷ rest) = Holds x × Each Holds rest
+
+-- `small` is `large` after removing any entries, and making the others smaller.
+pub data Within {A : Type 0} (Smaller : A → A → Type 0) : (small large : List A) → Type 0 where
+  nothing : Within Smaller [] []
+  removed : {small large : List A} (x : A) → Within Smaller small large → Within Smaller small (x ∷ large)
+  smaller : {small large : List A} {x y : A}
+      → Smaller x y → Within Smaller small large → Within Smaller (x ∷ small) (y ∷ large)
+
+abbrev pub Pairwise : {A : Type 0} → (A → A → Type 0) → (small large : List A) → Type 0
+Pairwise _ [] [] = ⊤
+Pairwise _ [] (_ ∷ _) = ⊥
+Pairwise _ (_ ∷ _) [] = ⊥
+Pairwise Smaller (x ∷ small) (y ∷ large) = Smaller x y × Pairwise Smaller small large

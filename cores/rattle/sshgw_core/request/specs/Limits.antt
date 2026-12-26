@@ -1,0 +1,70 @@
+-- The limits of section 11.4, one function for each group of lines. Those of a table are in `core_decode`.
+from RattleGenerated.Prelude use Bool, List, [], leb, length, ℕ, ◌&&◌, ◌∷◌
+from Rattle.core_decode.specs use each_within, table_within
+from Rattle.core_request.types use File, Parent, Question, Rows, Run, Server, Ticket, Upload
+from Rattle.core_types.specs use all, sum
+from Rattle.gate_path.types use Policy
+
+-- A list with at most `count` strings, each with at most `size` bytes
+abbrev pub strings_within : (count size : ℕ) → List (List ℕ) → Bool
+strings_within count size strings = leb (length strings) count && each_within size strings
+
+-- The eleven lists of globs, that is all but `safe`
+abbrev pub glob_lists : Policy → List (List (List ℕ))
+glob_lists policy = [
+  policy.protected, policy.global_deny, policy.global_allow, policy.allow, policy.deny, policy.walk, policy.writable,
+  policy.no_write, policy.write_walk, policy.no_upload, policy.unit_deny ]
+
+-- Globs in one list: 1,024, in all lists: 2,048, each of 256 bytes. `safe`: 32 entries of 256 bytes.
+unfoldable pub policy_within : Policy → Bool
+policy_within policy =
+    all (strings_within 1024 256) (glob_lists policy)
+    && (leb (sum length (glob_lists policy)) 2048 && strings_within 32 256 policy.safe)
+
+-- One entry of `runs`: 4 words of 256 bytes, 32 options of 64 bytes, 32 globs of 256 bytes
+unfoldable pub run_within : Run → Bool
+run_within run =
+    strings_within 4 256 run.words && (strings_within 32 64 run.options && strings_within 32 256 run.args)
+
+-- `words`, `units`, `roots`, `writes`: 256 entries, `runs`: 64, `uploads`: 256. One entry or word: 256 bytes.
+-- Words in one entry of `writes`: 4.
+unfoldable pub server_within : Server → Bool
+server_within server =
+    strings_within 256 256 server.words && (strings_within 256 256 server.units
+    && (strings_within 256 256 server.roots
+    && (leb (length server.writes) 256 && (all (strings_within 4 256) server.writes
+    && (leb (length server.runs) 64 && (all run_within server.runs
+    && strings_within 256 256 server.uploads))))))
+
+-- `context` and `directory` of a ticket: 1,024 bytes, `text`: 8,192. In a ticket for an upload `directory` is `content`.
+unfoldable pub ticket_within : Ticket → Bool
+ticket_within ticket =
+    leb (length ticket.context) 1024 && (leb (length ticket.directory) 1024 && leb (length ticket.text) 8192)
+
+abbrev pub tickets_within : List Ticket → Bool
+tickets_within tickets = leb (length tickets) 64 && all ticket_within tickets
+
+-- ---- Each operation
+
+abbrev pub rows_within : Rows → Bool
+rows_within rows = table_within rows.table
+
+unfoldable pub question_within : Question → Bool
+question_within question =
+    table_within question.table && (policy_within question.policy && (server_within question.server
+    && (leb (length question.context) 1024 && (tickets_within question.tickets
+    && (leb (length question.directory) 1024 && leb (length question.command) 8192)))))
+
+unfoldable pub file_within : File → Bool
+file_within file = policy_within file.policy && (server_within file.server && leb (length file.path) 4096)
+
+unfoldable pub upload_within : Upload → Bool
+upload_within upload =
+    policy_within upload.policy && (server_within upload.server
+    && (leb (length upload.context) 1024 && (tickets_within upload.tickets
+    && (leb (length upload.path) 4096 && leb (length upload.content) 1024))))
+
+unfoldable pub parent_within : Parent → Bool
+parent_within parent =
+    policy_within parent.policy && (server_within parent.server
+    && (leb (length parent.file) 4096 && leb (length parent.parent) 4096))

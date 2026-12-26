@@ -1,0 +1,436 @@
+//! When a table is bad (section 6.3): one function for each of the twelve rules.
+
+use core_types::bytes::*;
+use core_types::{
+    Arg, BARE, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, Node, Opt, PATH, PATTERN, Part, STDIN,
+    TARGET, TEXT, Table, URL, WORD, WORD_STYLE, WRITE,
+};
+
+/// A loop that asks each item of a list.
+macro_rules! any_of {
+    ($name:ident, $item:ty, $test:ident, $spec:path) => {
+        fn $name(items: &[$item]) -> bool
+            ensures { result ≡ specs.any $spec items.now }
+        {
+            for x in items {
+                if $test(x) {
+                    return true;
+                }
+            }
+            false
+        }
+    };
+}
+
+// ---- Rule 1: directories
+
+/// A part between two `/`.
+fn is_part(part: &[u8]) -> bool
+    ensures { result ≡ specs.is_part part.now }
+{
+    part.len() > 0 && !same(part, &[b'.']) && !same(part, &[b'.', b'.'])
+}
+
+fn are_parts(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all specs.is_part (specs.split [] bytes.now) }
+{
+    let mut part = Vec::new();
+    for &c in bytes {
+        if c == b'/' {
+            if !is_part(&part) {
+                return false;
+            }
+            part = Vec::new();
+        } else {
+            part.push(c);
+        }
+    }
+    is_part(&part)
+}
+
+fn wrong_dir(dir: &Vec<u8>) -> bool
+    ensures { result ≡ specs.wrong_dir dir.now }
+{
+    !(same(dir, &[b'/']) || starts_with(b'/', dir) && are_parts(after_first(dir))) || !all_visible(dir)
+}
+
+any_of!(any_wrong_dir, Vec<u8>, wrong_dir, specs::wrong_dir);
+
+// ---- Rule 2: words of a node path
+
+fn wrong_word(w: &Vec<u8>) -> bool
+    ensures { result ≡ specs.wrong_word w.now }
+{
+    w.len() == 0 || !all_visible(w) || contains(b'/', w) || contains(b'=', w) || starts_with(b'-', w)
+}
+
+any_of!(any_wrong_word, Vec<u8>, wrong_word, specs::wrong_word);
+
+fn rule_2(node: &Node) -> bool
+    ensures { result ≡ specs.rule_2 node.now }
+{
+    any_wrong_word(&node.path)
+}
+
+// ---- Rule 3: the same path or name twice
+
+fn has_path(nodes: &[Node], path: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.has_path path.now nodes.now }
+{
+    for node in nodes {
+        if same_path(&node.path, path) {
+            return true;
+        }
+    }
+    false
+}
+
+fn same_path_twice(nodes: &[Node]) -> bool
+    ensures { result ≡ specs.same_path_twice nodes.now }
+{
+    let mut rest = nodes;
+    while let Some((node, more)) = rest.split_first() {
+        if has_path(more, &node.path) {
+            return true;
+        }
+        rest = more;
+    }
+    false
+}
+
+fn has_name(options: &[Opt], name: &[u8]) -> bool
+    ensures { result ≡ specs.has_name name.now options.now }
+{
+    for o in options {
+        if same(&o.name, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn same_name_twice(options: &[Opt]) -> bool
+    ensures { result ≡ specs.same_name_twice options.now }
+{
+    let mut rest = options;
+    while let Some((o, more)) = rest.split_first() {
+        if has_name(more, &o.name) {
+            return true;
+        }
+        rest = more;
+    }
+    false
+}
+
+fn rule_3(node: &Node) -> bool
+    ensures { result ≡ specs.rule_3 node.now }
+{
+    same_name_twice(&node.options)
+}
+
+// ---- Rule 4: option names
+
+fn starts_alnum(name: &[u8]) -> bool
+    ensures { result ≡ specs.starts_alnum name.now }
+{
+    name.len() > 0 && is_alnum(name[0])
+}
+
+/// 1 to 62 bytes of `A-Z a-z 0-9 . _ -`
+fn are_letters(name: &[u8]) -> bool
+    ensures { result ≡ specs.are_letters name.now }
+{
+    1 <= name.len() && name.len() <= 62 && all_name_bytes(name)
+}
+
+fn is_long_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_long_name name.now }
+{
+    let letters = after_first(after_first(name));
+    starts_with(b'-', name) && starts_with(b'-', after_first(name)) && are_letters(letters)
+        && !starts_with(b'-', letters)
+}
+
+fn is_short_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_short_name name.now }
+{
+    name.len() == 2 && starts_with(b'-', name) && starts_alnum(after_first(name))
+}
+
+fn is_word_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_word_name name.now }
+{
+    let letters = after_first(name);
+    starts_with(b'-', name) && are_letters(letters) && starts_alnum(letters)
+}
+
+fn is_name(word_style: bool, name: &[u8]) -> bool
+    ensures { result ≡ specs.is_name word_style name.now }
+{
+    is_long_name(name) || is_short_name(name) || word_style && is_word_name(name)
+}
+
+fn rule_4(node: &Node) -> bool
+    ensures { result ≡ specs.rule_4 node.now }
+{
+    let word_style = has(node.flags, WORD_STYLE);
+    for o in &node.options {
+        if !is_name(word_style, &o.name) {
+            return true;
+        }
+    }
+    false
+}
+
+// ---- Rules 5 and 6: what a leaf and a group may have
+
+fn fills_first(o: &Opt) -> bool
+    ensures { result ≡ specs.fills_first o.now }
+{
+    has(o.flags, FILLS_FIRST)
+}
+
+any_of!(any_fills_first, Opt, fills_first, specs::fills_first);
+
+fn rule_5(node: &Node) -> bool
+    ensures { result ≡ specs.rule_5 node.now }
+{
+    let slots = node.slots.len();
+    node.kind == LEAF
+        && (has(node.flags, BARE)
+            || node.min > node.max
+            || node.max > 512
+            || slots == 0 && node.max != 0
+            || slots != 0 && node.max == 0
+            || slots < 2 && any_fills_first(&node.options))
+}
+
+fn rule_6(node: &Node) -> bool
+    ensures { result ≡ specs.rule_6 node.now }
+{
+    node.kind == GROUP
+        && (node.min != 0 || node.max != 0 || node.slots.len() != 0 || any_fills_first(&node.options))
+}
+
+// ---- Rule 7: arguments
+
+fn writes(arg: &Arg) -> bool
+    ensures { result ≡ specs.writes arg.now }
+{
+    has(arg.flags, WRITE)
+}
+
+fn option_writes(o: &Opt) -> bool
+    ensures { result ≡ specs.writes o.now.arg }
+{
+    writes(&o.arg)
+}
+
+any_of!(any_writes, Arg, writes, specs::writes);
+any_of!(any_option_writes, Opt, option_writes, specs::option_writes);
+
+fn wrong_arg(arg: &Arg) -> bool
+    ensures { result ≡ specs.wrong_arg arg.now }
+{
+    arg.kind != PATH && (has(arg.flags, TARGET) || has(arg.flags, WRITE) || has(arg.flags, FOLDER))
+        || has(arg.flags, FOLDER) && !has(arg.flags, WRITE)
+        || arg.words.len() != 0 && arg.kind != WORD && arg.kind != HOST && arg.kind != URL
+        || listed(&[], &arg.words)
+        || arg.parts.len() != 0 && arg.kind != PATTERN
+        || arg.kind == PATTERN && arg.parts.len() == 0
+}
+
+fn wrong_option_arg(o: &Opt) -> bool
+    ensures { result ≡ specs.wrong_option_arg o.now }
+{
+    wrong_arg(&o.arg)
+}
+
+any_of!(any_wrong_arg, Arg, wrong_arg, specs::wrong_arg);
+any_of!(any_wrong_option_arg, Opt, wrong_option_arg, specs::wrong_option_arg);
+
+fn rule_7(node: &Node) -> bool
+    ensures { result ≡ specs.rule_7 node.now }
+{
+    has(node.flags, STDIN) && (any_writes(&node.slots) || any_option_writes(&node.options))
+        || any_wrong_arg(&node.slots)
+        || any_wrong_option_arg(&node.options)
+}
+
+// ---- Rule 8: parts of a pattern
+
+fn is_printable(c: u8) -> bool
+    ensures { result ≡ specs.is_printable c }
+{
+    between(0x20, c, 0x7E)
+}
+
+fn all_printable(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all specs.is_printable bytes.now }
+{
+    for &c in bytes {
+        if !is_printable(c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn wrong_part(part: &Part) -> bool
+    ensures { result ≡ specs.wrong_part part.now }
+{
+    part.words.len() == 0 && part.class == 0 && part.bytes.len() == 0
+        || listed(&[], &part.words)
+        || !all_printable(&part.bytes)
+        || !all_printable(&part.lead)
+}
+
+any_of!(any_wrong_part, Part, wrong_part, specs::wrong_part);
+
+fn wrong_parts(arg: &Arg) -> bool
+    ensures { result ≡ specs.wrong_parts arg.now }
+{
+    any_wrong_part(&arg.parts)
+}
+
+fn wrong_option_parts(o: &Opt) -> bool
+    ensures { result ≡ specs.wrong_option_parts o.now }
+{
+    wrong_parts(&o.arg)
+}
+
+any_of!(any_wrong_parts, Arg, wrong_parts, specs::wrong_parts);
+any_of!(any_wrong_option_parts, Opt, wrong_option_parts, specs::wrong_option_parts);
+
+fn rule_8(node: &Node) -> bool
+    ensures { result ≡ specs.rule_8 node.now }
+{
+    any_wrong_parts(&node.slots) || any_wrong_option_parts(&node.options)
+}
+
+// ---- Rule 9: options that need another one
+
+fn wrong_needs(options: &[Opt], o: &Opt) -> bool
+    ensures { result ≡ specs.wrong_needs options.now o.now }
+{
+    o.needs.len() != 0 && (same(&o.needs, &o.name) || !has_name(options, &o.needs))
+        || o.plain.len() != 0 && (o.needs.len() == 0 || o.mode == NONE)
+}
+
+fn rule_9(node: &Node) -> bool
+    ensures { result ≡ specs.rule_9 node.now }
+{
+    for o in &node.options {
+        if wrong_needs(&node.options, o) {
+            return true;
+        }
+    }
+    false
+}
+
+// ---- Rule 10: a write has an effect
+
+fn writes_without_effect(o: &Opt) -> bool
+    ensures { result ≡ specs.writes_without_effect o.now }
+{
+    writes(&o.arg) && o.effect == 0
+}
+
+any_of!(any_writes_without_effect, Opt, writes_without_effect, specs::writes_without_effect);
+
+fn rule_10(node: &Node) -> bool
+    ensures { result ≡ specs.rule_10 node.now }
+{
+    any_writes_without_effect(&node.options) || node.effect == 0 && any_writes(&node.slots)
+}
+
+// ---- Rule 11: `LITERAL`
+
+fn is_no_text(arg: &Arg) -> bool
+    ensures { result ≡ specs.is_no_text arg.now }
+{
+    arg.kind != TEXT
+}
+
+any_of!(any_no_text, Arg, is_no_text, specs::is_no_text);
+
+fn rule_11(node: &Node) -> bool
+    ensures { result ≡ specs.rule_11 node.now }
+{
+    has(node.flags, LITERAL) && (node.kind == GROUP || node.options.len() != 0 || any_no_text(&node.slots))
+}
+
+// ---- Rule 12: words of the shell
+
+const GRAMMAR: [&[u8]; 22] = [
+    b"!", b"{", b"}", b"[[", b"]]", b"case", b"coproc", b"do", b"done", b"elif", b"else", b"esac",
+    b"fi", b"for", b"function", b"if", b"in", b"select", b"then", b"time", b"until", b"while",
+];
+
+const COMMANDS: [&[u8]; 46] = [
+    b".", b"alias", b"bg", b"bind", b"break", b"builtin", b"cd", b"chdir", b"compgen", b"complete",
+    b"compopt", b"continue", b"declare", b"dirs", b"disown", b"enable", b"eval", b"exec", b"exit",
+    b"export", b"fc", b"fg", b"getopts", b"hash", b"history", b"let", b"local", b"logout",
+    b"mapfile", b"popd", b"pushd", b"read", b"readarray", b"readonly", b"return", b"set", b"shift",
+    b"shopt", b"source", b"suspend", b"trap", b"typeset", b"ulimit", b"umask", b"unalias",
+    b"unset",
+];
+
+fn is_one_of(w: &[u8], words: &[&[u8]]) -> bool
+    ensures { result ≡ specs.is_one_of w.now words.now }
+{
+    for x in words {
+        if same(x, w) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_shell_word(w: &[u8]) -> bool
+    ensures { result ≡ specs.is_shell_word w.now }
+{
+    is_one_of(w, &GRAMMAR) || is_one_of(w, &COMMANDS)
+}
+
+fn rule_12(node: &Node) -> bool
+    ensures { result ≡ specs.rule_12 node.now }
+{
+    match node.path.split_first() {
+        None => false,
+        Some((first, _)) => is_shell_word(first),
+    }
+}
+
+// ---- The whole table
+
+any_of!(any_2, Node, rule_2, specs::rule_2);
+any_of!(any_3, Node, rule_3, specs::rule_3);
+any_of!(any_4, Node, rule_4, specs::rule_4);
+any_of!(any_5, Node, rule_5, specs::rule_5);
+any_of!(any_6, Node, rule_6, specs::rule_6);
+any_of!(any_7, Node, rule_7, specs::rule_7);
+any_of!(any_8, Node, rule_8, specs::rule_8);
+any_of!(any_9, Node, rule_9, specs::rule_9);
+any_of!(any_10, Node, rule_10, specs::rule_10);
+any_of!(any_11, Node, rule_11, specs::rule_11);
+any_of!(any_12, Node, rule_12, specs::rule_12);
+
+pub fn is_bad(table: &Table) -> bool
+    ensures { result ≡ specs.is_bad table.now }
+{
+    let nodes = &table.nodes;
+    any_wrong_dir(&table.dirs)
+        || any_2(nodes)
+        || same_path_twice(nodes)
+        || any_3(nodes)
+        || any_4(nodes)
+        || any_5(nodes)
+        || any_6(nodes)
+        || any_7(nodes)
+        || any_8(nodes)
+        || any_9(nodes)
+        || any_10(nodes)
+        || any_11(nodes)
+        || any_12(nodes)
+}

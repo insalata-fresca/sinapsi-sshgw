@@ -1,0 +1,387 @@
+-- The marks that the program computes are the ends of the value that the language allows (section 6.2).
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌↔◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_kinds.specs.Language use
+    InLanguage, IsItem, IsPattern, Items, StandsFor, in_class, no_more, one_more
+from Rattle.core_kinds.specs.Sets use
+    cell, earlier, fits_pattern, is_single, item_leads, loops, reaches, read, row, sets, single_leads, skips,
+    strip, word_leads
+from Rattle.core_types.specs use In, contains
+from Rattle.core_types.specs.Lemmas.Bytes use and_both, both_and, or_cases, or_left, or_right
+from Rattle.core_types.types use Part, Repeat
+from Rattle.core_types.types.Repeat use AnyNumber, Maybe, Once, OneOrMore
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+abbrev rest_of : {A : Type 0} → List A → List A
+rest_of [] = []
+rest_of (_ ∷ rest) = rest
+
+longer : (a b : List ℕ) → length b ≤ length (a ++ b)
+longer [] b = omega
+longer (_ ∷ a) b = let shorter = longer a b in omega
+
+contains_in : (c : ℕ) (bytes : List ℕ) → contains c bytes ≡ true → In c bytes
+contains_in _ [] e = absurd (grind_qf only e)
+contains_in c (x ∷ rest) e = elim (or_cases (eqb x c) (contains c rest) e) [
+  | inl is ↦ inl (grind_qf only is)
+  | inr later ↦ inr (contains_in c rest later)
+  ]
+
+in_contains : (c : ℕ) (bytes : List ℕ) → In c bytes → contains c bytes ≡ true
+in_contains _ [] none = absurd none
+in_contains c (x ∷ rest) (inl is) = or_left (eqb x c) (contains c rest) (grind_qf only is)
+in_contains c (x ∷ rest) (inr later) = or_right (eqb x c) (contains c rest) (in_contains c rest later)
+
+strip_sound : (p s : List ℕ) (after : RefValue (List ℕ)) → strip p s ≡ Some after → s ≡ p ++ after.now
+strip_sound [] s after e = grind_qf only e
+strip_sound (_ ∷ _) [] _ e = absurd (grind_qf only e)
+strip_sound (x ∷ p) (c ∷ s) after e = go (strip_sound p s after) (eqb c x) refl
+  where
+    go : (strip p s ≡ Some after → s ≡ p ++ after.now) → (test : Bool) → eqb c x ≡ test
+        → (c ∷ s) ≡ (x ∷ p) ++ after.now
+    go _ false is = absurd (grind_qf only (e, is))
+    go later true is =
+        let first : c ≡ x = grind_qf only is in
+        let rest : s ≡ p ++ after.now = later (grind_qf only (e, is)) in
+        λ i. first i ∷ rest i
+
+strip_there : (p after : List ℕ) → strip p (p ++ after) ≡ Some (record { now = after })
+strip_there [] _ = refl
+strip_there (x ∷ p) after = grind_qf (strip_there p after)
+
+-- ---- One item
+
+-- An item leads from the end `s` to a shorter one that is marked.
+abbrev pub Leads : Part → (again : Bool) (next mine : List Bool) → List ℕ → Type 0
+Leads part again next mine s =
+    (a b : List ℕ) × (s ≡ a ++ b) × IsItem part a × (reaches again next mine (length b) ≡ true)
+
+word_sound : (words : List (List ℕ)) (again : Bool) (next mine : List Bool) (s : List ℕ)
+    → word_leads words again next mine s ≡ true
+    → (w b : List ℕ) × In w words × (s ≡ w ++ b) × (reaches again next mine (length b) ≡ true)
+word_sound [] _ _ _ _ e = absurd (grind_qf only e)
+word_sound (w ∷ words) again next mine s e = go (word_sound words again next mine s) (strip w s) refl
+  where
+    go : (word_leads words again next mine s ≡ true
+          → (w b : List ℕ) × In w words × (s ≡ w ++ b) × (reaches again next mine (length b) ≡ true))
+        → (found : Option (RefValue (List ℕ))) → strip w s ≡ found
+        → (x b : List ℕ) × In x (w ∷ words) × (s ≡ x ++ b) × (reaches again next mine (length b) ≡ true)
+    go later None found =
+        let (x, b, there, cut, marked) = later (grind_qf only (e, found)) in (x, b, inr there, cut, marked)
+    go later (Some after) found =
+        let both : (reaches again next mine (length after.now) || word_leads words again next mine s) ≡ true =
+          grind_qf only (e, found) in
+        elim (or_cases _ _ both) [
+        | inl here ↦ (w, after.now, inl refl, strip_sound w s after found, here)
+        | inr more ↦ let (x, b, there, cut, marked) = later more in (x, b, inr there, cut, marked)
+        ]
+
+word_complete : (words : List (List ℕ)) (again : Bool) (next mine : List Bool) (w b : List ℕ)
+    → In w words → reaches again next mine (length b) ≡ true → word_leads words again next mine (w ++ b) ≡ true
+word_complete [] _ _ _ _ _ none _ = absurd none
+word_complete (x ∷ words) again next mine w b (inl is) there =
+    let found : strip x (w ++ b) ≡ Some (record { now = b }) = ap (λ x. strip x (w ++ b)) (sym is) ∙ strip_there w b in
+    grind_qf only (found, there)
+word_complete (x ∷ words) again next mine w b (inr later) there =
+    or_right _ _ (word_complete words again next mine w b later there)
+
+item_sound : (part : Part) (again : Bool) (next mine : List Bool) (s : List ℕ)
+    → item_leads part again next mine s ≡ true → Leads part again next mine s
+item_sound part again next mine s e = by_lead (strip part.lead s) refl
+  where
+    single : (rest : List ℕ) → s ≡ part.lead ++ rest → single_leads part again next mine rest ≡ true
+        → Leads part again next mine s
+    single [] _ e = absurd (grind_qf only e)
+    single (c ∷ b) is e =
+        let (fits, there) = and_both _ _ e in
+        let how : (in_class part.class c ≡ true) ⊎ In c part.bytes = elim (or_cases _ _ fits) [
+          | inl ranged ↦ inl ranged
+          | inr listed ↦ inr (contains_in c part.bytes listed)
+          ] in
+        (part.lead ++ [ c ], b, is ∙ sym (append_assoc part.lead [ c ] b), ([ c ], refl, inr (c, refl, how)), there)
+
+    by_lead : (found : Option (RefValue (List ℕ))) → strip part.lead s ≡ found → Leads part again next mine s
+    by_lead None found = absurd (grind_qf only (e, found))
+    by_lead (Some rest) found =
+        let is = strip_sound part.lead s rest found in
+        let both : (word_leads part.words again next mine rest.now || single_leads part again next mine rest.now) ≡ true =
+          grind_qf only (e, found) in
+        elim (or_cases _ _ both) [
+        | inl word ↦
+            let (w, b, there, cut, marked) = word_sound part.words again next mine rest.now word in
+            (part.lead ++ w, b, is ∙ ap (part.lead ++◌) cut ∙ sym (append_assoc part.lead w b), (w, refl, inl there), marked)
+        | inr one ↦ single rest.now is one
+        ]
+
+item_complete : (part : Part) (again : Bool) (next mine : List Bool) (a b : List ℕ)
+    → IsItem part a → reaches again next mine (length b) ≡ true → item_leads part again next mine (a ++ b) ≡ true
+item_complete part again next mine a b (x, is, how) there =
+    let cut : a ++ b ≡ part.lead ++ (x ++ b) = ap (◌++ b) is ∙ append_assoc part.lead x b in
+    let found : strip part.lead (a ++ b) ≡ Some (record { now = x ++ b }) =
+      ap (strip part.lead) cut ∙ strip_there part.lead (x ++ b) in
+    let leads : (word_leads part.words again next mine (x ++ b) || single_leads part again next mine (x ++ b)) ≡ true =
+      elim how [
+      | inl word ↦ or_left _ _ (word_complete part.words again next mine x b word there)
+      | inr (c, one, fits) ↦
+          let single : is_single part c ≡ true = elim fits [
+            | inl ranged ↦ or_left _ _ ranged
+            | inr listed ↦ or_right _ _ (in_contains c part.bytes listed)
+            ] in
+          or_right _ _ (ap (λ x. single_leads part again next mine (x ++ b)) one ∙ both_and _ _ single there)
+      ] in
+    grind_qf only (found, leads)
+
+-- ---- One part and what follows it
+
+-- One or more items, as many as `repeat` allows, and then an end that `Next` allows
+pub data Walks (part : Part) (repeat : Repeat) (Next : List ℕ → Type 0) : List ℕ → Type 0 where
+  last : {a b s : List ℕ} → s ≡ a ++ b → IsItem part a → Next b → Walks part repeat Next s
+  goes : {a b s : List ℕ} → loops repeat ≡ true → s ≡ a ++ b → IsItem part a → Walks part repeat Next b
+      → Walks part repeat Next s
+
+abbrev pub Marked : Part → Repeat → (List ℕ → Type 0) → List ℕ → Type 0
+Marked part repeat Next s = ((skips repeat ≡ true) × Next s) ⊎ Walks part repeat Next s
+
+-- Position `k` is marked just when the end of `v` with `k` bytes is allowed.
+record Decides (set : List Bool) (v : List ℕ) (Allowed : List ℕ → Type 0) : Type 0 where
+  sound : (a b : List ℕ) → v ≡ a ++ b → read set (length b) ≡ true → Allowed b
+  complete : (a b : List ℕ) → v ≡ a ++ b → Allowed b → read set (length b) ≡ true
+
+-- The same for the ends that are shorter than `v`
+record Before (set : List Bool) (v : List ℕ) (Allowed : List ℕ → Type 0) : Type 0 where
+  size : length set ≡ length v
+  sound : (a b : List ℕ) → v ≡ a ++ b → read set (length b) ≡ true → Allowed b
+  complete : (x : ℕ) (a b : List ℕ) → v ≡ x ∷ (a ++ b) → Allowed b → read set (length b) ≡ true
+
+cell_sound : (part : Part) (next mine : List Bool) (v : List ℕ) (Next : List ℕ → Type 0)
+    → Decides next v Next → Before mine v (Marked part part.repeat Next)
+    → cell part next mine v ≡ true → Marked part part.repeat Next v
+cell_sound part next mine v Next is_next is_mine e = elim (or_cases _ _ e) [
+  | inl none ↦ let (may, there) = and_both _ _ none in inl (may, is_next.sound [] v refl there)
+  | inr leads ↦
+      let (a, b, cut, item, there) = item_sound part (loops part.repeat) next mine v leads in
+      elim (or_cases _ _ there) [
+      | inl ends ↦ inr (last cut item (is_next.sound a b cut ends))
+      | inr on ↦
+          let (again, marked) = and_both _ _ on in
+          elim (is_mine.sound a b cut marked) [
+          | inl (_, follows) ↦ inr (last cut item follows)
+          | inr walks ↦ inr (goes again cut item walks)
+          ]
+      ]
+  ]
+
+cell_complete : (part : Part) (next mine : List Bool) (v : List ℕ) (Next : List ℕ → Type 0)
+    → Decides next v Next → Before mine v (Marked part part.repeat Next)
+    → Marked part part.repeat Next v → cell part next mine v ≡ true
+cell_complete part next mine v Next is_next is_mine (inl (may, there)) =
+    or_left _ _ (both_and _ _ may (is_next.complete [] v refl there))
+cell_complete part next mine v Next is_next is_mine (inr walks) = or_right _ _ (go v refl walks)
+  where
+    leads : (a b : List ℕ) → v ≡ a ++ b → IsItem part a → reaches (loops part.repeat) next mine (length b) ≡ true
+        → item_leads part (loops part.repeat) next mine v ≡ true
+    leads a b cut item there =
+        ap (item_leads part (loops part.repeat) next mine) cut
+        ∙ item_complete part (loops part.repeat) next mine a b item there
+
+    -- An item without bytes leads nowhere, and the rest of the walk starts at the same place.
+    go : (s : List ℕ) → v ≡ s → Walks part part.repeat Next s → item_leads part (loops part.repeat) next mine v ≡ true
+    go s same (last {a = a} {b = b} cut item follows) =
+        leads a b (same ∙ cut) item (or_left _ _ (is_next.complete a b (same ∙ cut) follows))
+    go s same (goes {a = []} {b = b} again cut item walks) = go b (same ∙ cut) walks
+    go s same (goes {a = x ∷ a} {b = b} again cut item walks) =
+        leads (x ∷ a) b (same ∙ cut) item
+          (or_right _ _ (both_and _ _ again (is_mine.complete x a b (same ∙ cut) (inr walks))))
+
+read_last : (set : List Bool) (mark : Bool) → read (set ++ [ mark ]) (length set) ≡ mark
+read_last [] _ = refl
+read_last (_ ∷ set) mark = read_last set mark
+
+read_before : (set : List Bool) (mark : Bool) (k : ℕ) → k < length set → read (set ++ [ mark ]) k ≡ read set k
+read_before [] _ _ below = absurd (omega only below)
+read_before (_ ∷ _) _ zero _ = refl
+read_before (_ ∷ set) mark (suc k) below = read_before set mark k (omega only below)
+
+read_outside : (set : List Bool) (k : ℕ) → length set ≤ k → read set k ≡ false
+read_outside [] _ _ = refl
+read_outside (_ ∷ _) zero above = absurd (omega only above)
+read_outside (_ ∷ set) (suc k) above = read_outside set k (omega only above)
+
+length_after : (set : List Bool) (mark : Bool) → length (set ++ [ mark ]) ≡ suc (length set)
+length_after [] _ = refl
+length_after (_ ∷ set) mark = ap suc (length_after set mark)
+
+extend : (part : Part) (next mine : List Bool) (v : List ℕ) (Next : List ℕ → Type 0)
+    → Decides next v Next → Before mine v (Marked part part.repeat Next)
+    → Decides (mine ++ [ cell part next mine v ]) v (Marked part part.repeat Next)
+extend part next mine v Next is_next is_mine = record { sound = sound; complete = complete }
+  where
+    at_last : read (mine ++ [ cell part next mine v ]) (length v) ≡ cell part next mine v
+    at_last = ap (read (mine ++ [ cell part next mine v ])) (sym is_mine.size) ∙ read_last mine _
+
+    at_earlier : (x : ℕ) (a b : List ℕ) → v ≡ x ∷ (a ++ b)
+        → read (mine ++ [ cell part next mine v ]) (length b) ≡ read mine (length b)
+    at_earlier x a b cut =
+        read_before mine _ (length b)
+          (let size = is_mine.size in let shorter = longer a b in let whole : length v ≡ suc (length (a ++ b)) = ap length cut in
+            omega only (size, shorter, whole))
+
+    sound : (a b : List ℕ) → v ≡ a ++ b → read (mine ++ [ cell part next mine v ]) (length b) ≡ true
+        → Marked part part.repeat Next b
+    sound [] b cut e =
+        subst (Marked part part.repeat Next) cut
+          (cell_sound part next mine v Next is_next is_mine
+            (sym at_last ∙ ap (λ v'. read (mine ++ [ cell part next mine v ]) (length v')) cut ∙ e))
+    sound (x ∷ a) b cut e = is_mine.sound (x ∷ a) b cut (sym (at_earlier x a b cut) ∙ e)
+
+    complete : (a b : List ℕ) → v ≡ a ++ b → Marked part part.repeat Next b
+        → read (mine ++ [ cell part next mine v ]) (length b) ≡ true
+    complete [] b cut there =
+        ap (λ v'. read (mine ++ [ cell part next mine v ]) (length v')) (sym cut)
+        ∙ at_last
+        ∙ cell_complete part next mine v Next is_next is_mine (subst (Marked part part.repeat Next) (sym cut) there)
+    complete (x ∷ a) b cut there = at_earlier x a b cut ∙ is_mine.complete x a b cut there
+
+row_length : (part : Part) (next : List Bool) (v : List ℕ) → length (row part next v) ≡ suc (length v)
+row_length part next [] = refl
+row_length part next (c ∷ v) = length_after (row part next v) _ ∙ ap suc (row_length part next v)
+
+row_decides : (part : Part) (next : List Bool) (v : List ℕ) (Next : List ℕ → Type 0)
+    → Decides next v Next → Decides (row part next v) v (Marked part part.repeat Next)
+row_decides part next [] Next is_next = extend part next [] [] Next is_next (record {
+  size = refl;
+  sound = λ a b cut e. absurd (grind_qf only e);
+  complete = λ x a b cut _. absurd (grind_qf only cut);
+})
+row_decides part next (c ∷ v) Next is_next =
+    let later = row_decides part next v Next (record {
+      sound = λ a b cut e. is_next.sound (c ∷ a) b (ap (c ∷◌) cut) e;
+      complete = λ a b cut there. is_next.complete (c ∷ a) b (ap (c ∷◌) cut) there;
+    }) in
+    extend part next (row part next v) (c ∷ v) Next is_next (record {
+      size = row_length part next v;
+      sound = sound later;
+      complete = λ x a b cut there. later.complete a b (ap rest_of cut) there;
+    })
+  where
+    sound : Decides (row part next v) v (Marked part part.repeat Next)
+        → (a b : List ℕ) → c ∷ v ≡ a ++ b → read (row part next v) (length b) ≡ true → Marked part part.repeat Next b
+    sound later (x ∷ a) b cut e = later.sound a b (ap rest_of cut) e
+    sound _ [] b cut e =
+        let whole : suc (length v) ≡ length b = ap length cut in
+        let out = read_outside (row part next v) (length b)
+          (let size = row_length part next v in omega only (size, whole)) in
+        absurd (grind_qf only (e, out))
+
+-- ---- The cut of the document
+
+abbrev pub Cut : Part → Repeat → (List ℕ → Type 0) → List ℕ → Type 0
+Cut part repeat Next s = (a b : List ℕ) × (s ≡ a ++ b) × StandsFor part repeat a × Next b
+
+alone : (part : Part) (a : List ℕ) → IsItem part a → Items part a
+alone part a item = one_more (sym (append-nil a)) item (no_more refl)
+
+walks_items : (part : Part) (repeat : Repeat) (Next : List ℕ → Type 0) (s : List ℕ) → Walks part repeat Next s
+    → (a rest b : List ℕ) × (s ≡ (a ++ rest) ++ b) × IsItem part a × Items part rest × Next b
+walks_items part repeat Next s (last {a = a} {b = b} cut item follows) =
+    (a, [], b, cut ∙ ap (◌++ b) (sym (append-nil a)), item, no_more refl, follows)
+walks_items part repeat Next s (goes {a = a} {b = b} _ cut item walks) =
+    let (a', rest, b', cut', item', items, follows) = walks_items part repeat Next b walks in
+    (a, a' ++ rest, b',
+      cut ∙ ap (a ++◌) cut' ∙ sym (append_assoc a (a' ++ rest) b'), item, one_more refl item' items, follows)
+
+items_walk : (part : Part) (repeat : Repeat) (Next : List ℕ → Type 0) (a b : List ℕ) → loops repeat ≡ true
+    → Items part a → Next b → Next (a ++ b) ⊎ Walks part repeat Next (a ++ b)
+items_walk part repeat Next a b again (no_more none) follows = inl (subst (λ a. Next (a ++ b)) (sym none) follows)
+items_walk part repeat Next a b again (one_more {a = x} {b = rest} cut item items) follows =
+    let whole : a ++ b ≡ x ++ (rest ++ b) = ap (◌++ b) cut ∙ append_assoc x rest b in
+    inr (elim (items_walk part repeat Next rest b again items follows) [
+      | inl ends ↦ last whole item ends
+      | inr walks ↦ goes again whole item walks
+      ])
+
+to_cut : (part : Part) (repeat : Repeat) (Next : List ℕ → Type 0) (s : List ℕ)
+    → Marked part repeat Next s → Cut part repeat Next s
+to_cut part Once Next s (inl (never, _)) = absurd (grind_qf only never)
+to_cut part Once Next s (inr (last {a = a} {b = b} cut item follows)) = (a, b, cut, item, follows)
+to_cut part Once Next s (inr (goes never _ _ _)) = absurd (grind_qf only never)
+to_cut part Maybe Next s (inl (_, follows)) = ([], s, refl, inl refl, follows)
+to_cut part Maybe Next s (inr (last {a = a} {b = b} cut item follows)) = (a, b, cut, inr item, follows)
+to_cut part Maybe Next s (inr (goes never _ _ _)) = absurd (grind_qf only never)
+to_cut part AnyNumber Next s (inl (_, follows)) = ([], s, refl, no_more refl, follows)
+to_cut part AnyNumber Next s (inr walks) =
+    let (a, rest, b, cut, item, items, follows) = walks_items part AnyNumber Next s walks in
+    (a ++ rest, b, cut, one_more refl item items, follows)
+to_cut part OneOrMore Next s (inl (never, _)) = absurd (grind_qf only never)
+to_cut part OneOrMore Next s (inr walks) =
+    let (a, rest, b, cut, item, items, follows) = walks_items part OneOrMore Next s walks in
+    (a ++ rest, b, cut, (a, rest, refl, item, items), follows)
+
+from_cut : (part : Part) (repeat : Repeat) (Next : List ℕ → Type 0) (s : List ℕ)
+    → Cut part repeat Next s → Marked part repeat Next s
+from_cut part Once Next s (a, b, cut, item, follows) = inr (last cut item follows)
+from_cut part Maybe Next s (a, b, cut, inl none, follows) =
+    inl (refl, subst Next (sym (cut ∙ ap (◌++ b) none)) follows)
+from_cut part Maybe Next s (a, b, cut, inr item, follows) = inr (last cut item follows)
+from_cut part AnyNumber Next s (a, b, cut, items, follows) =
+    elim (items_walk part AnyNumber Next a b refl items follows) [
+    | inl ends ↦ inl (refl, subst Next (sym cut) ends)
+    | inr walks ↦ inr (subst (Walks part AnyNumber Next) (sym cut) walks)
+    ]
+from_cut part OneOrMore Next s (a, b, cut, (x, rest, parts, item, items), follows) =
+    let whole : s ≡ x ++ (rest ++ b) = cut ∙ ap (◌++ b) parts ∙ append_assoc x rest b in
+    inr (elim (items_walk part OneOrMore Next rest b refl items follows) [
+      | inl ends ↦ last whole item ends
+      | inr walks ↦ goes refl whole item walks
+      ])
+
+-- ---- The whole pattern
+
+sets_decide : (parts : List Part) (v : List ℕ) → Decides (sets parts v) v (InLanguage parts)
+sets_decide [] v = record { sound = λ a b _ e. sound b e; complete = λ a b _ none. ap (λ b. read [ true ] (length b)) none }
+  where
+    sound : (b : List ℕ) → read [ true ] (length b) ≡ true → b ≡ []
+    sound [] _ = refl
+    sound (_ ∷ _) e = absurd (grind_qf only e)
+sets_decide (part ∷ rest) v =
+    let this = row_decides part (sets rest v) v (InLanguage rest) (sets_decide rest v) in
+    record {
+      sound = λ a b cut e. to_cut part part.repeat (InLanguage rest) b (this.sound a b cut e);
+      complete = λ a b cut there. this.complete a b cut (from_cut part part.repeat (InLanguage rest) b there);
+    }
+
+pub pattern_sound : (parts : List Part) (v : List ℕ) → fits_pattern parts v ≡ true → IsPattern parts v
+pattern_sound parts v e =
+    let (short, there) = and_both (leb (length v) 1024) _ e in
+    (grind_qf only short, (sets_decide parts v).sound [] v refl there)
+
+pub pattern_complete : (parts : List Part) (v : List ℕ) → IsPattern parts v → fits_pattern parts v ≡ true
+pattern_complete parts v (short, there) =
+    both_and (leb (length v) 1024) _ (grind_qf only short) ((sets_decide parts v).complete [] v refl there)
+
+-- ---- The loops of the program, which go through the ends and the parts by number
+
+pub row_is : (part : Part) (next : List Bool) (s : List ℕ)
+    → row part next s ≡ earlier part next s ++ [ cell part next (earlier part next s) s ]
+row_is _ _ [] = refl
+row_is _ _ (_ ∷ _) = refl
+
+pub earlier_back : (part : Part) (next : List Bool) (n : ℕ) (v : List ℕ)
+    → n < length v → earlier part next (drop n v) ≡ row part next (drop (suc n) v)
+earlier_back _ _ _ [] below = absurd (omega only below)
+earlier_back _ _ zero (_ ∷ _) _ = refl
+earlier_back part next (suc n) (_ ∷ v) below = earlier_back part next n v (omega only below)
+
+pub sets_back : (n : ℕ) (parts : List Part) (part : Part) (v : List ℕ)
+    → get_elem? parts n ≡ Some part → sets (drop n parts) v ≡ row part (sets (drop (suc n) parts) v) v
+sets_back _ [] _ _ e = absurd (cc only e)
+sets_back zero (x ∷ rest) part v e =
+    let same : x ≡ part = cc only e in ap (λ (x : Part). row x (sets rest v) v) same
+sets_back (suc n) (_ ∷ rest) part v e = sets_back n rest part v e

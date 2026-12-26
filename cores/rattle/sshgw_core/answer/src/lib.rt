@@ -1,0 +1,175 @@
+//! From the body of a request to the body of its response (section 11).
+#![targets("x86_64-linux")]
+#![total]
+
+mod encode;
+
+use core_bad::is_bad;
+use core_decode::whole;
+use core_judge::others::{file, parent, upload};
+use core_judge::verdict::decide;
+use core_request::bad::{is_bad_policy, is_bad_server};
+use core_request::limits::{file_within, parent_within, question_within, rows_within, upload_within};
+use core_request::{File, Hello, Parent, Question, Rows, Upload};
+use encode::{put_all, put_answer, put_checks, put_string, put_u16};
+
+const HELLO: u8 = 0x10;
+const TABLE: u8 = 0x20;
+const DECIDE: u8 = 0x21;
+const FILE: u8 = 0x22;
+const UPLOAD: u8 = 0x23;
+const PARENT: u8 = 0x24;
+
+const OK: u8 = 0x00;
+const MALFORMED: u8 = 0x01;
+const UNKNOWN_OPCODE: u8 = 0x02;
+const LIMIT_EXCEEDED: u8 = 0x03;
+const BAD_TABLE: u8 = 0x04;
+const BAD_POLICY: u8 = 0x05;
+const BAD_SERVER: u8 = 0x06;
+
+/// A body of one byte
+fn status(code: u8) -> Vec<u8>
+    ensures { result ≡ [ code ] }
+{
+    let mut out = Vec::new();
+    out.push(code);
+    out
+}
+
+/// The start of a response with `tableId`
+fn ok(id: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.OK ∷ id.now }
+{
+    let mut out = status(OK);
+    put_all(&mut out, id);
+    out
+}
+
+fn answer_hello(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_hello payload }
+{
+    if whole::<Hello>(payload).is_none() {
+        return status(MALFORMED);
+    }
+    let mut out = status(OK);
+    put_u16(&mut out, 3);
+    put_string(&mut out, b"core-rattle");
+    put_string(&mut out, b"3.0.0");
+    put_all(&mut out, &[0; 32]);
+    put_all(&mut out, &[0, 4, 0, 0]);
+    put_string(&mut out, &[TABLE, DECIDE, FILE, UPLOAD, PARENT]);
+    out
+}
+
+fn answer_table(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_table payload }
+{
+    let Some(rows) = whole::<Rows>(payload) else { return status(MALFORMED) };
+    if !rows_within(&rows) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if is_bad(&rows.table) {
+        return status(BAD_TABLE);
+    }
+    let mut out = ok(&rows.id);
+    put_u16(&mut out, rows.table.nodes.len());
+    out
+}
+
+fn answer_decide(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_decide payload }
+{
+    let Some(question) = whole::<Question>(payload) else { return status(MALFORMED) };
+    if !question_within(&question) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if is_bad(&question.table) {
+        return status(BAD_TABLE);
+    }
+    if is_bad_policy(&question.policy) {
+        return status(BAD_POLICY);
+    }
+    if is_bad_server(&question.server) {
+        return status(BAD_SERVER);
+    }
+    let (answer, checks) = decide(&question);
+    let mut out = ok(&question.id);
+    put_answer(&mut out, &answer);
+    put_checks(&mut out, &checks);
+    out
+}
+
+fn answer_file(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_file payload }
+{
+    let Some(question) = whole::<File>(payload) else { return status(MALFORMED) };
+    if !file_within(&question) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if is_bad_policy(&question.policy) {
+        return status(BAD_POLICY);
+    }
+    if is_bad_server(&question.server) {
+        return status(BAD_SERVER);
+    }
+    let (answer, canonical) = file(&question);
+    let mut out = ok(&question.id);
+    put_answer(&mut out, &answer);
+    put_string(&mut out, &canonical);
+    out
+}
+
+fn answer_upload(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_upload payload }
+{
+    let Some(question) = whole::<Upload>(payload) else { return status(MALFORMED) };
+    if !upload_within(&question) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if is_bad_policy(&question.policy) {
+        return status(BAD_POLICY);
+    }
+    if is_bad_server(&question.server) {
+        return status(BAD_SERVER);
+    }
+    let answer = upload(&question);
+    let mut out = ok(&question.id);
+    put_answer(&mut out, &answer);
+    out
+}
+
+fn answer_parent(payload: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer_parent payload }
+{
+    let Some(question) = whole::<Parent>(payload) else { return status(MALFORMED) };
+    if !parent_within(&question) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if is_bad_policy(&question.policy) {
+        return status(BAD_POLICY);
+    }
+    if is_bad_server(&question.server) {
+        return status(BAD_SERVER);
+    }
+    let answer = parent(&question);
+    let mut out = ok(&question.id);
+    put_answer(&mut out, &answer);
+    out
+}
+
+/// E1: the response to each body is the one of the text.
+pub fn answer(body: &[u8]) -> Vec<u8>
+    ensures e1 { result ≡ specs.answer body.now }
+{
+    let Some((&op, payload)) = body.split_first() else { return status(UNKNOWN_OPCODE) };
+    match op {
+        HELLO => answer_hello(payload),
+        TABLE => answer_table(payload),
+        DECIDE => answer_decide(payload),
+        FILE => answer_file(payload),
+        UPLOAD => answer_upload(payload),
+        PARENT => answer_parent(payload),
+        _ => status(UNKNOWN_OPCODE),
+    }
+}

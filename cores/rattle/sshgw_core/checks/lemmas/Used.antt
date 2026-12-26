@@ -1,0 +1,99 @@
+-- Each word of an understood stage has a use, but one `--`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core_checks.specs.Promises use Cluster, HasUse, IsAccounted, IsRead, Use, Words, a_node, a_value, an_operand, an_option, word_of
+use Rattle.core_checks.specs.Promises as grammar
+from Rattle.core_types.specs use In
+from Rattle.core_types.types use Node, Table, Units
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+at_front : (n : ℕ) (first uses : List Use) → HasUse n first → HasUse n (first ++ uses)
+at_front _ [] _ (_, there, _) = absurd there
+at_front _ (_ ∷ _) _ (u, inl is, at) = (u, inl is, at)
+at_front n (_ ∷ rest) uses (u, inr there, at) =
+    let (u', there', at') = at_front n rest uses (u, there, at) in (u', inr there', at')
+
+at_back : (n : ℕ) (first uses : List Use) → HasUse n uses → HasUse n (first ++ uses)
+at_back _ [] _ it = it
+at_back n (_ ∷ rest) uses it = let (u, there, at) = at_back n rest uses it in (u, inr there, at)
+
+back : (n : ℕ) (w : List ℕ) (first uses : List Use) → IsAccounted n w uses → IsAccounted n w (first ++ uses)
+back n _ first uses (inl it) = inl (at_back n first uses it)
+back _ _ _ _ (inr is) = inr is
+
+-- `first` are the uses of the first word, and `uses` those of the later ones.
+one : (i : ℕ) (w : List ℕ) (rest : List (List ℕ)) (first uses : List Use) → IsAccounted i w (first ++ uses)
+    → ((j : ℕ) (x : List ℕ) → get_elem? rest j ≡ Some x → IsAccounted (i + 1 + j) x uses)
+    → (j : ℕ) (x : List ℕ) → get_elem? (w ∷ rest) j ≡ Some x → IsAccounted (i + j) x (first ++ uses)
+one i w _ first uses here _ zero x at =
+    let same_word : w ≡ x = cc only at in
+    let same_index : i ≡ i + 0 = omega in
+    subst (λ (n : ℕ). IsAccounted n x (first ++ uses)) same_index
+      (subst (λ (w : List ℕ). IsAccounted i w (first ++ uses)) same_word here)
+one i _ _ first uses _ later (suc j) x at =
+    let same_index : i + 1 + j ≡ i + suc j = omega in
+    subst (λ (n : ℕ). IsAccounted n x (first ++ uses)) same_index (back (i + 1 + j) x first uses (later j x at))
+
+two : (i : ℕ) (w v : List ℕ) (rest : List (List ℕ)) (first uses : List Use) → HasUse i first → HasUse (i + 1) first
+    → ((j : ℕ) (x : List ℕ) → get_elem? rest j ≡ Some x → IsAccounted (i + 2 + j) x uses)
+    → (j : ℕ) (x : List ℕ) → get_elem? (w ∷ v ∷ rest) j ≡ Some x → IsAccounted (i + j) x (first ++ uses)
+two i w _ _ first uses here _ _ zero x _ =
+    let same_index : i ≡ i + 0 = omega in
+    subst (λ (n : ℕ). IsAccounted n x (first ++ uses)) same_index (inl (at_front i first uses here))
+two i _ _ _ first uses _ next _ (suc zero) x _ =
+    let same_index : i + 1 ≡ i + suc zero = omega in
+    subst (λ (n : ℕ). IsAccounted n x (first ++ uses)) same_index (inl (at_front (i + 1) first uses next))
+two i _ _ _ first uses _ _ later (suc (suc j)) x at =
+    let same_index : i + 2 + j ≡ i + suc (suc j) = omega in
+    subst (λ (n : ℕ). IsAccounted n x (first ++ uses)) same_index (back (i + 2 + j) x first uses (later j x at))
+
+-- A word of options has at least one letter, and each letter is a use.
+letters_used : {node : Node} {units : Units} {number i j c : ℕ} {letters : List ℕ} {next : Option (List ℕ)} {first : List Use}
+    → Cluster node units number i j (c ∷ letters) next first → HasUse i first
+letters_used {number = number} {i = i} (grammar.Cluster.letter o _ _ _ _) = (an_option number i o None, inl refl, refl)
+letters_used {number = number} {i = i} (grammar.Cluster.last_letter o _ _ _) = (an_option number i o None, inl refl, refl)
+letters_used {number = number} {i = i} (grammar.Cluster.letter_with _ o _ _ _ _) = (an_option number i o _, inl refl, refl)
+letters_used {number = number} {i = i} (grammar.Cluster.letter_before _ o _ _ _ _ _) = (an_option number i o _, inl refl, refl)
+
+both_used : {node : Node} {units : Units} {number i j : ℕ} {letters v : List ℕ} {first : List Use}
+    → Cluster node units number i j letters (Some v) first → HasUse i first × HasUse (i + 1) first
+both_used {number = number} {i = i} (grammar.Cluster.letter o _ _ _ more) =
+    let (_, (u, there, at)) = both_used more in ((an_option number i o None, inl refl, refl), (u, inr there, at))
+both_used {number = number} {i = i} (grammar.Cluster.letter_before v o _ _ _ _ _) =
+    ((an_option number i o _, inl refl, refl), (a_value (i + 1) 0 v o.arg, inr (inl refl), refl))
+
+words_used : {nodes : List Node} {units : Units} {number : ℕ} {node leaf : Node} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use}
+    → Words nodes units number node ended i words leaf uses
+    → (j : ℕ) (x : List ℕ) → get_elem? words j ≡ Some x → IsAccounted (i + j) x uses
+words_used (grammar.Words.the_end _) = λ _ _ at. absurd (cc only at)
+words_used {i = i} (grammar.Words.subcommand {rest = rest} {uses = uses} w next _ _ _ more) =
+    one i w rest [ a_node i next ] uses (inl (a_node i next, inl refl, refl)) (words_used more)
+words_used {i = i} (grammar.Words.operand {rest = rest} {uses = uses} w _ more) =
+    one i w rest [ an_operand i w ] uses (inl (an_operand i w, inl refl, refl)) (words_used more)
+words_used {i = i} (grammar.Words.dashes {rest = rest} {uses = uses} _ _ more) =
+    one i [ 45, 45 ] rest [] uses (inr refl) (words_used more)
+words_used {number = number} {i = i} (grammar.Words.option {rest = rest} {uses = uses} o _ _ more) =
+    one i o.name rest [ an_option number i o None ] uses (inl (an_option number i o None, inl refl, refl)) (words_used more)
+words_used {number = number} {i = i} (grammar.Words.option_with {rest = rest} {uses = uses} o v _ _ _ more) =
+    one i (o.name ++ 61 ∷ v) rest [ an_option number i o (Some (record { now = v })), a_value i (length o.name + 1) v o.arg ] uses
+      (inl (an_option number i o (Some (record { now = v })), inl refl, refl)) (words_used more)
+words_used {number = number} {i = i} (grammar.Words.option_before {rest = rest} {uses = uses} o v _ _ _ _ more) =
+    two i o.name v rest [ an_option number i o (Some (record { now = v })), a_value (i + 1) 0 v o.arg ] uses
+      (an_option number i o (Some (record { now = v })), inl refl, refl) (a_value (i + 1) 0 v o.arg, inr (inl refl), refl)
+      (words_used more)
+words_used {i = i} (grammar.Words.cluster {rest = rest} {first = first} {uses = uses} {c = c} letters _ derivation more) =
+    one i (45 ∷ c ∷ letters) rest first uses (inl (at_front i first uses (letters_used derivation))) (words_used more)
+words_used {i = i} (grammar.Words.cluster_before {rest = rest} {first = first} {uses = uses} letters v _ derivation more) =
+    let (here, next) = both_used derivation in two i (45 ∷ letters) v rest first uses here next (words_used more)
+
+pub stage_used : {table : Table} {units : Units} {stage : List (List ℕ)} {leaf : Node} {uses : List Use}
+    → IsRead table units stage leaf uses
+    → (i : ℕ) (w : List ℕ) → get_elem? stage i ≡ Some w → IsAccounted i w uses
+stage_used {uses = uses} read i w at =
+    let same_index : 0 + i ≡ i = omega in
+    subst (IsAccounted i w) (sym read.is_uses)
+      (subst (λ (n : ℕ). IsAccounted n w (a_node 0 read.node ∷ read.later)) same_index
+        (one 0 read.first read.rest [ a_node 0 read.node ] read.later (inl (a_node 0 read.node, inl refl, refl)) (words_used read.words)
+          i w (ap (λ (stage : List (List ℕ)). get_elem? stage i) (sym read.is_stage) ∙ at)))

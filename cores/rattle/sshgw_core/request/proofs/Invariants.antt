@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌≡◌
+use Rattle.core_request.specs as specs
+use Rattle.core_request.crate.given as given
+
+abbrev pub limits-writes_within {𝓁} : given.limits-writes_within-given {𝓁, _}
+limits-writes_within = record { loop-entry = λ now. specs.all (specs.strings_within 4 256) now.entry-iterator ≡ specs.all (specs.strings_within 4 256) now.writes.now }
+
+abbrev pub limits-runs_within {𝓁} : given.limits-runs_within-given {𝓁, _}
+limits-runs_within = record { loop-run = λ now. specs.all specs.run_within now.run-iterator ≡ specs.all specs.run_within now.runs.now }
+
+abbrev pub limits-each_ticket_within {𝓁} : given.limits-each_ticket_within-given {𝓁, _}
+limits-each_ticket_within = record { loop-ticket = λ now. specs.all specs.ticket_within now.ticket-iterator ≡ specs.all specs.ticket_within now.tickets.now }
+
+abbrev pub bad-all_utf8 {𝓁} : given.bad-all_utf8-given {𝓁, _}
+bad-all_utf8 = record { loop-s = λ now. specs.all specs.is_utf8 now.s-iterator ≡ specs.all specs.is_utf8 now.strings.now }
+
+abbrev pub bad-is_safe_entry {𝓁} : given.bad-is_safe_entry-given {𝓁, _}
+bad-is_safe_entry = record { loop-b = λ now. specs.all specs.is_safe_byte now.b-iterator ≡ specs.all specs.is_safe_byte now.entry.now }
+
+abbrev pub bad-all_safe_entries {𝓁} : given.bad-all_safe_entries-given {𝓁, _}
+bad-all_safe_entries = record { loop-entry = λ now. specs.all (specs.all specs.is_safe_byte) now.entry-iterator ≡ specs.all (specs.all specs.is_safe_byte) now.entries.now }
+
+abbrev pub bad-all_text {𝓁} : given.bad-all_text-given {𝓁, _}
+bad-all_text = record { loop-s = λ now. specs.all specs.is_text now.s-iterator ≡ specs.all specs.is_text now.strings.now }
+
+abbrev pub bad-all_roots {𝓁} : given.bad-all_roots-given {𝓁, _}
+bad-all_roots = record { loop-root = λ now. specs.all specs.is_root now.root-iterator ≡ specs.all specs.is_root now.roots.now }
+
+abbrev pub bad-none_empty {𝓁} : given.bad-none_empty-given {𝓁, _}
+bad-none_empty = record { loop-w = λ now. specs.all specs.is_some now.w-iterator ≡ specs.all specs.is_some now.words.now }
+
+abbrev pub bad-all_writes {𝓁} : given.bad-all_writes-given {𝓁, _}
+bad-all_writes = record { loop-entry = λ now. specs.all specs.is_write now.entry-iterator ≡ specs.all specs.is_write now.writes.now }
+
+abbrev pub bad-all_runs {𝓁} : given.bad-all_runs-given {𝓁, _}
+bad-all_runs = record { loop-run = λ now. specs.all specs.is_run now.run-iterator ≡ specs.all specs.is_run now.runs.now }

@@ -6,7 +6,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
+	"path"
 )
 
 // Decision events repeat caller text in command, verb and reason, the write
@@ -22,7 +23,7 @@ const hiddenText = "[redacted]"
 var credentialSigns = []*regexp.Regexp{
 	// --password VALUE
 	regexp.MustCompile(`(?i)--[^\s=]*?(?:pass|secret|token|api[-_]?key)`),
-	// PGPASSWORD=VALUE or user[password]=VALUE. gate.Sanitize also reads spaces
+	// PGPASSWORD=VALUE or user[password]=VALUE. Sanitize also reads spaces
 	// before the separator.
 	regexp.MustCompile(`(?i)(?:pass|pwd|secret|token|key|cred|auth|bearer)[^\s=:]*[\s\v\x{85}\p{Z}]*[=:]`),
 	regexp.MustCompile(`(?i)-----BEGIN `),
@@ -94,18 +95,33 @@ func hideVerb(verb, original string) string {
 	return verb
 }
 
-// hideReason returns reason without its quoted parts when they can repeat, also in
-// another spelling, what the command hides: something behind the mark or the
-// content of a write. The gate puts every part of the command in single quotes and
-// the rest of a reason is fixed text. A refusal by the shell rules quotes only one
-// control character, which stays.
-func hideReason(reason, original string) string {
-	first, last := strings.IndexByte(reason, '\''), strings.LastIndexByte(reason, '\'')
-	if first < 0 || strings.HasPrefix(reason, "command contains a shell ") {
-		return reason
+// ContentSummary is for event display only. Keep payloads out of both logs,
+// even when syntax is invalid or the command was refused.
+var displayPath = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
+
+func ContentSummary(command string) (string, bool) {
+	stages, code, _ := v.Words(command)
+	if code != 0 {
+		return hiddenText, true
 	}
-	if _, content := gate.ContentSummary(original); !content && credentialMark(original) < 0 {
-		return reason
+	var summary []string
+	for _, argv := range stages {
+		verb := path.Base(argv[0])
+		switch verb {
+		case "echo", "printf", "tee", "sed":
+		default:
+			continue
+		}
+		text := verb
+		if (verb == "tee" && len(argv) > 1) || (verb == "sed" && len(argv) == 4 && argv[1] == "-i") {
+			if argv[1] == "-a" || argv[1] == "-i" {
+				text += " " + argv[1]
+			}
+			if dest := argv[len(argv)-1]; displayPath.MatchString(dest) {
+				text += " " + dest
+			}
+		}
+		summary = append(summary, text)
 	}
-	return reason[:first] + hiddenText + reason[last+1:]
+	return strings.Join(summary, " | "), len(summary) > 0
 }

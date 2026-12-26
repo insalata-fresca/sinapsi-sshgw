@@ -1,0 +1,61 @@
+-- CUT (section 3.2)
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.gate_lex.specs use is_digit, peek
+
+abbrev pub is_digit_byte : ℕ → Bool
+is_digit_byte b = is_digit b
+
+-- What CUT does with the next byte. Most often it reads it. After a "\" within double quotes the byte only goes into
+-- the part (`i := i+2`), and the second "&" of a separator goes nowhere (`from := i+1`).
+pub data Next : Type 0 where
+  read keep leave : Next
+
+-- The part that a byte is in, the parts after that one, and the first `odd` from that byte on
+pub record Cut : Type 0 where
+  pub first : List ℕ
+  pub later : List (List ℕ)
+  pub odd : ℕ
+
+abbrev pub with_byte : ℕ → Cut → Cut
+with_byte b it = record { first = b ∷ it.first; later = it.later; odd = it.odd }
+
+-- A separator ends the part.
+abbrev pub ends_part : Cut → Cut
+ends_part it = record { first = []; later = it.first ∷ it.later; odd = it.odd }
+
+-- "&>", two digits before ">", or ":~". `two` and `one` are the bytes before `b`, and `next` is the one after it.
+abbrev pub odd_at : (two one b next : ℕ) → ℕ
+odd_at two one b next =
+  cond (eqb b 38 && eqb next 62) 0x03
+  (cond (eqb b 62 && is_digit one && is_digit two) 0x06
+  (cond (eqb b 126 && eqb one 58) 0x0B 0))
+
+-- Only the first one counts.
+abbrev pub first_odd : (this later : ℕ) → ℕ
+first_odd this later = cond (eqb this 0) later this
+
+abbrev pub with_odd : ℕ → Cut → Cut
+with_odd this it = record { first = it.first; later = it.later; odd = first_odd this it.odd }
+
+-- The branches stand in the order of the text. `quote` is 0 for NONE, and a byte that isn't there is 0.
+abbrev pub cut_from : Next → (quote two one : ℕ) → List ℕ → Cut
+cut_from next quote two one [] = record { first = []; later = []; odd = 0 }
+cut_from keep quote two one (b ∷ rest) = with_byte b (cut_from read quote one b rest)
+cut_from leave quote two one (b ∷ rest) = cut_from read quote one b rest
+cut_from read quote two one (b ∷ rest) =
+  cond (eqb quote 34 && eqb b 92 && not (eqb (length rest) 0)) (with_byte b (cut_from keep quote one b rest))
+  (cond (not (eqb quote 0)) (with_byte b (cut_from read (cond (eqb b quote) 0 quote) one b rest))
+  (cond (eqb b 39 || eqb b 34) (with_byte b (cut_from read b one b rest))
+  (cond (eqb b 59) (ends_part (cut_from read 0 one b rest))
+  (cond (eqb b 38 && eqb (peek rest) 38) (ends_part (cut_from leave 0 one b rest))
+  (with_odd (odd_at two one b (peek rest)) (with_byte b (cut_from read 0 one b rest)))))))
+
+-- The parts, and `odd`
+abbrev pub cut : (command : List ℕ) → List (List ℕ) × ℕ
+cut command =
+  ((cut_from read 0 0 0 command).first ∷ (cut_from read 0 0 0 command).later, (cut_from read 0 0 0 command).odd)

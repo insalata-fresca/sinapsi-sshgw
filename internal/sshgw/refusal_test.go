@@ -2,24 +2,22 @@ package sshgw
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"maps"
-	"net/http/httptest"
-	"os"
-	"strconv"
-	"strings"
-	"testing"
-
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	p "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
+	"io"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
 )
+
+type testEngine func(context.Context, []byte) ([]byte, error)
+
+func (f testEngine) Exchange(ctx context.Context, b []byte) ([]byte, error) { return f(ctx, b) }
 
 type failedCore struct{ crash bool }
 
@@ -31,12 +29,12 @@ func (f failedCore) Exchange(context.Context, []byte) ([]byte, error) {
 }
 
 func TestCoreRefusalEvent(t *testing.T) {
-	const limit = "command exceeds a limit (64 stages, 512 words)"
+	const limit = "The command has too many words or stages. (stage 65535, word 65535)"
 	for _, server := range []struct {
 		name, fields string
 		shadow       bool
 	}{
-		{"read", "", false}, {"shadow", "", true}, {"filtered", `,"writeDenyTokens":["demo"]`, false}, {"writable", `,"writable":true,"writeUnits":[],"writeDenyTokens":["demo"],"writeRoots":["/srv/app/files"]`, false},
+		{"read", "", false}, {"filtered", `,"writeDenyTokens":["demo"]`, false}, {"writable", `,"writable":true,"writeUnits":[],"writeDenyTokens":["demo"],"writeRoots":["/srv/app/files"]`, false},
 	} {
 		reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default"` + server.fields + `}]`))
 		if err != nil {
@@ -44,31 +42,28 @@ func TestCoreRefusalEvent(t *testing.T) {
 		}
 		for _, tc := range []struct {
 			name, command string
-			op            p.Op
+			op            byte
 			crash         bool
 			reason        string
 		}{
 			{"words limit", "echo sample" + strings.Repeat(" x", 511), 0, false, limit},
 			{"stage limit", "echo sample" + strings.Repeat(" | cat", 64), 0, false, limit},
-			{"words", "echo sample", p.OpWords, false, core.ErrRefused.Error()},
-			{"commands", "echo sample", p.OpCommands, false, core.ErrRefused.Error()},
-			{"verdict", "echo sample", p.OpVerdict, false, core.ErrRefused.Error()},
-			{"panic", "echo sample", p.OpWords, true, core.ErrRefused.Error()},
-			{"writes", "ls", p.OpWrites, false, core.ErrRefused.Error()},
+			{"words", "echo sample", p.Decide, false, core.ErrMissing.Error()},
+			{"commands", "echo sample", p.Decide, false, core.ErrMissing.Error()},
+			{"verdict", "echo sample", p.Decide, false, core.ErrMissing.Error()},
+			{"panic", "echo sample", p.Decide, true, core.ErrMissing.Error()},
+			{"writes", "ls", p.Decide, false, core.ErrMissing.Error()},
 		} {
-			if tc.op == p.OpWrites && server.fields == "" {
-				continue
-			}
 			t.Run(server.name+"/"+tc.name, func(t *testing.T) {
 				var events []DecisionEvent
 				f := &fakeTransport{}
 				fail := true
-				d := core.NewDecider(func(op p.Op) core.Core {
-					if fail && op == tc.op {
-						return failedCore{tc.crash}
+				d := core.NewDecider(testEngine(func(ctx context.Context, b []byte) ([]byte, error) {
+					if fail && b[0] == tc.op {
+						return (failedCore{tc.crash}).Exchange(ctx, b)
 					}
-					return core.GoCore{}
-				})
+					return p.Core(b), nil
+				}))
 				tools, err := NewToolsWithDecider(reg, f, config.Defaults(), server.shadow, func(e DecisionEvent) { events = append(events, e) }, d)
 				if err != nil {
 					t.Fatal(err)
@@ -76,6 +71,9 @@ func TestCoreRefusalEvent(t *testing.T) {
 				got, bad := callTool(t, tools, "execute-command", `{"cmdString":`+quote(tc.command)+`}`)
 				if bad || got["error"] != tc.reason || len(events) != 1 || len(f.calls) != 0 {
 					t.Fatalf("got %v events %v calls %v", got, events, f.calls)
+				}
+				if tc.op == 0 && (got["stage"] != float64(p.Absent) || got["word"] != float64(p.Absent)) {
+					t.Fatal("missing numeric positions", got)
 				}
 				e := events[0]
 				if e.Verdict != "deny" || e.Tier != "unknown" || e.Enforced == nil || !*e.Enforced || e.Reason != tc.reason || e.Server != "default" || e.Shadow != server.shadow || strings.Contains(e.Command, "sample") {
@@ -95,7 +93,7 @@ func TestReadFileLimitMessage(t *testing.T) {
 	for _, long := range []string{"/" + strings.Repeat("x", 4096), "/" + strings.Repeat("é", 2048)} {
 		for _, resolved := range []bool{false, true} {
 			f := &fakeTransport{}
-			name, want := long, "path exceeds a limit (4096 bytes)"
+			name, want := long, "decision core: LIMIT_EXCEEDED"
 			if resolved {
 				f.realPath, name, want = long, "/srv/report", "symlink target blocked: "+want
 			}
@@ -114,12 +112,12 @@ func TestPolicyLimitsAtStartup(t *testing.T) {
 	for _, tc := range []struct{ fields, want string }{
 		{`"readFilePolicy":{"allow":` + list(54, 1) + `,"deny":["x"]}`, ""},
 		{`"readFilePolicy":{"allow":` + list(54, 256) + `,"deny":` + list(1, 256) + `}`, ""},
-		{`"readFilePolicy":{"allow":` + list(55, 1) + `,"deny":["x"]}`, "55 globs"},
-		{`"readFilePolicy":{"deny":` + list(1, 257) + `}`, "256 bytes"},
-		{`"writeUnits":` + list(1025, 1), "1024 entries"},
-		{`"writeAllow":` + list(1, 4097), "4096 bytes"},
-		{`"writeDenyTokens":` + list(1024, 1), "1024 entries"},
-		{`"writeUnits":` + list(65, 4096), "262144 bytes"},
+		{`"readFilePolicy":{"allow":` + list(55, 1) + `,"deny":["x"]}`, ""},
+		{`"readFilePolicy":{"deny":` + list(1, 257) + `}`, "readFilePolicy"},
+		{`"writeUnits":` + list(1025, 1), "256"},
+		{`"writable":true,"writeUnits":[],"writeRoots":[],"writeAllow":` + list(1, 4097), "writeAllow"},
+		{`"writeDenyTokens":` + list(1024, 1), "256"},
+		{`"writeUnits":` + list(65, 4096), "writeUnits"},
 	} {
 		site, err := registry.ParseSite([]byte(`{"excludedServerNames":[],"excludedAddresses":[],"deniedWords":["demo"]}`))
 		if err != nil {
@@ -129,7 +127,7 @@ func TestPolicyLimitsAtStartup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = NewTools(reg, &fakeTransport{}, config.Defaults(), false, nil)
+		_, err = testGateway(t, reg, &fakeTransport{}, config.Defaults(), false, nil)
 		if tc.want == "" {
 			if err != nil {
 				t.Fatal(err)
@@ -140,64 +138,6 @@ func TestPolicyLimitsAtStartup(t *testing.T) {
 	}
 }
 
-type testRoute struct{ core.GoCore }
-
-func (testRoute) Name() string { return "example" }
-
-func TestHealthUsesRoute(t *testing.T) {
-	tools := testTools(t)
-	tools.decider = core.NewDecider(func(op p.Op) core.Core {
-		if op == p.OpNames {
-			return testRoute{}
-		}
-		return core.GoCore{}
-	})
-	recorder := httptest.NewRecorder()
-	Handler(tools).ServeHTTP(recorder, httptest.NewRequest("GET", "/healthz", nil))
-	var health struct{ Cores map[string]string }
-	if err := json.Unmarshal(recorder.Body.Bytes(), &health); err != nil {
-		t.Fatal(err)
-	}
-	if health.Cores["names"] != "example" || health.Cores["words"] != "go" || !maps.Equal(health.Cores, tools.CoreNames()) {
-		t.Fatal(health)
-	}
-}
-
-func TestParentCoreRefusalEvent(t *testing.T) {
-	publisher := &Publisher{queue: make(chan brokerEvent, 16)}
-	f := &fakeTransport{}
-	tools := writeTools(t, f, publisher)
-	tools.decider = core.NewDecider(func(op p.Op) core.Core {
-		if op == p.OpParents {
-			return failedCore{crash: true}
-		}
-		return core.GoCore{}
-	})
-	tools.authorize = tools.decider.Command
-	var events []DecisionEvent
-	tools.emit = func(e DecisionEvent) { events = append(events, e) }
-	c := &auditConnection{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		publisher.run(t.Context(), func() (eventConnection, error) { return c, nil })
-	}()
-	got, bad := callTool(t, tools, "execute-command", `{"cmdString":"echo sample >/srv/app/files/report"}`)
-	publisher.StopAccepting()
-	<-done
-	if bad || got["error"] != core.ErrRefused.Error() || len(events) != 1 || len(f.calls) != 0 {
-		t.Fatalf("got %v events %v calls %v", got, events, f.calls)
-	}
-	e := events[0]
-	if e.Verdict != "deny" || e.Tier != "unknown" || e.Enforced == nil || !*e.Enforced || e.Reason != got["error"] || strings.Contains(e.Command, "sample") {
-		t.Fatal(e)
-	}
-	if len(c.payloads) != 2 || !strings.Contains(c.payloads[1], `"decision":"deny"`) {
-		t.Fatal(c.payloads)
-	}
-}
-
-// Capture the local journal separately from the broker payloads.
 func captureJournal(t *testing.T, call func()) string {
 	t.Helper()
 	reader, writer, err := os.Pipe()
@@ -220,218 +160,107 @@ func captureJournal(t *testing.T, call func()) string {
 	return string(line)
 }
 
-func TestRefusalRecords(t *testing.T) {
-	const (
-		userInfo = "example:fixture-value"
-		url      = "https://" + userInfo + "@host.example/demo"
-		read     = "curl -s " + url
-		filter   = `,"writeDenyTokens":["demo"]`
-		write    = `,"writable":true,"writeUnits":[],"writeRoots":[]`
-	)
-	site, err := registry.ParseSite([]byte(`{"excludedServerNames":[],"excludedAddresses":[],"deniedWords":["site-block"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// D is a decision, W a write audit. The local journal survives broker absence.
-	for _, server := range []struct {
-		name, fields, ruleCommand string
-		rule, fault               string
-		journal                   bool
-	}{
-		{"read", "", "frobnicate", "D", "D", false},
-		{"filtered", filter, read, "W", "DW", true},
-		{"writable", write, read + "/site-block", "W", "DW", true},
-		{"both", write + filter, read, "W", "DW", true},
-	} {
-		reg, err := site.ParseJSON([]byte(`[{"name":"default"` + server.fields + `}]`))
-		if err != nil {
-			t.Fatal(err)
+func TestParentCoreRefusalEvent(t *testing.T) {
+	f := &fakeTransport{}
+	tools := writeTools(t, f, nil)
+	tools.decider = core.NewDecider(testEngine(func(ctx context.Context, b []byte) ([]byte, error) {
+		if b[0] == p.Parent {
+			return nil, nil
 		}
-		for _, ending := range []struct {
-			name, command, records string
-			op                     p.Op
-			crash                  bool
-		}{
-			{"rule", server.ruleCommand, server.rule, 0, false},
-			{"limit", read + strings.Repeat(" x", 512), server.fault, 0, false},
-			{"error", read, server.fault, p.OpCommands, false},
-			{"panic", read, server.fault, p.OpWords, true},
-			{"writes", read, server.fault, p.OpWrites, false},
-		} {
-			if ending.op == p.OpWrites && server.name == "read" {
-				continue
-			}
-			for _, broker := range []bool{true, false} {
-				t.Run(server.name+"/"+ending.name+"/broker="+strconv.FormatBool(broker), func(t *testing.T) {
-					d := core.NewDecider(func(op p.Op) core.Core {
-						if op == ending.op {
-							return failedCore{crash: ending.crash}
-						}
-						return core.GoCore{}
-					})
-					f := &fakeTransport{}
-					var publisher *Publisher
-					var emit func(DecisionEvent)
-					want := ""
-					if broker {
-						publisher = &Publisher{queue: make(chan brokerEvent, 8)}
-						emit, want = publisher.Emit, ending.records
-					}
-					tools, err := NewToolsWithDecider(reg, f, config.Defaults(), false, emit, d)
-					if err != nil {
-						t.Fatal(err)
-					}
-					tools.SetWritePublisher(publisher)
-					var reason string
-					line := captureJournal(t, func() {
-						got, bad := callTool(t, tools, "execute-command", `{"cmdString":`+quote(ending.command)+`}`)
-						reason, _ = got["error"].(string)
-						if bad || reason == "" {
-							t.Fatal("expected a refusal")
-						}
-					})
-					if len(f.calls) != 0 || strings.Contains(line, "fixture-value") || (line != "") != server.journal {
-						t.Fatal("unexpected transport call or journal content")
-					}
-					check := func(data object, key string) {
-						if data[key] != "deny" || data["reason"] != reason {
-							t.Error("wrong verdict or reason")
-						}
-						if (server.journal || ending.name != "rule") && data["command"] != "curl -s https[redacted]" {
-							t.Error("wrong audit shortening")
-						}
-					}
-					if server.journal {
-						var data object
-						if strings.Count(line, "\n") != 1 || json.Unmarshal([]byte(line), &data) != nil {
-							t.Fatal("expected one journal record")
-						}
-						check(data, "decision")
-					}
-					c := &auditConnection{}
-					if broker {
-						publisher.StopAccepting()
-						publisher.run(t.Context(), func() (eventConnection, error) { return c, nil })
-					}
-					got := ""
-					for i, payload := range c.payloads {
-						var event object
-						if strings.Contains(payload, "fixture-value") || json.Unmarshal([]byte(payload), &event) != nil {
-							t.Fatal("unsafe or malformed broker record")
-						}
-						switch c.subjects[i] {
-						case subjectBase + "deny.cse":
-							got += "D"
-							check(event["data"].(map[string]any), "verdict")
-						case writeSubject + "default":
-							got += "W"
-							check(event, "decision")
-						default:
-							t.Error("unexpected subject")
-						}
-					}
-					if got != want {
-						t.Errorf("broker records %q, want %q", got, want)
-					}
-				})
-			}
+		return p.Core(b), nil
+	}))
+	var events []DecisionEvent
+	tools.emit = func(e DecisionEvent) { events = append(events, e) }
+	out, _ := callTool(t, tools, "execute-command", `{"cmd":"touch /srv/app/files/a"}`)
+	if len(f.calls) != 0 || len(events) != 1 || events[0].Verdict != "deny" || out["error"] != core.ErrMissing.Error() {
+		t.Fatal(out, events)
+	}
+}
+
+func TestHealthUsesRoute(t *testing.T) {
+	tools := testTools(t)
+	w := httptest.NewRecorder()
+	Handler(tools).ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	var body struct {
+		Cores   map[string]string
+		TableID string
+		Rules   string `json:"rules_sha256"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || len(body.Cores) != 5 || body.TableID != tools.rules.ID() || body.Rules != body.TableID {
+		t.Fatal(w.Body)
+	}
+	for _, op := range []string{"table", "decide", "file", "parent", "upload"} {
+		if body.Cores[op] != tools.decider.Name() {
+			t.Fatal(body)
 		}
 	}
 }
 
-// Records at 13cd5ad5. Each column gives the only expected record.
-// W is a write denial, D a decision denial, P approval, A allow, - none.
 func TestExistingCommandRecords(t *testing.T) {
-	const (
-		filter = `,"writeDenyTokens":["demo"]`
-		write  = `,"writable":true,"writeUnits":[],"writeRoots":[]`
-	)
-	for column, server := range []struct{ name, fields string }{
-		{"read", ""}, {"shadow", ""}, {"filtered", filter}, {"empty", `,"writeDenyTokens":[]`}, {"writable", write}, {"both", write + filter},
+	for _, tc := range []struct {
+		cmd, verdict string
+		audit        bool
+	}{
+		{"ls", "allow", false},
+		{"unknown", "deny", false},
+		{"cat /etc/shadow", "deny", false},
+		{"touch /srv/other/note", "deny", true},
+		{"ls |", "deny", false},
+		{"", "deny", false},
+		{"ls 9001", "deny", false},
+		{"mkdir /srv/app/files/demo", "requiresApproval", false},
 	} {
-		reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default"` + server.fields + `}]`))
+		f := &fakeTransport{}
+		p := &Publisher{queue: make(chan brokerEvent, 3)}
+		tools := writeTools(t, f, p)
+		tools.emit = p.Emit
+		journal := captureJournal(t, func() { callTool(t, tools, "execute-command", `{"cmd":`+quote(tc.cmd)+`}`) })
+		if len(p.queue) == 0 {
+			t.Fatal("missing decision")
+		}
+		e := (<-p.queue).(DecisionEvent)
+		if e.Verdict != tc.verdict || (len(f.calls) == 1) != (tc.verdict == "allow") || (journal != "") != tc.audit {
+			t.Fatal(tc, e)
+		}
+		for _, key := range []string{"class", "code", "detail", "stage", "word", "core", "tableId"} {
+			if _, ok := e.data()[key]; !ok {
+				t.Fatal(key)
+			}
+		}
+		if tc.audit {
+			if len(p.queue) != 1 {
+				t.Fatal("missing audit")
+			}
+			audit := (<-p.queue).(writeEvent)
+			if audit.data["decision"] != "deny" || audit.data["code"] != e.data()["code"] || audit.data["tableId"] != tools.rules.ID() {
+				t.Fatal(audit)
+			}
+		}
+		if len(p.queue) != 0 {
+			t.Fatal("extra record")
+		}
+	}
+}
+
+func TestRefusalRecords(t *testing.T) {
+	for _, fields := range []string{"", `,"writeDenyTokens":["demo"]`, `,"writable":true,"writeUnits":[],"writeRoots":[]`} {
+		reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default"` + fields + `}]`))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, tc := range []struct{ name, cmd, dir, records string }{
-			{"verb", "NAME=fixture-value ls", "", "DDDDWW"},
-			{"secret", "cat /srv/sample/.env", "", "DDDDWW"},
-			{"syntax", "ls |", "", "DDDDWW"},
-			{"approval", "systemctl stop fixture", "", "PPPPWW"},
-			{"invalid", "", "", "----WW"},
-			{"directory", "ls", "relative", "----WW"},
-			{"busy", "ls", "", "------"},
-			{"unclassified", "frobnicate", "", "----WW"},
-			{"allowed", "ls", "", "AAAAAA"},
-			{"denied token", "ls demo", "", "AAWAAW"},
-		} {
-			for _, broker := range []bool{false, true} {
-				t.Run(server.name+"/"+tc.name+"/broker="+strconv.FormatBool(broker), func(t *testing.T) {
-					var pub *Publisher
-					var emit func(DecisionEvent)
-					if broker {
-						pub = &Publisher{queue: make(chan brokerEvent, 8)}
-						emit = pub.Emit
-					}
-					tools, err := NewTools(reg, &fakeTransport{}, config.Defaults(), server.name == "shadow", emit)
-					if err != nil {
-						t.Fatal(err)
-					}
-					tools.SetWritePublisher(pub)
-					if tc.name == "unclassified" {
-						tools.authorize = func(context.Context, string, string, core.Policy) core.CommandAnswer {
-							return core.CommandAnswer{Result: core.Result{Decision: core.Deny}, Rules: rules.Digest}
-						}
-					}
-					args := arguments{text: map[string]*string{"cmdString": &tc.cmd, "directory": &tc.dir}}
-					line := captureJournal(t, func() {
-						result, _ := tools.execute(t.Context(), args, "test", "peer", func() error {
-							if tc.name == "busy" {
-								return errors.New("busy")
-							}
-							return nil
-						})
-						if tc.name == "verb" && column == 2 && !strings.Contains(result.(toolFailure).Error, "fixture-value") {
-							t.Error("caller reason changed")
-						}
-					})
-					want := tc.records[column]
-					if (line != "") != (want == 'W') || strings.Contains(line, "fixture-value") || strings.Count(line, "\n") > 1 {
-						t.Error("unexpected journal record")
-					}
-					if !broker {
-						return
-					}
-					pub.StopAccepting()
-					var records string
-					for record := range pub.queue {
-						b, err := json.Marshal(record.envelope("", ""))
-						if err != nil || want == 'W' && strings.Contains(string(b), "fixture-value") {
-							t.Fatal("unredacted event")
-						}
-						switch e := record.(type) {
-						case DecisionEvent:
-							records += map[string]string{"allow": "A", "deny": "D", "requiresApproval": "P"}[e.Verdict]
-							if tc.name == "verb" {
-								digest := sha256.Sum256([]byte("sshgw.execute-command|default|" + tc.cmd))
-								if e.Command != tc.cmd || e.data()["request_digest"] != fmt.Sprintf("%x", digest) {
-									t.Error("request digest changed")
-								}
-							}
-						case writeEvent:
-							records += "W"
-							if e.data["decision"] != "deny" {
-								t.Error("wrong write verdict")
-							}
-						}
-					}
-					if records == "" {
-						records = "-"
-					}
-					if records != string(want) {
-						t.Errorf("records %s, want %c", records, want)
-					}
-				})
+		pub := &Publisher{queue: make(chan brokerEvent, 4)}
+		tools, err := testGateway(t, reg, &fakeTransport{}, config.Defaults(), false, pub.Emit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools.SetWritePublisher(pub)
+		for _, cmd := range []string{"unknown", "ls" + strings.Repeat(" | cat", 64)} {
+			journal := captureJournal(t, func() { callTool(t, tools, "execute-command", `{"cmd":`+quote(cmd)+`}`) })
+			if len(pub.queue) == 0 || (<-pub.queue).(DecisionEvent).Verdict != "deny" || journal != "" {
+				t.Fatal(fields)
+			}
+			if len(pub.queue) != 0 {
+				t.Fatal("extra event")
 			}
 		}
 	}

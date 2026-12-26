@@ -1,0 +1,194 @@
+//! From the text of a command to its stages (section 3).
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod cut;
+
+pub use cut::cut;
+
+/// The words of one stage, and its index in its own part.
+#[derive(Drop)]
+pub struct Stage {
+    pub words: Vec<Vec<u8>>,
+    pub pos: usize,
+}
+
+fn is_control(c: u32) -> bool
+    ensures { result ≡ specs.is_control c }
+{
+    c <= 0x1F || (0x7F <= c && c <= 0x9F)
+}
+
+pub fn has_control(scalars: &[u32]) -> bool
+    ensures { result ≡ specs.has_control scalars.now }
+{
+    for &c in scalars {
+        if is_control(c) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 0, or the code of section 3.1.
+fn check_text(command: &[u8]) -> u8
+    ensures { result ≡ specs.check_text command.now }
+{
+    match gate_text::decode(command) {
+        None => 0x20,
+        Some(scalars) => {
+            if gate_text::is_blank(&scalars) {
+                return 0x21;
+            }
+            if has_control(&scalars) {
+                return 0x22;
+            }
+            0
+        }
+    }
+}
+
+/// Adds the stages of one part.
+fn add_part(mut stages: Vec<Stage>, segments: Vec<Vec<Vec<u8>>>) -> Vec<Stage>
+    ensures { result ≡ stages ++ specs.numbered 0 segments }
+{
+    let mut pos: usize = 0;
+    for words in segments {
+        stages.push(Stage { words, pos });
+        pos += 1;
+    }
+    stages
+}
+
+fn read_parts(parts: &[Vec<u8>]) -> Result<Vec<Stage>, (u8, u8)>
+    ensures { result ≡ specs.read_parts parts.now }
+{
+    let mut stages: Vec<Stage> = Vec::new();
+    for part in parts {
+        match gate_lex::lex(part) {
+            Err(stop) => return Err((0x23, stop.0)),
+            Ok(segments) => {
+                if segments.len() == 0 {
+                    return Err((0x24, 0));
+                }
+                stages = add_part(stages, segments);
+            }
+        }
+    }
+    Ok(stages)
+}
+
+fn has_more_words(stages: &[Stage]) -> bool
+    ensures { result ≡ ltb 256 (specs.word_count stages.now) }
+{
+    let mut count: usize = 0;
+    for stage in stages {
+        let n = stage.words.len();
+        if 256 < n {
+            return true;
+        }
+        count += n;
+        if 256 < count {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_long(words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_long words.now }
+{
+    for w in words {
+        if 4096 < w.len() {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_long_word(stages: &[Stage]) -> bool
+    ensures { result ≡ specs.has_long_word stages.now }
+{
+    for stage in stages {
+        if is_long(&stage.words) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_too_large(stages: &[Stage]) -> bool
+    ensures { result ≡ specs.is_too_large stages.now }
+{
+    if 16 < stages.len() {
+        return true;
+    }
+    if has_more_words(stages) {
+        return true;
+    }
+    has_long_word(stages)
+}
+
+/// Adds the load of a stage. There is no sum if it is above 32,768.
+fn add_stage(before: usize, words: &[Vec<u8>], directory: &[u8]) -> Option<usize>
+    requires { before ≤ 32768 }
+    ensures {
+        result ≡ cond (ltb 32768 (before + specs.words_load (drop 1 words.now) directory.now)) None
+          (Some (before + specs.words_load (drop 1 words.now) directory.now))
+    }
+{
+    let mut total = before;
+    let mut i: usize = 1;
+    while i < words.len() {
+        match gate_net::add_load(total, &words[i], directory) {
+            None => return None,
+            Some(sum) => {
+                total = sum;
+            }
+        }
+        i += 1;
+    }
+    Some(total)
+}
+
+fn has_much_text(stages: &[Stage], directory: &[u8]) -> bool
+    ensures { result ≡ ltb 32768 (specs.load stages.now directory.now) }
+{
+    let mut total: usize = 0;
+    for stage in stages {
+        match add_stage(total, &stage.words, directory) {
+            None => return true,
+            Some(sum) => {
+                total = sum;
+            }
+        }
+    }
+    false
+}
+
+/// All of section 3: the stages of all parts in order, or the code and the detail of the first refusal that applies.
+pub fn read_command(command: &[u8], directory: &[u8]) -> Result<Vec<Stage>, (u8, u8)>
+    ensures { result ≡ specs.read_command command.now directory.now }
+{
+    let code = check_text(command);
+    if code != 0 {
+        return Err((code, 0));
+    }
+    let (parts, odd) = cut(command);
+    if odd != 0 {
+        return Err((0x23, odd));
+    }
+    match read_parts(&parts) {
+        Err(stop) => Err(stop),
+        Ok(stages) => {
+            if is_too_large(&stages) {
+                return Err((0x25, 0));
+            }
+            if has_much_text(&stages, directory) {
+                return Err((0x26, 0));
+            }
+            Ok(stages)
+        }
+    }
+}

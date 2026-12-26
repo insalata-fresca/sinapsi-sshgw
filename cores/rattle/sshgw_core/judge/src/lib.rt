@@ -1,0 +1,68 @@
+//! The limits of the server (section 8) and the verdict (section 9).
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod others;
+pub mod runs;
+pub mod server;
+pub mod stages;
+pub mod tickets;
+pub mod verdict;
+
+use core_types::Stop;
+
+pub const DENY: u8 = 0;
+pub const APPROVAL: u8 = 1;
+pub const ALLOW: u8 = 2;
+
+pub const READ: u8 = 0;
+pub const REVERSIBLE: u8 = 1;
+pub const IRREVERSIBLE: u8 = 2;
+pub const FORBIDDEN: u8 = 3;
+pub const UNKNOWN: u8 = 4;
+pub const SECRET: u8 = 5;
+
+pub const UNDERSTOOD: u8 = 0x00;
+pub const CONTROL_CHARACTER: u8 = 0x22;
+pub const BAD_DIRECTORY: u8 = 0x40;
+pub const DIRECTORY_REFUSED: u8 = 0x41;
+pub const SERVER_WORD: u8 = 0x42;
+pub const PATH_RELATIVE: u8 = 0x43;
+pub const PATH_REFUSED: u8 = 0x44;
+pub const WALK_REFUSED: u8 = 0x45;
+pub const WRITE_REFUSED: u8 = 0x46;
+pub const WRITE_NOT_LISTED: u8 = 0x47;
+pub const WRITE_IN_DIRECTORY: u8 = 0x48;
+pub const UPLOAD_REFUSED: u8 = 0x49;
+pub const PARENT_REFUSED: u8 = 0x4A;
+pub const SEVERAL_WRITES: u8 = 0x4B;
+pub const RUNS_UNASKED: u8 = 0x4C;
+pub const SENDS_BEFORE_WRITE: u8 = 0x4D;
+
+/// No word, no stage, no ticket
+pub const NOTHING: usize = 0xFFFF;
+
+/// The answer of section 2, without `checks`
+#[derive(Drop)]
+pub struct Answer {
+    pub decision: u8,
+    pub class: u8,
+    pub code: u8,
+    pub detail: u8,
+    pub stage: usize,
+    pub word: usize,
+    pub ticket: usize,
+}
+
+/// An entry of `checks` (section 8.4)
+#[derive(Drop)]
+pub struct Check {
+    pub path: Vec<u8>,
+    pub folder: bool,
+}
+
+pub fn stop(class: u8, code: u8, detail: u8, word: usize) -> Stop
+    ensures { result ≡ specs.stop class code detail word }
+{
+    Stop { class, code, detail, word }
+}

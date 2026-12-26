@@ -1,0 +1,17 @@
+-- What follows from `Exits` and `State` about whole runs
+from RattleGenerated.Prelude use List, [], length, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core_program.specs.Calls use Exits, State
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out
+
+-- For every input there is one output and one exit code, as long as no call fails and the program returns: two runs that
+-- read the same bytes write the same bytes and end with the same code. So the relation `Serves` leaves no choice.
+abbrev pub OneResult : Type 0
+OneResult = (calls calls' : List Exchange) (status status' : ℕ)
+    → Exits status calls → Exits status' calls' → status ≢ 1 → status' ≢ 1 → bytes_in 0 calls ≡ bytes_in 0 calls'
+    → (status ≡ status') × (bytes_out 1 calls ≡ bytes_out 1 calls')
+
+-- The loop can't stand still with calls that do nothing: until the last call there are at most as many calls as bytes
+-- that were read and written.
+abbrev pub EachCallMoves : Type 0
+EachCallMoves = (tail waiting : List ℕ) (calls : List Exchange) → State tail waiting calls
+    → length calls ≤ length (bytes_in 0 calls) + length (bytes_out 1 calls)

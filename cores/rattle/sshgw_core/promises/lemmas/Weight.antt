@@ -1,0 +1,173 @@
+-- LEX adds nothing: for every weight of a byte, the words weigh at most as much as the text. With the weight 1 this bounds
+-- the length of the words, and with a weight for one kind of bytes it says where such a byte comes from.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, not, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.gate_lex.specs use Lexed, Segments, all_digits, ended, expands, finish, is_control, lex, lex_from, peek, redir
+from Rattle.gate_path.specs.Statements use In
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (w : ℕ → ℕ) where
+  abbrev pub bytes_weight : List ℕ → ℕ
+  bytes_weight [] = 0
+  bytes_weight (b ∷ rest) = w b + bytes_weight rest
+
+  abbrev pub words_weight : List (List ℕ) → ℕ
+  words_weight [] = 0
+  words_weight (word ∷ rest) = bytes_weight word + words_weight rest
+
+  abbrev pub stages_weight : List (List (List ℕ)) → ℕ
+  stages_weight [] = 0
+  stages_weight (words ∷ rest) = words_weight words + stages_weight rest
+
+  pub bytes_both : (a b : List ℕ) → bytes_weight (a ++ b) ≡ bytes_weight a + bytes_weight b
+  bytes_both [] _ = omega
+  bytes_both (x ∷ a) b = omega only (bytes_both a b)
+
+  pub words_both : (a b : List (List ℕ)) → words_weight (a ++ b) ≡ words_weight a + words_weight b
+  words_both [] _ = omega
+  words_both (x ∷ a) b = omega only (words_both a b)
+
+  pub stages_both : (a b : List (List (List ℕ))) → stages_weight (a ++ b) ≡ stages_weight a + stages_weight b
+  stages_both [] _ = omega
+  stages_both (x ∷ a) b = omega only (stages_both a b)
+
+  pub byte_in : (b : ℕ) (xs : List ℕ) → In b xs → w b ≤ bytes_weight xs
+  byte_in _ [] there = absurd there
+  byte_in b (x ∷ rest) (inl is) = omega only (ap w is)
+  byte_in b (x ∷ rest) (inr there) = omega only (byte_in b rest there)
+
+  pub word_in : (word : List ℕ) (xs : List (List ℕ)) → In word xs → bytes_weight word ≤ words_weight xs
+  word_in _ [] there = absurd there
+  word_in word (x ∷ rest) (inl is) = omega only (ap bytes_weight is)
+  word_in word (x ∷ rest) (inr there) = omega only (word_in word rest there)
+
+  -- If a list weighs something, some byte of it does.
+  pub some_byte : (xs : List ℕ) → 0 < bytes_weight xs → (b : ℕ) × In b xs × (0 < w b)
+  some_byte [] some = absurd (omega only some)
+  some_byte (x ∷ rest) some =
+      let cases : (0 < w x) ⊎ (0 < bytes_weight rest) = omega in
+      elim cases [
+      | inl here ↦ (x, inl refl, here)
+      | inr later ↦ let (b, there, heavy) = some_byte rest later in (b, inr there, heavy)
+      ]
+
+  ended_weight : (seg : List (List ℕ)) (tok : List ℕ) (in_tok : Bool)
+      → words_weight (ended seg tok in_tok) ≤ words_weight seg + bytes_weight tok
+  ended_weight seg tok true = omega (words_both seg [ tok ])
+  ended_weight seg tok false = omega
+
+  split_cond : {A : Type 0} (test : Bool) {x y z : A} → cond test x y ≡ z → ((test ≡ true) × (x ≡ z)) ⊎ ((test ≡ false) × (y ≡ z))
+  split_cond true is = inl (refl, is)
+  split_cond false is = inr (refl, is)
+
+  no_error : {A : Type 0} (code : ℕ × ℕ) (out : Segments) → ◌≡◌ {A = Lexed} (Err code) (Ok out) → A
+  no_error code out is = absurd (cc only is)
+
+  all_of : (a b : Segments) → ◌≡◌ {A = Lexed} (Ok a) (Ok b) → stages_weight a ≡ stages_weight b
+  all_of a b is = let same : a ≡ b = cc only is in ap stages_weight same
+
+  finish_weight : (segs : Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok : Bool) (quote : ℕ) (expand : Bool) (out : Segments)
+      → finish segs seg tok in_tok quote expand ≡ Ok out
+      → stages_weight out ≤ stages_weight segs + words_weight seg + bytes_weight tok
+  finish_weight segs seg tok in_tok quote expand out is =
+      elim (split_cond (not (eqb quote 0)) is) [
+      | inl it ↦ no_error (9, 0) out it.1
+      | inr it ↦ elim (split_cond (not (eqb (length (ended seg tok in_tok)) 0)) it.1) [
+        | inl it ↦ elim (split_cond expand it.1) [
+          | inl it ↦ no_error (11, 0) out it.1
+          | inr it ↦ omega only (all_of (segs ++ [ ended seg tok in_tok ]) out it.1, stages_both segs [ ended seg tok in_tok ],
+              ended_weight seg tok in_tok)
+          ]
+        | inr it ↦ elim (split_cond (not (eqb (length segs) 0)) it.1) [
+          | inl it ↦ no_error (10, 0) out it.1
+          | inr it ↦ elim (split_cond expand it.1) [
+            | inl it ↦ no_error (11, 0) out it.1
+            | inr it ↦ omega only (all_of segs out it.1)
+            ]
+          ]
+        ]
+      ]
+
+  split_option : (found : Option ℕ) (code : ℕ × ℕ) (next : ℕ → Lexed) (out : Segments)
+      → ◌≡◌ {A = Lexed} (elim found [ None ↦ Err code | Some k ↦ next k ]) (Ok out) → (k : ℕ) × (next k ≡ Ok out)
+  split_option None code next out is = no_error code out is
+  split_option (Some k) code next out is = (k, is)
+
+  from_weight : (rest : List ℕ) (segs : Segments) (seg : List (List ℕ)) (tok : List ℕ) (in_tok quoted : Bool) (quote : ℕ)
+      (expand after_eq : Bool) (skip : ℕ) (out : Segments)
+      → lex_from segs seg tok in_tok quoted quote expand after_eq skip rest ≡ Ok out
+      → stages_weight out ≤ stages_weight segs + words_weight seg + bytes_weight tok + bytes_weight rest
+  from_weight [] segs seg tok in_tok quoted quote expand after_eq skip out is =
+      omega only (finish_weight segs seg tok in_tok quote expand out is)
+  from_weight (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq (suc skip) out is =
+      omega only (from_weight rest segs seg tok in_tok quoted quote expand after_eq skip out is)
+  from_weight (b ∷ rest) segs seg tok in_tok quoted quote expand after_eq zero out is =
+      elim (split_cond (not (eqb quote 0)) is) [
+      | inl it ↦ elim (split_cond (eqb quote 34 && eqb b 92) it.1) [
+        | inl slash ↦ elim (split_cond (eqb (peek rest) 34) slash.1) [
+          | inl it ↦ no_error (1, 0) out it.1
+          | inr it ↦ omega only (from_weight rest segs seg (tok ++ [ 92 ]) true quoted quote expand false (cond (eqb (peek rest) 92) 1 0) out it.1,
+              bytes_both tok [ 92 ], ap w (is_slash quote b slash.0))
+          ]
+        | inr it ↦ elim (split_cond (eqb b quote) it.1) [
+          | inl it ↦ omega only (from_weight rest segs seg tok in_tok quoted 0 expand false 0 out it.1)
+          | inr it ↦ elim (split_cond (eqb quote 34 && (eqb b 36 || eqb b 96)) it.1) [
+            | inl it ↦ no_error (2, b) out it.1
+            | inr it ↦ omega only (from_weight rest segs seg (tok ++ [ b ]) true quoted quote expand false 0 out it.1, bytes_both tok [ b ])
+            ]
+          ]
+        ]
+      | inr it ↦ elim (split_cond (eqb b 39 || eqb b 34) it.1) [
+        | inl it ↦ omega only (from_weight rest segs seg tok true true b expand false 0 out it.1)
+        | inr it ↦ elim (split_cond (eqb b 32 || eqb b 9) it.1) [
+          | inl it ↦ omega only (from_weight rest segs (ended seg tok in_tok) [] false false 0 expand false 0 out it.1, ended_weight seg tok in_tok)
+          | inr it ↦ elim (split_cond (eqb b 38) it.1) [
+            | inl it ↦ elim (split_cond (eqb (peek rest) 62) it.1) [
+              | inl it ↦
+                  let (k, is) = split_option (redir false (drop 1 rest)) (3, 0)
+                    (λ k. lex_from segs (ended seg tok in_tok) [] false false 0 expand false (suc k) rest) out it.1 in
+                  omega only (from_weight rest segs (ended seg tok in_tok) [] false false 0 expand false (suc k) out is, ended_weight seg tok in_tok)
+              | inr it ↦ no_error (3, 0) out it.1
+              ]
+            | inr it ↦ elim (split_cond (eqb b 59) it.1) [
+              | inl it ↦ no_error (4, 0) out it.1
+              | inr it ↦ elim (split_cond (eqb b 124) it.1) [
+                | inl it ↦ elim (split_cond (eqb (length (ended seg tok in_tok)) 0) it.1) [
+                  | inl it ↦ no_error (5, 0) out it.1
+                  | inr it ↦ omega only (from_weight rest (segs ++ [ ended seg tok in_tok ]) [] [] false false 0 expand false 0 out it.1,
+                      ended_weight seg tok in_tok, stages_both segs [ ended seg tok in_tok ])
+                  ]
+                | inr it ↦ elim (split_cond (eqb b 62) it.1) [
+                  | inl it ↦ elim (split_cond (quoted || not (all_digits tok)) it.1) [
+                    | inl it ↦ no_error (6, 0) out it.1
+                    | inr it ↦
+                        let (k, is) = split_option (redir true rest) (6, 0)
+                          (λ k. lex_from segs seg [] false false 0 expand false k rest) out it.1 in
+                        omega only (from_weight rest segs seg [] false false 0 expand false k out is)
+                    ]
+                  | inr it ↦ elim (split_cond (eqb b 35) it.1) [
+                    | inl it ↦ elim (split_cond in_tok it.1) [
+                      | inl it ↦ omega only (from_weight rest segs seg (tok ++ [ b ]) in_tok quoted 0 expand false 0 out it.1, bytes_both tok [ b ])
+                      | inr it ↦ no_error (7, 0) out it.1
+                      ]
+                    | inr it ↦ elim (split_cond (is_control b) it.1) [
+                      | inl it ↦ no_error (8, b) out it.1
+                      | inr it ↦ omega only (from_weight rest segs seg (tok ++ [ b ]) true quoted 0 (expand || expands b in_tok after_eq) (eqb b 61) 0 out it.1,
+                          bytes_both tok [ b ])
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    where
+      is_slash : (quote b : ℕ) → (eqb quote 34 && eqb b 92) ≡ true → b ≡ 92
+      is_slash quote b is = grind
+
+  pub lex_weight : (part : List ℕ) (out : Segments) → lex part ≡ Ok out → stages_weight out ≤ bytes_weight part
+  lex_weight part out is = omega only (from_weight part [] [] [] false false 0 false false 0 out is)

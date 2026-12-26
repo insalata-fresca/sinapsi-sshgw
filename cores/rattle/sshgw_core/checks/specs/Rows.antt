@@ -1,0 +1,37 @@
+-- P4a (section 10): rows can be left out.
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Result, [], cond, false, true, ℕ, ◌∷◌, ◌≡◌
+from Rattle.core_bad.specs use is_bad
+from Rattle.core_checks.specs.Checks use read_stage
+from Rattle.core_reading.specs use verb_name
+from Rattle.core_types.specs use UNKNOWN
+from Rattle.core_types.types use Node, Reading, Stop, Table, Units
+
+-- The verb of a node: the first word of its path
+abbrev pub verb_of : Node → List ℕ
+verb_of node = elim node.path [ [] ↦ [] | verb ∷ _ ↦ verb ]
+
+-- The nodes whose verb is in the set
+abbrev pub chosen_nodes : (is_in : List ℕ → Bool) → List Node → List Node
+chosen_nodes _ [] = []
+chosen_nodes is_in (node ∷ rest) =
+    cond (is_in (verb_of node)) (node ∷ chosen_nodes is_in rest) (chosen_nodes is_in rest)
+
+-- `T'`: the same `verbDirs`, and only the nodes whose verb is in the set
+abbrev pub rows_of : (is_in : List ℕ → Bool) → Table → Table
+rows_of is_in table = record { dirs = table.dirs; nodes = chosen_nodes is_in table.nodes }
+
+-- The class is `UNKNOWN`, so it is never 0, 1 or 2.
+abbrev pub IsRefused : Result Reading Stop → Type 0
+IsRefused (Ok _) = ⊥
+IsRefused (Err stop) = stop.class ≡ UNKNOWN
+
+pub record RowsLeftOut : Type 0 where
+  -- If `T` isn't bad, `T'` isn't bad.
+  pub not_bad : (is_in : List ℕ → Bool) (table : Table) → is_bad table ≡ false → is_bad (rows_of is_in table) ≡ false
+  -- A stage whose verb name is in the set gives the same with both.
+  pub same : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
+      → is_in (verb_name [] w) ≡ true
+      → read_stage (rows_of is_in table) (w ∷ rest) pos units ≡ read_stage table (w ∷ rest) pos units
+  -- Any other stage is refused with `T'`.
+  pub other : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
+      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)

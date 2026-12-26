@@ -1,0 +1,33 @@
+-- The bytes of a response (sections 11.1 and 11.2). Numbers are unsigned and big-endian.
+from RattleGenerated.Prelude use Bool, List, [], cond, length, ℕ, ◌%◌, ◌++◌, ◌/◌, ◌∷◌
+from Rattle.core_judge.types use Answer, Check
+
+abbrev pub u16 : ℕ → List ℕ
+u16 n = [ n / 256 % 256, n % 256 ]
+
+abbrev pub u32 : ℕ → List ℕ
+u32 n = [ n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256 ]
+
+abbrev pub flag : Bool → ℕ
+flag b = cond b 1 0
+
+-- `bytes`
+abbrev pub string : List ℕ → List ℕ
+string raw = u16 (length raw) ++ raw
+
+-- decision class code detail stage word ticket
+abbrev pub answer_bytes : Answer → List ℕ
+answer_bytes answer =
+    [ answer.decision, answer.class, answer.code, answer.detail ]
+    ++ u16 answer.stage ++ u16 answer.word ++ u16 answer.ticket
+
+abbrev pub check_bytes : Check → List ℕ
+check_bytes check = string check.path ++ [ flag check.folder ]
+
+abbrev pub each_check : List Check → List ℕ
+each_check [] = []
+each_check (check ∷ rest) = check_bytes check ++ each_check rest
+
+-- `list(check)`
+abbrev pub checks_bytes : List Check → List ℕ
+checks_bytes checks = u16 (length checks) ++ each_check checks

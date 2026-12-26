@@ -1,0 +1,221 @@
+//! Reading the bytes of a payload (sections 11.1 to 11.3), and the limits of a table (section 11.4).
+//! Each reader takes the bytes that are left, and gives a value and what is left after it.
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod limits;
+
+use core_types::{Arg, Node, Opt, Part, Repeat, Table};
+
+pub fn byte(rest: &[u8]) -> Option<(u8, &[u8])>
+    ensures { result ≡ specs.byte rest }
+{
+    let (first, more) = rest.split_first()?;
+    Some((*first, more))
+}
+
+/// A byte that is at most `high`.
+pub fn small(high: u8, rest: &[u8]) -> Option<(u8, &[u8])>
+    ensures { result ≡ specs.small high rest }
+{
+    let (value, rest) = byte(rest)?;
+    if value <= high { Some((value, rest)) } else { None }
+}
+
+/// `flag`
+pub fn flag(rest: &[u8]) -> Option<(bool, &[u8])>
+    ensures { result ≡ specs.flag rest }
+{
+    let (value, rest) = small(1, rest)?;
+    Some((value == 1, rest))
+}
+
+/// `u16`
+pub fn number(rest: &[u8]) -> Option<(usize, &[u8])>
+    ensures { result ≡ specs.number rest }
+    ensures bounded { (value : ℕ) → (more : specs.Rest) → result ≡ Some (value, more) → value < 65536 }
+{
+    let (high, rest) = byte(rest)?;
+    let (low, rest) = byte(rest)?;
+    Some((high as usize * 256 + low as usize, rest))
+}
+
+/// `u32`
+pub fn number32(rest: &[u8]) -> Option<(usize, &[u8])>
+    ensures { result ≡ specs.number32 rest }
+    ensures bounded { (value : ℕ) → (more : specs.Rest) → result ≡ Some (value, more) → value < 4294967296 }
+{
+    let (high, rest) = number(rest)?;
+    let (low, rest) = number(rest)?;
+    Some((high * 65536 + low, rest))
+}
+
+/// `u64`
+pub fn number64(rest: &[u8]) -> Option<(usize, &[u8])>
+    ensures { result ≡ specs.number64 rest }
+{
+    let (high, rest) = number32(rest)?;
+    let (low, rest) = number32(rest)?;
+    Some((high * 4294967296 + low, rest))
+}
+
+/// `raw[size]`
+pub fn raw(size: usize, rest: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures { result ≡ specs.raw size rest }
+{
+    let (bytes, rest) = rest.split_at_checked(size)?;
+    Some((bytes.to_vec(), rest))
+}
+
+/// Something that can be read.
+pub trait Wire: Drop {
+    ghost reads: { specs.Rest → Option (Self × specs.Rest) };
+
+    fn read(rest: &[u8]) -> Option<(Self, &[u8])>
+        ensures { result ≡ reads rest };
+}
+
+/// `list(T)`
+pub fn list<T: Wire>(rest: &[u8]) -> Option<(Vec<T>, &[u8])>
+    ensures { result ≡ specs.list T-Wire.reads rest }
+{
+    let (count, mut rest) = number(rest)?;
+    let mut items = Vec::new();
+    let mut left = count;
+    while left > 0 {
+        let (item, more) = T::read(rest)?;
+        items.push(item);
+        rest = more;
+        left -= 1;
+    }
+    Some((items, rest))
+}
+
+/// `bytes`
+impl Wire for Vec<u8> {
+    ghost reads = { specs.string };
+
+    fn read(rest: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+        let (size, rest) = number(rest)?;
+        raw(size, rest)
+    }
+}
+
+/// `list(bytes)`
+impl Wire for Vec<Vec<u8>> {
+    ghost reads = { specs.strings };
+
+    fn read(rest: &[u8]) -> Option<(Vec<Vec<u8>>, &[u8])> {
+        list::<Vec<u8>>(rest)
+    }
+}
+
+/// `repeat` is at most 3.
+fn repeat_of(repeat: u8) -> Repeat
+    ensures { result ≡ specs.repeat_of repeat }
+{
+    match repeat {
+        0 => Repeat::Once,
+        1 => Repeat::Maybe,
+        2 => Repeat::AnyNumber,
+        _ => Repeat::OneOrMore,
+    }
+}
+
+impl Wire for Part {
+    ghost reads = { specs.part };
+
+    fn read(rest: &[u8]) -> Option<(Part, &[u8])> {
+        let (repeat, rest) = small(3, rest)?;
+        let (lead, rest) = Vec::<u8>::read(rest)?;
+        let (words, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (class, rest) = small(7, rest)?;
+        let (bytes, rest) = Vec::<u8>::read(rest)?;
+        if lead.len() > 1 {
+            return None;
+        }
+        Some((Part { repeat: repeat_of(repeat), lead, words, class: class as u16, bytes }, rest))
+    }
+}
+
+impl Wire for Arg {
+    ghost reads = { specs.arg };
+
+    fn read(rest: &[u8]) -> Option<(Arg, &[u8])> {
+        let (kind, rest) = small(8, rest)?;
+        let (flags, rest) = small(15, rest)?;
+        let (words, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (parts, rest) = list::<Part>(rest)?;
+        if kind == 0 {
+            return None;
+        }
+        Some((Arg { kind, flags: flags as u16, words, parts }, rest))
+    }
+}
+
+/// What stands in the place of an `Arg` when the mode is `NONE`.
+fn no_arg() -> Arg
+    ensures { result ≡ specs.no_arg }
+{
+    Arg { kind: 0, flags: 0, words: Vec::new(), parts: Vec::new() }
+}
+
+impl Wire for Opt {
+    ghost reads = { specs.option };
+
+    fn read(rest: &[u8]) -> Option<(Opt, &[u8])> {
+        let (name, rest) = Vec::<u8>::read(rest)?;
+        let (mode, rest) = small(4, rest)?;
+        let (effect, rest) = small(3, rest)?;
+        let (flags, rest) = small(63, rest)?;
+        let (needs, rest) = Vec::<u8>::read(rest)?;
+        let (plain, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (arg, rest) = if mode == 0 { (no_arg(), rest) } else { Arg::read(rest)? };
+        Some((Opt { name, mode, effect, flags: flags as u16, needs, plain, arg }, rest))
+    }
+}
+
+/// The flags of a node: ten bits have a name.
+fn node_flags(rest: &[u8]) -> Option<(u16, &[u8])>
+    ensures { result ≡ specs.node_flags rest }
+{
+    let (flags, rest) = number(rest)?;
+    if flags < 1024 { Some((flags as u16, rest)) } else { None }
+}
+
+impl Wire for Node {
+    ghost reads = { specs.node };
+
+    fn read(rest: &[u8]) -> Option<(Node, &[u8])> {
+        let (path, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (kind, rest) = small(1, rest)?;
+        let (effect, rest) = small(3, rest)?;
+        let (flags, rest) = node_flags(rest)?;
+        let (min, rest) = number(rest)?;
+        let (max, rest) = number(rest)?;
+        let (slots, rest) = list::<Arg>(rest)?;
+        let (options, rest) = list::<Opt>(rest)?;
+        if path.len() == 0 {
+            return None;
+        }
+        Some((Node { path, kind, effect, flags, min, max, slots, options }, rest))
+    }
+}
+
+impl Wire for Table {
+    ghost reads = { specs.table };
+
+    fn read(rest: &[u8]) -> Option<(Table, &[u8])> {
+        let (dirs, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (nodes, rest) = list::<Node>(rest)?;
+        Some((Table { dirs, nodes }, rest))
+    }
+}
+
+/// A payload that holds one value and nothing after it.
+pub fn whole<T: Wire>(payload: &[u8]) -> Option<T>
+    ensures { result ≡ specs.whole T-Wire.reads payload }
+{
+    let (value, rest) = T::read(payload)?;
+    if rest.len() == 0 { Some(value) } else { None }
+}

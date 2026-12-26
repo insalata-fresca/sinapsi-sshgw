@@ -1,72 +1,118 @@
-# Rattle core (experimental)
+# Rattle core
 
-An experimental decision core for the gateway, written in [Rattle](https://github.com/anthropics/rattle), a language like Rust whose proof
-checker compares the program with a formal specification. It speaks the [core protocol](../../spec/protocol.md) and is partial: it answers
-`paths`, `words` and `verdict`, plus `hello`. The built-in Go core answers the others: `commands`, `writes`, `names`, `uploads` and `parents`.
+The complete decision core of the gateway, written in [Rattle](https://github.com/anthropics/rattle), a language like Rust whose proof
+checker compares the program with a formal specification. It answers every question of [the text of protocol 3](../../spec/core-v3.md), third issue:
+`hello`, `table`, `decide`, `file`, `upload` and `parent`. It reads frames from standard input and writes one answer for each whole frame.
 
-It needs a processor with AVX2 (x86-64-v3) and doesn't check for it. It was not tested on a processor without AVX2.
-
-It started from the [Stage 1 build `rattle-opus`](../../benchmarks/rattle-stage1/arms/rattle-opus). New here: operation `0x10`, its
-specification and its proof.
+It needs a processor with AVX2 (x86-64-v3) and doesn't check for it.
 
 ## What is proved
 
-The checker accepts the linked program only if all of this holds, for every input within the limits. No axiom, no hole, no foreign code.
+[`build.sh`](build.sh) succeeds only if the checker accepts all of this. No axiom, and no unsafe or foreign code in this package. The paths are
+below [`sshgw_core`](sshgw_core).
 
-| Operation | Statement | Read |
+**The program**
+
+| Claim | Where it is said |
+|---|---|
+| **E1, the answer is the text.** For every body, `answer` computes exactly the bytes that the formal specification gives. This covers all six operations and every status | contract `e1` in `answer/src/lib.rt`, `answer/specs/Answer.antt` |
+| **Q7.** That computation ends, without a panic, and the same body gives the same bytes | the same contract, with `#![total]` |
+| **The loop.** The program reads a further byte only when every whole frame before it has its answer written in full, in the order of the frames. It makes no other calls than these reads and writes | contract of `main` in `program/src/main.rt`, `program/specs/Calls.antt` |
+| **Exit codes.** 0: the input ended between two frames. 2: a length of 0 or above 262,144, or the input ended inside a frame. In both cases every whole frame before that is answered. 1: a read or write failed, or a write took no byte. Then the last answer can be missing or cut off | the same, `Exits` |
+
+**The promises of section 10.** They are statements about the formal specification, and E1 carries them over to the program. "Possible" means that the
+decision is `APPROVAL` or `ALLOW`. For `decide`:
+
+| Promise | Condition | Where, in `promises/specs` |
 |---|---|---|
-| `paths` | The answer is the one of `eval` and the wire format. A path that matches `protected` and is not a `safe` entry is never allowed. A longer `protected` or deny list never allows more. | `path/specs`, `glob/specs`, `text/specs` |
-| `words` | The answer is the one of `lex` and the wire format. | `lex/specs` |
-| `verdict` | The answer is the one of `aggregate`. Allow only if the command splits into at least one stage and every class is read. A secret stage always leads to a refusal. | `wire/specs` |
-| `hello` | The answer is fixed: `rattle`, `0.1.0`, protocol 2, 32 zero bytes, 65,536, operations 1 to 3. A question without exactly 34 bytes is `MALFORMED`. | `wire/specs` |
-| Frames | If the wrapper returns 0 or 2, every whole frame has one answer, in order and written in full. It returns 0 only at the end of the input between two frames, 2 only for a wrong or cut frame, 1 only after a failed read or write. | `filter/specs` |
+| **P1, P2, P3, P5, Q1, Q10** | the command is possible | `Promises.antt` |
+| **P6, Q4, Q8** | the status is `OK` and the command is possible | `Promises.antt`, `Parts.antt` |
+| **P4.** With a larger table the answer and `checks` stay the same | the status with the larger table is `OK`, and the command is possible with the smaller one. A refusal can change: a verb that is new in the table can make a command possible. What "larger" means: `SmallerTable` in `types/specs/Smaller.antt` | `Promises.antt` |
+| **P4a.** Without the rows of some verbs the answer and `checks` stay the same | the rows of every verb in the command are still there. If those of one verb are missing, the decision is `DENY` | `Rows.antt` |
+| **Q2** | the status is `OK` and the decision is `ALLOW` | `Promises.antt` |
+| **Q3** | a ticket covers the question. Said for the tickets of `decide` and of `upload` | `Promises.antt` |
+| **Q5** | the server and the policy are narrower in the sense of `NarrowerServer` and `NarrowerPolicy`: a `DENY` stays a `DENY`, whatever `runs` holds. For `runs` alone, with everything else the same and in the sense of `FewerRuns`: an `APPROVAL` stays an `APPROVAL` | `Promises.antt` |
+| **Q6** | none | `Promises.antt` |
+| **Q9** | said about the reading of one stage: both tables are good, the new one only adds rows or options to the old one (`MoreRows`), the old one has the rows and options that the entry names (`HasEntry`), and the entry covers the reading of the new table. Then the old table reads the stage in the same way | `Entry.antt` |
 
-The specifications are the `specs/Lib.antt` files below [`sshgw_core`](sshgw_core). The files in `proofs/` need no reading.
+For the other questions there is less: **Q2** for an `upload` within the limits that is allowed, and **Q5** for `file`, `upload` and `parent`, in `Others.antt`. `file` and `parent` need no
+Q2, because their definition in `judge/specs/Others.antt` allows only with the class `READ`.
+
+`RepliesAreAnswers` in `Asked.antt` ties the promises for `decide` to bytes: every answer with the status `OK` is `tableId`, then the bytes of the
+answer and of the `checks` that the promises speak about. Any other status is one byte and no decision. `StagesExist` says that a possible command
+has at least one stage, so a promise about its stages says something. For `file`, `upload` and `parent` the definitions in `answer/specs/Answer.antt` say it.
+
+**Sizes,** in `promises/specs/Size.antt`: the answer to every body has 1 to 262,144 bytes. For `decide` with the status `OK`, `stage`, `word`, `ticket`,
+the number of `checks` and the length of each path in them fit two bytes. There is no public statement of this kind for the other numbers.
 
 ## What is not proved
 
-- That the program always ends or goes on. The operations are proved to end, but the frame statement speaks only about the case that the
-  wrapper returns. A wrapper that waits forever would satisfy it. Only tests cover that.
-- That the program answers in time. It can run out of memory, be killed or be slow. The gateway refuses a question that gets no answer.
-- That the rules are right. The proof compares the program with the formal specification, not with what a server does with a command.
-- That the formal specification says the same as the text. Reviews by AI agents and the tests check that.
-- The answers of the Go core, the lists that come with a question, and the class of each stage.
-- One gap in the frame statement: on its own it does not exclude that a whole next frame is read in one call while an answer is unwritten.
-  The loop in `filter/src/main.rt` writes first.
-- Rattle itself is a research preview. Its proof checker and its models of the processor and of Linux are trusted.
+- **That the program goes on.** Computing an answer always ends. Input and output don't have to: a read or a write can wait forever, and Rattle
+  can't state progress for code that makes such calls. A loop in `main.rt` that makes no call and never ends would pass the proof. That is
+  left to read: the loops in `fill`, `write_all` and `serve`. Each turn has to make a read or a write.
+- **That there is enough memory, stack and time.** The program can be slow, be killed, or run out of memory or stack. The gateway has to refuse a
+  question that gets no answer.
+- **That the text is a good idea.** The proof compares the program with the specification, not with what a server does with a command.
+- **What the caller vouches for:** section 11.5 of the text.
 
-## Use
+## What a reader has to trust
 
-Use the gateway of v0.2.0 or later, or build it from the tag of such a version. v0.1.0 ignores these settings and always uses the Go core. The
-[README](../../README.md#try-v031-on-linux-x86-64) shows how to start the gateway with Go and Rattle in comparison mode.
+1. That the files in `specs/` say what the text says. No machine checks that. The next section helps to compare them.
+2. Rattle: its compiler, its proof checker, its library's contracts for input and output, and its models of the processor and of Linux. It is a
+   research preview.
+3. In these models a program is the list of its system calls with the bytes that they moved. A call that never returns isn't in the list. A read
+   gives the next bytes of the input, and none only at its end. A write takes the first bytes that it was given.
+
+## Reading the specification
+
+For E1 and the loop, read the two contracts named above and the folders `specs/`. Skip three things: every file called
+`Lemmas`, the files `Statements.antt` in `net`, `path` and `split` (more about single parts, the promises use some of their definitions), and what
+stands under "For the program's helper functions only" at the end of `glob/specs/Lib.antt` and `path/specs/Names.antt`. The rest of `src/`, `proofs/` and `lemmas/` is read by the checker.
+Most definitions name their section of the text, small helpers don't. "Stage 1" is the [older specification](../../docs/rattle-stage1-spec.md) that
+the text refers to.
+
+In the order of the text:
+
+| Section | Folder |
+|---|---|
+| 2 the order of the parts | `judge/specs/Decide.antt` |
+| Stage 1, 3 and 4: UTF-8, `KEY`, `UNITS`, `MATCH`, `ANY` | `text`, `glob` |
+| Stage 1, 6.1: `LEX` | `lex` |
+| 3 words, size and load | `split` |
+| 4 paths, 8.1 `DENIED` | `path` |
+| 5 the net | `net` |
+| 6 the table, 6.1 kinds, 6.2 patterns, 6.3 bad tables | `types`, `kinds`, `bad` |
+| 7.1 to 7.5 reading a stage, 7.6 checks | `reading`, `checks` |
+| 8.1 `EXACT` | `glob` |
+| 8.1 entries of `runs`, 8.2 directory, 8.3 path arguments, 8.4 writes | `judge/specs`: `Runs`, `Directory`, `Paths`, `Writes` |
+| 9.1 one stage, 9.2 all stages, 9.3 approvals, 9.5 the other questions | `judge/specs`: `Stages`, `Combine`, `Approvals`, `Others` |
+| 10 the promises | `promises/specs`, and `Kept` in `checks/specs/Promises.antt` for P1, P2 and P5 |
+| 11.1 frames | `program/specs` |
+| 11.2 the bytes of a question | `decode/specs/Wire.antt`, `request/specs/Wire.antt` |
+| 11.2, 11.3 the bytes of an answer, status, operations | `answer/specs` |
+| 11.3 bad policy, 8.1 bad server | `request/specs/Bad.antt` |
+| 11.4 limits | `decode/specs/Limits.antt`, `request/specs/Limits.antt` |
+
+## Build and check
+
+Rattle needs x86-64 Linux with AVX2. Its own first build, `rattle/bootstrap.sh` in a checkout of its repository, takes hours. Then:
 
 ```
-SSHGW_CORE=external
-SSHGW_CORE_PATH=/path/to/sshgw-core-rattle
-SSHGW_CORE_SHA256=<its checksum in SHA256SUMS>
+sh cores/rattle/build.sh /path/to/checkout /path/to/output
 ```
 
-Comparing with Go is the default: the Go core gets the same questions, and different answers are a refusal. Set `SSHGW_CORE_COMPARE=false` only to
-let this core decide its three operations alone. A core that decides alone can allow too much if it is wrong.
+This checks every proof and builds the program. It stops if one proof fails, also if the program doesn't need it, and writes no program then.
+A program from an earlier build in the output folder stops it too. The output is `sshgw-core-rattle`, the empty list of axioms, checksums, and
+three texts: Rattle's licence (`LICENSE-rattle.txt`), its notices (`NOTICE-rattle.txt`) and the licence files and source notices collected
+from the Rattle tree (`THIRD-PARTY-rattle.txt`). Some entries, including fxhash and hg_sdf, have only the information in `NOTICE-rattle.txt`.
 
-The exam, a program that checks the answers of any core, is described in [`conformance/README.md`](../../conformance/README.md).
+With Rattle commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` two builds from nothing gave the same program, byte for byte.
+[`SHA256SUMS`](SHA256SUMS) has the checksums of the program and of the three texts. The program has no dynamic library.
 
-## Build
+To see that the check bites, change a class or a code in a function below `sshgw_core/judge/src` and build again, with a new output folder: with the
+old one the script stops before any proof.
 
-Rattle needs x86-64 Linux with AVX2, and hours for its own first build. Then:
-
-```
-sh cores/rattle/build.sh /path/to/rattle /path/to/output
-```
-
-This proves and builds everything and writes `sshgw-core-rattle`, the empty list of axioms, checksums, and three texts: Rattle's licence
-(`LICENSE-rattle.txt`), its notices (`NOTICE-rattle.txt`) and the licence files and source notices collected from the Rattle tree
-(`THIRD-PARTY-rattle.txt`). Some entries, including fxhash and hg_sdf, have only the information in `NOTICE-rattle.txt`.
-The program was built with Rattle commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`. [`SHA256SUMS`](SHA256SUMS) has the checksums of the program and
-of the three texts.
-It has no dynamic library.
-
-A package with the gateway, this program and the three accompanying texts comes from a finished release archive of the gateway:
+A package with the gateway, this program and the three texts comes from a finished release archive of the gateway, v0.4.0 or a later one with the same files:
 
 ```
 sh cores/rattle/package.sh dist/sinapsi-sshgw-VERSION-linux-amd64.tar.gz /path/to/output dist/sinapsi-sshgw-VERSION-linux-amd64-go-rattle.tar.gz

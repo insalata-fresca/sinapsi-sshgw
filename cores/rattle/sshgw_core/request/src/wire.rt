@@ -1,0 +1,171 @@
+//! Reading the payloads of the six operations (section 11.2).
+
+use crate::{File, Hello, Parent, Question, Rows, Run, Server, Ticket, Upload};
+use core_decode::{Wire, byte, flag, list, number, number64, raw, small};
+use core_types::Table;
+use gate_glob::Globs;
+use gate_path::{Names, Policy};
+
+const ID: usize = 32;
+
+/// A list of globs
+fn globs(rest: &[u8]) -> Option<(Globs, &[u8])>
+    ensures { result ≡ specs.strings rest }
+{
+    let (written, rest) = Vec::<Vec<u8>>::read(rest)?;
+    Some((Globs::new(written), rest))
+}
+
+fn policy(rest: &[u8]) -> Option<(Policy, &[u8])>
+    ensures { result ≡ specs.policy rest }
+{
+    let (protected, rest) = globs(rest)?;
+    let (safe, rest) = Vec::<Vec<u8>>::read(rest)?;
+    let (global_deny, rest) = globs(rest)?;
+    let (global_allow, rest) = globs(rest)?;
+    let (allow, rest) = globs(rest)?;
+    let (deny, rest) = globs(rest)?;
+    let (walk, rest) = globs(rest)?;
+    let (writable, rest) = globs(rest)?;
+    let (no_write, rest) = globs(rest)?;
+    let (write_walk, rest) = globs(rest)?;
+    let (no_upload, rest) = globs(rest)?;
+    let (unit_deny, rest) = globs(rest)?;
+    let policy = Policy {
+        protected,
+        safe,
+        global_deny,
+        global_allow,
+        allow,
+        deny,
+        walk,
+        writable,
+        no_write,
+        write_walk,
+        no_upload,
+        unit_deny,
+    };
+    Some((policy, rest))
+}
+
+impl Wire for Run {
+    ghost reads = { specs.run };
+
+    fn read(rest: &[u8]) -> Option<(Run, &[u8])> {
+        let (words, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (effect, rest) = byte(rest)?;
+        let (options, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (args, rest) = Vec::<Vec<u8>>::read(rest)?;
+        Some((Run { words, effect, options, args }, rest))
+    }
+}
+
+impl Wire for Server {
+    ghost reads = { specs.server };
+
+    fn read(rest: &[u8]) -> Option<(Server, &[u8])> {
+        let (written, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (units, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (roots, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (only, rest) = flag(rest)?;
+        let (writes, rest) = list::<Vec<Vec<u8>>>(rest)?;
+        let (runs, rest) = list::<Run>(rest)?;
+        let (uploads, rest) = Vec::<Vec<u8>>::read(rest)?;
+        Some((Server { words: Names::new(written), units, roots, only, writes, runs, uploads }, rest))
+    }
+}
+
+impl Wire for Ticket {
+    ghost reads = { specs.ticket };
+
+    fn read(rest: &[u8]) -> Option<(Ticket, &[u8])> {
+        let (kind, rest) = small(2, rest)?;
+        let (context, rest) = Vec::<u8>::read(rest)?;
+        let (directory, rest) = Vec::<u8>::read(rest)?;
+        let (text, rest) = Vec::<u8>::read(rest)?;
+        let (expires, rest) = number64(rest)?;
+        let (used, rest) = flag(rest)?;
+        if kind == 0 {
+            return None;
+        }
+        Some((Ticket { kind, context, directory, text, expires, used }, rest))
+    }
+}
+
+impl Wire for Hello {
+    ghost reads = { specs.hello };
+
+    fn read(rest: &[u8]) -> Option<(Hello, &[u8])> {
+        let (protocol, rest) = number(rest)?;
+        let (zero, rest) = raw(32, rest)?;
+        Some((Hello { protocol, zero }, rest))
+    }
+}
+
+impl Wire for Rows {
+    ghost reads = { specs.rows };
+
+    fn read(rest: &[u8]) -> Option<(Rows, &[u8])> {
+        let (id, rest) = raw(ID, rest)?;
+        let (table, rest) = Table::read(rest)?;
+        Some((Rows { id, table }, rest))
+    }
+}
+
+impl Wire for Question {
+    ghost reads = { specs.question };
+
+    fn read(rest: &[u8]) -> Option<(Question, &[u8])> {
+        let (id, rest) = raw(ID, rest)?;
+        let (table, rest) = Table::read(rest)?;
+        let (policy, rest) = policy(rest)?;
+        let (server, rest) = Server::read(rest)?;
+        let (context, rest) = Vec::<u8>::read(rest)?;
+        let (now, rest) = number64(rest)?;
+        let (tickets, rest) = list::<Ticket>(rest)?;
+        let (directory, rest) = Vec::<u8>::read(rest)?;
+        let (command, rest) = Vec::<u8>::read(rest)?;
+        Some((Question { id, table, policy, server, context, now, tickets, directory, command }, rest))
+    }
+}
+
+impl Wire for File {
+    ghost reads = { specs.file };
+
+    fn read(rest: &[u8]) -> Option<(File, &[u8])> {
+        let (id, rest) = raw(ID, rest)?;
+        let (policy, rest) = policy(rest)?;
+        let (server, rest) = Server::read(rest)?;
+        let (path, rest) = Vec::<u8>::read(rest)?;
+        Some((File { id, policy, server, path }, rest))
+    }
+}
+
+impl Wire for Upload {
+    ghost reads = { specs.upload };
+
+    fn read(rest: &[u8]) -> Option<(Upload, &[u8])> {
+        let (id, rest) = raw(ID, rest)?;
+        let (policy, rest) = policy(rest)?;
+        let (server, rest) = Server::read(rest)?;
+        let (context, rest) = Vec::<u8>::read(rest)?;
+        let (now, rest) = number64(rest)?;
+        let (tickets, rest) = list::<Ticket>(rest)?;
+        let (path, rest) = Vec::<u8>::read(rest)?;
+        let (content, rest) = Vec::<u8>::read(rest)?;
+        Some((Upload { id, policy, server, context, now, tickets, path, content }, rest))
+    }
+}
+
+impl Wire for Parent {
+    ghost reads = { specs.parent };
+
+    fn read(rest: &[u8]) -> Option<(Parent, &[u8])> {
+        let (id, rest) = raw(ID, rest)?;
+        let (policy, rest) = policy(rest)?;
+        let (server, rest) = Server::read(rest)?;
+        let (file, rest) = Vec::<u8>::read(rest)?;
+        let (parent, rest) = Vec::<u8>::read(rest)?;
+        Some((Parent { id, policy, server, file, parent }, rest))
+    }
+}

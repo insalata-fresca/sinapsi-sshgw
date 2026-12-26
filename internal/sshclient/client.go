@@ -18,17 +18,13 @@ import (
 	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/hostkey"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"golang.org/x/crypto/ssh"
 )
 
-// SetDecider binds the same upload policy engine before serving requests.
-func (c *Client) SetDecider(d *core.Decider) { c.decider = d }
-
 type Client struct {
-	decider    *core.Decider
 	opts       config.Options
 	loadSigner func(registry.ServerEntry) (ssh.Signer, error)
 }
@@ -37,7 +33,7 @@ func New(opts config.Options) (*Client, error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
-	return &Client{opts: opts, decider: core.Builtin(), loadSigner: privateKeySigner}, nil
+	return &Client{opts: opts, loadSigner: privateKeySigner}, nil
 }
 
 type HostKeyRejectedError struct {
@@ -51,10 +47,7 @@ func (e *HostKeyRejectedError) Error() string {
 }
 
 func (c *Client) Execute(ctx context.Context, entry registry.ServerEntry, command string, timeoutMs *int, directory string) (ExecResult, error) {
-	if directory != "" {
-		command = "cd -- " + shellSingleQuote(directory) + " && " + command
-	}
-	return c.execute(ctx, entry, command, timeoutMs)
+	return c.execute(ctx, entry, corev3.Run(directory, command), timeoutMs)
 }
 
 // ResolveRealPath returns an empty string when readlink cannot resolve the path.
@@ -63,22 +56,25 @@ func (c *Client) ResolveRealPath(ctx context.Context, entry registry.ServerEntry
 	if err != nil || result.ExitCode != 0 {
 		return "", err
 	}
-	return strings.TrimSpace(result.Stdout), nil
+	if result.StdoutTruncated || result.StderrTruncated {
+		return "", errors.New("path resolution truncated")
+	}
+	return strings.TrimSuffix(result.Stdout, "\n"), nil
 }
 
 // ResolveWriteParent requires an existing physical parent. Refuse final
-// symlinks and executable regular files even when their names look benign.
+// symlinks because the parent alone cannot verify their destinations.
 func (c *Client) ResolveWriteParent(ctx context.Context, entry registry.ServerEntry, target string, allowDirectory bool, timeout *int) (string, error) {
-	check := `test ! -x "$1" && test ! -d "$1"`
+	check := `test ! -d "$1" && `
 	if allowDirectory {
-		check = `{ test -d "$1" || test ! -x "$1"; }`
+		check = ""
 	}
-	cmd := "set -- " + shellSingleQuote(target) + `; test ! -L "$1" && ` + check + ` && realpath -e -- ` + shellSingleQuote(path.Dir(target))
+	cmd := "set -- " + shellSingleQuote(target) + " " + shellSingleQuote(path.Dir(target)) + `; test ! -L "$1" && ` + check + `test -d "$2" && realpath -e -- "$2"`
 	result, err := c.execute(ctx, entry, cmd, timeout)
 	if err != nil || result.ExitCode != 0 || result.StdoutTruncated || result.StderrTruncated {
 		return "", errors.New("cannot verify file mutation parent")
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(result.Stdout, "\n"), "\r"), nil
+	return strings.TrimSuffix(result.Stdout, "\n"), nil
 }
 
 func shellSingleQuote(s string) string {

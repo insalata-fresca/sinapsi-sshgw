@@ -1,0 +1,319 @@
+-- Q5: a narrower server and policy
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, not, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_checks.specs.Checks use effect, read_stage, recurses
+from Rattle.core_judge.specs.Approvals use COMMAND, UPLOAD, approve, first_ticket, run_of, ticket_covers
+from Rattle.core_judge.specs.Combine use combine
+from Rattle.core_judge.specs.Decide use checks_of, decide, decide_stages, judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use ALLOW, APPROVAL, DENY, IRREVERSIBLE, NOTHING, RUNS_UNASKED, UNDERSTOOD, first_index
+from Rattle.core_judge.specs.Others use file_answer, first_upload, folder_of, holds_control, parent_answer, upload_answer
+from Rattle.core_judge.specs.Paths use full_path, is_judged, may_walk, path_problem, paths_problem, place_problem
+from Rattle.core_judge.specs.Runs use covers
+from Rattle.core_judge.specs.Stages use judge_stage, judge_stages, units_of
+from Rattle.core_judge.specs.Writes use is_beginning, leaf_path, write_problem
+from Rattle.core_judge.types use Answer
+from Rattle.core_promises.specs.Asked use HasStages, Possible, reply
+from Rattle.core_promises.specs.Others use Q2Upload, Q5File, Q5Parent, Q5Upload, Q5Uploads
+from Rattle.core_promises.specs.Promises use FewerRuns, NarrowerPolicy, NarrowerServer, Q5, Q5Runs
+from Rattle.core_promises.specs.Lemmas.Allowed use found_index
+from Rattle.core_promises.specs.Lemmas.Decided use approve_allows, approve_denies, decide_with, decided, has_stages, over_stages, reply_is, stage_passed
+from Rattle.core_promises.specs.Lemmas.Files use any_true
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, all_pass
+from Rattle.core_promises.specs.Lemmas.Units use reading_narrows
+from Rattle.core_promises.specs.Lemmas.Verdict use Judged
+from Rattle.core_request.specs.Limits use tickets_within, upload_within
+from Rattle.core_request.types use File, Parent, Question, Run, Server, Ticket, Upload
+from Rattle.core_checks.specs.Lemmas.Lists use any_sound
+from Rattle.core_types.specs.Bytes use any, has, same, starts_with
+from Rattle.core_types.specs.Lists use In
+from Rattle.core_types.specs.Names use TARGET, WRITE
+from Rattle.core_types.types use Argument, Reading, Stop, Table
+use Rattle.gate_glob.specs as glob
+from Rattle.gate_glob.specs use exact
+from Rattle.gate_net.specs.Net use net
+from Rattle.gate_net.specs.Lemmas.Passes use net_narrows
+from Rattle.gate_path.specs.Eval use eval
+from Rattle.gate_path.specs.Names use denied, denied_by
+from Rattle.gate_path.specs.Places use app, hidden, is_below, up
+from Rattle.gate_path.specs.Statements use Within
+from Rattle.gate_path.specs.Lemmas.Lists use any_grows
+from Rattle.gate_path.specs.Lemmas.Narrow use app_narrows, eval_narrows, hidden_narrows, up_narrows
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+use Rattle.gate_text.specs as text
+from Rattle.gate_text.specs use is_utf8
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- One test follows from another, so the refusal follows the other way.
+contra : (a b : Bool) → (a ≡ true → b ≡ true) → b ≡ false → a ≡ false
+contra true b gives none = absurd (cc only (gives refl, none))
+contra false _ _ _ = refl
+
+-- ---- DENIED with more words
+
+denied_at : (v : List ℕ) (words : List (List ℕ)) (d : List ℕ) → In d words → denied_by d v (text.key v) ≡ true → denied v words ≡ true
+denied_at _ [] _ there _ = absurd there
+denied_at v (x ∷ rest) d (inl is) yes_ =
+    let here : denied_by x v (text.key v) ≡ true = ap (λ d. denied_by d v (text.key v)) (sym is) ∙ yes_ in
+    ap (λ b. b || denied v rest) here
+denied_at v (x ∷ rest) d (inr there) yes_ = go (denied_by x v (text.key v)) (denied_at v rest d there yes_)
+  where
+    go : (test : Bool) → denied v rest ≡ true → (test || denied v rest) ≡ true
+    go true _ = refl
+    go false later = later
+
+pub denied_grows : (few many : List (List ℕ)) (v : List ℕ) → Within few many → denied v few ≡ true → denied v many ≡ true
+denied_grows [] _ _ _ e = absurd (cc only e)
+denied_grows (x ∷ rest) many v within e =
+    go (denied_by x v (text.key v)) refl (denied_grows rest many v (λ y there. within y (inr there)))
+  where
+    go : (test : Bool) → denied_by x v (text.key v) ≡ test → (denied v rest ≡ true → denied v many ≡ true) → denied v many ≡ true
+    go true here _ = denied_at v many x (within x (inl refl)) here
+    go false here later = later (sym (ap (λ b. b || denied v rest) here) ∙ e)
+
+none_denied : (old new : List (List ℕ)) → Within old new → (i : ℕ) (words : List (List ℕ))
+    → first_index (λ w. denied w new) i words ≡ None → first_index (λ w. denied w old) i words ≡ None
+none_denied _ _ _ _ [] _ = refl
+none_denied old new within i (w ∷ rest) none =
+    go (denied w new) refl (denied w old) refl (none_denied old new within (i + 1) rest)
+  where
+    go : (a : Bool) → denied w new ≡ a → (b : Bool) → denied w old ≡ b
+        → (first_index (λ w. denied w new) (i + 1) rest ≡ None → first_index (λ w. denied w old) (i + 1) rest ≡ None)
+        → first_index (λ w. denied w old) i (w ∷ rest) ≡ None
+    go true a _ _ _ = absurd (cc only (none, ap (λ b. cond b (Some i) (first_index (λ w. denied w new) (i + 1) rest)) a))
+    go false a true b _ = absurd (cc only (a, denied_grows old new w within b))
+    go false a false b later =
+        ap (λ b. cond b (Some i) (first_index (λ w. denied w old) (i + 1) rest)) b
+        ∙ later (sym (ap (λ b. cond b (Some i) (first_index (λ w. denied w new) (i + 1) rest)) a) ∙ none)
+
+-- ---- Paths
+
+below_grows : (few many : List (List ℕ)) (p : List ℕ) → Within few many → is_below few p ≡ true → is_below many p ≡ true
+below_grows few many p within e = go few within e
+  where
+    at : (roots : List (List ℕ)) (r : List ℕ) → In r roots → is_below [ r ] p ≡ true → is_below roots p ≡ true
+    at [] _ there _ = absurd there
+    at (x ∷ rest) r (inl is) e = let here : is_below [ x ] p ≡ true = ap (λ r. is_below [ r ] p) (sym is) ∙ e in grind_qf only here
+    at (x ∷ rest) r (inr there) e = let later = at rest r there e in grind_qf only later
+    go : (roots : List (List ℕ)) → Within roots many → is_below roots p ≡ true → is_below many p ≡ true
+    go [] _ e = absurd (cc only e)
+    go (r ∷ rest) within e = by (is_below [ r ] p) refl (go rest λ x there. within x (inr there))
+      where
+        by : (test : Bool) → is_below [ r ] p ≡ test → (is_below rest p ≡ true → is_below many p ≡ true) → is_below many p ≡ true
+        by true here _ = at many r (within r (inl refl)) here
+        by false here later = later (grind_qf only (e, here))
+
+pub app_grows : (old new : Server) (p q : Policy) → NarrowerServer old new → NarrowerPolicy p q
+    → (path : List ℕ) → app path new.roots q ≡ true → app path old.roots p ≡ true
+app_grows old new p q server policy path e =
+    let first : app path new.roots p ≡ true = app_narrows p q policy.stricter path new.roots e in
+    let below : is_below new.roots path ≡ true = grind_qf only first in
+    let below' : is_below old.roots path ≡ true = below_grows new.roots old.roots path server.roots below in
+    grind_qf only (first, below, below')
+
+-- The canonical path doesn't depend on the policy.
+same_canonical : (path : List ℕ) (p q : Policy) → (eval path p).0 ≡ 0 → (eval path q).0 ≡ 0 → (eval path p).1 ≡ (eval path q).1
+same_canonical path p q a b = grind_qf only (a, b)
+
+-- ---- One stage
+
+mod _ (old new : Server) (p q : Policy) (server : NarrowerServer old new) (policy : NarrowerPolicy p q) where
+  walk_grows : (a : Argument) (c : List ℕ) → may_walk a c q ≡ true → may_walk a c p ≡ true
+  unfolding may_walk
+  walk_grows a c e =
+      grind_qf only (e, any_grows q.write_walk p.write_walk (text.key c) policy.write_walk, any_grows q.walk p.walk (text.key c) policy.walk)
+
+  place_grows : (a : Argument) (c : List ℕ) (walks : Bool) → place_problem a c walks new q ≡ None → place_problem a c walks old p ≡ None
+  unfolding place_problem
+  place_grows a c walks e =
+      grind_qf only (e, walk_grows a c, app_grows old new p q server policy a.value.now)
+
+  path_grows : (a : Argument) (walks : Bool) (directory : List ℕ)
+      → path_problem a walks directory new q ≡ None → path_problem a walks directory old p ≡ None
+  unfolding path_problem
+  path_grows a walks directory e = go (full_path a.value.now directory) refl
+    where
+      go : (found : Option (List ℕ)) → full_path a.value.now directory ≡ found → path_problem a walks directory old p ≡ None
+      go None found = let kept = policy.stricter.allow_kept in grind_qf only (e, found, kept, place_grows a [] walks)
+      go (Some path) found = by (eqb (eval path q).0 0) refl
+        where
+          by : (test : Bool) → eqb (eval path q).0 0 ≡ test → path_problem a walks directory old p ≡ None
+          by false verdict = absurd (grind_qf only (e, found, verdict))
+          by true verdict =
+              let zero_new : (eval path q).0 ≡ 0 = grind only verdict in
+              let zero_old : (eval path p).0 ≡ 0 = eval_narrows p q policy.stricter path zero_new in
+              let test_old : eqb (eval path p).0 0 ≡ true = grind only zero_old in
+              let placed : place_problem a (eval path q).1 walks new q ≡ None = grind_qf only (e, found, verdict) in
+              let placed_old : place_problem a (eval path p).1 walks old p ≡ None =
+                ap (λ c. place_problem a c walks old p) (same_canonical path p q zero_old zero_new)
+                ∙ place_grows a (eval path q).1 walks placed in
+              grind_qf only (found, test_old, placed_old)
+
+  paths_grow : (arguments : List Argument) (walks : Bool) (directory : List ℕ)
+      → paths_problem arguments walks directory new q ≡ None → paths_problem arguments walks directory old p ≡ None
+  paths_grow [] _ _ _ = refl
+  paths_grow (a ∷ rest) walks directory e =
+      go (is_judged a) refl (path_problem a walks directory new q) refl (paths_grow rest walks directory)
+    where
+      go : (test : Bool) → is_judged a ≡ test → (found : Option Stop) → path_problem a walks directory new q ≡ found
+          → (paths_problem rest walks directory new q ≡ None → paths_problem rest walks directory old p ≡ None)
+          → paths_problem (a ∷ rest) walks directory old p ≡ None
+      go false is _ _ later = let more = later (grind_qf only (e, is)) in grind_qf only (is, more)
+      go true is (Some _) found _ = absurd (grind_qf only (e, is, found))
+      go true is None found later =
+          let here = path_grows a walks directory found in
+          let more = later (grind_qf only (e, is, found)) in grind_qf only (is, here, more)
+
+  write_grows : (reading : Reading) (count : ℕ) (directory : List ℕ)
+      → write_problem reading count directory new ≡ None → write_problem reading count directory old ≡ None
+  unfolding write_problem
+  write_grows reading count directory e = go old.only refl
+    where
+      test_in : List (List (List ℕ)) → Bool
+      test_in = any λ entry. is_beginning entry (leaf_path reading.chain)
+      go : (only : Bool) → old.only ≡ only → write_problem reading count directory old ≡ None
+      go false only = grind_qf only (e, only)
+      go true only =
+          let (only_new, entries) = server.writes only in
+          by only_new entries (any (λ entry. is_beginning entry (leaf_path reading.chain)) new.writes) refl
+        where
+          by : new.only ≡ true → ((entry : List (List ℕ)) → In entry new.writes → In entry old.writes)
+              → (test : Bool) → any (λ entry. is_beginning entry (leaf_path reading.chain)) new.writes ≡ test
+              → write_problem reading count directory old ≡ None
+          by only_new _ false listed = grind_qf only (e, only_new, listed)
+          by only_new entries true listed =
+              let (entry, (there, begins)) = any_sound (λ entry. is_beginning entry (leaf_path reading.chain)) new.writes listed in
+              let listed_old : any (λ entry. is_beginning entry (leaf_path reading.chain)) old.writes ≡ true =
+                any_true (λ entry. is_beginning entry (leaf_path reading.chain)) old.writes entry (entries entry there) begins in
+              grind_qf only (e, only_new, listed, listed_old)
+
+  directory_grows : (directory : List ℕ) → directory_problem directory new q ≡ None → directory_problem directory old p ≡ None
+  unfolding directory_problem
+  directory_grows directory e =
+      let words = contra (denied directory old.words) (denied directory new.words) (denied_grows old.words new.words directory server.words) in
+      grind_qf only (e, words, hidden_narrows p q policy.stricter directory)
+
+  pub stage_grows : (table : Table) (directory : List ℕ) (count : ℕ) (stage : Stage) (reading : Reading)
+      → Passes table q new directory count stage reading → Passes table p old directory count stage reading
+  stage_grows table directory count stage reading it = record {
+    no_word = none_denied old.words new.words server.words 0 stage.words it.no_word;
+    no_net = net_narrows p q policy.stricter stage.words directory it.no_net;
+    is_read = reading_narrows (units_of old p) (units_of new q) server.units policy.unit_deny table stage.words stage.pos reading it.is_read;
+    no_path = paths_grow reading.arguments (recurses reading) directory it.no_path;
+    no_write = write_grows reading count directory it.no_write;
+  }
+
+-- ---- Q5 for `decide`
+
+pub q5 : Q5
+q5 question server policy narrower_server narrower_policy denied_old = go (eqb (reply narrow).decision DENY) refl
+  where
+    narrow : Question
+    narrow = record question { server = server; policy = policy }
+
+    each_same : (count : ℕ) (stages : List Stage)
+        → ((stage : Stage) → In stage stages
+          → (reading : Reading) × Passes question.table policy server question.directory count stage reading)
+        → judge_stages question.table policy server question.directory count stages
+          ≡ judge_stages question.table question.policy question.server question.directory count stages
+    each_same _ [] _ = refl
+    each_same count (stage ∷ rest) so =
+        let (reading, it) = so stage (inl refl) in
+        let it' = stage_grows question.server server question.policy policy narrower_server narrower_policy question.table question.directory
+          count stage reading it in
+        let same_one = all_pass question.table policy server question.directory count stage reading it
+          ∙ sym (all_pass question.table question.policy question.server question.directory count stage reading it') in
+        ap (λ r. r ∷ judge_stages question.table policy server question.directory count rest) same_one
+        ∙ ap (λ list. judge_stage question.table question.policy question.server question.directory count stage ∷ list)
+          (each_same count rest λ other there. so other (inr there))
+
+    go : (test : Bool) → eqb (reply narrow).decision DENY ≡ test → (reply narrow).decision ≡ DENY
+    go true is = grind only is
+    go false is =
+        let possible : Possible narrow = λ denied. grind only (is, denied) in
+        let (stages, staged) = has_stages narrow possible in
+        let it = decided narrow possible stages staged in
+        let same : judge_all narrow stages ≡ judge_all question stages = each_same (length stages) stages λ stage there.
+          let (reading, passed, _) = stage_passed narrow possible stages staged stage there in (reading, passed) in
+        let is_old = decide_with question stages staged
+          (directory_grows question.server server question.policy policy narrower_server narrower_policy question.directory it.no_directory) in
+        let first : (combine (judge_all question stages)).decision ≡ DENY =
+          approve_allows (combine (judge_all question stages)) question (judge_all question stages)
+            (sym (ap (λ (a : Answer). a.decision) (reply_is question stages is_old)) ∙ denied_old) in
+        let second : (combine (judge_all narrow stages)).decision ≡ DENY = ap (λ j. (combine j).decision) same ∙ first in
+        ap (λ (a : Answer). a.decision) (reply_is narrow stages it.is) ∙ approve_denies (combine (judge_all narrow stages)) narrow (judge_all narrow stages) second
+
+-- ---- Q5 for the other questions
+
+not_zero_false : (n : ℕ) → n ≢ 0 → eqb n 0 ≡ false
+not_zero_false n other = grind only other
+
+pub q5_file : Q5File
+unfolding file_answer
+q5_file question server policy narrower_server narrower_policy e =
+    let verdict = eval_narrows question.policy policy narrower_policy.stricter question.path in
+    let words = denied_grows question.server.words server.words question.path narrower_server.words in
+    go (is_utf8 question.path) refl (holds_control question.path) refl (denied question.path server.words) refl (eqb (eval question.path policy).0 0) refl verdict words
+  where
+    go : (a : Bool) → is_utf8 question.path ≡ a → (h : Bool) → holds_control question.path ≡ h
+        → (b : Bool) → denied question.path server.words ≡ b
+        → (c : Bool) → eqb (eval question.path policy).0 0 ≡ c
+        → ((eval question.path policy).0 ≡ 0 → (eval question.path question.policy).0 ≡ 0)
+        → (denied question.path question.server.words ≡ true → denied question.path server.words ≡ true)
+        → (file_answer (record question { server = server; policy = policy })).0.decision ≡ DENY
+    go false a _ _ _ _ _ _ _ _ = grind_qf only a
+    go true a true h _ _ _ _ _ _ = grind_qf only (a, h)
+    go true a false h true b _ _ _ _ = grind_qf only (a, h, b)
+    go true a false h false b false c _ _ = grind_qf only (a, h, b, c)
+    go true a false h false b true c verdict words =
+        let words_old = contra _ _ words b in
+        let zero_old : (eval question.path question.policy).0 ≡ 0 = verdict (grind only c) in
+        let test_old : eqb (eval question.path question.policy).0 0 ≡ true = grind only zero_old in
+        absurd (grind_qf only (e, a, h, words_old, test_old))
+
+pub q5_upload : Q5Upload
+unfolding upload_answer
+q5_upload question server policy narrower_server narrower_policy e =
+    let allowed = up_narrows question.policy policy narrower_policy.stricter question.path in
+    let words = denied_grows question.server.words server.words question.path narrower_server.words in
+    go (up question.path policy) refl (denied question.path server.words) refl allowed words
+      (first_ticket UPLOAD question.context question.content question.path question.now question.tickets) refl
+      (first_upload question) refl
+  where
+    go : (a : Bool) → up question.path policy ≡ a → (b : Bool) → denied question.path server.words ≡ b
+        → (up question.path policy ≡ true → up question.path question.policy ≡ true)
+        → (denied question.path question.server.words ≡ true → denied question.path server.words ≡ true)
+        → (t : Option ℕ) → first_ticket UPLOAD question.context question.content question.path question.now question.tickets ≡ t
+        → (g : Option ℕ) → first_upload question ≡ g
+        → (upload_answer (record question { server = server; policy = policy })).decision ≡ DENY
+    go false a _ _ _ _ _ _ _ _ = grind_qf only a
+    go true a true b _ _ _ _ _ _ = grind_qf only (a, b)
+    go true a false b allowed words (Some _) t _ _ =
+        let up_old = allowed a in let words_old = contra _ _ words b in absurd (grind_qf only (e, up_old, words_old, t))
+    go true a false b allowed words None t (Some _) g =
+        let up_old = allowed a in let words_old = contra _ _ words b in absurd (grind_qf only (e, up_old, words_old, t, g))
+    go true a false b allowed words None t None g =
+        let up_old = allowed a in let words_old = contra _ _ words b in absurd (grind_qf only (e, up_old, words_old, t, g))
+
+pub q5_parent : Q5Parent
+unfolding parent_answer
+q5_parent question server policy narrower_server narrower_policy e =
+    let allowed = app_grows question.server server question.policy policy narrower_server narrower_policy question.file in
+    let words = denied_grows question.server.words server.words question.file narrower_server.words in
+    go (app question.file server.roots policy) refl (denied question.file server.words) refl
+      (same question.parent (folder_of question.file)) refl allowed words
+  where
+    go : (a : Bool) → app question.file server.roots policy ≡ a → (b : Bool) → denied question.file server.words ≡ b
+        → (c : Bool) → same question.parent (folder_of question.file) ≡ c
+        → (app question.file server.roots policy ≡ true → app question.file question.server.roots question.policy ≡ true)
+        → (denied question.file question.server.words ≡ true → denied question.file server.words ≡ true)
+        → (parent_answer (record question { server = server; policy = policy })).decision ≡ DENY
+    go false a _ _ _ _ _ _ = grind_qf only a
+    go true a true b _ _ _ _ = grind_qf only (a, b)
+    go true a false b false c _ _ = grind_qf only (a, b, c)
+    go true a false b true c allowed words =
+        let app_old = allowed a in let words_old = contra _ _ words b in absurd (grind_qf only (e, app_old, words_old, c))

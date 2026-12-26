@@ -1,0 +1,465 @@
+# Search. A regexp is data for the matcher.
+block grep-base
+  opt -E -F -i -v -w -x -c -o -q -s -H -h -n -a -l none
+  opt -A -B -C -m either pattern(some(0-9))
+  opt -e either text dash repeat fills-first # Match any supplied pattern.
+  opt -r --recursive none recurses
+end
+
+tool grep
+  source grep(1) 3.11/3.8, Debian 13/12
+  trial Debian 13/12, strace -f, reads the named files and its own memory map
+  row grep : leaf 1-256 dashdash interleave stdin
+    slot text # Match the pattern against input lines.
+    slot path(target)
+    use grep-base
+    opt -P none
+    opt --color optional word(never always auto)
+    opt --include --exclude --exclude-dir either text repeat # Match globs against names during selection.
+    pass grep -inE -A1 blue sample
+    pass grep -r -e blue /var/log/demo
+    pass grep -rP --include=sample --exclude empty --exclude-dir=other --color=never -e blue -- /var/log/demo
+    pass grep --color --include sample --exclude=empty --exclude-dir other blue /var/log/demo/sample
+    refuse grep -r blue
+    refuse grep -r blue /var/log/mysql
+    refuse grep -r blue /var/log/installer
+    refuse grep --color=unknown blue sample
+
+tool egrep
+  source grep(1) 3.11/3.8 and Debian 13/12 egrep and fgrep scripts
+  trial Debian 13/12, strace -f, aliases exec grep with a fixed matcher
+  row egrep : leaf 1-256 dashdash interleave stdin
+    also fgrep
+    slot text # Match the pattern against input lines.
+    slot path(target)
+    use grep-base
+    pass egrep blue sample
+    pass fgrep blue sample
+    refuse egrep -r blue
+
+tool zgrep
+  source zgrep(1) and script, gzip 1.13/1.12, Debian 13/12
+  trial Debian 13/12, strace -f, fixed grep and gzip helpers, probe redirected to /dev/null
+  row zgrep : leaf 2-2
+    slot text # Search decompressed lines for this pattern.
+    slot path
+    pass zgrep blue sample.gz
+    refuse zgrep blue
+
+tool zstdgrep
+  source zstdgrep(1) and script, zstd 1.5.7/1.5.4, Debian 13/12
+  trial Debian 13/12, strace -f, fixed zstdcat and grep helpers
+  row zstdgrep : leaf 2-2
+    slot text # Search decompressed lines for this pattern.
+    slot path
+    pass zstdgrep blue sample.zst
+    refuse zstdgrep blue
+
+tool rg
+  source rg(1), ripgrep 14.1.1/13.0.0, Debian 13/12
+  trial Debian 13/12, strace -f, checks Git configuration and ignore files
+  row rg : leaf 1-256 stdin recurses
+    slot text # Match input lines against this pattern.
+    slot path(target)
+    opt -o -n -i -F none
+    refuse cat sample | rg -o blue 0>/dev/null
+    pass rg -n blue /var/log/demo
+    refuse rg blue
+
+# A legacy count is a digit with an optional suffix of digits.
+block text-count
+  opt -0 -1 -2 -3 -4 -5 -6 -7 -8 -9 optional pattern(some(0-9))
+  opt -n -c either number dash
+  opt -v -q none
+end
+
+tool head
+  source head(1) and info head, GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row head : leaf 0-256 dashdash interleave stdin
+    slot path
+    use text-count
+    pass head -12 sample
+    pass head -n 2 sample
+    refuse head -n
+
+tool tail
+  source tail(1) and info tail, GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  # A count is required. That excludes the old form that begins with + and can follow a file without end.
+  row tail : leaf 0-256 dashdash interleave stdin needs-selector
+    slot path
+    opt -0 -1 -2 -3 -4 -5 -6 -7 -8 -9 optional pattern(some(0-9)) selector
+    opt -n -c either number dash selector
+    opt -v -q none
+    pass tail -1 sample
+    pass tail -n2 sample
+    pass tail -c 20 sample
+    refuse tail -n
+    refuse tail sample
+
+tool sort
+  source sort(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f, small input, larger sorts can spill to temporary files
+  row sort : leaf 0-256 dashdash interleave stdin
+    slot path
+    opt -r -n -h -u none
+    opt -k either pattern(some(0-9) any(0-9 chars(".,bdfghinrMV"))) repeat
+    opt -t either pattern(once(a-z A-Z 0-9 chars(" ,:;|._/-")))
+    pass sort -rn -k2 -t: sample
+    refuse sort -k
+
+tool uniq
+  source uniq(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row uniq : leaf 0-1 dashdash interleave stdin
+    slot path
+    opt -c -d -u none
+    pass uniq -c sample
+    refuse uniq sample other
+
+tool cut
+  source cut(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row cut : leaf 0-256 dashdash interleave stdin needs-selector
+    slot path
+    opt -b -c -f either pattern(some(0-9 chars(",-"))) dash selector
+    opt -d either pattern(once(a-z A-Z 0-9 chars(" ,:;|._/-=@#%+*&~^!?")))
+    pass cut -c1-3 sample
+    pass cut -d : -f 1 sample
+    refuse cut sample
+
+tool wc
+  source wc(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row wc : leaf 0-256 dashdash interleave stdin
+    slot path
+    opt -l -c -w none
+    pass wc -lc sample
+    refuse wc --other
+
+tool cat
+  source cat(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row cat : leaf 0-256 dashdash interleave stdin
+    slot path
+    opt -n -b -s none
+    pass cat sample
+    refuse cat --other
+
+tool tr
+  source tr(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row tr : leaf 1-2 dashdash
+    slot text # Translate, delete or squeeze characters in the first set.
+    slot text # Map to or squeeze characters in the second set.
+    opt -s -d none
+    pass tr a b
+    refuse tr
+
+tool paste
+  source paste(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row paste : leaf 0-256 dashdash interleave stdin
+    slot path
+    opt -s none
+    opt -d either text # Cycle through these delimiters between fields.
+    pass paste -sd, sample
+    pass paste - -
+    refuse paste -d
+
+tool comm
+  source comm(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row comm : leaf 2-2 dashdash interleave stdin
+    slot path
+    opt -1 -2 -3 none
+    pass comm -12 sample other
+    refuse comm sample
+
+tool column
+  source column(1), util-linux 2.41.5/2.38.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row column : leaf 0-256
+    slot path
+    opt -t none
+    pass column -t sample
+    refuse column --other
+
+tool nl
+  source nl(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row nl : leaf 0-256 dashdash interleave stdin
+    slot path
+    pass nl sample
+    refuse nl --other
+
+tool rev
+  source rev(1), util-linux 2.41.5/2.38.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row rev : leaf 0-256
+    slot path
+    pass rev sample
+    refuse rev --other
+
+tool fold
+  source fold(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row fold : leaf 0-256 dashdash interleave stdin
+    slot path
+    opt -s -b none
+    opt -w either pattern(some(0-9))
+    pass fold -w 4 sample
+    refuse fold -w
+
+tool od
+  source od(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row od : leaf 0-1 dashdash stdin
+    slot path
+    opt -x -a -b none
+    pass od -x sample
+    refuse od sample other
+
+tool hexdump
+  source hexdump(1), util-linux 2.41.5/2.38.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row hexdump : leaf 0-256
+    slot path
+    opt -C -b -c none
+    pass hexdump -C sample
+    refuse hexdump --other
+
+tool xxd
+  source xxd(1), Vim 9.1.1230/9.0.1378, Debian 13/12
+  trial Debian 13/12, strace -f
+  row xxd : leaf 0-1 wordstyle stdin
+    slot path
+    opt -p -b -a none
+    pass xxd -p sample
+    refuse xxd sample other
+
+tool strings
+  source GNU Binutils 2.44, https://sourceware.org/binutils/docs-2.44/binutils/strings.html
+  trial none: absent in Debian 13/12 trial images, standard input only
+  row strings : leaf 0-0
+    opt -a none
+    pass strings -a
+    refuse strings sample
+
+tool zcat
+  source zcat(1), gzip 1.13/1.12, Debian 13/12
+  trial Debian 13/12, strace -f, exec gzip in stdout mode
+  row zcat : leaf 0-256
+    slot path
+    pass zcat sample.gz
+    refuse zcat --other
+
+tool xzcat
+  source xzcat(1), XZ Utils 5.8.1/5.4.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row xzcat : leaf 0-256
+    slot path
+    pass xzcat sample.xz
+    refuse xzcat --other
+
+tool bzcat
+  source bzcat(1), bzip2 1.0.8, Debian 13/12
+  trial Debian 13/12, strace -f
+  row bzcat : leaf 0-256
+    slot path
+    pass bzcat sample.bz2
+    refuse bzcat --other
+
+tool zstdcat
+  source zstdcat(1), zstd 1.5.7/1.5.4, Debian 13/12
+  trial Debian 13/12, strace -f
+  row zstdcat : leaf 0-256
+    slot path
+    pass zstdcat sample.zst
+    refuse zstdcat --other
+
+tool sha256sum
+  source sha256sum(1) and md5sum(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row sha256sum : leaf 0-256 dashdash interleave stdin
+    also md5sum
+    slot path
+    opt -b -t none
+    pass sha256sum sample
+    pass md5sum sample
+    refuse sha256sum --other
+
+tool ls
+  source ls(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row ls : leaf 0-256 dashdash interleave
+    slot path(target)
+    opt -1 -a -A -l -d -h -n -t -S -r none
+    opt -R none recurses
+    opt --time-style either pattern(once(full-iso long-iso iso locale +) any(%Y %m %d %H %M %S %F %T %s %b %y %j %z chars(" :T_/-")))
+    pass ls -lah --time-style=long-iso sample
+    pass ls -R /var/log/demo
+    pass ls -l '--time-style=+%Y-%m-%d %H:%M:%S' sample
+    refuse ls -R
+
+tool find
+  source find(1), GNU findutils 4.10.0/4.9.0, Debian 13/12
+  trial Debian 13/12, strace -f, reads filesystem metadata and local time settings
+  row find : leaf 1-1 recurses interleave wordstyle
+    slot path(target)
+    opt -name -iname -path separate text repeat # Match a glob against the name or the visited path.
+    opt -type separate word(b c d f l p s) repeat
+    opt -maxdepth -mindepth separate pattern(some(0-9))
+    opt -mtime -mmin separate number dash repeat
+    opt -newermt separate pattern(some(0-9) once("-") some(0-9) once("-") some(0-9)) repeat
+    opt -size separate pattern(maybe(chars("+-")) some(0-9) maybe(c w b k M G)) dash repeat
+    opt -empty -not -xdev -print none
+    opt -printf separate pattern(some(%f %p %s %y %m %u %g %M %n %T@ %T+ %TF %TT %TY %Tm %Td %TH %TM %TS "\\n" "\\t" chars(" :/,|-")))
+    pass find /var/log/demo
+    pass find /var/log/demo -xdev -mindepth 1 -maxdepth 2 -type f -name sample -iname SAMPLE -path '*/sample' -not -empty -print
+    pass find /var/log/demo -mtime -1 -mmin -5 -newermt 2020-01-01 -size +0c -printf '%f'
+    pass find /var/log/demo -empty -printf '%p'
+    pass find /var/log/demo -type f -printf '%s'
+    refuse find
+    refuse find /var/log/demo /var/log/other
+    pass find /var/log/demo -type f -printf '%T@ %s %p\n'
+    refuse find /var/log/demo -printf '%l'
+
+tool tree
+  source tree(1), 2.2.1/2.1.0, Debian 13/12
+  trial Debian 13/12, strace -f
+  row tree : leaf 1-256 recurses
+    slot path(target)
+    opt -a -d -x none
+    pass tree -a /var/log/demo
+    refuse tree
+
+tool du
+  source du(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  # Exception from rule 4: walks in every folder, because sizes are needed there. Lists directory totals
+  # and explicitly named files, without their contents.
+  row du : leaf 0-256 dashdash interleave
+    slot path
+    opt -b -h -k -m -s -x none
+    opt -B either pattern(some(0-9) maybe(K M G T KB MB GB TB KiB MiB GiB TiB))
+    opt -d --max-depth either pattern(some(0-9))
+    pass du -x -B1 -d 1 /var/log/demo
+    refuse du -d
+
+tool df
+  source df(1) and src/df.c, GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row df : leaf 0-256 dashdash interleave
+    slot path
+    opt -h -T -m none
+    opt -B either pattern(some(0-9) maybe(K M G T KB MB GB TB KiB MiB GiB TiB))
+    pass df -hT sample
+    refuse df -B
+
+tool stat
+  source stat(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row stat : leaf 1-256 dashdash interleave
+    slot path
+    opt -L -f none
+    opt -c either pattern(some(%a %A %b %B %c %d %D %f %F %g %G %h %i %l %m %n %N %o %s %S %t %T %u %U %w %W %x %X %y %Y %z %Z %% a-z A-Z 0-9 chars(" .,:_/-=")))
+    pass stat -c %s sample
+    pass stat -fc %T sample
+    refuse stat -c %s
+
+tool file
+  source file(1), 5.46/5.44, Debian 13/12
+  trial Debian 13/12, strace -f, reads the magic database
+  row file : leaf 1-256
+    slot path
+    opt -b --mime-type none
+    pass file -b sample
+    refuse file
+
+tool readlink
+  source readlink(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row readlink : leaf 1-256 dashdash interleave
+    slot path
+    opt -f -e -m none
+    pass readlink link
+    refuse readlink
+
+tool realpath
+  source realpath(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row realpath : leaf 1-256 dashdash interleave
+    slot path
+    opt -e -m none
+    pass realpath sample other
+    refuse realpath
+
+tool basename
+  source basename(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row basename : leaf 1-1 dashdash
+    slot path
+    pass basename sample
+    refuse basename
+
+tool dirname
+  source dirname(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row dirname : leaf 1-256 dashdash
+    slot path
+    pass dirname sample
+    refuse dirname
+
+tool pwd
+  source pwd(1) coreutils 9.7/9.1 and Bash 5.2.37/5.2.15 help, Debian 13/12
+  trial Debian 13/12, strace -f
+  row pwd : leaf 0-0
+    opt -L -P none
+    pass pwd -P
+    refuse pwd sample
+
+tool echo
+  source echo(1) coreutils 9.7/9.1 and Bash 5.2.37/5.2.15 help, Debian 13/12
+  trial Debian 13/12, strace -f
+  # Prints its words and opens nothing. With -e it can print any byte, some versions answer --help and --version.
+  row echo : leaf 0-256 literal
+    slot text # Print the supplied strings.
+    pass echo blue
+    pass echo --other
+    refuse echo /dev/demo
+
+tool true
+  source true(1) coreutils 9.7/9.1 and Bash 5.2.37/5.2.15 help, Debian 13/12
+  trial Debian 13/12, strace -f
+  row true : leaf 0-0
+    pass true
+    refuse true sample
+
+tool command
+  source Bash 5.2.37/5.2.15 help command and dash(1) 0.5.12, Debian 13/12
+  trial Debian 13/12, strace -f
+  row command : leaf 1-256 needs-selector wordstyle
+    slot pattern(some(a-z A-Z 0-9 chars("._+-")))
+    opt -v none selector
+    pass command -v cat head
+    refuse command
+
+tool which
+  source which(1) and script, debianutils 5.23.2/5.7, Debian 13/12
+  trial Debian 13/12, strace -f
+  row which : leaf 1-256
+    slot pattern(some(a-z A-Z 0-9 chars("._+-")))
+    opt -a none
+    pass which -a cat
+    refuse which
+
+tool date
+  source date(1), GNU coreutils 9.7/9.1, Debian 13/12
+  trial Debian 13/12, strace -f
+  row date : leaf 0-1 dashdash interleave
+    slot pattern(once(+) any(%Y %m %d %H %M %S %F %T %s %N %z %Z %a %b %R %% a-z A-Z 0-9 chars(" .,:_/-+")))
+    opt -u none
+    pass date -u +%FT%TZ
+    refuse date sample

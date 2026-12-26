@@ -1,5 +1,5 @@
 #!/bin/sh
-# Adds the Rattle core to a finished release archive of the gateway.
+# Adds the Rattle core to a finished release archive of the gateway, in the form of v0.4.0: the rules are four files in rules/.
 # Usage: sh cores/rattle/package.sh NORMAL_ARCHIVE OUTPUT_OF_BUILD_SH TARGET_ARCHIVE
 # Writes TARGET_ARCHIVE and TARGET_ARCHIVE.sha256 after a check of the archive. It changes no input and replaces no file.
 set -eu
@@ -27,9 +27,10 @@ for f in $extra; do cp -- "$2/$f" "$work/rattle/$f"; done
 # shellcheck disable=SC2086
 (
   cd "$work"
-  files="LICENSE THIRD_PARTY_NOTICES UNICODE-LICENSE.txt config.env.example rules.json servers.json.example sinapsi-sshgw site.json.example"
+  files="LICENSE THIRD_PARTY_NOTICES UNICODE-LICENSE.txt config.env.example servers.json.example sinapsi-sshgw site.json.example"
+  files="$files rules/00-policy.txt rules/10-text.txt rules/20-system.txt rules/30-services.txt"
 
-  # members ARCHIVE FOLDER FILES: the archive holds exactly these, with type, mode and owner.
+  # members ARCHIVE FOLDER FILES: the archive holds exactly these and their two folders, with type, mode and owner.
   members() {
     tar --numeric-owner -tvzf "$1" > raw
     sed -E 's/^([^ ]+) +([^ ]+) +[0-9]+ [^ ]+ [^ ]+ /\1 \2 /' raw | sort > have
@@ -37,6 +38,7 @@ for f in $extra; do cp -- "$2/$f" "$work/rattle/$f"; done
     shift 2
     {
       echo "drwxr-xr-x 0/0 $folder/"
+      echo "drwxr-xr-x 0/0 $folder/rules/"
       for f in "$@" SHA256SUMS; do
         case $f in sinapsi-sshgw|sshgw-core-rattle) mode=-rwxr-xr-x ;; *) mode=-rw-r--r-- ;; esac
         echo "$mode 0/0 $folder/$f"

@@ -1,0 +1,114 @@
+-- `IN(v, arg, node)` (section 6.1). `stdin` says whether the node has `STDIN`, and `units` holds the lists for `LISTED`.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, not, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_types.specs use
+    HOST, LISTED, NUMBER, PATH, PATTERN, TEXT, URL, WORD, after_first, all, any, contains, is_alnum, is_digit, is_empty,
+    is_upper, is_visible, listed, same, starts_with
+from Rattle.core_types.types use Arg, Units
+from Rattle.core_kinds.specs.Hostname use hostname
+from Rattle.core_kinds.specs.Language use IsPattern
+from Rattle.core_kinds.specs.Sets use fits_pattern, strip
+use Rattle.gate_glob.specs as glob
+use Rattle.gate_text.specs as gate_text
+from text.TextBytes use bytes
+
+-- ---- `PATH`: not empty, and `-` only with `STDIN`
+
+abbrev pub is_path : List ℕ → (stdin : Bool) → Bool
+is_path v stdin = not (is_empty v) && (not (same v [ 45 ]) || stdin)
+
+-- ---- `NUMBER`: an optional `+` or `-`, then 1 to 18 digits
+
+abbrev pub after_sign : List ℕ → List ℕ
+after_sign v = cond (starts_with 43 v || starts_with 45 v) (after_first v) v
+
+unfoldable pub is_number : List ℕ → Bool
+is_number v =
+    let digits = after_sign v in
+    leb 1 (length digits) && (leb (length digits) 18 && all is_digit digits)
+
+-- ---- `HOST`: `HOSTNAME(v)`, or `v` is `b ++ h` for some `b` in `words` with `HOSTNAME(h)`
+
+abbrev pub host_after : (v b : List ℕ) → Bool
+host_after v b = elim (strip b v) [ None ↦ false | Some h ↦ hostname h.now ]
+
+unfoldable pub is_host : List ℕ → (words : List (List ℕ)) → Bool
+is_host v words = hostname v || any (host_after v) words
+
+-- ---- `URL`
+
+-- `A-Z` changed to `a-z`
+abbrev pub lower : List ℕ → List ℕ
+lower [] = []
+lower (c ∷ rest) = cond (is_upper c) (c + 32) c ∷ lower rest
+
+-- What stands before and after the first `://`. `before` has the bytes that were read.
+abbrev pub cut_scheme : (before : List ℕ) → List ℕ → Option (List ℕ × RefValue (List ℕ))
+cut_scheme _ [] = None
+cut_scheme before (c ∷ rest) =
+    cond (eqb c 58 && (starts_with 47 rest && starts_with 47 (after_first rest)))
+      (Some (before, record { now = after_first (after_first rest) }))
+      (cut_scheme (before ++ [ c ]) rest)
+
+-- Visible, and none of `{ } [ ] \`
+abbrev pub is_url_byte : ℕ → Bool
+is_url_byte c =
+    is_visible c && not (eqb c 123 || (eqb c 125 || (eqb c 91 || (eqb c 93 || eqb c 92))))
+
+-- `/`, `?` or `#`
+abbrev pub ends_authority : ℕ → Bool
+ends_authority c = eqb c 47 || (eqb c 63 || eqb c 35)
+
+-- What stands before the first of them, or all of it
+abbrev pub authority : List ℕ → List ℕ
+authority [] = []
+authority (c ∷ rest) = cond (ends_authority c) [] (c ∷ authority rest)
+
+unfoldable pub is_url : List ℕ → (schemes : List (List ℕ)) → Bool
+is_url v schemes =
+    all is_url_byte v
+    && elim (cut_scheme [] v) [
+      | None ↦ false
+      | Some (s, r) ↦ listed (lower s) schemes && hostname (authority r.now)
+      ]
+
+-- ---- `LISTED`
+
+abbrev pub service : List ℕ
+service = bytes ".service"
+
+-- `v` without one `.service` at its end
+abbrev pub without_service : List ℕ → List ℕ
+without_service v =
+    cond (leb 8 (length v) && same (drop (length v - 8) v) service) (take (length v - 8) v) v
+
+-- `A-Z a-z 0-9 _ -`
+abbrev pub is_unit_byte : ℕ → Bool
+is_unit_byte c = is_alnum c || (eqb c 95 || eqb c 45)
+
+unfoldable pub is_unit : List ℕ → Units → Bool
+is_unit v units =
+    let u = without_service v in
+    listed v units.names.now
+    && (leb 1 (length u) && (leb (length u) 128
+    && (all is_unit_byte u && (not (starts_with 45 u) && not (glob.any units.deny.now (gate_text.key u))))))
+
+-- ---- All kinds
+
+unfoldable pub fits : List ℕ → Arg → (stdin : Bool) → Units → Bool
+fits v arg stdin units =
+    cond (eqb arg.kind PATH) (is_path v stdin)
+      (cond (eqb arg.kind NUMBER) (is_number v)
+        (cond (eqb arg.kind WORD) (listed v arg.words)
+          (cond (eqb arg.kind HOST) (is_host v arg.words)
+            (cond (eqb arg.kind URL) (is_url v arg.words)
+              (cond (eqb arg.kind TEXT) true
+                (cond (eqb arg.kind PATTERN) (fits_pattern arg.parts v)
+                  (cond (eqb arg.kind LISTED) (is_unit v units) false)))))))
+
+-- What `fits` says of the kind `PATTERN`, without the sets of positions: there is a cut, as in section 6.2.
+abbrev pub PatternMeansCut : (v : List ℕ) (arg : Arg) → (result : Bool) → Type 0
+PatternMeansCut v arg result =
+    eqb arg.kind PATTERN ≡ true → (result ≡ true → IsPattern arg.parts v) × (IsPattern arg.parts v → result ≡ true)

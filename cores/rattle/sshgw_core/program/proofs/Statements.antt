@@ -1,0 +1,165 @@
+-- One output and one exit code for each input, and no call that does nothing
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, false, inl, inr, length, ltb, pos, refl, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_answer.specs use answer
+from Rattle.core_program.specs.Calls use AtEnd, Exits, State, has_moved, is_read
+from Rattle.core_program.specs.Frames use Serves, Unfinished, WrongLength, frame, longest, nothing, number_of, one_more
+from Rattle.core_program.specs.Statements use EachCallMoves, OneResult
+from Rattle.std.specs.Lemmas.Io use length_joined
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, input_of, is_transfer, is_vectored, joined, output_of
+from RattleLanguage.Options use all
+from native.List use drop_left, get_or, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+both_true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_true true _ e = (refl, e)
+both_true false _ e = absurd (cc only e)
+
+pub each_call_moves : EachCallMoves
+each_call_moves _ _ calls state = go calls state.all_moved
+  where
+    go : (calls : List Exchange) → all has_moved calls ≡ true → length calls ≤ length (bytes_in 0 calls) + length (bytes_out 1 calls)
+    go [] _ = omega
+    go (call ∷ rest) moved =
+        let (here, later) = both_true (has_moved call) (all has_moved rest) moved in
+        let some : 0 < length (input_of 0 call) + length (output_of 1 call) = grind only here in
+        let a = length_joined (input_of 0 call) (bytes_in 0 rest) in
+        let b = length_joined (output_of 1 call) (bytes_out 1 rest) in
+        omega only (some, a, b, go rest later)
+
+-- ---- One way to cut the input
+
+-- No complete frame stands at the start.
+Stuck : List ℕ → Type 0
+Stuck tail = (head body rest : List ℕ) → length head ≡ 4 → number_of head ≡ length body → 0 < length body → length body ≤ longest
+    → tail ≡ head ++ (body ++ rest) → ⊥
+
+four_first : (head rest : List ℕ) → length head ≡ 4 → take 4 (head ++ rest) ≡ head
+four_first head rest four = ap (λ n. take n (head ++ rest)) (sym four) ∙ take_left head rest
+
+four_later : (head rest : List ℕ) → length head ≡ 4 → drop 4 (head ++ rest) ≡ rest
+four_later head rest four = ap (λ n. drop n (head ++ rest)) (sym four) ∙ drop_left head rest
+
+unfinished_stuck : (tail : List ℕ) → Unfinished tail → Stuck tail
+unfolding Stuck
+unfinished_stuck tail (inl short) head body rest four _ _ _ is =
+    let size = length_joined head (body ++ rest) in omega only (short, ap length is, size, four)
+unfinished_stuck tail (inr (_, _, _, short)) head body rest four is_length _ _ is =
+    let first : number_of (take 4 tail) ≡ length body =
+      ap (λ t. number_of (take 4 t)) is ∙ ap number_of (four_first head (body ++ rest) four) ∙ is_length in
+    let size = length_joined head (body ++ rest) in
+    let size' = length_joined body rest in
+    omega only (short, first, ap length is, size, size', four)
+
+wrong_stuck : (tail : List ℕ) → WrongLength tail → Stuck tail
+unfolding Stuck
+wrong_stuck tail (size_tail, wrong) head body rest four is_length some few is =
+    let first : take 4 tail ≡ head = ap (take 4) is ∙ four_first head (body ++ rest) four in
+    let size = length_joined head (body ++ rest) in
+    let size' = length_joined body rest in
+    absurd (omega only (ap length is, size, size', four, size_tail, some))
+
+same_frames : (head head' body body' rest rest' : List ℕ) → length head ≡ 4 → length head' ≡ 4
+    → number_of head ≡ length body → number_of head' ≡ length body'
+    → head ++ (body ++ rest) ≡ head' ++ (body' ++ rest') → (body ≡ body') × (head ≡ head') × (rest ≡ rest')
+same_frames head head' body body' rest rest' four four' size size' is =
+    let heads : head ≡ head' = sym (four_first head (body ++ rest) four) ∙ ap (take 4) is ∙ four_first head' (body' ++ rest') four' in
+    let later : body ++ rest ≡ body' ++ rest' =
+      sym (four_later head (body ++ rest) four) ∙ ap (drop 4) is ∙ four_later head' (body' ++ rest') four' in
+    let long : length body ≡ length body' = sym size ∙ ap number_of heads ∙ size' in
+    ( sym (take_left body rest) ∙ ap (take (length body)) later ∙ ap (λ n. take n (body' ++ rest')) long ∙ take_left body' rest',
+      heads,
+      sym (drop_left body rest) ∙ ap (drop (length body)) later ∙ ap (λ n. drop n (body' ++ rest')) long ∙ drop_left body' rest' )
+
+one_cut : {input input' output output' : List ℕ} (tail tail' : List ℕ) → Serves input output → Serves input' output'
+    → Stuck tail → Stuck tail' → input ++ tail ≡ input' ++ tail' → (output ≡ output') × (tail ≡ tail')
+unfolding Stuck
+one_cut tail tail' nothing nothing _ _ is = (refl, is)
+one_cut tail tail' nothing (one_more {input = input'} head body four size some few _) stuck _ is =
+    absurd (stuck head body (input' ++ tail') four size some few
+      (is ∙ append_assoc head (body ++ input') tail' ∙ ap (head ++◌) (append_assoc body input' tail')))
+one_cut tail tail' (one_more {input = input} head body four size some few _) nothing _ stuck is =
+    absurd (stuck head body (input ++ tail) four size some few
+      (sym is ∙ append_assoc head (body ++ input) tail ∙ ap (head ++◌) (append_assoc body input tail)))
+one_cut tail tail' (one_more {input = input} {output = output} head body four size some few more)
+    (one_more {input = input'} {output = output'} head' body' four' size' some' few' more') stuck stuck' is =
+    let whole : head ++ (body ++ (input ++ tail)) ≡ head' ++ (body' ++ (input' ++ tail')) =
+      sym (append_assoc head (body ++ input) tail ∙ ap (head ++◌) (append_assoc body input tail))
+      ∙ is ∙ append_assoc head' (body' ++ input') tail' ∙ ap (head' ++◌) (append_assoc body' input' tail') in
+    let (bodies, _, rests) = same_frames head head' body body' (input ++ tail) (input' ++ tail') four four' size size' whole in
+    let (outputs, tails) = one_cut tail tail' more more' stuck stuck' rests in
+    (ap (λ body. frame (answer body) ++ output) bodies ∙ ap (frame (answer body') ++◌) outputs, tails)
+
+-- ---- One result
+
+-- What an end without a failure says: the frames, what follows them, and which of the two codes it is
+record Ends (status : ℕ) (calls : List Exchange) : Type 0 where
+  input : List ℕ
+  output : List ℕ
+  tail : List ℕ
+  serves : Serves input output
+  reads : bytes_in 0 calls ≡ input ++ tail
+  writes : bytes_out 1 calls ≡ output
+  stuck : Stuck tail
+  code : ((status ≡ 0) × (tail ≡ [])) ⊎ ((status ≡ 2) × (0 < length tail))
+
+none_of : (a b : Bool) (x y : List ℕ) → cond a (take 0 x) (cond b (take 0 y) []) ≡ []
+none_of true _ _ _ = refl
+none_of false true _ _ = refl
+none_of false false _ _ = refl
+
+-- A call that moved nothing adds nothing.
+adds_input : (calls : List Exchange) (last : Exchange) → last.result ≡ pos 0 → bytes_in 0 (calls ++ [ last ]) ≡ bytes_in 0 calls
+adds_input [] last zero_ =
+    append-nil (input_of 0 last) ∙ (λ i. input_of 0 (record last { result = zero_ i }))
+    ∙ none_of (is_transfer "read" 0 last) (is_vectored "readv" 0 last) (get_or last.received 0 []) (joined last.received)
+adds_input (call ∷ rest) last zero_ = ap (input_of 0 call ++◌) (adds_input rest last zero_)
+
+adds_output : (calls : List Exchange) (last : Exchange) → last.result ≡ pos 0 → bytes_out 1 (calls ++ [ last ]) ≡ bytes_out 1 calls
+adds_output [] last zero_ =
+    append-nil (output_of 1 last) ∙ (λ i. output_of 1 (record last { result = zero_ i }))
+    ∙ none_of (is_transfer "write" 1 last) (is_vectored "writev" 1 last) (get_or last.request.sent 0 []) (joined last.request.sent)
+adds_output (call ∷ rest) last zero_ = ap (output_of 1 call ++◌) (adds_output rest last zero_)
+
+ends_with : (status : ℕ) (tail : List ℕ) (calls : List Exchange) → State tail [] calls → Stuck tail
+    → ((status ≡ 0) × (tail ≡ [])) ⊎ ((status ≡ 2) × (0 < length tail)) → Ends status calls
+ends_with status tail calls state stuck code = record {
+  input = state.input; output = state.output; tail = tail; serves = state.serves; reads = state.has_read;
+  writes = sym (append-nil (bytes_out 1 calls)) ∙ state.has_written; stuck = stuck; code = code;
+}
+
+-- The read that finds the end adds nothing.
+at_end : (status : ℕ) (tail : List ℕ) (calls : List Exchange) → AtEnd tail calls → Stuck tail
+    → ((status ≡ 0) × (tail ≡ [])) ⊎ ((status ≡ 2) × (0 < length tail)) → Ends status calls
+at_end status tail calls (earlier, last, is_next, (state, _, none)) stuck code =
+    let before = ends_with status tail earlier state stuck code in
+    record {
+      input = before.input; output = before.output; tail = before.tail; serves = before.serves;
+      reads = ap (bytes_in 0) (sym is_next) ∙ adds_input earlier last none ∙ before.reads;
+      writes = ap (bytes_out 1) (sym is_next) ∙ adds_output earlier last none ∙ before.writes;
+      stuck = before.stuck; code = before.code;
+    }
+
+ends : (status : ℕ) (calls : List Exchange) → Exits status calls → status ≢ 1 → Ends status calls
+ends status calls (inl (is, end)) _ = at_end status [] calls end (unfinished_stuck [] (inl omega)) (inl (is, refl))
+ends status calls (inr (inl (is, inl (tail, state, wrong)))) _ =
+    ends_with status tail calls state (wrong_stuck tail wrong) (inr (is, omega only wrong.0))
+ends status calls (inr (inl (is, inr (tail, end, some, unfinished)))) _ =
+    at_end status tail calls end (unfinished_stuck tail unfinished) (inr (is, some))
+ends status calls (inr (inr (is, _))) other = absurd (other is)
+
+pub one_result : OneResult
+one_result calls calls' status status' first second fine fine' same =
+    let a = ends status calls first fine in
+    let b = ends status' calls' second fine' in
+    let (outputs, tails) = one_cut a.tail b.tail a.serves b.serves a.stuck b.stuck (sym a.reads ∙ same ∙ b.reads) in
+    (codes a.tail b.tail tails a.code b.code, a.writes ∙ outputs ∙ sym b.writes)
+  where
+    codes : (tail tail' : List ℕ) → tail ≡ tail' → ((status ≡ 0) × (tail ≡ [])) ⊎ ((status ≡ 2) × (0 < length tail))
+        → ((status' ≡ 0) × (tail' ≡ [])) ⊎ ((status' ≡ 2) × (0 < length tail')) → status ≡ status'
+    codes _ _ _ (inl (is, _)) (inl (is', _)) = is ∙ sym is'
+    codes _ _ _ (inr (is, _)) (inr (is', _)) = is ∙ sym is'
+    codes tail tail' tails (inl (_, none)) (inr (_, some)) = absurd (omega only (ap length tails, ap length none, some))
+    codes tail tail' tails (inr (_, some)) (inl (_, none)) = absurd (omega only (ap length tails, ap length none, some))

@@ -1,0 +1,67 @@
+-- Facts about byte strings, truth values and lists.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core_types.specs.Bytes use all, any, contains, listed, same, same_path
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+
+pub eq_is_same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
+eq_is_same [] [] = grind
+eq_is_same [] (_ ∷ _) = grind
+eq_is_same (_ ∷ _) [] = grind
+eq_is_same (x ∷ xs) (y ∷ ys) = grind (eq_is_same xs ys)
+
+pub eqb_is_same : (xs ys : List ℕ) → list_eq eqb xs ys ≡ same xs ys
+eqb_is_same [] [] = grind
+eqb_is_same [] (_ ∷ _) = grind
+eqb_is_same (_ ∷ _) [] = grind
+eqb_is_same (x ∷ xs) (y ∷ ys) = grind (eqb_is_same xs ys)
+
+-- ---- Truth values
+
+pub or_cases : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+or_cases true _ _ = inl refl
+or_cases false _ e = inr e
+
+pub or_left : (a b : Bool) → a ≡ true → (a || b) ≡ true
+or_left true _ _ = refl
+or_left false _ e = absurd (grind_qf only e)
+
+pub or_right : (a b : Bool) → b ≡ true → (a || b) ≡ true
+or_right true _ _ = refl
+or_right false _ e = e
+
+pub and_both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+and_both true _ e = (refl, e)
+and_both false _ e = absurd (grind_qf only e)
+
+pub both_and : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+both_and true _ _ e = e
+both_and false _ e _ = absurd (grind_qf only e)
+
+-- ---- Tests that succeed
+
+pub same_sound : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same_sound [] [] _ = refl
+same_sound [] (_ ∷ _) e = absurd (grind only e)
+same_sound (_ ∷ _) [] e = absurd (grind only e)
+same_sound (x ∷ xs) (y ∷ ys) e =
+    let first : x ≡ y = grind_qf only (e) in
+    let rest : same xs ys ≡ true = grind_qf only (e) in
+    λ i. first i ∷ same_sound xs ys rest i
+
+pub same_itself : (a : List ℕ) → same a a ≡ true
+same_itself [] = refl
+same_itself (x ∷ xs) = grind_qf (same_itself xs)
+
+pub same_path_sound : (a b : List (List ℕ)) → same_path a b ≡ true → a ≡ b
+same_path_sound [] [] _ = refl
+same_path_sound [] (_ ∷ _) e = absurd (grind only e)
+same_path_sound (_ ∷ _) [] e = absurd (grind only e)
+same_path_sound (x ∷ xs) (y ∷ ys) e =
+    let first : same x y ≡ true = grind_qf only (e) in
+    let rest : same_path xs ys ≡ true = grind_qf only (e) in
+    λ i. same_sound x y first i ∷ same_path_sound xs ys rest i
+
+pub same_path_itself : (a : List (List ℕ)) → same_path a a ≡ true
+same_path_itself [] = refl
+same_path_itself (x ∷ xs) = grind_qf (same_itself x, same_path_itself xs)

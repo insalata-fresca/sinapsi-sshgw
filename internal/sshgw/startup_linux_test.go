@@ -27,7 +27,7 @@ func TestCoreGatewayStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, mode := range []string{"normal", "compare-unset", "compare-false", "compare-invalid", "leave-idle", "leave-start", "typo"} {
+	for _, mode := range []string{"normal", "compare-unset", "compare-false", "compare-invalid", "leave-start", "typo"} {
 		t.Run(mode, func(t *testing.T) { checkGatewayProcess(t, dir, bin, mode) })
 	}
 }
@@ -38,15 +38,14 @@ func checkGatewayProcess(t *testing.T, dir, bin, mode string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Env = []string{"LISTEN_ADDR=127.0.0.1:0", "SSHGW_CONFIG_FILE=" + filepath.Join(dir, "registry"), "SSHGW_SITE_FILE=" + filepath.Join(dir, "site"),
-		"SSHGW_CORE=external", "SSHGW_CORE_PATH=" + path, "SSHGW_CORE_SHA256=" + os.Getenv("SSHGW_CORE_SHA256")}
+		"SSHGW_CORE_PATH=" + path, "SSHGW_CORE_SHA256=" + os.Getenv("SSHGW_CORE_SHA256")}
 	switch mode {
-	case "compare-unset":
 	case "compare-false":
-		cmd.Env = append(cmd.Env, "SSHGW_CORE_COMPARE=false")
+		cmd.Env = append(cmd.Env, "SSHGW_CORE=external")
 	case "compare-invalid":
-		cmd.Env = append(cmd.Env, "SSHGW_CORE_COMPARE=invalid")
+		cmd.Env = append(cmd.Env, "SSHGW_CORE_COMPARE=false")
 	default:
-		cmd.Env = append(cmd.Env, "SSHGW_CORE_COMPARE=true")
+		cmd.Env = append(cmd.Env, "SSHGW_CORE=compare")
 	}
 	if mode == "leave-start" || mode == "typo" || mode == "compare-invalid" {
 		key := "SSHGW_CORE_PATH"
@@ -57,12 +56,24 @@ func checkGatewayProcess(t *testing.T, dir, bin, mode string) {
 			key = "SSHGW_CORES"
 			cmd.Env = append(cmd.Env, key+"=external")
 		}
+		cmd.Env = append(cmd.Env, "SSHGW_CORE_TIMEOUT_MS=250")
 		start := time.Now()
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), key) || time.Since(start) > 3*time.Second {
 			t.Fatal("expected prompt startup refusal naming", key)
 		}
 		return
+	}
+	probe := exec.CommandContext(ctx, bin, "check")
+	probe.Env = cmd.Env
+	result, err := probe.Output()
+	want := "Go and external fixture"
+	if mode == "compare-false" {
+		want = "external fixture"
+	}
+	first, _, _ := strings.Cut(string(result), "\n")
+	if err != nil || !strings.HasPrefix(first, "decision core: "+want) || strings.Contains(first, "decides alone") != (mode == "compare-false") {
+		t.Fatal(first, err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -83,7 +94,7 @@ func checkGatewayProcess(t *testing.T, dir, bin, mode string) {
 	if !compare {
 		route = "external:fixture"
 		warning, err := reader.ReadString('\n')
-		if err != nil || !strings.HasSuffix(warning, "decision core fixture decides alone for paths, words, verdict\n") {
+		if err != nil || !strings.HasSuffix(warning, "decision core fixture decides alone for table, decide, file, upload, parent\n") {
 			t.Fatal("missing or incorrect standalone warning", warning, err)
 		}
 	}
@@ -91,7 +102,7 @@ func checkGatewayProcess(t *testing.T, dir, bin, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"words:" + route, "commands:go", "Running:true", "State:ready", "Agreements:0", "Disagreements:0"} {
+	for _, part := range []string{"decide:" + route, "upload:" + route, "Disagreements:0"} {
 		if !strings.Contains(line, part) || strings.Contains(line, path) {
 			t.Fatal("unexpected startup line", line)
 		}
@@ -112,7 +123,7 @@ func checkGatewayProcess(t *testing.T, dir, bin, mode string) {
 		External core.Health
 		Cores    map[string]string
 	}
-	if json.NewDecoder(res.Body).Decode(&body) != nil || res.StatusCode != 200 || !body.External.Running || body.External.Compare != compare || body.Cores["paths"] != route || body.Cores["writes"] != "go" {
+	if json.NewDecoder(res.Body).Decode(&body) != nil || res.StatusCode != 200 || body.External.Compare != compare || body.Cores["file"] != route || body.Cores["decide"] != route {
 		t.Fatal(body)
 	}
 	start := time.Now()

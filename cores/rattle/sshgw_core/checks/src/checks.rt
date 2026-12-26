@@ -1,0 +1,193 @@
+//! The four checks, in their order.
+
+use core_types::bytes::{has, same};
+use core_types::{
+    Argument, FOLLOWS, Link, NEEDS_SELECTOR, NODE_RECURSES, NODE_SENDS, PIPE_STDIN, RECURSES, Reading, SELECTOR,
+    SENDS, Stop, TARGET, Table, Units, Used,
+};
+
+const NO_WORD: usize = 0xFFFF;
+const FORBIDDEN: u8 = 3;
+
+const FORBIDDEN_EFFECT: u8 = 0x11;
+const SELECTOR_MISSING: u8 = 0x12;
+const SENDS_AFTER_PIPE: u8 = 0x13;
+const FOLLOWS_LINKS: u8 = 0x14;
+const NO_TARGET: u8 = 0x15;
+
+/// The effect that is never allowed
+const NEVER: u8 = 3;
+
+fn forbidden(code: u8, word: usize) -> Stop
+    ensures { result ≡ specs.forbidden code word }
+{
+    Stop { class: FORBIDDEN, code, detail: 0, word }
+}
+
+// ---- What the chain and the used options say
+
+/// Some node of the chain has the flag.
+fn chain_has(chain: &[Link<'_>], flag: u16) -> bool
+    ensures { result ≡ specs.chain_has flag chain.now }
+{
+    for link in chain {
+        if has(link.flags, flag) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Some used option has the flag.
+fn uses_have(uses: &[Used<'_>], flag: u16) -> bool
+    ensures { result ≡ specs.uses_have flag uses.now }
+{
+    for u in uses {
+        if has(u.flags, flag) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The stage sends: a node of its chain or an option that it uses has `SENDS`.
+pub fn sends(reading: &Reading<'_>) -> bool
+    ensures { result ≡ specs.sends reading.now }
+{
+    chain_has(&reading.chain, NODE_SENDS) || uses_have(&reading.uses, SENDS)
+}
+
+pub fn recurses(reading: &Reading<'_>) -> bool
+    ensures { result ≡ specs.recurses reading.now }
+{
+    chain_has(&reading.chain, NODE_RECURSES) || uses_have(&reading.uses, RECURSES)
+}
+
+/// A walk starts at this argument.
+pub fn is_target(a: &Argument<'_>) -> bool
+    ensures { result ≡ specs.is_target a.now }
+{
+    has(a.flags, TARGET) && !same(a.value, &[b'-'])
+}
+
+fn has_target(arguments: &[Argument<'_>]) -> bool
+    ensures { result ≡ specs.any specs.is_target arguments.now }
+{
+    for a in arguments {
+        if is_target(a) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The highest effect among the nodes of the chain and the used options
+pub fn effect(reading: &Reading<'_>) -> u8
+    ensures { result ≡ specs.effect reading.now }
+{
+    let mut most = 0;
+    for link in &reading.chain {
+        if link.effect > most {
+            most = link.effect;
+        }
+    }
+    for u in &reading.uses {
+        if u.effect > most {
+            most = u.effect;
+        }
+    }
+    most
+}
+
+// ---- The checks
+
+fn earlier(found: Option<usize>, word: usize) -> Option<usize>
+    ensures { result ≡ specs.earlier found word }
+{
+    match found {
+        None => Some(word),
+        Some(other) => Some(if word < other { word } else { other }),
+    }
+}
+
+/// The first word of a node or an option that is never allowed
+fn forbidden_word(reading: &Reading<'_>) -> Option<usize>
+    ensures { result ≡ specs.forbidden_word reading.now }
+{
+    let mut found = None;
+    for link in &reading.chain {
+        if link.effect == NEVER {
+            found = earlier(found, link.word);
+        }
+    }
+    for u in &reading.uses {
+        if u.effect == NEVER {
+            found = earlier(found, u.word);
+        }
+    }
+    found
+}
+
+/// The last node of the chain has `PIPE_STDIN`.
+fn reads_pipe(chain: &[Link<'_>]) -> bool
+    ensures { result ≡ specs.reads_pipe chain.now }
+{
+    match chain.last() {
+        None => false,
+        Some(leaf) => has(leaf.flags, PIPE_STDIN),
+    }
+}
+
+fn walk_problem(pos: usize, reading: &Reading<'_>) -> Option<Stop>
+    ensures { result ≡ specs.walk_problem pos reading.now }
+{
+    if !recurses(reading) {
+        return None;
+    }
+    let target = has_target(&reading.arguments);
+    if !target && reads_pipe(&reading.chain) && pos > 0 {
+        return None;
+    }
+    if uses_have(&reading.uses, FOLLOWS) {
+        return Some(forbidden(FOLLOWS_LINKS, NO_WORD));
+    }
+    if target { None } else { Some(forbidden(NO_TARGET, NO_WORD)) }
+}
+
+/// The first check that fails
+fn problem(pos: usize, reading: &Reading<'_>) -> Option<Stop>
+    ensures { result ≡ specs.problem pos reading.now }
+{
+    if let Some(word) = forbidden_word(reading) {
+        return Some(forbidden(FORBIDDEN_EFFECT, word));
+    }
+    if chain_has(&reading.chain, NEEDS_SELECTOR) && !uses_have(&reading.uses, SELECTOR) {
+        return Some(forbidden(SELECTOR_MISSING, NO_WORD));
+    }
+    if pos > 0 && sends(reading) {
+        return Some(forbidden(SENDS_AFTER_PIPE, NO_WORD));
+    }
+    walk_problem(pos, reading)
+}
+
+/// Section 7 for a stage whose index in its part is `pos`: its reading if it is understood, or what stops it.
+pub fn read_stage<'a>(
+    table: &'a Table,
+    stage: &'a [Vec<u8>],
+    pos: usize,
+    units: Units<'_>,
+) -> Result<Reading<'a>, Stop>
+    ensures value { result ≡ specs.read_stage table.now stage.now pos units }
+    ensures promises { specs.Promised table.now stage.now pos units result }
+    ensures smaller { specs.SameIfSmaller table.now stage.now pos units result }
+{
+    let result = match core_reading::read(table, stage, units) {
+        Err(stop) => Err(stop),
+        Ok(reading) => match problem(pos, &reading) {
+            Some(stop) => Err(stop),
+            None => Ok(reading),
+        },
+    };
+    prove! { result ≡ specs.read_stage table.now stage.now pos units };
+    result
+}

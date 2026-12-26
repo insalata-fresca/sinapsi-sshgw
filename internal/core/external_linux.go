@@ -8,15 +8,14 @@ import (
 	"runtime"
 	"time"
 
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
+	p "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
 func startExternal(s settings) (*Decider, error) {
 	e := &external{settings: s, done: make(chan struct{}), jobs: make(chan job), down: make(chan struct{}), health: Health{Compare: s.compare, Failures: make(map[string]uint64)}}
 	image, err := pin(s)
 	if err != nil {
-		e.failure(p.OpHello, "executable")
+		e.failure(p.Hello, "executable")
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -44,7 +43,7 @@ func startExternal(s settings) (*Decider, error) {
 		<-e.done
 		return nil, err
 	}
-	d := NewDecider(e.route)
+	d := newDecider(e, s.timeout)
 	d.external = e
 	return d, nil
 }
@@ -54,30 +53,20 @@ func (e *external) handshake(parent context.Context, image *os.File) (*process, 
 	defer cancel()
 	c, err := launch(image)
 	if err != nil {
-		e.failure(p.OpHello, "start")
+		e.failure(p.Hello, "start")
 		return nil, err
 	}
 	e.running(1)
-	// The core must report its own rules, independently of the request.
-	// A nonzero challenge differs from both permitted response digests.
-	challenge := rules.Digest
-	challenge[0] ^= 1
-	if challenge == [32]byte{} {
-		challenge[1] = 1
-	}
-	b, kind := c.frame(ctx, p.HelloRequest(challenge), false)
-	h, err := p.DecodeHello(b)
-	want, _ := e.hello.Encode()
+	request, _ := p.EncodeRequest(p.Request{Op: p.Hello, Protocol: 3})
+	b, kind := c.frame(ctx, request, false)
+	h, err := p.DecodeResponse(p.Hello, b)
+	want, _ := p.EncodeResponse(p.Hello, e.hello)
 	switch {
 	case expired(ctx):
 		kind = timeoutKind(ctx)
 	case kind != "":
-	case err != nil:
-		kind = "malformed"
-	case h.Protocol != p.Version:
-		kind = "protocol"
-	case h.Rules != [32]byte{} && h.Rules != rules.Digest:
-		kind = "rules"
+	case err != nil || h.Status != p.OK:
+		kind = "invalid hello"
 	case want != nil && !bytes.Equal(want, b):
 		kind = "changed"
 	default:
@@ -91,8 +80,8 @@ func (e *external) handshake(parent context.Context, image *os.File) (*process, 
 	if parent.Err() != nil {
 		return nil, parent.Err()
 	}
-	e.failure(p.OpHello, kind)
-	return nil, errors.New("SSHGW_CORE_PATH: hello failed: " + kind)
+	e.failure(p.Hello, kind)
+	return nil, errors.New("SSHGW_CORE_PATH: need protocol 3 with operations 0x20 to 0x24: " + kind)
 }
 
 func (e *external) running(delta int) {
@@ -201,15 +190,15 @@ func (e *external) batch(ctx context.Context, image *os.File, standby *process, 
 			}
 		case <-exited:
 			e.reap(standby)
-			e.failure(p.OpHello, "idle_exit")
+			e.failure(p.Hello, "idle_exit")
 			return true
 		case j := <-incoming:
 			if expired(j.queue) {
-				j.result <- e.queueRefusal(j.ctx, p.Op(j.body[0]))
+				j.result <- e.queueRefusal(j.ctx, j.body[0])
 				continue
 			}
 			if j.down != e.down {
-				e.failure(p.Op(j.body[0]), "unavailable")
+				e.failure(j.body[0], "unavailable")
 				j.result <- ErrRefused
 				continue
 			}
@@ -238,7 +227,7 @@ func (e *external) decide(parent context.Context, image *os.File, c *process, j 
 	defer cancel()
 	stop := context.AfterFunc(parent, cancel)
 	defer stop()
-	op := p.Op(j.body[0])
+	op := j.body[0]
 	if c == nil {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -250,7 +239,7 @@ func (e *external) decide(parent context.Context, image *os.File, c *process, j 
 				kind = timeoutKind(ctx)
 			}
 			e.failure(op, kind)
-			return ErrRefused, !expired(j.ctx) && parent.Err() == nil
+			return failureReason(kind), !expired(j.ctx) && parent.Err() == nil
 		}
 	}
 	answer, kind := c.frame(ctx, j.body, true)
@@ -264,28 +253,32 @@ func (e *external) decide(parent context.Context, image *os.File, c *process, j 
 		e.failure(op, kind)
 		// A caller that explicitly withdrew its question did not observe
 		// a broken core. Retire this process without failing the queue.
-		return ErrRefused, kind != "cancelled" && !expired(j.ctx)
+		return failureReason(kind), kind != "cancelled" && !expired(j.ctx)
 	}
 	err := checkAnswer(j.check, answer)
-	var status p.StatusError
+	var status statusError
 	broken := err != nil && !errors.As(err, &status)
 	if broken {
 		e.failure(op, "malformed")
-	} else if err != nil && status.Status != p.StatusLimit {
+	} else if err != nil && status != p.LimitExceeded {
 		e.failure(op, "status")
 	}
 	if e.compare {
 		goAnswer := compareAnswer(ctx, j.body)
 		if expired(ctx) {
 			e.failure(op, timeoutKind(ctx))
-			return ErrRefused, broken
+			return ErrTimeout, broken
 		}
 		if goAnswer == nil {
 			e.failure(op, "comparison_failed")
-			return ErrRefused, broken
+			return ErrMissing, broken
 		}
 		if !bytes.Equal(goAnswer, answer) {
-			return e.disagree(op, j.body), broken
+			mismatch := e.disagree(op, j.body)
+			if broken {
+				return ErrRefused, true
+			}
+			return mismatch, false
 		}
 		e.mu.Lock()
 		e.health.Agreements++
@@ -293,7 +286,7 @@ func (e *external) decide(parent context.Context, image *os.File, c *process, j 
 	}
 	if expired(ctx) {
 		e.failure(op, timeoutKind(ctx))
-		return ErrRefused, broken
+		return failureReason(timeoutKind(ctx)), broken
 	}
 	return err, broken
 }
@@ -311,20 +304,5 @@ func checkAnswer(check func([]byte) error, answer []byte) (err error) {
 // A Go comparison can still be computing after the external program exits.
 // Keep the same deadline for both. The pure worker owns no process or pipe.
 func compareAnswer(ctx context.Context, body []byte) []byte {
-	result := make(chan []byte, 1)
-	go func() {
-		defer func() {
-			if recover() != nil {
-				result <- nil
-			}
-		}()
-		b, _ := (GoCore{}).Exchange(ctx, body)
-		result <- b
-	}()
-	select {
-	case <-ctx.Done():
-		return nil
-	case b := <-result:
-		return b
-	}
+	return exchange(ctx, GoCore{}, body)
 }

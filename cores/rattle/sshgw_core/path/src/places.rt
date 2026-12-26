@@ -1,0 +1,197 @@
+//! CLEAN, HIDDEN, JOIN, UP and APP (sections 4.2 and 4.3).
+
+ghost { from Rattle.gate_text.specs use key as key_of };
+ghost { use Rattle.gate_glob.specs as glob };
+
+use crate::{Policy, canonical, eval, is_parent, is_skipped, prot, split};
+
+fn clean_parts(parts: Vec<Vec<u8>>) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.clean_parts [] parts }
+{
+    let mut before: Vec<Vec<u8>> = Vec::new();
+    for part in parts {
+        if is_skipped(&part) {
+            continue;
+        }
+        if is_parent(&part) {
+            let n = before.len();
+            if n != 0 {
+                before.truncate(n - 1);
+            }
+            continue;
+        }
+        before.push(part);
+    }
+    before
+}
+
+/// `CLEAN`.
+pub fn clean(p: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.clean p.now }
+{
+    canonical(&clean_parts(split(p)))
+}
+
+/// `HIDDEN`.
+pub fn hidden(p: &[u8], policy: &Policy) -> bool
+    ensures { result ≡ specs.hidden p.now policy.now }
+{
+    hidden_folded(p, &gate_text::key(p), policy)
+}
+
+/// `HIDDEN`, given the key
+pub fn hidden_folded(p: &[u8], key: &[u16], policy: &Policy) -> bool
+    requires { key.now ≡ key_of p.now }
+    ensures { result ≡ specs.hidden p.now policy.now }
+{
+    if prot(policy, key) {
+        return true;
+    }
+    let cleaned = clean(p);
+    if same_bytes(&cleaned, p) {
+        return is_out(policy, key);
+    }
+    let c = gate_text::key(&cleaned);
+    prot(policy, &c) || is_out(policy, &c)
+}
+
+/// The last line of `HIDDEN`, given the key.
+fn is_out(policy: &Policy, c: &[u16]) -> bool
+    ensures {
+        result ≡ ((glob.any policy.now.global_deny c.now || glob.any policy.now.deny c.now)
+          && not (glob.any policy.now.global_allow c.now))
+    }
+{
+    (policy.global_deny.any(c) || policy.deny.any(c)) && !policy.global_allow.any(c)
+}
+
+/// `JOIN`.
+pub fn join_path(d: &[u8], p: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.join_path d.now p.now }
+{
+    let mut out = Vec::new();
+    for &b in d {
+        out.push(b);
+    }
+    out.push(47);
+    for &c in p {
+        out.push(c);
+    }
+    out
+}
+
+pub fn starts_with(first: &[u8], s: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with first.now s.now }
+{
+    let mut i: usize = 0;
+    while i < first.len() {
+        if i == s.len() {
+            return false;
+        }
+        if s[i] != first[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn same_bytes(x: &[u8], y: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes x.now y.now }
+{
+    if x.len() != y.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < x.len() {
+        if x[i] != y[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn is_plain(b: u8) -> bool
+    ensures { result ≡ specs.is_plain b }
+{
+    (65 <= b && b <= 90) || (97 <= b && b <= 122) || (48 <= b && b <= 57) || b == 95 || b == 46 || b == 47 || b == 45
+}
+
+fn all_plain(p: &[u8]) -> bool
+    ensures { result ≡ specs.all_plain p.now }
+{
+    for &b in p {
+        if !is_plain(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_written_plainly(p: &[u8]) -> bool
+    ensures { result ≡ specs.is_written_plainly p.now }
+{
+    if p.len() < 2 {
+        return false;
+    }
+    if 4096 < p.len() {
+        return false;
+    }
+    if p[0] != 47 {
+        return false;
+    }
+    all_plain(p)
+}
+
+fn is_denied_anywhere(p: &[u8], policy: &Policy) -> bool
+    ensures { result ≡ specs.is_denied_anywhere p.now policy.now }
+{
+    let k = gate_text::key(p);
+    policy.global_deny.any(&k) || policy.deny.any(&k) || policy.no_upload.any(&k) || policy.protected.any(&k)
+}
+
+/// `UP`.
+pub fn up(p: &[u8], policy: &Policy) -> bool
+    ensures { result ≡ specs.up p.now policy.now }
+{
+    if !is_written_plainly(p) {
+        return false;
+    }
+    if !same_bytes(&clean(p), p) {
+        return false;
+    }
+    if eval(p, policy).0 != 0 {
+        return false;
+    }
+    !is_denied_anywhere(p, policy)
+}
+
+/// Whether `p` starts with `r ++ "/"` for some `r` in `roots`.
+pub fn is_below(roots: &[Vec<u8>], p: &[u8]) -> bool
+    ensures { result ≡ specs.is_below roots.now p.now }
+{
+    for r in roots {
+        if starts_with(&join_path(r, &[]), p) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `APP`, with `server.roots`.
+pub fn app(p: &[u8], roots: &[Vec<u8>], policy: &Policy) -> bool
+    ensures { result ≡ specs.app p.now roots.now policy.now }
+{
+    if !up(p, policy) {
+        return false;
+    }
+    if !is_below(roots, p) {
+        return false;
+    }
+    let k = gate_text::key(p);
+    if !policy.writable.any(&k) {
+        return false;
+    }
+    !policy.no_write.any(&k)
+}

@@ -1,0 +1,158 @@
+//! `IN(v, arg, node)` (section 6.1).
+
+use crate::hostname::hostname;
+use crate::pattern::{fits_pattern, strip};
+use core_types::bytes::*;
+use core_types::{Arg, HOST, LISTED, NUMBER, PATH, PATTERN, TEXT, URL, Units, WORD};
+
+fn is_path(v: &[u8], stdin: bool) -> bool
+    ensures { result ≡ specs.is_path v.now stdin }
+{
+    v.len() > 0 && (!same(v, &[b'-']) || stdin)
+}
+
+fn is_number(v: &[u8]) -> bool
+    ensures { result ≡ specs.is_number v.now }
+{
+    let digits = if starts_with(b'+', v) || starts_with(b'-', v) { after_first(v) } else { v };
+    1 <= digits.len() && digits.len() <= 18 && all_digits(digits)
+}
+
+fn is_host(v: &[u8], words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_host v.now words.now }
+{
+    if hostname(v) {
+        return true;
+    }
+    for b in words {
+        if let Some(h) = strip(b, v) {
+            if hostname(h) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn lower(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower bytes.now }
+{
+    let mut lowered = Vec::new();
+    for &c in bytes {
+        lowered.push(if is_upper(c) { c + 32 } else { c });
+    }
+    lowered
+}
+
+/// What stands before and after the first `://`
+fn cut_scheme(v: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures { result ≡ specs.cut_scheme [] v.now }
+{
+    let mut before = Vec::new();
+    let mut rest = v;
+    'bytes: while let Some((&c, more)) = rest.split_first() {
+        if c == b':' && starts_with(b'/', more) && starts_with(b'/', after_first(more)) {
+            return Some((before, after_first(after_first(more))));
+        }
+        before.push(c);
+        rest = more;
+    }
+    None
+}
+
+fn is_url_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_url_byte c }
+{
+    is_visible(c) && !(c == b'{' || c == b'}' || c == b'[' || c == b']' || c == b'\\')
+}
+
+fn all_url_bytes(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all specs.is_url_byte bytes.now }
+{
+    for &c in bytes {
+        if !is_url_byte(c) {
+            return false;
+        }
+    }
+    true
+}
+
+/// What stands before the first `/`, `?` or `#`
+fn authority(r: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.authority r.now }
+{
+    let mut out = Vec::new();
+    for &c in r {
+        if c == b'/' || c == b'?' || c == b'#' {
+            return out;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn is_url(v: &[u8], schemes: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_url v.now schemes.now }
+{
+    if !all_url_bytes(v) {
+        return false;
+    }
+    match cut_scheme(v) {
+        None => false,
+        Some((s, r)) => listed(&lower(&s), schemes) && hostname(&authority(r)),
+    }
+}
+
+/// `v` without one `.service` at its end
+fn without_service(v: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.without_service v.now }
+{
+    if v.len() >= 8 && same(&v[v.len() - 8..], b".service") { &v[..v.len() - 8] } else { v }
+}
+
+fn is_unit_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_unit_byte c }
+{
+    is_alnum(c) || c == b'_' || c == b'-'
+}
+
+fn all_unit_bytes(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.all specs.is_unit_byte bytes.now }
+{
+    for &c in bytes {
+        if !is_unit_byte(c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_unit(v: &[u8], units: Units<'_>) -> bool
+    ensures { result ≡ specs.is_unit v.now units }
+{
+    let u = without_service(v);
+    listed(v, units.names)
+        && 1 <= u.len()
+        && u.len() <= 128
+        && all_unit_bytes(u)
+        && !starts_with(b'-', u)
+        && !units.deny.any(&gate_text::key(u))
+}
+
+/// `stdin` says whether the node has `STDIN`.
+pub fn fits(v: &[u8], arg: &Arg, stdin: bool, units: Units<'_>) -> bool
+    ensures value { result ≡ specs.fits v.now arg.now stdin units }
+    ensures cut { specs.PatternMeansCut v.now arg.now result }
+{
+    match arg.kind {
+        PATH => is_path(v, stdin),
+        NUMBER => is_number(v),
+        WORD => listed(v, &arg.words),
+        HOST => is_host(v, &arg.words),
+        URL => is_url(v, &arg.words),
+        TEXT => true,
+        PATTERN => fits_pattern(&arg.parts, v),
+        LISTED => is_unit(v, units),
+        _ => false,
+    }
+}

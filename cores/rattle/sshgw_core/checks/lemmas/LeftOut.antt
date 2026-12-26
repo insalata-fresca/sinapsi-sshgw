@@ -1,0 +1,187 @@
+-- P4a: the rows of other verbs change nothing.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, not, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_bad.specs.Rules use
+    has_path, is_bad, rule_10, rule_11, rule_12, rule_2, rule_3, rule_4, rule_5, rule_6, rule_7, rule_8, rule_9, same_path_twice
+from Rattle.core_checks.specs.Checks use read_stage
+from Rattle.core_checks.specs.Lemmas.Grammar use StepRead, found_node, one_step
+from Rattle.core_checks.specs.Rows use IsRefused, RowsLeftOut, chosen_nodes, rows_of, verb_of
+from Rattle.core_reading.specs.Operands use operands
+from Rattle.core_reading.specs.Reading use partners, read
+from Rattle.core_reading.specs.Walk use Word, and_then, start, unknown
+from Rattle.core_reading.specs.Words use dir_allowed, find_node, finish, step, subcommand, verb_name, walk_stage, walk_words
+from Rattle.core_reading.types use Taken, Walk
+from Rattle.core_types.specs use
+    In, UNKNOWN_VERB, VERB_DIRECTORY, any, same_path
+from Rattle.core_types.specs.Lemmas.Bytes use same_path_sound
+from Rattle.core_types.types use Node, Stop, Table, Units
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev first_word : List (List ℕ) → List ℕ
+first_word path = elim path [ [] ↦ [] | verb ∷ _ ↦ verb ]
+
+mod _ (is_in : List ℕ → Bool) where
+  any_chosen : (test : Node → Bool) (nodes : List Node) → any test nodes ≡ false → any test (chosen_nodes is_in nodes) ≡ false
+  any_chosen _ [] e = e
+  any_chosen test (node ∷ rest) e = go (is_in (verb_of node)) refl (any_chosen test rest (grind_qf only e))
+    where
+      go : (chosen : Bool) → is_in (verb_of node) ≡ chosen → any test (chosen_nodes is_in rest) ≡ false
+          → any test (chosen_nodes is_in (node ∷ rest)) ≡ false
+      go true chosen later = grind_qf only (e, chosen, later)
+      go false chosen later = grind_qf only (chosen, later)
+
+  twice_chosen : (nodes : List Node) → same_path_twice nodes ≡ false → same_path_twice (chosen_nodes is_in nodes) ≡ false
+  twice_chosen [] e = e
+  twice_chosen (node ∷ rest) e =
+      go (is_in (verb_of node)) refl (twice_chosen rest (grind_qf only e))
+        (any_chosen (λ (other : Node). same_path other.path node.path) rest (grind_qf only e))
+    where
+      go : (chosen : Bool) → is_in (verb_of node) ≡ chosen → same_path_twice (chosen_nodes is_in rest) ≡ false
+          → has_path node.path (chosen_nodes is_in rest) ≡ false
+          → same_path_twice (chosen_nodes is_in (node ∷ rest)) ≡ false
+      go true chosen later here = grind_qf only (chosen, later, here)
+      go false chosen later _ = grind_qf only (chosen, later)
+
+  still_good : (table : Table) → is_bad table ≡ false → is_bad (rows_of is_in table) ≡ false
+  unfolding is_bad
+  still_good table good = 
+      grind_qf (twice_chosen table.nodes,
+        any_chosen rule_2 table.nodes,
+        any_chosen rule_3 table.nodes,
+        any_chosen rule_4 table.nodes,
+        any_chosen rule_5 table.nodes,
+        any_chosen rule_6 table.nodes,
+        any_chosen rule_7 table.nodes,
+        any_chosen rule_8 table.nodes,
+        any_chosen rule_9 table.nodes,
+        any_chosen rule_10 table.nodes,
+        any_chosen rule_11 table.nodes,
+        any_chosen rule_12 table.nodes)
+
+  -- A path whose first word is in the set finds the same node.
+  find_same : (path : List (List ℕ)) (nodes : List Node) → is_in (first_word path) ≡ true
+      → find_node path (chosen_nodes is_in nodes) ≡ find_node path nodes
+  find_same _ [] _ = refl
+  find_same path (node ∷ rest) there =
+      go (is_in (verb_of node)) refl (same_path node.path path) refl (find_same path rest there)
+    where
+      go : (chosen : Bool) → is_in (verb_of node) ≡ chosen → (here : Bool) → same_path node.path path ≡ here
+          → find_node path (chosen_nodes is_in rest) ≡ find_node path rest
+          → find_node path (chosen_nodes is_in (node ∷ rest)) ≡ find_node path (node ∷ rest)
+      go true chosen _ _ later = grind_qf only (chosen, later)
+      go false chosen false here later = grind_qf only (chosen, here, later)
+      go false chosen true here _ =
+          let same_verb : is_in (verb_of node) ≡ is_in (first_word path) =
+            ap (λ path. is_in (first_word path)) (same_path_sound node.path path here) in
+          absurd (grind_qf only (chosen, there, same_verb))
+
+  -- A path whose first word isn't in the set finds none.
+  find_none : (path : List (List ℕ)) (nodes : List Node) → is_in (first_word path) ≡ false
+      → find_node path (chosen_nodes is_in nodes) ≡ None
+  find_none _ [] _ = refl
+  find_none path (node ∷ rest) other =
+      go (is_in (verb_of node)) refl (same_path node.path path) refl (find_none path rest other)
+    where
+      go : (chosen : Bool) → is_in (verb_of node) ≡ chosen → (here : Bool) → same_path node.path path ≡ here
+          → find_node path (chosen_nodes is_in rest) ≡ None
+          → find_node path (chosen_nodes is_in (node ∷ rest)) ≡ None
+      go false chosen _ _ later = grind_qf only (chosen, later)
+      go true chosen false here later = grind_qf only (chosen, here, later)
+      go true chosen true here _ =
+          let same_verb : is_in (verb_of node) ≡ is_in (first_word path) =
+            ap (λ path. is_in (first_word path)) (same_path_sound node.path path here) in
+          absurd (grind_qf only (chosen, other, same_verb))
+
+  -- The walk stands on a row whose verb is `name`.
+  Under : (name : List ℕ) → Walk → Type 0
+  Under name walk = (more : List (List ℕ)) × (walk.node.now.path ≡ name ∷ more)
+
+  step_same : (nodes : List Node) (units : Units) (name : List ℕ) (walk : Walk) (i : ℕ) (w : Word) (next : Option Word)
+      → is_in name ≡ true → Under name walk
+      → step (chosen_nodes is_in nodes) units walk i w next ≡ step nodes units walk i w next
+  unfolding step subcommand Under
+  step_same nodes units name walk i w next there (more, under) =
+      let path : walk.node.now.path ++ [ w.now ] ≡ name ∷ (more ++ [ w.now ]) = ap (◌++ [ w.now ]) under in
+      let chosen : is_in (first_word (walk.node.now.path ++ [ w.now ])) ≡ true = ap (λ path. is_in (first_word path)) path ∙ there in
+      let found = find_same (walk.node.now.path ++ [ w.now ]) nodes chosen in
+      grind_qf only found
+
+  stays_under : (nodes : List Node) (units : Units) (name : List ℕ) (walk : Walk) (i : ℕ) (w : List ℕ) (next : Option Word) (taken : Taken)
+      → Under name walk → step nodes units walk i (record { now = w }) next ≡ Ok taken → Under name taken.walk
+  unfolding Under
+  stays_under nodes units name walk i w next taken (more, under) stepped =
+      elim (one_step nodes units walk i w next taken stepped).moves [
+      | inl stays ↦ (more, ap (λ (node : RefValue Node). node.now.path) stays ∙ under)
+      | inr (x, longer) ↦ (more ++ [ x ], longer ∙ ap (◌++ [ x ]) under)
+      ]
+
+  words_same : (nodes : List Node) (units : Units) (name : List ℕ) (words : List (List ℕ)) (walk : Walk) (i : ℕ)
+      → is_in name ≡ true → Under name walk
+      → walk_words (chosen_nodes is_in nodes) units walk i words ≡ walk_words nodes units walk i words
+  words_same _ _ _ [] _ _ _ _ = refl
+  words_same nodes units name (w ∷ []) walk i there under =
+      grind_qf only (step_same nodes units name walk i (record { now = w }) None there under)
+  words_same nodes units name (w ∷ x ∷ rest) walk i there under =
+      go (λ walk i. words_same nodes units name rest walk i there) (λ walk i. words_same nodes units name (x ∷ rest) walk i there)
+        (step nodes units walk i (record { now = w }) (Some (record { now = x }))) refl
+    where
+      same_step : step (chosen_nodes is_in nodes) units walk i (record { now = w }) (Some (record { now = x }))
+          ≡ step nodes units walk i (record { now = w }) (Some (record { now = x }))
+      same_step = step_same nodes units name walk i (record { now = w }) (Some (record { now = x })) there under
+
+      go : ((walk : Walk) (i : ℕ) → Under name walk
+            → walk_words (chosen_nodes is_in nodes) units walk i rest ≡ walk_words nodes units walk i rest)
+          → ((walk : Walk) (i : ℕ) → Under name walk
+            → walk_words (chosen_nodes is_in nodes) units walk i (x ∷ rest) ≡ walk_words nodes units walk i (x ∷ rest))
+          → (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) (Some (record { now = x })) ≡ stepped
+          → walk_words (chosen_nodes is_in nodes) units walk i (w ∷ x ∷ rest) ≡ walk_words nodes units walk i (w ∷ x ∷ rest)
+      go _ _ (Err _) stepped = grind_qf only (same_step, stepped)
+      go two_later one_later (Ok taken) stepped =
+          let under' = stays_under nodes units name walk i w (Some (record { now = x })) taken under stepped in
+          let two = two_later taken.walk (i + 2) under' in
+          let one = one_later taken.walk (i + 1) under' in
+          grind_qf only (same_step, stepped, two, one)
+
+  stage_same : (table : Table) (w : List ℕ) (rest : List (List ℕ)) (units : Units)
+      → is_in (verb_name [] w) ≡ true
+      → walk_stage (rows_of is_in table) (w ∷ rest) units ≡ walk_stage table (w ∷ rest) units
+  unfolding walk_stage Under
+  stage_same table w rest units there = go (find_node [ verb_name [] w ] table.nodes) refl
+    where
+      found_same : find_node [ verb_name [] w ] (chosen_nodes is_in table.nodes) ≡ find_node [ verb_name [] w ] table.nodes
+      found_same = find_same [ verb_name [] w ] table.nodes there
+
+      go : (found : Option (RefValue Node)) → find_node [ verb_name [] w ] table.nodes ≡ found
+          → walk_stage (rows_of is_in table) (w ∷ rest) units ≡ walk_stage table (w ∷ rest) units
+      go None found = grind_qf only (found_same, found)
+      go (Some node) found =
+          let named = (found_node _ table.nodes node found).1 in
+          let words = words_same table.nodes units (verb_name [] w) rest (start node) 1 there ([], named) in
+          grind_qf only (found_same, found, words)
+
+  other_refused : (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
+      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)
+  unfolding read_stage read walk_stage
+  other_refused table w rest pos units other =
+      let none = find_none [ verb_name [] w ] table.nodes other in
+      go none (dir_allowed table.dirs w (verb_name [] w)) refl
+    where
+      go : find_node [ verb_name [] w ] (chosen_nodes is_in table.nodes) ≡ None
+          → (allowed : Bool) → dir_allowed table.dirs w (verb_name [] w) ≡ allowed
+          → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)
+      go none true allowed =
+          let stopped : Err (unknown UNKNOWN_VERB 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units = grind_qf only (none, allowed) in
+          subst IsRefused stopped refl
+      go none false allowed =
+          let stopped : Err (unknown VERB_DIRECTORY 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units = grind_qf only (none, allowed) in
+          subst IsRefused stopped refl
+
+pub rows_left_out : RowsLeftOut
+unfolding read_stage read
+rows_left_out = record {
+  not_bad = still_good;
+  same = λ is_in table w rest pos units there. grind_qf only (stage_same is_in table w rest units there);
+  other = other_refused;
+}

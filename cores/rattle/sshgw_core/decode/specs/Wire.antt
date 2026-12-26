@@ -1,0 +1,131 @@
+-- What the bytes of a payload mean (sections 11.1 to 11.3).
+-- A reader takes the bytes that are left, and gives a value and what is left after it, or nothing: `MALFORMED`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, leb, length, ltb, take, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_types.types use Arg, Node, Opt, Part, Repeat, Table
+from Rattle.core_types.types.Repeat use AnyNumber, Maybe, Once, OneOrMore
+
+-- The bytes that are left, as the program holds them.
+abbrev pub Rest : Type 0
+Rest = RefValue (List ℕ)
+
+abbrev pub Reader : Type 0 → Type 0
+Reader A = Rest → Option (A × Rest)
+
+abbrev pub then : {A B : Type 0} → Option (A × Rest) → (A → Reader B) → Option (B × Rest)
+then None _ = None
+then (Some (value, rest)) next = next value rest
+
+-- ---- 11.1: `u8`, `u16`, `u32`, `u64`, `flag`, `raw`, `bytes` and `list`
+
+abbrev pub byte : Reader ℕ
+byte rest = elim rest.now [ [] ↦ None | x ∷ more ↦ Some (x, record { now = more }) ]
+
+-- A value or a set of flags that is at most `high`. Above it: out of range, or a reserved bit.
+abbrev pub small : ℕ → Reader ℕ
+small high rest = then (byte rest) λ value rest. cond (leb value high) (Some (value, rest)) None
+
+abbrev pub flag : Reader Bool
+flag rest = then (small 1 rest) λ value rest. Some (eqb value 1, rest)
+
+abbrev pub number : Reader ℕ
+number rest = then (byte rest) λ high rest. then (byte rest) λ low rest. Some (high * 256 + low, rest)
+
+abbrev pub number32 : Reader ℕ
+number32 rest = then (number rest) λ high rest. then (number rest) λ low rest. Some (high * 65536 + low, rest)
+
+abbrev pub number64 : Reader ℕ
+number64 rest = then (number32 rest) λ high rest. then (number32 rest) λ low rest. Some (high * 4294967296 + low, rest)
+
+abbrev pub raw : (size : ℕ) → Reader (List ℕ)
+raw size rest =
+    cond (leb size (length rest.now)) (Some (take size rest.now, record { now = drop size rest.now })) None
+
+abbrev pub string : Reader (List ℕ)
+string rest = then (number rest) raw
+
+-- `count` more items after those in `items`.
+abbrev pub items_from : {A : Type 0} → Reader A → List A → ℕ → Reader (List A)
+items_from _ items zero rest = Some (items, rest)
+items_from item items (suc count) rest =
+    then (item rest) λ value rest. items_from item (items ++ [ value ]) count rest
+
+abbrev pub list : {A : Type 0} → Reader A → Reader (List A)
+list item rest = then (number rest) (items_from item [])
+
+abbrev pub strings : Reader (List (List ℕ))
+strings = list string
+
+-- ---- 11.2: the table, field by field
+
+-- `0` ONCE, `1` MAYBE, `2` ANY, `3` SOME
+abbrev pub repeat_of : ℕ → Repeat
+repeat_of n = cond (eqb n 0) Once (cond (eqb n 1) Maybe (cond (eqb n 2) AnyNumber OneOrMore))
+
+-- A `lead` has at most one byte.
+unfoldable pub part : Reader Part
+part rest =
+    then (small 3 rest) λ repeat rest. then (string rest) λ lead rest.
+    then (strings rest) λ words rest. then (small 7 rest) λ class rest.
+    then (string rest) λ chars rest.
+    cond (leb (length lead) 1)
+      (Some (record { repeat = repeat_of repeat; lead = lead; words = words; class = class; bytes = chars }, rest))
+      None
+
+-- The kinds are 1 to 8, and an `Arg` has four flags.
+unfoldable pub arg : Reader Arg
+arg rest =
+    then (small 8 rest) λ kind rest. then (small 15 rest) λ flags rest.
+    then (strings rest) λ words rest. then (list part rest) λ parts rest.
+    cond (eqb kind 0) None
+      (Some (record { kind = kind; flags = flags; words = words; parts = parts }, rest))
+
+-- What stands in the place of an `Arg` when the mode is `NONE`. Its kind isn't one of section 6.1.
+abbrev pub no_arg : Arg
+no_arg = record { kind = 0; flags = 0; words = []; parts = [] }
+
+-- `arg` only when `mode` is not 0
+unfoldable pub option : Reader Opt
+option rest =
+    then (string rest) λ name rest. then (small 4 rest) λ mode rest.
+    then (small 3 rest) λ effect rest. then (small 63 rest) λ flags rest.
+    then (string rest) λ needs rest. then (strings rest) λ plain rest.
+    then (cond (eqb mode 0) (Some (no_arg, rest)) (arg rest)) λ arg rest.
+    Some
+      (record {
+          name = name; mode = mode; effect = effect; flags = flags; needs = needs; plain = plain; arg = arg;
+        },
+        rest)
+
+-- Ten of the sixteen bits have a name.
+abbrev pub node_flags : Reader ℕ
+node_flags rest = then (number rest) λ flags rest. cond (ltb flags 1024) (Some (flags, rest)) None
+
+-- A node path has at least one word.
+unfoldable pub node : Reader Node
+node rest =
+    then (strings rest) λ path rest. then (small 1 rest) λ kind rest.
+    then (small 3 rest) λ effect rest. then (node_flags rest) λ flags rest.
+    then (number rest) λ min rest. then (number rest) λ max rest.
+    then (list arg rest) λ slots rest. then (list option rest) λ options rest.
+    cond (eqb (length path) 0) None
+      (Some
+        (record {
+            path = path; kind = kind; effect = effect; flags = flags; min = min; max = max;
+            slots = slots; options = options;
+          },
+          rest))
+
+unfoldable pub table : Reader Table
+table rest =
+    then (strings rest) λ dirs rest. then (list node rest) λ nodes rest.
+    Some (record { dirs = dirs; nodes = nodes }, rest)
+
+-- A payload with this value and no extra bytes.
+abbrev pub whole : {A : Type 0} → Reader A → Rest → Option A
+whole item payload = elim (item payload) [
+  | None ↦ None
+  | Some (value, rest) ↦ elim rest.now [ [] ↦ Some value | _ ∷ _ ↦ None ]
+  ]

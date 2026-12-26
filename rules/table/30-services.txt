@@ -1,0 +1,681 @@
+words svc-zprops name used available avail referenced refer mountpoint creation createtxg type written logicalused logicalreferenced compressratio compression quota reservation refreservation refquota volsize recordsize mounted readonly origin usedbysnapshots usedsnap usedbydataset usedds usedbychildren usedchild usedbyrefreservation usedrefreserv guid
+words svc-zprops clones userrefs defer_destroy acltype xattr primarycache secondarycache referenced logbias sync atime relatime dedup checksum copies canmount snapdir exec setuid devices sharenfs sharesmb snapshot_count snapshot_limit filesystem_count filesystem_limit objsetid volmode special_small_blocks dnodesize encryption
+
+block svc-dataset
+  opt -H -p -r none
+  opt -d either pattern(some(0-9))
+  opt -t either list("," filesystem volume snapshot bookmark all fs vol snap)
+end
+
+tool zfs
+  source OpenZFS 2.1.11 and 2.3.9 zfs-list(8), zfs-get(8), zfsprops(7), zfs-destroy(8)
+  trial none: needs the ZFS kernel module and a pool
+  row zfs : group
+    pass zfs list
+    refuse zfs
+  row zfs version : leaf 0-0
+    pass zfs version
+    refuse zfs version demo
+  row zfs list : leaf 0-32
+    use svc-dataset
+    opt -o either list("," @svc-zprops)
+    opt -s -S either word(@svc-zprops) repeat
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-/@+")))
+    pass zfs list -Hp -o name,used,refer -t snapshot -S creation -d2 demo/data
+    refuse zfs list -o other
+  row zfs get : leaf 1-33
+    use svc-dataset
+    opt -o either list("," name property value source)
+    opt -s either list("," local default inherited temporary received none)
+    slot list("," @svc-zprops)
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-/@+")))
+    pass zfs get -Hpr -o value used demo
+    refuse zfs get
+  row zfs destroy : leaf 1-1 effect=2
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-/")) once("@") some(a-z A-Z 0-9 chars("_.:+-")))
+    pass zfs destroy demo/data@sample
+    refuse zfs destroy
+
+words svc-pool name size alloc allocated free freeing cap capacity frag fragmentation health dedup dedupratio expandsize guid ashift autotrim autoexpand autoreplace failmode bootfs cachefile delegation listsnapshots multihost readonly version altroot checkpoint fragmentation leaked load_guid bcloneused bclonesaved bcloneratio
+tool zpool
+  source OpenZFS 2.1.11 and 2.3.9 zpool-list/get/status/iostat(8), zpoolprops(7)
+  trial none: needs the ZFS kernel module and a pool
+  row zpool : group
+    pass zpool list
+    refuse zpool
+  row zpool list : leaf 0-16
+    opt -H -p -v -L -P none
+    opt -o either list("," @svc-pool)
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-")))
+    pass zpool list -Hp -o name,size,alloc,free demo
+    refuse zpool list -o other
+  row zpool get : leaf 1-17
+    opt -H -p none
+    opt -o either list("," name property value source)
+    slot list("," @svc-pool)
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-")))
+    pass zpool get -Hp health demo
+    refuse zpool get
+  # Exception from rule 6: prints the command lines of zfs and zpool that changed the pool, with their time.
+  row zpool history : leaf 0-16
+    opt -i -l none
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-")))
+    pass zpool history demo
+    refuse zpool history --other
+  row zpool status : leaf 0-16
+    opt -v -L -P -p -x none
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-")))
+    pass zpool status -vLP demo
+    refuse zpool status --other
+  # One report. An interval without a count requests continuous reports.
+  row zpool iostat : leaf 0-1
+    opt -H -p -v -P -l -y none
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._:-")))
+    pass zpool iostat -l demo
+    refuse zpool iostat demo 5
+
+words svc-ps {{.ID}} {{.Image}} {{.ImageID}} {{.Pid}} {{.State}} {{.Mounts}} {{.Created}} {{.CreatedHuman}} {{.StartedAt}} {{.ExitCode}} {{.Restarts}} {{.Pod}} {{.PodName}} {{.Names}} {{.Status}} {{.Ports}} {{.CreatedAt}} {{.RunningFor}} {{.Size}} {{.Networks}}
+words svc-images {{.ID}} {{.Id}} {{.ImageID}} {{.Created}} {{.CreatedTime}} {{.History}} {{.ReadOnly}} {{.Repository}} {{.Tag}} {{.Digest}} {{.CreatedAt}} {{.Size}} {{.CreatedSince}}
+
+block svc-log
+  opt --since --until either pattern(once(0-9) any(0-9 chars("T.Z:+-hms")))
+  opt --tail either pattern(some(0-9))
+end
+
+block svc-prune
+  opt -f --force none
+end
+
+tool docker
+  source docker 20.10.24 and 26.1.5 docker-ps/images/logs/inspect/system-df and prune manuals
+  trial Debian 12 and 13, reads reached missing daemon socket, prune manual only
+  row docker : group
+    pass docker images
+    refuse docker
+  # Without a format it shows the first 20 characters of the start command.
+  row docker ps : leaf 0-0
+    opt -a --all none
+    opt -q --quiet none
+    opt --no-trunc none needs(--format)
+    opt --format either pattern(maybe("table ") once(@svc-ps) any(@svc-ps chars(" :|,/-") "\\t"))
+    opt --filter either pattern(once(name= id= status=) some(a-z A-Z 0-9 chars("._-"))) repeat
+    pass docker ps -a --format '{{.Names}} {{.Status}}'
+    pass docker ps
+    pass docker ps --no-trunc --format '{{.ID}}'
+    refuse docker ps --no-trunc
+  row docker images : leaf 0-1
+    also docker image ls
+    opt -a --all --digests --no-trunc -q --quiet none
+    opt --format either pattern(maybe("table ") once(@svc-images) any(@svc-images chars(" :|,/-") "\\t"))
+    opt --filter either pattern(once(reference= dangling= label= before= since=) some(a-z A-Z 0-9 chars("._-/:@*="))) repeat
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars("._-/:@")))
+    pass docker image ls --filter dangling=true
+    pass docker images --digests --format '{{.Repository}}:{{.Tag}}'
+    refuse docker images demo demo
+  row docker logs : leaf 1-1
+    use svc-log
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass docker logs --since 2h --until 1h --tail 5 demo
+    refuse docker logs
+  row docker inspect : leaf 1-1 needs-selector
+    opt --format either word({{.Id}} {{.Name}} {{.Created}} {{.State.Status}} {{.State.Running}} {{.State.Pid}} {{.State.ExitCode}}) selector
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass docker inspect --format '{{.Name}}' demo
+    refuse docker inspect demo
+  row docker image : group
+    pass docker image prune -f
+    refuse docker image
+  row docker image prune : leaf 0-0 effect=2
+    use svc-prune
+    opt -a --all none
+    pass docker image prune -f
+    refuse docker image prune demo
+  row docker system : group
+    pass docker system prune -f
+    refuse docker system
+  row docker system prune : leaf 0-0 effect=2
+    use svc-prune
+    opt -a --all none
+    pass docker system prune -f
+    refuse docker system prune demo
+  row docker container : group
+    pass docker container prune -f
+    refuse docker container
+  row docker container prune : leaf 0-0 effect=2
+    use svc-prune
+    pass docker container prune -f
+    refuse docker container prune demo
+  row docker builder : group
+    pass docker builder prune -f
+    refuse docker builder
+  row docker builder prune : leaf 0-0 effect=2
+    use svc-prune
+    opt -a --all none
+    pass docker builder prune -f
+    refuse docker builder prune demo
+  row docker system df : leaf 0-0
+    pass docker system df
+    refuse docker system df -v
+
+tool podman
+  source podman 4.3.1 and 5.4.2 podman-ps/images/logs/inspect/system-df and prune manuals
+  trial Debian 12 and 13, the first call on a machine creates storage folders, locks, a database and a helper process, prune manual only
+  row podman : group
+    pass podman images
+    refuse podman
+  # Without a format it shows the first 17 characters of the start command.
+  row podman ps : leaf 0-0
+    opt -a --all --external none
+    opt -q --quiet none
+    opt --no-trunc none needs(--format)
+    opt --format either pattern(maybe("table ") once(@svc-ps) any(@svc-ps chars(" :|,/-") "\\t"))
+    opt --filter either pattern(once(name= id= status=) some(a-z A-Z 0-9 chars("._-"))) repeat
+    opt --sort either word(id image names status created)
+    pass podman ps -a --format '{{.Names}} {{.Status}}'
+    pass podman ps
+    pass podman ps --no-trunc --format '{{.ID}}'
+    refuse podman ps --no-trunc
+  row podman images : leaf 0-1
+    also podman image ls
+    opt -a --all --digests --no-trunc -q --quiet none
+    opt --format either pattern(maybe("table ") once(@svc-images) any(@svc-images chars(" :|,/-") "\\t"))
+    opt --filter either pattern(once(reference= dangling= label= before= since=) some(a-z A-Z 0-9 chars("._-/:@*="))) repeat
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars("._-/:@")))
+    pass podman image ls --filter dangling=true
+    pass podman images --digests --format '{{.Repository}}:{{.Tag}}'
+    refuse podman images demo demo
+  row podman logs : leaf 1-1
+    use svc-log
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass podman logs --since 2h --until 1h --tail 5 demo
+    refuse podman logs
+  row podman inspect : leaf 1-1 needs-selector
+    opt --format either word({{.Id}} {{.Name}} {{.Created}} {{.State.Status}} {{.State.Running}} {{.State.Pid}} {{.State.ExitCode}}) selector
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass podman inspect --format '{{.Name}}' demo
+    refuse podman inspect demo
+  row podman image : group
+    pass podman image prune -f
+    refuse podman image
+  row podman image prune : leaf 0-0 effect=2
+    use svc-prune
+    opt -a --all none
+    pass podman image prune -f
+    refuse podman image prune demo
+  row podman system : group
+    pass podman system prune -f
+    refuse podman system
+  row podman system prune : leaf 0-0 effect=2
+    use svc-prune
+    opt -a --all none
+    pass podman system prune -f
+    refuse podman system prune demo
+  row podman container : group
+    pass podman container prune -f
+    refuse podman container
+  row podman container prune : leaf 0-0 effect=2
+    use svc-prune
+    pass podman container prune -f
+    refuse podman container prune demo
+  row podman system df : leaf 0-0
+    pass podman system df
+    refuse podman system df -v
+  row podman image exists : leaf 1-1
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars("._-/:@")))
+    pass podman image exists demo
+    refuse podman image exists
+  row podman image inspect : leaf 1-1 needs-selector
+    opt --format either word({{.Id}} {{.ID}} {{.Created}}) selector
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars("._-/:@")))
+    pass podman image inspect --format '{{.ID}}' demo
+    refuse podman image inspect demo
+  row podman stats : leaf 0-32 needs-selector
+    opt --no-stream none selector
+    opt --format either pattern(some({{.ID}} {{.Name}} {{.CPU}} {{.MemUsage}} {{.MemPerc}} {{.NetIO}} {{.BlockIO}} {{.PIDs}} chars(" :|,") "\\t"))
+    slot pattern(once(a-z A-Z 0-9) any(a-z A-Z 0-9 chars("._-")))
+    pass podman stats --no-stream
+    refuse podman stats
+  # The whole object is allowed: versions, folders and limits of the engine. So any field of it is.
+  # Every action begins with a field, or with json and a field. No other function gets a value: there is no |.
+  row podman info : leaf 0-0
+    opt --format either pattern(some("{{." "{{json ." "}}" a-z A-Z 0-9 chars(" ._:,/-") "\\n" "\\t"))
+    pass podman info
+    pass podman info --format '{{.Host.Arch}} {{.Store.GraphRoot}}'
+    refuse podman info --format '{{range 3}}x{{end}}'
+    refuse podman info --format '{{.Host.CPUs | pad .Host.Arch 9}}'
+    pass podman info --format '{{json .Host}}'
+  row podman network : group
+    pass podman network ls
+    refuse podman network
+  row podman network ls : leaf 0-0
+    opt --format either pattern(some({{.Name}} {{.ID}} {{.Driver}} chars(" :|,") "\\t"))
+    pass podman network ls --format '{{.Name}}'
+    refuse podman network ls demo
+
+tool skopeo
+  source skopeo-inspect(1) 1.9.3 and 1.18.0, containers-transports(5)
+  trial Debian 12 and 13 offline, registry resolution fails before manifest retrieval
+  row skopeo : group
+    pass skopeo inspect --format '{{.Digest}}' docker://demo.invalid/demo
+    refuse skopeo
+  row skopeo inspect : leaf 1-1 sends needs-selector
+    opt --no-tags none
+    opt --format either pattern(some({{.Digest}} {{.Name}} {{.Architecture}} {{.Os}} {{.Created}} chars(" :|,/-") "\\n" "\\t")) selector
+    # The registry is always named, with a dot, and its last part begins with a letter. This excludes short
+    # image names and every address in numbers. Exception: a login that the account has stored for
+    # this registry is sent to it.
+    slot pattern(once("docker://") some(a-z 0-9 chars(".-")) once(".") once(a-z) any(a-z 0-9 chars("-")) any(0-9 chars(":")) once("/") some(a-z A-Z 0-9 chars("._-/:@")))
+    pass skopeo inspect --no-tags --format '{{.Architecture}}' docker://demo.invalid/demo
+    refuse skopeo inspect docker://demo.invalid/demo
+    refuse skopeo inspect --format '{{.Digest}}' docker://demo/app
+    refuse skopeo inspect --format '{{.Digest}}' docker://0300.0.2.1/demo
+    pass skopeo inspect --format '{{.Digest}}' docker://demo.invalid:5000/demo/app:1
+
+tool pct
+  source proxmox/pve-docs master generated/pct.1-synopsis.adoc, 2026-12-25
+  trial none: requires Proxmox VE
+  row pct : group
+    pass pct list
+    refuse pct
+  row pct list : leaf 0-0
+    pass pct list
+    refuse pct list 301
+  row pct listsnapshot : leaf 1-1
+    slot pattern(some(0-9))
+    pass pct listsnapshot 301
+    refuse pct listsnapshot
+  row pct status : leaf 1-1
+    slot pattern(some(0-9))
+    pass pct status 301
+    refuse pct status
+  # Exception from rule 6: prints the whole object, also the environment of the container. The tool can't choose fields.
+  row pct config : leaf 1-1 interleave
+    slot pattern(some(0-9))
+    opt --current separate word(0 1)
+    pass pct config 301 --current 1
+    refuse pct config
+
+tool qm
+  source proxmox/pve-docs master generated/qm.1-synopsis.adoc, 2026-12-25
+  trial none: requires Proxmox VE
+  row qm : group
+    pass qm list
+    refuse qm
+  row qm list : leaf 0-0
+    pass qm list
+    refuse qm list 301
+  row qm status : leaf 1-1
+    slot pattern(some(0-9))
+    pass qm status 301
+    refuse qm status
+  # Exception from rule 6: prints the whole object, also the extra words for QEMU. The tool can't choose fields.
+  # It shows stars for the first password. The file below /etc/pve/qemu-server doesn't.
+  row qm config : leaf 1-1 interleave
+    slot pattern(some(0-9))
+    opt --current separate word(0 1)
+    pass qm config 301 --current 1
+    refuse qm config
+
+tool pvesm
+  source proxmox/pve-docs master generated/pvesm.1-synopsis.adoc, 2026-12-25
+  trial none: requires Proxmox VE
+  row pvesm : group
+    pass pvesm list demo
+    refuse pvesm
+  # Exception from rule 10: activates the storage first if it isn't active, so it can mount a share. Such a share is on a
+  # server that stands in the settings of the owner, so the row has sends.
+  row pvesm list : leaf 1-1 interleave sends
+    slot pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._-")))
+    opt --content separate list("," images rootdir backup iso vztmpl snippets import)
+    opt --vmid separate pattern(some(0-9))
+    pass pvesm list demo --content backup --vmid 301
+    refuse pvesm list
+  # Exception from rule 10: it may try to activate a storage that isn't active, and so mount a share, as pvesm list does.
+  row pvesm status : leaf 0-0 sends
+    opt --storage separate pattern(once(a-z A-Z) any(a-z A-Z 0-9 chars("._-")))
+    opt --content separate list("," images rootdir backup iso vztmpl snippets import)
+    pass pvesm status --storage demo --content images
+    refuse pvesm status demo
+
+tool pveversion
+  source proxmox/pve-manager master pveversion CLI, PVE Administration Guide
+  trial none: requires Proxmox VE
+  row pveversion : leaf 0-0
+    pass pveversion
+    refuse pveversion demo
+
+tool git
+  source git-rev-parse(1) and git-count-objects(1) 2.39.5 and 2.47.3
+  trial Debian 12 and 13, invented repository, reads repository metadata
+  row git : group
+    pass git count-objects
+    refuse git
+  row git version : leaf 0-0
+    pass git version
+    refuse git version demo
+  row git count-objects : leaf 0-0
+    opt -v --verbose none
+    pass git count-objects -v
+    refuse git count-objects demo
+  row git rev-parse : leaf 1-1
+    slot word(HEAD)
+    opt --verify none
+    pass git rev-parse --verify HEAD
+    refuse git rev-parse
+
+tool nats
+  source nats-io/natscli main cli/stream_command.go, NATS JetStream Your first stream, 2026-12-25
+  trial none: NATS CLI and server absent
+  row nats : group sends
+    pass nats stream ls
+    refuse nats
+  row nats stream : group
+    pass nats stream list
+    refuse nats stream
+  row nats stream ls : leaf 0-0
+    also nats stream list
+    pass nats stream ls
+    refuse nats stream ls demo
+  row nats stream info : leaf 1-1
+    slot pattern(some(a-z A-Z 0-9 chars("_-")))
+    pass nats stream info DEMO
+    refuse nats stream info
+
+block svc-output
+  opt -o --output either word(json yaml)
+end
+
+tool headscale
+  source juanfont/headscale v0.26.0 cmd/headscale/cli/nodes.go and Headscale CLI reference
+  trial none: Headscale absent
+  # No output format for nodes: it would show the whole object.
+  row headscale : group sends
+    pass headscale version
+    refuse headscale
+  row headscale version : leaf 0-0
+    pass headscale version
+    refuse headscale version demo
+  row headscale nodes : group
+    pass headscale nodes list
+    refuse headscale nodes
+  row headscale nodes list : leaf 0-0
+    opt --user either pattern(some(a-z A-Z 0-9 chars("._-")))
+    pass headscale nodes list --user demo
+    refuse headscale nodes list -o json
+  # Who may reach whom. Names and addresses, no credential.
+  row headscale policy : group
+    pass headscale policy get
+    refuse headscale policy
+  row headscale policy get : leaf 0-0
+    pass headscale policy get
+    refuse headscale policy get demo
+  row headscale users : group
+    pass headscale users list
+    refuse headscale users
+  row headscale users list : leaf 0-0
+    use svc-output
+    pass headscale users list --output json
+    refuse headscale users list demo
+
+tool tailscale
+  source Tailscale CLI reference, tailscale.com/docs/reference/tailscale-cli, online 2026-12-25
+  trial none: Tailscale absent
+  row tailscale : group
+    pass tailscale status
+    refuse tailscale
+  row tailscale status : leaf 0-0
+    pass tailscale status
+    refuse tailscale status demo
+  row tailscale ip : leaf 0-0 wordstyle
+    opt -4 -6 none
+    pass tailscale ip -4
+    refuse tailscale ip demo extra
+  row tailscale netcheck : leaf 0-0 sends
+    pass tailscale netcheck
+    refuse tailscale netcheck demo
+
+tool uci
+  source openwrt/uci master cli.c, CMD_GET and CMD_SHOW, 2026-12-25
+  trial none: OpenWrt absent
+  row uci : group
+    pass uci get network.lan.proto
+    refuse uci
+  # Single options of network, and three files without credentials. With show and a section it prints every
+  # option of the section.
+  row uci get : leaf 1-1
+    also uci show
+    slot pattern(once(network.lan.proto network.lan.ipaddr network.lan.netmask network.wan.proto dhcp. system. firewall.) any(a-z A-Z 0-9 chars("._@[]-")))
+    pass uci show network.lan.proto
+    pass uci get 'system.@system[0].hostname'
+    pass uci show 'firewall.@defaults[0]'
+    refuse uci get
+    refuse uci show network
+
+tool opkg
+  source openwrt/opkg-lede master src/opkg-cl.c, list-installed, 2026-12-25
+  trial none: OpenWrt absent
+  row opkg : group
+    pass opkg list-installed
+    refuse opkg
+  row opkg list-installed : leaf 0-1
+    slot pattern(some(a-z A-Z 0-9 chars("._+-")))
+    pass opkg list-installed demo
+    refuse opkg list-installed demo extra
+
+tool mwan3
+  source openwrt/packages master net/mwan3/files/usr/sbin/mwan3, 2026-12-25
+  trial none: OpenWrt absent
+  row mwan3 : group
+    pass mwan3 status
+    refuse mwan3
+  row mwan3 status : leaf 0-0
+    pass mwan3 status
+    refuse mwan3 status demo
+
+tool pg_isready
+  source PostgreSQL 15.20 and 17.12 pg_isready(1)
+  trial Debian 12 and 13, local socket and offline host checks, no server
+  row pg_isready : leaf 0-0 sends
+    opt -h either host
+    opt -p either pattern(some(0-9))
+    pass pg_isready -h demo.invalid -p 5432
+    refuse pg_isready demo
+
+tool pg_lsclusters
+  source Debian trixie postgresql-common pg_lsclusters(1), manpages.debian.org
+  trial none: postgresql-common absent
+  row pg_lsclusters : leaf 0-0
+    opt --no-header none
+    pass pg_lsclusters --no-header
+    refuse pg_lsclusters demo extra other
+
+tool dpkg-query
+  source Debian dpkg-query(1) 1.21.23 and 1.22.22
+  trial Debian 12 and 13, package database read
+  row dpkg-query : leaf 0-32 needs-selector
+    opt -W none selector
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars(".+:-")))
+    pass dpkg-query -W demo
+    refuse dpkg-query
+
+tool apt-cache
+  source Debian apt-cache(8) 2.6.2 and 3.0.4
+  trial Debian 12 and 13, package metadata, runs dpkg for architecture, renews its own cache files
+  row apt-cache : group
+    pass apt-cache policy demo
+    refuse apt-cache
+  row apt-cache policy : leaf 0-8
+    slot pattern(once(a-z 0-9) any(a-z 0-9 chars(".+:-")))
+    pass apt-cache policy demo
+    refuse apt-cache policy demo/other
+
+tool ffprobe
+  source FFmpeg 5.1.9 and 7.1.6 ffprobe(1)
+  trial Debian 12 and 13, version only
+  row ffprobe : leaf 0-0 wordstyle needs-selector
+    opt -version none selector
+    pass ffprobe -version
+    refuse ffprobe
+
+tool dotnet
+  source Microsoft Learn dotnet command, .NET 10, dotnet/core/tools/dotnet
+  trial none: dotnet absent
+  row dotnet : leaf 0-0 needs-selector
+    opt --list-runtimes none selector
+    pass dotnet --list-runtimes
+    refuse dotnet
+
+tool apt
+  source Debian apt 2.6.2 and 3.0.4 apt(8), apt-get(8)
+  trial Debian 12 and 13, cache lock, autoclean runs dpkg for architecture
+  row apt : group
+    pass apt clean
+    refuse apt
+  row apt clean : leaf 0-0 effect=2
+    pass apt clean
+    refuse apt clean demo
+  row apt autoclean : leaf 0-0 effect=2
+    pass apt autoclean
+    refuse apt autoclean demo
+
+tool apt-get
+  source Debian apt-get(8) 2.6.2 and 3.0.4
+  trial Debian 12 and 13, cache lock, autoclean runs dpkg for architecture
+  row apt-get : group
+    pass apt-get clean
+    refuse apt-get
+  row apt-get clean : leaf 0-0 effect=2
+    pass apt-get clean
+    refuse apt-get clean demo
+  row apt-get autoclean : leaf 0-0 effect=2
+    pass apt-get autoclean
+    refuse apt-get autoclean demo
+
+tool pip
+  source pip stable CLI reference pip_cache, pip.pypa.io
+  trial none: absent from Debian trial image
+  row pip : group
+    pass pip cache purge
+    refuse pip
+  row pip cache : group
+    pass pip cache purge
+    refuse pip cache
+  row pip cache purge : leaf 0-0 effect=2
+    pass pip cache purge
+    refuse pip cache purge demo
+
+tool pip3
+  source pip stable CLI reference pip_cache, pip.pypa.io
+  trial none: absent from Debian trial image
+  row pip3 : group
+    pass pip3 cache purge
+    refuse pip3
+  row pip3 cache : group
+    pass pip3 cache purge
+    refuse pip3 cache
+  row pip3 cache purge : leaf 0-0 effect=2
+    pass pip3 cache purge
+    refuse pip3 cache purge demo
+
+tool npm
+  source npm CLI v10 npm-cache, docs.npmjs.com
+  trial none: absent from Debian trial image
+  row npm : group
+    pass npm cache clean --force
+    refuse npm
+  row npm cache : group
+    pass npm cache clean --force
+    refuse npm cache
+  row npm cache clean : leaf 0-0 effect=2 needs-selector
+    opt --force none selector
+    pass npm cache clean --force
+    refuse npm cache clean
+
+tool occ
+  source Nextcloud Server 32 Administration Manual, occ maintenance commands
+  trial none: absent from Debian trial image
+  row occ : group
+    pass occ maintenance:repair
+    refuse occ
+  row occ maintenance:repair : leaf 0-0 effect=2
+    pass occ maintenance:repair
+    refuse occ maintenance:repair demo
+
+tool wp
+  source WP-CLI current command reference, developer.wordpress.org/cli/commands/cache/flush/
+  trial none: absent from Debian trial image
+  row wp : group
+    pass wp cache flush
+    refuse wp
+  row wp cache : group
+    pass wp cache flush
+    refuse wp cache
+  row wp cache flush : leaf 0-0 effect=2
+    pass wp cache flush
+    refuse wp cache flush demo
+
+tool rm
+  source GNU coreutils 9.1 and 9.7 rm(1)
+  trial none: removes files, by the manual only
+  row rm : leaf 1-32 wordstyle effect=2
+    slot path(write folder target)
+    opt -f none
+    opt -r -rf -fr none recurses
+    pass rm -f /srv/demo/note
+    refuse rm
+
+tool tee
+  source GNU coreutils 9.1 and 9.7 tee(1)
+  trial Debian 12 and 13, invented files in /srv/demo
+  row tee : leaf 1-32 effect=2
+    slot path(write)
+    opt -a none
+    pass tee -a /srv/demo/note
+    refuse tee
+
+tool mkdir
+  source GNU coreutils 9.1 and 9.7 mkdir(1)
+  trial Debian 12 and 13, invented files in /srv/demo
+  row mkdir : leaf 1-32 effect=1
+    slot path(write folder)
+    # The gateway asks for the folder above before it runs, so -p creates no chain of folders here.
+    opt -p none
+    pass mkdir /srv/demo/folder
+    pass mkdir -p /srv/demo/folder
+    refuse mkdir
+
+tool touch
+  source GNU coreutils 9.1 and 9.7 touch(1)
+  trial Debian 12 and 13, invented files in /srv/demo
+  row touch : leaf 1-32 effect=2
+    slot path(write)
+    pass touch /srv/demo/note
+    refuse touch
+
+tool mv
+  source GNU coreutils 9.1 and 9.7 mv(1)
+  trial Debian 12 and 13, invented files in /srv/demo
+  row mv : leaf 2-2 effect=2
+    slot path(write)
+    slot path(write)
+    pass mv /srv/demo/copy /srv/demo/moved
+    refuse mv
+
+tool cp
+  source GNU coreutils 9.1 and 9.7 cp(1)
+  trial Debian 12 and 13, invented files in /srv/demo
+  row cp : leaf 2-2 effect=2
+    slot path(write)
+    slot path(write)
+    pass cp /srv/demo/note /srv/demo/copy
+    refuse cp
+
+tool sed
+  source GNU sed 4.9 sed(1)
+  trial Debian 12 and 13, creates a temporary sibling and renames it over the file
+  row sed : leaf 2-2 effect=2 needs-selector
+    opt -i none selector
+    slot pattern(once(s/) some(a-z A-Z 0-9 chars(" ._:=+-")) once(/) any(a-z A-Z 0-9 chars(" ._:=+-")) once(/) maybe(g))
+    slot path(write)
+    pass sed -i 's/red/blue/g' /srv/demo/note
+    refuse sed

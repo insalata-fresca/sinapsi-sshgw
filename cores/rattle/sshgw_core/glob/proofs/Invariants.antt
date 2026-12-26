@@ -7,7 +7,9 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from std.List use map
-from Rattle.gate_glob.crate.given use advance-given, any-given, matches-given, start-given, tokenize-given
+from Rattle.gate_glob.crate.given use
+    impl-Globs-new-given, any_read-given, covers-given, fits-given, has_pairs-given, matches-given, pairs_in-given, places-given,
+    run_end-given, scan-given, tokenize-given, widen-given
 use Rattle.gate_glob.specs as specs
 
 abbrev pub tokenize {𝓁} : tokenize-given {𝓁, _}
@@ -16,24 +18,77 @@ tokenize = record {
   loop-i-measure = λ now. length now.key - now.i;
 }
 
-abbrev pub advance {𝓁} : advance-given {𝓁, _}
-advance = record {
-  loop-j = λ now.
-    (now.new ++ specs.advance_from now.tok now.last (drop now.j now.key.now) (drop now.j now.old.now)
-      ≡ specs.advance now.tok now.key.now now.old.now)
-    × (length now.old.now ≡ length now.key.now + 1);
-  loop-j-measure = λ now. length now.key - now.j;
+abbrev pub run_end {𝓁} : run_end-given {𝓁, _}
+run_end = record {
+  loop-m = λ now.
+    (now.m + specs.run_length (drop now.m now.toks.now) ≡ now.k + specs.run_length (drop now.k now.toks.now))
+    × (now.m ≤ length now.toks.now);
+  loop-m-measure = λ now. length now.toks - now.m;
 }
 
-abbrev pub start {𝓁} : start-given {𝓁, _}
-start = record { loop-_x = λ now. now.row ++ specs.blank_row now._x-iterator ≡ specs.start now.key.now }
+abbrev pub fits {𝓁} : fits-given {𝓁, _}
+fits = record {
+  loop-j = λ now.
+    (specs.fits (drop now.j now.run.now) (drop (now.i + now.j) now.key.now) ≡ specs.fits now.run.now (drop now.i now.key.now))
+    × (now.i + now.j ≤ length now.key.now);
+  loop-j-measure = λ now. length now.run - now.j;
+}
+
+abbrev pub scan {𝓁} : scan-given {𝓁, _}
+scan = record {
+  loop-i = λ now.
+    (now.out.old ++ specs.scan now.stop now.run.now now.i (drop now.i now.key.now)
+      ≡ now.args.out.old ++ specs.scan now.stop now.run.now now.p (drop now.p now.key.now))
+    × (now.i + specs.reach now.stop (drop now.i now.key.now) ≡ now.p + specs.reach now.stop (drop now.p now.key.now))
+    × (now.i ≤ length now.key.now);
+  loop-i-measure = λ now. length now.key - now.i;
+}
+
+abbrev pub widen {𝓁} : widen-given {𝓁, _}
+widen = record {
+  loop-p = λ now.
+    (now.out ++ specs.widen now.stop now.run.now now.key.now now.from now.end now.p-iterator
+      ≡ specs.widen now.stop now.run.now now.key.now 1 0 now.at.now)
+    × (specs.all_within (length now.key.now) now.p-iterator ≡ true);
+}
+
+abbrev pub places {𝓁} : places-given {𝓁, _}
+places = record {
+  loop-m = λ now.
+    ((base : List ℕ → Bool) →
+      specs.any_at (specs.left_to base (drop now.m now.toks.now)) now.key.now now.at ≡ specs.left_to base now.toks.now now.key.now)
+    × (specs.all_within (length now.key.now) now.at ≡ true)
+    × (specs.run_length (drop now.m now.toks.now) ≡ 0)
+    × (now.m ≤ length now.toks.now);
+  loop-m-measure = λ now. length now.toks - now.m;
+}
 
 abbrev pub matches {𝓁} : matches-given {𝓁, _}
 matches = record {
-  loop-tok = λ now.
-    (specs.rows now.tok-iterator now.key.now now.row ≡ specs.rows now.toks.now now.key.now (specs.start now.key.now))
-    × (length now.row ≡ length now.key.now + 1);
+  loop-p = λ now.
+    (specs.any_at specs.ends now.key.now now.p-iterator ≡ specs.matches now.toks.now now.key.now)
+    × (specs.all_within (length now.key.now) now.p-iterator ≡ true);
 }
 
-abbrev pub any {𝓁} : any-given {𝓁, _}
-any = record { loop-glob = λ now. specs.any now.glob-iterator now.key.now ≡ specs.any now.globs.now now.key.now }
+abbrev pub covers {𝓁} : covers-given {𝓁, _}
+covers = record {
+  loop-p = λ now.
+    (specs.any_at specs.stops now.key.now now.p-iterator ≡ specs.covers now.toks.now now.key.now)
+    × (specs.all_within (length now.key.now) now.p-iterator ≡ true);
+}
+
+abbrev pub pairs_in {𝓁} : pairs_in-given {𝓁, _}
+pairs_in = record {
+  loop-x = λ now. (specs.pairs_from now.seen now.last now.x-iterator ≡ specs.pairs_in now.key.now) × (length now.seen ≡ 4096);
+}
+
+abbrev pub has_pairs {𝓁} : has_pairs-given {𝓁, _}
+has_pairs = record {
+  loop-tok = λ now. specs.has_pairs now.seen.now now.last now.tok-iterator ≡ specs.has_pairs now.seen.now None now.toks.now;
+}
+
+abbrev pub impl-Globs-new {𝓁} : impl-Globs-new-given {𝓁, _}
+impl-Globs-new = record { loop-glob = λ now. now.read ++ specs.read_all now.glob-iterator ≡ specs.read_all now.written }
+
+abbrev pub any_read {𝓁} : any_read-given {𝓁, _}
+any_read = record { loop-toks = λ now. specs.any_read now.toks-iterator now.key.now ≡ specs.any_read now.read.now now.key.now }

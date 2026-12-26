@@ -1,0 +1,60 @@
+-- The limits of a table (section 11.4), one function for each line that speaks about it.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, leb, length, ℕ, ◌&&◌, ◌+◌, ◌-◌
+from Rattle.core_types.specs use all, sum
+from Rattle.core_types.types use Arg, Node, Opt, Part, Table
+
+-- What is left of a budget after `count`, if it is enough.
+abbrev pub spend : ℕ → ℕ → Option ℕ
+spend budget count = cond (leb count budget) (Some (budget - count)) None
+
+-- Each string has at most `size` bytes.
+abbrev pub each_within : ℕ → List (List ℕ) → Bool
+each_within size = all λ s. leb (length s) size
+
+-- Strings in one list `words` or `plain`: 128. One of them: 64 bytes.
+abbrev pub words_within : List (List ℕ) → Bool
+words_within words = leb (length words) 128 && each_within 64 words
+
+-- `bytes` of a part: 32
+unfoldable pub part_within : Part → Bool
+part_within part = words_within part.words && leb (length part.bytes) 32
+
+-- Parts of a pattern: 8
+unfoldable pub arg_within : Arg → Bool
+arg_within arg = words_within arg.words && (leb (length arg.parts) 8 && all part_within arg.parts)
+
+-- An option name and `needs`: 64 bytes
+unfoldable pub option_within : Opt → Bool
+option_within o =
+    leb (length o.name) 64 && (leb (length o.needs) 64 && (words_within o.plain && arg_within o.arg))
+
+-- Words in one node path: 4, each of 64 bytes. Slots of a node: 4. Options of one node: 256.
+unfoldable pub node_within : Node → Bool
+node_within node =
+    leb (length node.path) 4 && (each_within 64 node.path
+    && (leb (length node.slots) 4 && (all arg_within node.slots
+    && (leb (length node.options) 256 && all option_within node.options))))
+
+-- The strings in all lists `words` and `plain` of a node
+abbrev pub strings_of_parts : List Part → ℕ
+strings_of_parts = sum λ part. length part.words
+
+abbrev pub strings_of_arg : Arg → ℕ
+strings_of_arg arg = length arg.words + strings_of_parts arg.parts
+
+abbrev pub strings_of_slots : List Arg → ℕ
+strings_of_slots = sum strings_of_arg
+
+abbrev pub strings_of_options : List Opt → ℕ
+strings_of_options = sum λ o. length o.plain + strings_of_arg o.arg
+
+abbrev pub strings_of : Node → ℕ
+strings_of node = strings_of_slots node.slots + strings_of_options node.options
+
+-- `verbDirs`: 8 entries of 256 bytes. Nodes: 1,024. Options in all: 8,192. Strings in all: 16,384.
+unfoldable pub table_within : Table → Bool
+table_within table =
+    leb (length table.dirs) 8 && (each_within 256 table.dirs
+    && (leb (length table.nodes) 1024 && (all node_within table.nodes
+    && (leb (sum (λ node. length node.options) table.nodes) 8192
+    && leb (sum strings_of table.nodes) 16384))))

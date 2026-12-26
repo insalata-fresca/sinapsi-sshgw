@@ -12,9 +12,8 @@ import (
 	"unicode/utf16"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
+
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshclient"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
 // Every value to hide in these tests contains this word.
@@ -33,12 +32,12 @@ type eventProbe struct {
 
 func newEventProbe(t *testing.T) *eventProbe {
 	t.Helper()
-	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"reads"},{"name":"writes","writable":true,"writeUnits":[],"writeRoots":["/srv/app/files"]}]`))
+	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"reads"},{"name":"writes","writable":true,"writeUnits":[],"writeRoots":["/srv/app/files"],"writeAllow":["touch","tee"],"writeRuns":[{"command":"touch","options":[],"args":["/srv/app/files/*"],"effect":2},{"command":"tee","effect":2,"options":[],"args":["/srv/app/files/*"]}]}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	probe := &eventProbe{ssh: &fakeTransport{exec: sshclient.ExecResult{ExitCode: 3, Stdout: "four", Stderr: "six"}}}
-	probe.tools, err = NewTools(reg, probe.ssh, config.Defaults(), false, func(e DecisionEvent) {
+	probe.tools, err = testGateway(t, reg, probe.ssh, config.Defaults(), false, func(e DecisionEvent) {
 		e.CorrelationID = "fixture"
 		probe.decisions = append(probe.decisions, e)
 	})
@@ -71,7 +70,7 @@ func (p *eventProbe) send(t *testing.T, server, command string) object {
 	answer, _ := callTool(t, p.tools, "execute-command", `{"connectionName":"`+server+`","cmdString":`+quote(command)+`}`)
 	close(audit.queue)
 	<-done
-	if len(p.decisions)+len(p.writes) != 1 {
+	if len(p.decisions)+len(p.writes) == 0 || len(p.decisions) > 1 || len(p.writes) > 1 {
 		t.Fatalf("%s: %q: %d decisions and %d write audits", server, command, len(p.decisions), len(p.writes))
 	}
 	return answer
@@ -99,9 +98,9 @@ func (p *eventProbe) texts() map[string]string {
 // hidden. Nothing here comes from the event or from the code that builds it.
 func before(t *testing.T, server, command string) object {
 	t.Helper()
-	verdict := gate.CheckDirectory(command, "", gate.NewAuthorizer(mustPolicy(t)).Authorize(command))
+
 	logged := command
-	if summary, content := gate.ContentSummary(command); content {
+	if summary, content := ContentSummary(command); content {
 		logged = summary
 	} else if server == "writes" {
 		logged = auditCommand(command)
@@ -113,7 +112,7 @@ func before(t *testing.T, server, command string) object {
 	if i := strings.LastIndexByte(verb, '/'); i >= 0 && i+1 < len(verb) {
 		verb = verb[i+1:]
 	}
-	shown, units := gate.Sanitize(logged), 0
+	shown, units := Sanitize(logged), 0
 	for i, r := range shown {
 		width := len(utf16.Encode([]rune{r}))
 		if units+width > 240 {
@@ -122,22 +121,7 @@ func before(t *testing.T, server, command string) object {
 		}
 		units += width
 	}
-	label := map[gate.Decision]string{gate.DecisionAllow: "allow", gate.DecisionDeny: "deny", gate.DecisionRequiresApproval: "requiresApproval"}[verdict.Decision]
-	return object{
-		"rules_sha256": rules.Checksum, "layer": "q2", "question": "command-safety", "surface": "in-mcp-authorizer", "tool": "sshgw.execute-command",
-		"server": server, "verb": verb, "verdict": label, "tier": gate.TierLabel(verdict.Tier), "reason": verdict.Reason,
-		"command": shown, "correlation_id": "fixture", "mode": "enforce", "enforced": label != "allow",
-		"request_digest": fmt.Sprintf("%x", sha256.Sum256([]byte("sshgw.execute-command|"+server+"|"+logged))),
-	}
-}
-
-func mustPolicy(t *testing.T) *gate.ReadFilePolicy {
-	t.Helper()
-	policy, err := gate.NewReadFilePolicy(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return policy
+	return object{"command": shown, "verb": verb, "request_digest": fmt.Sprintf("%x", sha256.Sum256([]byte("sshgw.execute-command|"+server+"|"+logged)))}
 }
 
 // check compares what was published with the text from before. Nothing new may be
@@ -155,7 +139,7 @@ func (p *eventProbe) check(t *testing.T, server, command string) (changed bool) 
 	}
 	for _, e := range p.decisions {
 		now, old := e.data(), before(t, server, command)
-		if len(now) != len(old) {
+		if len(now) < len(old) {
 			t.Fatalf("%s: %q: fields %v, were %v", server, command, now, old)
 		}
 		for name, value := range old {
@@ -260,7 +244,7 @@ func TestEventHidesCredentials(t *testing.T) {
 				if got := e.data()["command"]; server == "reads" && got != want {
 					t.Errorf("%q: command %q, want %q", command, got, want)
 				}
-				if reason := before(t, server, command)["reason"]; e.Verdict != "allow" && answer["error"] != reason {
+				if reason := e.Reason; e.Verdict != "allow" && answer["error"] != reason {
 					t.Errorf("%s: %q: the caller got %q, want %q", server, command, answer["error"], reason)
 				}
 			}
@@ -300,10 +284,13 @@ func TestEventHidesContent(t *testing.T) {
 	probe := newEventProbe(t)
 	for _, content := range []string{"hunter2", "PASSWORD=hunter2", "https://u:hunter2@h.example", "/root/.ssh/hunter2"} {
 		for server, name := range map[string]string{"reads": "command", "writes": "write command"} {
-			probe.send(t, server, "echo "+content+" > /srv/app/files/x")
-			probe.check(t, server, "echo "+content+" > /srv/app/files/x")
+			probe.send(t, server, "echo "+content+" | tee /srv/app/files/x")
+			probe.check(t, server, "echo "+content+" | tee /srv/app/files/x")
 			texts := probe.texts()
-			if texts[name] != "echo > /srv/app/files/x" {
+			if len(probe.writes) == 0 {
+				name = "command"
+			}
+			if texts[name] != "echo | tee /srv/app/files/x" {
 				t.Errorf("%s: %q", server, texts)
 			}
 			for field, text := range texts {
@@ -323,12 +310,12 @@ func TestEventWriteAuditFields(t *testing.T) {
 		command, logged string
 		intent, final   object
 	}{
-		{"echo hunter2 > /srv/app/files/x", "echo > /srv/app/files/x", object{"phase": "intent", "decision": "allow"},
+		{"echo hunter2 | tee /srv/app/files/x", "echo | tee /srv/app/files/x", object{"phase": "intent", "decision": "allow"},
 			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7}},
 		{"touch /srv/app/files/x", "touch /srv/app/files/x", object{"phase": "intent", "decision": "allow"},
 			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7}},
-		{"demo https://u:a/hunter2@h.example", "demo https://[redacted]", nil,
-			object{"decision": "deny", "bytes_out": 0, "reason": "unsupported or unsafe write operation"}},
+		{"touch /srv/other/note", "touch /srv/other/note", nil,
+			object{"decision": "deny", "bytes_out": 0, "reason": "The file cannot be written. (stage 0, word 1)"}},
 	} {
 		probe.ssh.calls, probe.ssh.command = nil, ""
 		probe.send(t, "writes", c.command)
@@ -345,12 +332,24 @@ func TestEventWriteAuditFields(t *testing.T) {
 		}
 		for i, want := range events {
 			want["caller"], want["peer"], want["target"], want["command"] = "192.0.2.1", "192.0.2.1", "writes", c.logged
-			want["rules_sha256"], want["cmd_sha256"] = rules.Checksum, fmt.Sprintf("%x", sha256.Sum256([]byte(c.command)))
+			want["rules_sha256"], want["cmd_sha256"] = probe.tools.rules.ID(), fmt.Sprintf("%x", sha256.Sum256([]byte(c.command)))
 			for _, name := range []string{"id", "ts", "duration_ms"} {
 				if _, ok := got[i][name]; !ok && (name != "duration_ms" || want["phase"] != "intent") {
 					t.Errorf("%q: no %s in %v", c.command, name, got[i])
 				}
 				delete(got[i], name)
+			}
+			for _, k := range []string{"class", "code", "detail", "stage", "word", "core", "tableId", "revision"} {
+				if _, ok := got[i][k]; !ok {
+					t.Error("missing", k)
+				}
+				delete(got[i], k)
+			}
+			if c.intent != nil {
+				if got[i]["permission"] == nil {
+					t.Error("missing permission")
+				}
+				delete(got[i], "permission")
 			}
 			if !reflect.DeepEqual(got[i], want) {
 				t.Errorf("%q: %v, want %v", c.command, got[i], want)

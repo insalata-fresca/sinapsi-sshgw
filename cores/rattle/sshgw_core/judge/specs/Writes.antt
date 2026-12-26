@@ -1,0 +1,43 @@
+-- Stages that write (section 8.4), and what the gateway has to look at on the server
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+from Rattle.core_checks.specs use effect, recurses
+from Rattle.core_judge.specs.Names use NOTHING, WRITE_IN_DIRECTORY, WRITE_NOT_LISTED, or_else, stop
+from Rattle.core_judge.specs.Paths use paths_problem
+from Rattle.core_judge.types use Check
+from Rattle.core_request.types use Server
+from Rattle.core_types.specs use FOLDER, FORBIDDEN, WRITE, any, has, same
+from Rattle.core_types.types use Argument, Link, Reading, Stop
+from Rattle.gate_path.types use Policy
+
+-- The path of the last node of the chain
+abbrev pub leaf_path : List Link → List (List ℕ)
+leaf_path [] = []
+leaf_path (leaf ∷ []) = leaf.path.now
+leaf_path (_ ∷ next ∷ rest) = leaf_path (next ∷ rest)
+
+-- `entry` equals `path` or is the beginning of it, word by word.
+abbrev pub is_beginning : (entry path : List (List ℕ)) → Bool
+is_beginning [] _ = true
+is_beginning (_ ∷ _) [] = false
+is_beginning (x ∷ entry) (y ∷ path) = same x y && is_beginning entry path
+
+-- For a stage with an effect above 0. `count` is the number of stages of the command, over all its parts.
+unfoldable pub write_problem : Reading → (count : ℕ) → (directory : List ℕ) → Server → Option Stop
+write_problem reading count directory server =
+    cond (eqb (effect reading) 0) None
+      (cond (server.only && not (any (λ entry. is_beginning entry (leaf_path reading.chain)) server.writes))
+        (Some (stop FORBIDDEN WRITE_NOT_LISTED 0 NOTHING))
+        (cond (not (eqb (length directory) 0) && not (eqb count 1)) (Some (stop FORBIDDEN WRITE_IN_DIRECTORY 0 NOTHING))
+          None))
+
+-- Section 8.3, then section 8.4
+abbrev pub server_problem : Reading → (count : ℕ) → (directory : List ℕ) → Server → Policy → Option Stop
+server_problem reading count directory server policy =
+    or_else (paths_problem reading.arguments (recurses reading) directory server policy)
+      (write_problem reading count directory server)
+
+-- `checks`: the arguments with `WRITE`, in word order
+abbrev pub checks_in : List Argument → List Check
+checks_in [] = []
+checks_in (a ∷ rest) =
+    cond (has a.flags WRITE) (record { path = a.value.now; folder = has a.flags FOLDER } ∷ checks_in rest) (checks_in rest)

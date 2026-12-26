@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	p "github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
+	p "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 	"golang.org/x/sys/unix"
 )
 
@@ -166,7 +166,7 @@ func (c *process) quiet() bool {
 	return err == nil && quiet
 }
 
-// Version 2 has no request ID. After hello send one decision question,
+// Protocol 3 has no request ID. After hello send one decision question,
 // then require EOF and a clean exit. No stream can carry two decisions.
 func (c *process) frame(ctx context.Context, body []byte, final bool) ([]byte, string) {
 	interrupt := context.AfterFunc(ctx, c.closePipes)
@@ -182,11 +182,14 @@ func (c *process) frame(ctx context.Context, body []byte, final bool) ([]byte, s
 		c.in.Close()
 	}
 	var size [4]byte
-	if _, err := io.ReadFull(c.out, size[:]); err != nil {
+	if n, err := io.ReadFull(c.out, size[:]); err != nil {
+		if n == 0 {
+			return nil, "no_answer"
+		}
 		return nil, "short_frame"
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n == 0 || n > uint32(p.FrameLimit(p.Op(body[0]))) {
+	if n == 0 || n > p.MaxFrame {
 		return nil, "length"
 	}
 	answer := make([]byte, n)

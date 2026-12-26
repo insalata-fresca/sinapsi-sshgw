@@ -1,0 +1,109 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, not, [], ◌≡◌
+use Rattle.core_bad.specs as specs
+from Rattle.core_types.specs use WORD_STYLE, has, same, same_path
+use Rattle.core_bad.crate.given as given
+
+abbrev pub rules-are_parts {𝓁} : given.rules-are_parts-given {𝓁, _}
+rules-are_parts = record { loop-c = λ now. specs.all specs.is_part (specs.split now.part now.c-iterator) ≡ specs.all specs.is_part (specs.split [] now.bytes.now) }
+
+abbrev pub rules-all_printable {𝓁} : given.rules-all_printable-given {𝓁, _}
+rules-all_printable = record { loop-c = λ now. specs.all specs.is_printable now.c-iterator ≡ specs.all specs.is_printable now.bytes.now }
+
+abbrev pub rules-has_path {𝓁} : given.rules-has_path-given {𝓁, _}
+rules-has_path = record { loop-node = λ now. specs.any (λ node. same_path node.path now.path.now) now.node-iterator ≡ specs.any (λ node. same_path node.path now.path.now) now.nodes.now }
+
+abbrev pub rules-has_name {𝓁} : given.rules-has_name-given {𝓁, _}
+rules-has_name = record { loop-o = λ now. specs.any (λ o. same o.name now.name.now) now.o-iterator ≡ specs.any (λ o. same o.name now.name.now) now.options.now }
+
+abbrev pub rules-same_path_twice {𝓁} : given.rules-same_path_twice-given {𝓁, _}
+rules-same_path_twice = record {
+  loop-rest = λ now. specs.same_path_twice now.rest.now ≡ specs.same_path_twice now.nodes.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub rules-same_name_twice {𝓁} : given.rules-same_name_twice-given {𝓁, _}
+rules-same_name_twice = record {
+  loop-rest = λ now. specs.same_name_twice now.rest.now ≡ specs.same_name_twice now.options.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub rules-rule_4 {𝓁} : given.rules-rule_4-given {𝓁, _}
+rules-rule_4 = record { loop-o = λ now. specs.any (λ o. not (specs.is_name now.word_style o.name)) now.o-iterator ≡ specs.any (λ o. not (specs.is_name now.word_style o.name)) now.node.now.options }
+
+abbrev pub rules-rule_9 {𝓁} : given.rules-rule_9-given {𝓁, _}
+rules-rule_9 = record { loop-o = λ now. specs.any (specs.wrong_needs now.node.now.options) now.o-iterator ≡ specs.any (specs.wrong_needs now.node.now.options) now.node.now.options }
+
+abbrev pub rules-is_one_of {𝓁} : given.rules-is_one_of-given {𝓁, _}
+rules-is_one_of = record { loop-x = λ now. specs.is_one_of now.w.now now.x-iterator ≡ specs.is_one_of now.w.now now.words.now }
+
+abbrev pub rules-any_wrong_dir {𝓁} : given.rules-any_wrong_dir-given {𝓁, _}
+rules-any_wrong_dir = record { loop-x! = λ now. specs.any specs.wrong_dir now.x!-iterator ≡ specs.any specs.wrong_dir now.items!.now }
+
+abbrev pub rules-any_wrong_word {𝓁} : given.rules-any_wrong_word-given {𝓁, _}
+rules-any_wrong_word = record { loop-x! = λ now. specs.any specs.wrong_word now.x!-iterator ≡ specs.any specs.wrong_word now.items!.now }
+
+abbrev pub rules-any_fills_first {𝓁} : given.rules-any_fills_first-given {𝓁, _}
+rules-any_fills_first = record { loop-x! = λ now. specs.any specs.fills_first now.x!-iterator ≡ specs.any specs.fills_first now.items!.now }
+
+abbrev pub rules-any_writes {𝓁} : given.rules-any_writes-given {𝓁, _}
+rules-any_writes = record { loop-x! = λ now. specs.any specs.writes now.x!-iterator ≡ specs.any specs.writes now.items!.now }
+
+abbrev pub rules-any_option_writes {𝓁} : given.rules-any_option_writes-given {𝓁, _}
+rules-any_option_writes = record { loop-x! = λ now. specs.any specs.option_writes now.x!-iterator ≡ specs.any specs.option_writes now.items!.now }
+
+abbrev pub rules-any_wrong_arg {𝓁} : given.rules-any_wrong_arg-given {𝓁, _}
+rules-any_wrong_arg = record { loop-x! = λ now. specs.any specs.wrong_arg now.x!-iterator ≡ specs.any specs.wrong_arg now.items!.now }
+
+abbrev pub rules-any_wrong_option_arg {𝓁} : given.rules-any_wrong_option_arg-given {𝓁, _}
+rules-any_wrong_option_arg = record { loop-x! = λ now. specs.any specs.wrong_option_arg now.x!-iterator ≡ specs.any specs.wrong_option_arg now.items!.now }
+
+abbrev pub rules-any_wrong_part {𝓁} : given.rules-any_wrong_part-given {𝓁, _}
+rules-any_wrong_part = record { loop-x! = λ now. specs.any specs.wrong_part now.x!-iterator ≡ specs.any specs.wrong_part now.items!.now }
+
+abbrev pub rules-any_wrong_parts {𝓁} : given.rules-any_wrong_parts-given {𝓁, _}
+rules-any_wrong_parts = record { loop-x! = λ now. specs.any specs.wrong_parts now.x!-iterator ≡ specs.any specs.wrong_parts now.items!.now }
+
+abbrev pub rules-any_wrong_option_parts {𝓁} : given.rules-any_wrong_option_parts-given {𝓁, _}
+rules-any_wrong_option_parts = record { loop-x! = λ now. specs.any specs.wrong_option_parts now.x!-iterator ≡ specs.any specs.wrong_option_parts now.items!.now }
+
+abbrev pub rules-any_writes_without_effect {𝓁} : given.rules-any_writes_without_effect-given {𝓁, _}
+rules-any_writes_without_effect = record { loop-x! = λ now. specs.any specs.writes_without_effect now.x!-iterator ≡ specs.any specs.writes_without_effect now.items!.now }
+
+abbrev pub rules-any_no_text {𝓁} : given.rules-any_no_text-given {𝓁, _}
+rules-any_no_text = record { loop-x! = λ now. specs.any specs.is_no_text now.x!-iterator ≡ specs.any specs.is_no_text now.items!.now }
+
+abbrev pub rules-any_2 {𝓁} : given.rules-any_2-given {𝓁, _}
+rules-any_2 = record { loop-x! = λ now. specs.any specs.rule_2 now.x!-iterator ≡ specs.any specs.rule_2 now.items!.now }
+
+abbrev pub rules-any_3 {𝓁} : given.rules-any_3-given {𝓁, _}
+rules-any_3 = record { loop-x! = λ now. specs.any specs.rule_3 now.x!-iterator ≡ specs.any specs.rule_3 now.items!.now }
+
+abbrev pub rules-any_4 {𝓁} : given.rules-any_4-given {𝓁, _}
+rules-any_4 = record { loop-x! = λ now. specs.any specs.rule_4 now.x!-iterator ≡ specs.any specs.rule_4 now.items!.now }
+
+abbrev pub rules-any_5 {𝓁} : given.rules-any_5-given {𝓁, _}
+rules-any_5 = record { loop-x! = λ now. specs.any specs.rule_5 now.x!-iterator ≡ specs.any specs.rule_5 now.items!.now }
+
+abbrev pub rules-any_6 {𝓁} : given.rules-any_6-given {𝓁, _}
+rules-any_6 = record { loop-x! = λ now. specs.any specs.rule_6 now.x!-iterator ≡ specs.any specs.rule_6 now.items!.now }
+
+abbrev pub rules-any_7 {𝓁} : given.rules-any_7-given {𝓁, _}
+rules-any_7 = record { loop-x! = λ now. specs.any specs.rule_7 now.x!-iterator ≡ specs.any specs.rule_7 now.items!.now }
+
+abbrev pub rules-any_8 {𝓁} : given.rules-any_8-given {𝓁, _}
+rules-any_8 = record { loop-x! = λ now. specs.any specs.rule_8 now.x!-iterator ≡ specs.any specs.rule_8 now.items!.now }
+
+abbrev pub rules-any_9 {𝓁} : given.rules-any_9-given {𝓁, _}
+rules-any_9 = record { loop-x! = λ now. specs.any specs.rule_9 now.x!-iterator ≡ specs.any specs.rule_9 now.items!.now }
+
+abbrev pub rules-any_10 {𝓁} : given.rules-any_10-given {𝓁, _}
+rules-any_10 = record { loop-x! = λ now. specs.any specs.rule_10 now.x!-iterator ≡ specs.any specs.rule_10 now.items!.now }
+
+abbrev pub rules-any_11 {𝓁} : given.rules-any_11-given {𝓁, _}
+rules-any_11 = record { loop-x! = λ now. specs.any specs.rule_11 now.x!-iterator ≡ specs.any specs.rule_11 now.items!.now }
+
+abbrev pub rules-any_12 {𝓁} : given.rules-any_12-given {𝓁, _}
+rules-any_12 = record { loop-x! = λ now. specs.any specs.rule_12 now.x!-iterator ≡ specs.any specs.rule_12 now.items!.now }

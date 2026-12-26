@@ -1,0 +1,18 @@
+-- Reading a list item by item.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], ◌∷◌, refl, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core_decode.specs.Wire use Reader, Rest, items_from, then
+from std.Path use ap
+
+pub items_next : {A : Type 0} (item : Reader A) (items : List A) (count : ℕ) (rest : Rest)
+    → 0 < count
+    → items_from item items count rest
+      ≡ then (item rest) λ value rest. items_from item (items ++ [ value ]) (count - 1) rest
+items_next _ _ zero _ some = absurd (omega only some)
+items_next item items (suc count) rest _ =
+    ap (λ n. then (item rest) λ value rest. items_from item (items ++ [ value ]) n rest) omega
+
+pub items_done : {A : Type 0} (item : Reader A) (items : List A) (count : ℕ) (rest : Rest)
+    → count ≤ 0 → items_from item items count rest ≡ Some (items, rest)
+items_done _ _ zero _ _ = refl
+items_done _ _ (suc _) _ none = absurd (omega only none)

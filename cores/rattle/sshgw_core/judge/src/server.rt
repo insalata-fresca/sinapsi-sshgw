@@ -1,0 +1,234 @@
+//! The directory (section 8.2), the path arguments (section 8.3) and the stages that write (section 8.4).
+
+use crate::*;
+use core_checks::{effect, is_target, recurses};
+use core_request::Server;
+use core_types::bytes::{contains, has, same, starts_with};
+use core_types::{Argument, Link, PATH, Reading, TARGET, WRITE};
+use gate_path::{Policy, app, clean, denied, eval, hidden, is_parent, join_path, split};
+use gate_split::has_control;
+
+/// A byte that a shell could read as something else than itself
+fn is_shell_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_shell_byte b }
+{
+    contains(b, b" ;&|$`\"'<>(){}[]*?~\\!#")
+}
+
+fn has_shell_byte(directory: &[u8]) -> bool
+    ensures { result ≡ specs.any specs.is_shell_byte directory.now }
+{
+    for &b in directory {
+        if is_shell_byte(b) {
+            return true;
+        }
+    }
+    false
+}
+
+/// It isn't UTF-8, or holds a control character.
+fn is_unclean_text(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_unclean_text text.now }
+{
+    match gate_text::decode(text) {
+        None => true,
+        Some(scalars) => has_control(&scalars),
+    }
+}
+
+fn is_bad_directory(directory: &[u8]) -> bool
+    ensures { result ≡ specs.is_bad_directory directory.now }
+{
+    !starts_with(b'/', directory)
+        || is_unclean_text(directory)
+        || !same(&clean(directory), directory)
+        || has_shell_byte(directory)
+}
+
+/// Why no command may run in this directory
+pub fn directory_problem(directory: &[u8], server: &Server, policy: &Policy) -> Option<Stop>
+    ensures { result ≡ specs.directory_problem directory.now server.now policy.now }
+{
+    if directory.len() == 0 {
+        return None;
+    }
+    if is_bad_directory(directory) {
+        return Some(stop(UNKNOWN, BAD_DIRECTORY, 0, NOTHING));
+    }
+    if denied(directory, &server.words) {
+        return Some(stop(FORBIDDEN, SERVER_WORD, 0, NOTHING));
+    }
+    if hidden(directory, policy) {
+        return Some(stop(SECRET, DIRECTORY_REFUSED, 0, NOTHING));
+    }
+    None
+}
+
+// ---- 8.3
+
+/// A path argument whose value isn't `-`
+fn is_judged(a: &Argument<'_>) -> bool
+    ensures { result ≡ specs.is_judged a.now }
+{
+    a.kind == PATH && !same(a.value, &[b'-'])
+}
+
+/// Step 1: the path from the root, if it is known
+fn full_path(v: &[u8], directory: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.full_path v.now directory.now }
+{
+    if starts_with(b'/', v) {
+        return Some(v.to_vec());
+    }
+    if directory.len() > 0 {
+        return Some(join_path(directory, v));
+    }
+    None
+}
+
+/// Some part between slashes is `..`.
+fn climbs(v: &[u8]) -> bool
+    ensures { result ≡ specs.climbs v.now }
+{
+    for part in &split(v) {
+        if is_parent(part) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Step 3, for an argument at which a walk starts. `c` is its canonical path.
+fn may_walk(a: &Argument<'_>, c: &[u8], policy: &Policy) -> bool
+    ensures { result ≡ specs.may_walk a.now c.now policy.now }
+{
+    if !starts_with(b'/', a.value) || climbs(a.value) {
+        return false;
+    }
+    let key = gate_text::key(c);
+    if has(a.flags, WRITE) { policy.write_walk.any(&key) } else { policy.walk.any(&key) }
+}
+
+/// Steps 3 and 4
+fn place_problem(a: &Argument<'_>, c: &[u8], walks: bool, server: &Server, policy: &Policy) -> Option<Stop>
+    ensures { result ≡ specs.place_problem a.now c.now walks server.now policy.now }
+{
+    if walks && has(a.flags, TARGET) && !may_walk(a, c, policy) {
+        return Some(stop(SECRET, WALK_REFUSED, 0, a.word));
+    }
+    if has(a.flags, WRITE) && !app(a.value, &server.roots, policy) {
+        return Some(stop(FORBIDDEN, WRITE_REFUSED, 0, a.word));
+    }
+    None
+}
+
+/// All four steps for one argument
+fn path_problem(a: &Argument<'_>, walks: bool, directory: &[u8], server: &Server, policy: &Policy) -> Option<Stop>
+    ensures { result ≡ specs.path_problem a.now walks directory.now server.now policy.now }
+{
+    match full_path(a.value, directory) {
+        None => {
+            if !policy.allow.is_empty() {
+                return Some(stop(SECRET, PATH_RELATIVE, 0, a.word));
+            }
+            place_problem(a, &[], walks, server, policy)
+        }
+        Some(p) => {
+            let (verdict, c) = eval(&p, policy);
+            if verdict != 0 {
+                return Some(stop(SECRET, PATH_REFUSED, verdict, a.word));
+            }
+            place_problem(a, &c, walks, server, policy)
+        }
+    }
+}
+
+/// The first problem of a path argument
+pub fn paths_problem(
+    arguments: &[Argument<'_>],
+    walks: bool,
+    directory: &[u8],
+    server: &Server,
+    policy: &Policy,
+) -> Option<Stop>
+    ensures { result ≡ specs.paths_problem arguments.now walks directory.now server.now policy.now }
+{
+    for a in arguments {
+        if is_judged(a) {
+            if let Some(problem) = path_problem(a, walks, directory, server, policy) {
+                return Some(problem);
+            }
+        }
+    }
+    None
+}
+
+// ---- 8.4
+
+/// The path of the last node of the chain
+pub fn leaf_path<'a>(chain: &[Link<'a>]) -> &'a [Vec<u8>]
+    ensures { result.now ≡ specs.leaf_path chain.now }
+{
+    match chain.last() {
+        None => &[],
+        Some(leaf) => leaf.path,
+    }
+}
+
+/// `entry` equals `path` or is the beginning of it, word by word.
+fn is_beginning(entry: &[Vec<u8>], path: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_beginning entry.now path.now }
+{
+    let mut rest = path;
+    for x in entry {
+        let Some((y, more)) = rest.split_first() else { return false };
+        if !same(x, y) {
+            return false;
+        }
+        rest = more;
+    }
+    true
+}
+
+fn is_listed(path: &[Vec<u8>], writes: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.any (λ entry. specs.is_beginning entry path.now) writes.now }
+{
+    for entry in writes {
+        if is_beginning(entry, path) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `count` is the number of stages of the command.
+pub fn write_problem(reading: &Reading<'_>, count: usize, directory: &[u8], server: &Server) -> Option<Stop>
+    ensures { result ≡ specs.write_problem reading.now count directory.now server.now }
+{
+    if effect(reading) == 0 {
+        return None;
+    }
+    if server.only && !is_listed(leaf_path(&reading.chain), &server.writes) {
+        return Some(stop(FORBIDDEN, WRITE_NOT_LISTED, 0, NOTHING));
+    }
+    if directory.len() > 0 && count != 1 {
+        return Some(stop(FORBIDDEN, WRITE_IN_DIRECTORY, 0, NOTHING));
+    }
+    None
+}
+
+/// Section 8.3, then section 8.4
+pub fn server_problem(
+    reading: &Reading<'_>,
+    count: usize,
+    directory: &[u8],
+    server: &Server,
+    policy: &Policy,
+) -> Option<Stop>
+    ensures { result ≡ specs.server_problem reading.now count directory.now server.now policy.now }
+{
+    if let Some(problem) = paths_problem(&reading.arguments, recurses(reading), directory, server, policy) {
+        return Some(problem);
+    }
+    write_problem(reading, count, directory, server)
+}

@@ -12,10 +12,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/gate"
-	"github.com/insalata-fresca/sinapsi-sshgw/internal/protocol"
-	"github.com/insalata-fresca/sinapsi-sshgw/rules"
+	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
 // A stateless MCP hop only knows its TCP peer. Never trust a forwarded
@@ -51,7 +48,7 @@ var credential = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*=|'[^']{9}|"[^"]{9}|pa
 // Suppress the entire suffix, including split/quoted values and malformed
 // commands. Never interpolate arguments into the reason.
 func auditCommand(command string) string {
-	if summary, ok := gate.ContentSummary(command); ok {
+	if summary, ok := ContentSummary(command); ok {
 		command = summary
 	}
 	if loc := credential.FindStringIndex(command); loc != nil {
@@ -64,7 +61,7 @@ func auditCommand(command string) string {
 // that carries content stays visible.
 func auditText(command string) string {
 	logged := auditCommand(command)
-	if _, content := gate.ContentSummary(command); !content {
+	if _, content := ContentSummary(command); !content {
 		logged = hideCommand(logged, command)
 	}
 	return logged
@@ -169,14 +166,19 @@ func (t *Tools) SetWritePublisher(p *Publisher) {
 	}
 }
 
-func newWriteEvent(target target, args arguments, caller, command string) writeEvent {
+func newWriteEvent(target target, args arguments, caller, command string, e DecisionEvent) writeEvent {
 	start := time.Now()
 	raw := stringValue(firstValue(args.text["cmdString"], args.text["command"], args.text["cmd"]))
 	event := writeEvent{start, target.entry.Name, object{
-		"rules_sha256": rules.Checksum, "id": uuid(), "peer": caller, "cmd_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
+		"rules_sha256": e.TableID, "id": uuid(), "peer": caller, "cmd_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
 		"ts": start.UTC().Format(time.RFC3339Nano), "caller": caller, "target": target.entry.Name,
 		"command": auditText(command),
 	}}
+	e.fields(event.data)
+	if e.Command == decisionUnavailable {
+		event.data["command"] = decisionUnavailable
+	}
+	event.data["revision"] = target.revision
 	if args.callerHint != "" {
 		event.data["caller_hint"] = args.callerHint
 		event.data["caller_hint_trust"] = "unverified"
@@ -184,63 +186,57 @@ func newWriteEvent(target target, args arguments, caller, command string) writeE
 	return event
 }
 
-func (t *Tools) markCoreRefusal(e writeEvent, command string, cause error) {
-	e.data["command"] = auditText(command)
-	if t.decider.Health() != nil {
-		e.data["command"] = decisionUnavailable
-	}
-	if digest := core.QuestionSHA256(cause); digest != "" {
-		e.data["question_sha256"] = digest
-	}
-}
-
-func (t *Tools) executeWrite(ctx context.Context, target target, args arguments, caller, correlation, command string, files []protocol.ChangedPath, admit func() error) (any, error) {
-	event := newWriteEvent(target, args, caller, command)
+func (t *Tools) executeWrite(ctx context.Context, s target, args arguments, caller, correlation string, d decision, admit func() error) (any, error) {
+	q := d.q
+	event := newWriteEvent(s, args, caller, q.Command, t.event(s, d, q.Command, correlation, ""))
 	reserved := false
-	var reason string
+	reason := "write interrupted"
 	defer func() { t.publisher.finishWrite(event, reserved, reason) }()
+	reject := func(msg string) (any, error) {
+		reason = msg
+		log.Printf("gateway refusal server=%q reason=%s", s.entry.Name, reason)
+		return failure(reason), nil
+	}
 	if err := admit(); err != nil {
 		reason = "command admission failed"
 		return nil, err
 	}
-	audited := event.data["command"]
-	// Intent is published before parent verification. Keep the command
-	// private until all comparisons for this write have succeeded.
-	if len(files) != 0 && t.decider.Comparing(protocol.OpParents) {
-		event.data["command"] = "[decision pending]"
+	for _, check := range d.Checks {
+		parent, err := t.ssh.ResolveWriteParent(ctx, s.entry, check.Path, check.Folder, args.number["timeout"])
+		if err != nil {
+			return reject("file mutation parent verification failed")
+		}
+		question := s.question(v.Parent, t.rules.TableID)
+		question.File, question.Parent = check.Path, parent
+		answer := t.ask(ctx, s, question)
+		if answer.Decision != v.Allow {
+			e := t.event(s, answer, q.Command, correlation, "")
+			e.fields(event.data)
+			if answer.err != nil {
+				event.data["command"] = decisionUnavailable
+			}
+			if t.emit != nil {
+				t.emit(e)
+			}
+			reason = answer.reason()
+			return answer.refusal(), nil
+		}
+	}
+	if err := t.authorizeWrite(s, d, event.data); err != nil {
+		return reject("approval ticket unavailable")
 	}
 	if !t.publisher.beginWrite(ctx, event) {
-		reason = "write audit unavailable"
-		return failure(reason), nil
+		return reject("write audit unavailable")
 	}
 	reserved = true
-	policy := target.writePolicy()
-	for _, file := range files {
-		parent, err := t.ssh.ResolveWriteParent(ctx, target.entry, file.Path, file.AllowDirectory, args.number["timeout"])
-		if err == nil {
-			check := t.decider.Parent(ctx, file.Path, parent, policy)
-			if check.Err != nil {
-				reason = check.Err.Error()
-				t.markCoreRefusal(event, command, check.Err)
-				t.emitCoreRefusal(target, command, correlation, reason, check.Err)
-				return failure(reason), nil
-			}
-			if check.Allowed {
-				continue
-			}
-		}
-		reason = "file mutation parent verification failed"
-		return failure(reason), nil
-	}
-	event.data["command"] = audited
 	event.data["phase"] = "completion"
-	event.data["bytes_out"] = 0
 	event.data["decision"] = "allow"
 	event.data["exit_code"] = -1
-	r, err := t.ssh.Execute(ctx, target.entry, command, args.number["timeout"], stringValue(args.text["directory"]))
+	r, err := t.ssh.Execute(ctx, s.entry, q.Command, args.number["timeout"], q.Directory)
+	reason = ""
 	if err == nil {
 		event.data["exit_code"] = r.ExitCode
 	}
 	event.data["bytes_out"] = len(r.Stdout) + len(r.Stderr)
-	return target.commandResult(r, err)
+	return s.commandResult(r, err)
 }
