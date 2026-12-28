@@ -1,0 +1,144 @@
+namespace core
+
+// Spans point into the immutable request. No UTF-8 conversion, even for names.
+@derive(Copy)
+priv struct Span { pub lo: u64, pub hi: u64 }
+
+priv struct Arg {
+    pub kind: u8,
+    pub target: bool,
+    pub seps: Span,
+    pub words: Vec<Span>,
+}
+
+@derive(Copy)
+priv struct Opt {
+    pub name: Span,
+    pub mode: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub arg: u64,
+}
+
+priv struct Node {
+    pub path: Vec<Span>,
+    pub group: bool,
+    pub effect: u8,
+    pub flags: u8,
+    pub low: u64,
+    pub high: u64,
+    pub slots: Vec<u64>,
+    pub opts: Vec<Opt>,
+}
+
+priv struct Request {
+    pub dirs: Vec<Span>,
+    pub nodes: Vec<Node>,
+    pub args: Vec<Arg>,
+    pub stages: Vec<Vec<Span>>,
+}
+
+// Accumulate limits without stopping. Even after crossing one, require every
+// byte and reject invalid tags. Grow lists only for items actually decoded.
+@derive(Copy)
+priv struct Cursor {
+    pub at: u64 = 1,
+    pub over: bool = false,
+    pub options: u64 = 0,
+    pub choices: u64 = 0,
+    pub tokens: u64 = 0,
+    pub size: u64 = 0,
+}
+
+priv fn byte(d: [u8], mut c: Cursor, cap: u8) -> u8 fails { std.Malformed } {
+    if c.at >= d.len() || d[c.at] > cap { fail std.Malformed { at: c.at } }
+    let v = d[c.at]
+    c.at += 1
+    v
+}
+
+priv fn count(d: [u8], mut c: Cursor, cap: u64) -> u64 fails { std.Malformed } {
+    if c.at + 2 > d.len() { fail std.Malformed { at: c.at } }
+    let n = d[c.at].to_u64() * 256 + d[c.at + 1].to_u64()
+    c.at += 2
+    if n > cap { c.over = true }
+    n
+}
+
+priv fn raw(d: [u8], mut c: Cursor, cap: u64) -> Span fails { std.Malformed } {
+    let n = count(d, mut c, cap)?
+    let start = c.at
+    if start + n > d.len() { fail std.Malformed { at: c.at } }
+    c.at += n
+    Span { lo: start, hi: c.at }
+}
+
+priv fn strings(d: [u8], mut c: Cursor, cap: u64, width: u64) -> Vec<Span> fails { std.Malformed } {
+    let n = count(d, mut c, cap)?
+    let items: Vec<Span> = []
+    for i in 0..n {
+        items.push(raw(d, mut c, width)?)
+    }
+    items
+}
+
+priv fn argument(d: [u8], mut c: Cursor, mut args: Vec<Arg>) -> u64 fails { std.Malformed } {
+    let kind = byte(d, mut c, 6)?
+    if kind == 0 { fail std.Malformed { at: c.at } }
+    let flags = byte(d, mut c, 1)?
+    let seps = raw(d, mut c, 4)?
+    let words = strings(d, mut c, 64, 64)?
+    c.choices += words.len()
+    let index = args.len()
+    args.push(Arg { kind, target: flags == 1, seps, words: move words })
+    index
+}
+
+priv fn read_node(d: [u8], mut c: Cursor, mut args: Vec<Arg>) -> Node fails { std.Malformed } {
+    let path = strings(d, mut c, 4, 64)?
+    if path.is_empty() { fail std.Malformed { at: c.at } }
+    let kind = byte(d, mut c, 1)?
+    let effect = byte(d, mut c, 3)?
+    let flags = byte(d, mut c, 255)?
+    let low = count(d, mut c, 65535)?
+    let high = count(d, mut c, 65535)?
+    let slots: Vec<u64> = []
+    let ns = count(d, mut c, 4)?
+    for i in 0..ns {
+        slots.push(argument(d, mut c, mut args)?)
+    }
+    let opts: Vec<Opt> = []
+    let no = count(d, mut c, 128)?
+    c.options += no
+    for i in 0..no {
+        let name = raw(d, mut c, 64)?
+        let mode = byte(d, mut c, 4)?
+        let level = byte(d, mut c, 3)?
+        let bits = byte(d, mut c, 63)?
+        let arg: u64 = if mode == 0 { 0 } else { argument(d, mut c, mut args)? }
+        opts.push(Opt { name, mode, effect: level, flags: bits, arg })
+    }
+    Node { path: move path, group: kind == 1, effect, flags, low, high, slots: move slots, opts: move opts }
+}
+
+priv fn decode(d: [u8], mut c: Cursor) -> Request fails { std.Malformed } {
+    let dirs = strings(d, mut c, 8, 256)?
+    let nodes: Vec<Node> = []
+    let args: Vec<Arg> = []
+    let nn = count(d, mut c, 512)?
+    for i in 0..nn {
+        nodes.push(read_node(d, mut c, mut args)?)
+    }
+    let stages: Vec<Vec<Span>> = []
+    let ns = count(d, mut c, 16)?
+    for i in 0..ns {
+        let t = strings(d, mut c, 512, 4096)?
+        if t.is_empty() { fail std.Malformed { at: c.at } }
+        c.tokens += t.len()
+        for w in t { c.size += w.hi - w.lo }
+        stages.push(move t)
+    }
+    if c.at != d.len() { fail std.Malformed { at: c.at } }
+    if c.options > 4096 || c.choices > 2048 || c.tokens > 512 || c.size > 24576 { c.over = true }
+    Request { dirs: move dirs, nodes: move nodes, args: move args, stages: move stages }
+}

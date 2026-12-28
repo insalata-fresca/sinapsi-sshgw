@@ -1,0 +1,165 @@
+-- When a question is too large (section 7.4), and when a table is bad (section 3.2).
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌,
+    ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.specs.Bytes use
+    all_of, contains, has, is_alnum, is_empty, is_name_byte, is_path_word_byte, is_visible, listed, same
+from Rattle.commands.types use table-Arg as Arg, table-Node as Node, table-Opt as Opt, table-Table as Table, wire-Question as Question
+
+abbrev pub all : {A : Type 0} → (A → Bool) → List A → Bool
+all _ [] = true
+all test (x ∷ rest) = test x && all test rest
+
+abbrev pub sum : {A : Type 0} → (A → ℕ) → List A → ℕ
+sum _ [] = 0
+sum size (x ∷ rest) = size x + sum size rest
+
+-- What is left of a budget after `count`, if it is enough.
+abbrev pub spend : ℕ → ℕ → Option ℕ
+spend budget count = cond (leb count budget) (Some (budget - count)) None
+
+-- ---- Limits
+
+-- Each string has at most `size` bytes.
+abbrev pub each_within : ℕ → List (List ℕ) → Bool
+each_within size = all λ s. leb (length s) size
+
+unfoldable pub arg_within : Arg → Bool
+arg_within arg = leb (length arg.seps) 4 && (leb (length arg.words) 64 && each_within 64 arg.words)
+
+unfoldable pub option_within : Opt → Bool
+option_within o = leb (length o.name) 64 && arg_within o.arg
+
+unfoldable pub node_within : Node → Bool
+node_within node =
+    leb (length node.path) 4 && (each_within 64 node.path
+    && (leb (length node.slots) 4 && (all arg_within node.slots
+    && (leb (length node.options) 128 && all option_within node.options))))
+
+-- How many strings the `words` lists of a node hold.
+abbrev pub words_of_slots : List Arg → ℕ
+words_of_slots = sum λ arg. length arg.words
+
+abbrev pub words_of_options : List Opt → ℕ
+words_of_options = sum λ o. length o.arg.words
+
+abbrev pub words_of : Node → ℕ
+words_of node = words_of_slots node.slots + words_of_options node.options
+
+unfoldable pub within : Question → Bool
+within question =
+    let table = question.table in
+    leb (length table.dirs) 8 && (each_within 256 table.dirs
+    && (leb (length table.nodes) 512 && (all node_within table.nodes
+    && (leb (sum (λ node. length node.options) table.nodes) 4096
+    && (leb (sum words_of table.nodes) 2048
+    && (leb (length question.stages) 16
+    && (leb (sum length question.stages) 512
+    && (all (each_within 4096) question.stages
+    && leb (sum (sum length) question.stages) 24576))))))))
+
+-- ---- Bad tables
+
+-- A part of a directory between two `/`.
+abbrev pub good_part : List ℕ → Bool
+good_part part = not (is_empty part) && (not (same part [ 46 ]) && not (same part [ 46, 46 ]))
+
+-- The parts of a directory: `part` is the start of the current one, before the bytes that are left.
+abbrev pub good_parts : List ℕ → List ℕ → Bool
+good_parts part [] = good_part part
+good_parts part (c ∷ rest) =
+    cond (eqb c 47) (good_part part && good_parts [] rest) (good_parts (part ++ [ c ]) rest)
+
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with _ [] = false
+starts_with c (first ∷ _) = eqb first c
+
+abbrev pub after_first : List ℕ → List ℕ
+after_first [] = []
+after_first (_ ∷ rest) = rest
+
+unfoldable pub good_dir : List ℕ → Bool
+good_dir dir =
+    all_of is_visible dir
+    && (same dir [ 47 ] || (starts_with 47 dir && good_parts [] (after_first dir)))
+
+unfoldable pub good_path_word : List ℕ → Bool
+good_path_word w = not (is_empty w) && (not (starts_with 45 w) && all_of is_path_word_byte w)
+
+-- 1 to 62 bytes of `A-Z a-z 0-9 . _ -`
+abbrev pub good_letters : List ℕ → Bool
+good_letters name = leb 1 (length name) && (leb (length name) 62 && all_of is_name_byte name)
+
+abbrev pub starts_alnum : List ℕ → Bool
+starts_alnum [] = false
+starts_alnum (first ∷ _) = is_alnum first
+
+-- `name` is what follows the first dash.
+unfoldable pub good_name : (word_style : Bool) → List ℕ → Bool
+good_name _ [] = false
+good_name word_style (dash ∷ name) =
+    eqb dash 45
+    && cond (starts_with 45 name)
+      (good_letters (after_first name) && not (starts_with 45 (after_first name)))
+      (starts_alnum name && (eqb (length name) 1 || (word_style && good_letters name)))
+
+-- The kinds are 1 PATH, 2 NUMBER, 3 WORD, 4 HOST, 5 URL and 6 TEXT, and flag 1 is `TARGET`.
+unfoldable pub good_arg : Arg → Bool
+good_arg arg =
+    (not (has arg.flags 1) || eqb arg.kind 1)
+    && ((eqb (length arg.words) 0 || (eqb arg.kind 3 || eqb arg.kind 5)) && not (listed [] arg.words))
+
+abbrev pub same_path : List (List ℕ) → List (List ℕ) → Bool
+same_path [] [] = true
+same_path [] (_ ∷ _) = false
+same_path (_ ∷ _) [] = false
+same_path (x ∷ xs) (y ∷ ys) = same x y && same_path xs ys
+
+-- The node with this path, and the option with this name. In a table that isn't bad there is at most one.
+abbrev pub find_node : List (List ℕ) → List Node → Option (RefValue Node)
+find_node _ [] = None
+find_node path (node ∷ rest) = cond (same_path node.path path) (Some (record { now = node })) (find_node path rest)
+
+abbrev pub find_option : List ℕ → List Opt → Option (RefValue Opt)
+find_option _ [] = None
+find_option name (o ∷ rest) = cond (same o.name name) (Some (record { now = o })) (find_option name rest)
+
+abbrev pub is_none : {A : Type 0} → Option A → Bool
+is_none None = true
+is_none (Some _) = false
+
+abbrev pub distinct_paths : List Node → Bool
+distinct_paths [] = true
+distinct_paths (node ∷ rest) = is_none (find_node node.path rest) && distinct_paths rest
+
+abbrev pub distinct_names : List Opt → Bool
+distinct_names [] = true
+distinct_names (o ∷ rest) = is_none (find_option o.name rest) && distinct_names rest
+
+-- Option flag 32 is `FILLS_FIRST`.
+abbrev pub fills_first : List Opt → Bool
+fills_first [] = false
+fills_first (o ∷ rest) = has o.flags 32 || fills_first rest
+
+-- Rules 5 (`LEAF`, kind 0) and 6 (`GROUP`, kind 1).
+unfoldable pub good_counts : Node → Bool
+good_counts node =
+    let slots = length node.slots in
+    cond (eqb node.kind 0)
+      (leb node.min node.max && (leb node.max 512
+        && (cond (eqb slots 0) (eqb node.max 0) (not (eqb node.max 0))
+        && (leb 2 slots || not (fills_first node.options)))))
+      (eqb node.min 0 && (eqb node.max 0 && (eqb slots 0 && not (fills_first node.options))))
+
+unfoldable pub good_option : (word_style : Bool) → Opt → Bool
+good_option word_style o = good_name word_style o.name && good_arg o.arg
+
+-- Node flag 4 is `WORD_STYLE`.
+unfoldable pub good_node : Node → Bool
+good_node node =
+    all good_path_word node.path && (good_counts node && (all good_arg node.slots
+    && (all (good_option (has node.flags 4)) node.options && distinct_names node.options)))
+
+unfoldable pub good_table : Table → Bool
+good_table table = all good_dir table.dirs && (all good_node table.nodes && distinct_paths table.nodes)

@@ -1,0 +1,1147 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, leb, length,
+    ltb, max, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.wire.types use Arg, Node, Opt, StageEntry, Table
+from Rattle.wire.specs use ValidNode, ValidStage, ValidTable, eq_bytes, eq_path
+from Rattle.eval.types use ArgRef, Cand, WalkState
+from Rattle.eval.specs use
+    all_cands_spec, any_bytes, arg_cands_spec, arg_fits_spec, find_url_sep_from, is_single_dash_b,
+    lookup_arg, lower_prefix, mark_paths_spec
+from Rattle.eval.specs.P4 use
+    SubArg, SubNode, SubOpt, SubTable, check_reading_spec, eval_non_unknown, find_first_eq_from,
+    find_last_slash_from, find_node_by_path, find_opt_by_name, get_bool, has_target_spec,
+    is_double_dash_b, is_opt_like_b, merge_args_fuel, merge_args_spec, ops_check_spec,
+    parse_cluster_from, parse_long_spec, rec_node_state, rec_opt_state, rep_false, set_true,
+    take_sep_spec, verb_dir_matches_b, walk_fuel
+from Rattle.eval.crate.proofs.Lemmas use
+    bool_cases, eq_bytes_refl, eq_bytes_sound, get_elem_exists, get_elem_lt, get_elem_nil,
+    nat_trichotomy
+from native.List use get_elem?, lengths, take
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub get_elem_ge_none : {A : Type 0} (xs : List A) (i : ℕ) → length xs ≤ i → get_elem? xs i ≡ None
+get_elem_ge_none [] zero _ = refl
+get_elem_ge_none [] (suc _) _ = refl
+get_elem_ge_none (_ ∷ _) zero h = absurd (omega h)
+get_elem_ge_none (_ ∷ xs) (suc i) h = get_elem_ge_none xs i (omega h)
+
+pub parse_long_delta_pos :
+    (t : Table) (ni : ℕ) (words : List (List ℕ)) (i : ℕ)
+    (u u1 : List Bool) (st st1 : WalkState) (oa oa1 : List ArgRef) (d : ℕ) →
+    parse_long_spec t ni words i u st oa ≡ Some (d, u1, st1, oa1) → 1 ≤ d
+parse_long_delta_pos t ni words i u u1 st st1 oa oa1 d h =
+    elim (get_elem? t.nodes ni) as (λ mn. (get_elem? t.nodes ni ≡ mn) → 1 ≤ d) [
+      | None ↦ λ hmn. absurd (grind (hmn, h))
+      | Some nd ↦ λ hmn. elim (get_elem? words i) as (λ mw. (get_elem? words i ≡ mw) → 1 ≤ d) [
+          | None ↦ λ hmw. absurd (grind (hmn, hmw, h))
+          | Some w ↦ λ hmw.
+              let eq = find_first_eq_from w 0 in
+              let nm : List ℕ = elim eq [ | Some ep ↦ take ep w | None ↦ w ] in
+              elim (find_opt_by_name nd.options nm 0) as (λ mo. (find_opt_by_name nd.options nm 0 ≡ mo) → 1 ≤ d) [
+                | None ↦ λ hmo. absurd (grind (hmn, hmw, hmo, h))
+                | Some oi ↦ λ hmo. elim (get_elem? nd.options oi) as (λ moo. (get_elem? nd.options oi ≡ moo) → 1 ≤ d) [
+                    | None ↦ λ hmoo. absurd (grind (hmn, hmw, hmo, hmoo, h))
+                    | Some o ↦ λ hmoo.
+                        elim (bool_cases (get_bool u oi && eqb (bit_and o.flags 1) 0)) [
+                          | inl ht ↦ absurd (grind (hmn, hmw, hmo, hmoo, ht, h))
+                          | inr hf ↦ elim eq as (λ meq. (find_first_eq_from w 0 ≡ meq) → 1 ≤ d) [
+                              | Some ep ↦ λ hmeq.
+                                  elim (bool_cases (eqb o.mode 0 || eqb o.mode 2)) [
+                                    | inl hm ↦ absurd (grind (hmn, hmw, hmeq, hmo, hmoo, hf, hm, h))
+                                    | inr hnm ↦ elim o.arg as (λ ma. (o.arg ≡ ma) → 1 ≤ d) [
+                                        | None ↦ λ hma. absurd (grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hma, h))
+                                        | Some arg ↦ λ hma. elim (bool_cases (arg_fits_spec (drop (ep + 1) w) arg nd.flags)) [
+                                            | inl hfit ↦ grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hma, hfit, h)
+                                            | inr hnf ↦ absurd (grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hma, hnf, h))
+                                          ]
+                                      ] refl
+                                  ]
+                              | None ↦ λ hmeq.
+                                  elim (bool_cases (eqb o.mode 0 || eqb o.mode 4)) [
+                                    | inl hm ↦ grind (hmn, hmw, hmeq, hmo, hmoo, hf, hm, h)
+                                    | inr hnm ↦ elim (bool_cases (eqb o.mode 1)) [
+                                        | inl hm1 ↦ absurd (grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hm1, h))
+                                        | inr hnm1 ↦ elim (take_sep_spec t ni oi words i oa) as (λ mts. (take_sep_spec t ni oi words i oa ≡ mts) → 1 ≤ d) [
+                                            | None ↦ λ hts. absurd (grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hnm1, hts, h))
+                                            | Some _ ↦ λ hts. grind (hmn, hmw, hmeq, hmo, hmoo, hf, hnm, hnm1, hts, h)
+                                          ] refl
+                                      ]
+                                  ]
+                            ] refl
+                        ]
+                  ] refl
+              ] refl
+        ] refl
+    ] refl
+
+pub parse_cluster_delta_pos :
+    (t : Table) (ni : ℕ) (words : List (List ℕ)) (i j : ℕ) (rem : List ℕ)
+    (u u1 : List Bool) (st st1 : WalkState) (oa oa1 : List ArgRef) (d : ℕ) →
+    parse_cluster_from t ni words i j rem u st oa ≡ Some (d, u1, st1, oa1) → 1 ≤ d
+parse_cluster_delta_pos _ _ _ _ _ [] _ _ _ _ _ _ _ h = grind h
+parse_cluster_delta_pos t ni words i j (ch ∷ rest) u u1 st st1 oa oa1 d h =
+    elim (get_elem? t.nodes ni) as (λ mn. (get_elem? t.nodes ni ≡ mn) → 1 ≤ d) [
+      | None ↦ λ hmn. absurd (grind (hmn, h))
+      | Some nd ↦ λ hmn. elim (find_opt_by_name nd.options (45 ∷ ch ∷ []) 0) as (λ mo. (find_opt_by_name nd.options (45 ∷ ch ∷ []) 0 ≡ mo) → 1 ≤ d) [
+          | None ↦ λ hmo. absurd (grind (hmn, hmo, h))
+          | Some oi ↦ λ hmo. elim (get_elem? nd.options oi) as (λ moo. (get_elem? nd.options oi ≡ moo) → 1 ≤ d) [
+              | None ↦ λ hmoo. absurd (grind (hmn, hmo, hmoo, h))
+              | Some o ↦ λ hmoo. elim (bool_cases (get_bool u oi && eqb (bit_and o.flags 1) 0)) [
+                  | inl ht ↦ absurd (grind (hmn, hmo, hmoo, ht, h))
+                  | inr hf ↦ elim (bool_cases (eqb o.mode 0)) [
+                      | inl hm0 ↦ parse_cluster_delta_pos t ni words i (suc j) rest (set_true u oi) u1 (rec_opt_state st o i) st1 oa oa1 d (grind (hmn, hmo, hmoo, hf, hm0, h))
+                      | inr hnm0 ↦ elim rest as (λ r. (rest ≡ r) → 1 ≤ d) [
+                          | [] ↦ λ hr. elim (bool_cases (eqb o.mode 4)) [
+                              | inl hm4 ↦ grind (hmn, hmo, hmoo, hf, hnm0, hr, hm4, h)
+                              | inr hnm4 ↦ elim (bool_cases (eqb o.mode 1)) [
+                                  | inl hm1 ↦ absurd (grind (hmn, hmo, hmoo, hf, hnm0, hr, hnm4, hm1, h))
+                                  | inr hnm1 ↦ elim (take_sep_spec t ni oi words i oa) as (λ mts. (take_sep_spec t ni oi words i oa ≡ mts) → 1 ≤ d) [
+                                      | None ↦ λ hts. absurd (grind (hmn, hmo, hmoo, hf, hnm0, hr, hnm4, hnm1, hts, h))
+                                      | Some _ ↦ λ hts. grind (hmn, hmo, hmoo, hf, hnm0, hr, hnm4, hnm1, hts, h)
+                                    ] refl
+                                ]
+                            ]
+                          | r0 ∷ rtail ↦ λ hr. elim (bool_cases (eqb o.mode 2 || eqb r0 61)) [
+                              | inl hvf ↦ absurd (grind (hmn, hmo, hmoo, hf, hnm0, hr, hvf, h))
+                              | inr hnvf ↦ elim o.arg as (λ ma. (o.arg ≡ ma) → 1 ≤ d) [
+                                  | None ↦ λ hma. absurd (grind (hmn, hmo, hmoo, hf, hnm0, hr, hnvf, hma, h))
+                                  | Some arg ↦ λ hma. elim (bool_cases (arg_fits_spec (r0 ∷ rtail) arg nd.flags)) [
+                                      | inl hfit ↦ grind (hmn, hmo, hmoo, hf, hnm0, hr, hnvf, hma, hfit, h)
+                                      | inr hnf ↦ absurd (grind (hmn, hmo, hmoo, hf, hnm0, hr, hnvf, hma, hnf, h))
+                                    ]
+                                ] refl
+                            ]
+                        ] refl
+                    ]
+                ]
+            ] refl
+        ] refl
+    ] refl
+
+pub walk_fuel_extra :
+    (f : ℕ) (t : Table) (words : List (List ℕ)) (i ni : ℕ)
+    (u : List Bool) (st : WalkState) (ended : Bool) (ops : List ℕ) (oa : List ArgRef) →
+    length words - i ≤ f →
+    walk_fuel (suc f) t words i ni u st ended ops oa
+    ≡ walk_fuel f t words i ni u st ended ops oa
+walk_fuel_extra zero t words i ni u st ended ops oa hle =
+    let hge : leb (length words) i ≡ true = grind hle in
+    grind hge
+walk_fuel_extra (suc f) t words i ni u st ended ops oa hle =
+    elim (bool_cases (leb (length words) i)) [
+      | inl hge ↦ grind hge
+      | inr hlt ↦ elim (get_elem? words i) as (λ mw. (get_elem? words i ≡ mw) →
+          walk_fuel (suc (suc f)) t words i ni u st ended ops oa
+          ≡ walk_fuel (suc f) t words i ni u st ended ops oa) [
+          | None ↦ λ hw. grind (hlt, hw)
+          | Some w ↦ λ hw. elim (get_elem? t.nodes ni) as (λ mn. (get_elem? t.nodes ni ≡ mn) →
+              walk_fuel (suc (suc f)) t words i ni u st ended ops oa
+              ≡ walk_fuel (suc f) t words i ni u st ended ops oa) [
+              | None ↦ λ hn. grind (hlt, hw, hn)
+              | Some nd ↦ λ hn. elim (bool_cases (not ended && is_double_dash_b w)) [
+                  | inl hdd ↦ elim (bool_cases (ltb 0 (length ops) && eqb (bit_and nd.flags 2) 0)) [
+                      | inl h1 ↦ grind (hlt, hw, hn, hdd, h1)
+                      | inr h1 ↦ elim (bool_cases (eqb nd.kind 1 || eqb (bit_and nd.flags 1) 0)) [
+                          | inl h2 ↦ grind (hlt, hw, hn, hdd, h1, h2)
+                          | inr h2 ↦
+                              let hih = walk_fuel_extra f t words (suc i) ni u st true ops oa (grind (hlt, hle)) in
+                              grind (hlt, hw, hn, hdd, h1, h2, hih)
+                        ]
+                    ]
+                  | inr hndd ↦ elim (bool_cases (not ended && is_opt_like_b w)) [
+                      | inl hopt ↦ elim (bool_cases (ltb 0 (length ops) && eqb (bit_and nd.flags 2) 0)) [
+                          | inl h1 ↦ grind (hlt, hw, hn, hndd, hopt, h1)
+                          | inr h1 ↦
+                              let is_long : Bool = elim (get_elem? w 1) [
+                                | Some b1 ↦ eqb b1 45 || not (eqb (bit_and nd.flags 4) 0)
+                                | None ↦ false
+                              ] in
+                              let step : Option (ℕ × List Bool × WalkState × List ArgRef) =
+                                cond is_long
+                                  (parse_long_spec t ni words i u st oa)
+                                  (parse_cluster_from t ni words i 1 (drop 1 w) u st oa) in
+                              elim step as (λ ms. (step ≡ ms) →
+                                walk_fuel (suc (suc f)) t words i ni u st ended ops oa
+                                ≡ walk_fuel (suc f) t words i ni u st ended ops oa) [
+                                | None ↦ λ hs. grind (hlt, hw, hn, hndd, hopt, h1, hs)
+                                | Some (delta, u1, st1, oa1) ↦ λ hs.
+                                    let hdpos : 1 ≤ delta = elim (bool_cases is_long) [
+                                      | inl hl ↦ parse_long_delta_pos t ni words i u u1 st st1 oa oa1 delta (grind (hl, hs))
+                                      | inr hc ↦ parse_cluster_delta_pos t ni words i 1 (drop 1 w) u u1 st st1 oa oa1 delta (grind (hc, hs))
+                                    ] in
+                                    let hih = walk_fuel_extra f t words (i + delta) ni u1 st1 ended ops oa1 (grind (hlt, hle, hdpos)) in
+                                    grind (hlt, hw, hn, hndd, hopt, h1, hs, hih)
+                              ] refl
+                        ]
+                      | inr hnopt ↦ elim (bool_cases (eqb nd.kind 1)) [
+                          | inl hgrp ↦ elim (find_node_by_path t.nodes (nd.path ++ (w ∷ [])) 0) as (λ msub.
+                              (find_node_by_path t.nodes (nd.path ++ (w ∷ [])) 0 ≡ msub) →
+                              walk_fuel (suc (suc f)) t words i ni u st ended ops oa
+                              ≡ walk_fuel (suc f) t words i ni u st ended ops oa) [
+                              | None ↦ λ hfn. grind (hlt, hw, hn, hndd, hnopt, hgrp, hfn)
+                              | Some ni' ↦ λ hfn. elim (get_elem? t.nodes ni') as (λ mn'.
+                                  (get_elem? t.nodes ni' ≡ mn') →
+                                  walk_fuel (suc (suc f)) t words i ni u st ended ops oa
+                                  ≡ walk_fuel (suc f) t words i ni u st ended ops oa) [
+                                  | None ↦ λ hn'. grind (hlt, hw, hn, hndd, hnopt, hgrp, hfn, hn')
+                                  | Some nd' ↦ λ hn'.
+                                      let hih = walk_fuel_extra f t words (suc i) ni' (rep_false (length nd'.options))
+                                        (rec_node_state st nd'.effect nd'.flags i) ended ops oa (grind (hlt, hle)) in
+                                      grind (hlt, hw, hn, hndd, hnopt, hgrp, hfn, hn', hih)
+                                ] refl
+                            ] refl
+                          | inr hleaf ↦
+                              let hih = walk_fuel_extra f t words (suc i) ni u st ended (ops ++ (i ∷ [])) oa (grind (hlt, hle)) in
+                              grind (hlt, hw, hn, hndd, hnopt, hleaf, hih)
+                        ]
+                    ]
+                ]
+            ] refl
+        ] refl
+    ]
+
+-- 1. Basic helpers for any_bytes, eq_path, SubArg, verb_dir_matches_b
+
+any_bytes_some : (v : List ℕ) (ws : List (List ℕ)) →
+    any_bytes v ws ≡ true → (i : ℕ) × (w : List ℕ) × (get_elem? ws i ≡ Some w) × (w ≡ v)
+any_bytes_some _ [] h = absurd cc
+any_bytes_some v (w ∷ ws) h =
+    elim (bool_cases (eq_bytes v w)) [
+      | inl ht ↦ (0, w, refl, sym (eq_bytes_sound v w ht))
+      | inr hf ↦
+          let (i, w', hi, heq) = any_bytes_some v ws (grind (hf, h)) in
+          (suc i, w', hi, heq)
+    ]
+
+any_bytes_of_elem : (v : List ℕ) (ws : List (List ℕ)) (j : ℕ) →
+    get_elem? ws j ≡ Some v → any_bytes v ws ≡ true
+any_bytes_of_elem v [] j h = absurd (get_elem_nil v j h)
+any_bytes_of_elem v (w ∷ _) zero h =
+    let heq : v ≡ w = sym (cc h) in
+    let hb : eq_bytes v w ≡ true = rw heq (eq_bytes_refl w) in
+    grind hb
+any_bytes_of_elem v (w ∷ ws) (suc j) h =
+    let hr = any_bytes_of_elem v ws j h in
+    grind hr
+
+pub sub_arg_fits : (v : List ℕ) (a' a : Arg) (fl : ℕ) →
+    SubArg a' a → arg_fits_spec v a' fl ≡ true → arg_fits_spec v a fl ≡ true
+sub_arg_fits v a' a fl sa h =
+    elim (nat_trichotomy a'.kind 3) [
+      | inl hk3 ↦
+          let h3 : any_bytes v a'.words ≡ true = grind (hk3, h) in
+          let (i, w, hi, heq) = any_bytes_some v a'.words h3 in
+          let (j, hj) = sa.3 i w hi in
+          let hj' : get_elem? a.words j ≡ Some v = grind (hj, heq) in
+          let ha : any_bytes v a.words ≡ true = any_bytes_of_elem v a.words j hj' in
+          grind (sa.0, hk3, ha)
+      | inr hne3 ↦ elim (nat_trichotomy a'.kind 5) [
+          | inl hk5 ↦
+              let lp = lower_prefix v (find_url_sep_from v 0) in
+              let (i, w, hi, heq) = any_bytes_some lp a'.words (grind (hk5, h)) in
+              let (j, hj) = sa.3 i w hi in
+              let hj' : get_elem? a.words j ≡ Some lp = grind (hj, heq) in
+              let ha : any_bytes lp a.words ≡ true = any_bytes_of_elem lp a.words j hj' in
+              grind (sa.0, hk5, h, ha)
+          | inr hne5 ↦
+              let hne3' : a'.kind ≢ 3 = elim hne3 [ | inl l ↦ omega l | inr g ↦ omega g ] in
+              let hne5' : a'.kind ≢ 5 = elim hne5 [ | inl l ↦ omega l | inr g ↦ omega g ] in
+              grind (sa.0, hne3', hne5', h)
+        ]
+    ]
+
+pub sub_arg_cands : (v : List ℕ) (a' a : Arg) (wi base : ℕ) →
+    SubArg a' a → arg_cands_spec v a' wi base ≡ arg_cands_spec v a wi base
+sub_arg_cands _ _ _ _ _ sa = grind (sa.0, sa.1, sa.2)
+
+verb_dir_hit : (w : List ℕ) (slash : ℕ) (ds : List (List ℕ)) (j : ℕ) (d : List ℕ) →
+    get_elem? ds j ≡ Some d →
+    (((d ≡ 47 ∷ []) × (slash ≡ 0))
+     ⊎ ((eq_bytes d (47 ∷ []) ≡ false) × (length d ≡ slash) × (eq_bytes (take slash w) d ≡ true))) →
+    verb_dir_matches_b w slash ds ≡ true
+verb_dir_hit _ _ [] j d h _ = absurd (get_elem_nil d j h)
+verb_dir_hit w slash (x ∷ ds) zero d h hok =
+    let heq : x ≡ d = cc h in
+    elim hok [
+      | inl (hd47, hs0) ↦
+          let hx47 : x ≡ 47 ∷ [] = heq ∙ hd47 in
+          grind (hx47, hs0)
+      | inr (hne, hlen, htk) ↦ grind (heq, hne, hlen, htk)
+    ]
+verb_dir_hit w slash (x ∷ ds) (suc j) d h hok =
+    let hr = verb_dir_hit w slash ds j d h hok in
+    grind hr
+
+verb_dir_extract : (w : List ℕ) (slash : ℕ) (ds : List (List ℕ)) →
+    verb_dir_matches_b w slash ds ≡ true →
+    (i : ℕ) × (d : List ℕ) × (get_elem? ds i ≡ Some d)
+    × (((d ≡ 47 ∷ []) × (slash ≡ 0))
+       ⊎ ((eq_bytes d (47 ∷ []) ≡ false) × (length d ≡ slash) × (eq_bytes (take slash w) d ≡ true)))
+verb_dir_extract _ _ [] h = absurd cc
+verb_dir_extract w slash (x ∷ ds) h =
+    elim (bool_cases (eq_bytes x (47 ∷ []))) [
+      | inl ht ↦
+          elim (nat_trichotomy slash 0) [
+            | inl hs0 ↦ (0, x, refl, inl (eq_bytes_sound x (47 ∷ []) ht, hs0))
+            | inr hns0 ↦
+                let hns0' : slash ≢ 0 = elim hns0 [ | inl l ↦ omega l | inr g ↦ omega g ] in
+                let (i, d, hi, hok) = verb_dir_extract w slash ds (grind (ht, hns0', h)) in
+                (suc i, d, hi, hok)
+          ]
+      | inr hf ↦
+          elim (bool_cases (eqb (length x) slash && eq_bytes (take slash w) x)) [
+            | inl hm ↦ (0, x, refl, inr (hf, grind hm, grind hm))
+            | inr hnf ↦
+                let (i, d, hi, hok) = verb_dir_extract w slash ds (grind (hf, hnf, h)) in
+                (suc i, d, hi, hok)
+          ]
+    ]
+
+pub verb_dir_matches_mono : (w : List ℕ) (slash : ℕ) (ds' ds : List (List ℕ)) →
+    verb_dir_matches_b w slash ds' ≡ true →
+    ((i : ℕ) (d : List ℕ) → get_elem? ds' i ≡ Some d → (j : ℕ) × (get_elem? ds j ≡ Some d)) →
+    verb_dir_matches_b w slash ds ≡ true
+verb_dir_matches_mono w slash ds' ds h hsub =
+    let (i, d, hi, hok) = verb_dir_extract w slash ds' h in
+    let (j, hj) = hsub i d hi in
+    verb_dir_hit w slash ds j d hj hok
+
+-- 2. Node and Opt lookup monotonicity via uniqueness
+
+eq_path_refl : (p : List (List ℕ)) → eq_path p p ≡ true
+eq_path_refl [] = refl
+eq_path_refl (w ∷ ws) = grind (eq_bytes_refl w, eq_path_refl ws)
+
+eq_path_sound : (p1 p2 : List (List ℕ)) → eq_path p1 p2 ≡ true → p1 ≡ p2
+eq_path_sound [] [] _ = refl
+eq_path_sound [] (_ ∷ _) h = absurd cc
+eq_path_sound (_ ∷ _) [] h = absurd cc
+eq_path_sound (x ∷ xs) (y ∷ ys) h =
+    let hxy = eq_bytes_sound x y (grind h) in
+    let hrest = eq_path_sound xs ys (grind h) in
+    rw (hxy, hrest) refl
+
+find_node_some : (ns : List Node) (p : List (List ℕ)) (k ni : ℕ) →
+    find_node_by_path ns p k ≡ Some ni →
+    (k ≤ ni) × (nd : Node) × (get_elem? ns (ni - k) ≡ Some nd) × (nd.path ≡ p)
+find_node_some [] _ _ _ h = absurd cc
+find_node_some (nd ∷ ns) p k ni h =
+    elim (bool_cases (eq_path nd.path p)) [
+      | inl ht ↦
+          let hni : k ≡ ni = grind (ht, h) in
+          let h0 : ni - k ≡ 0 = omega hni in
+          (omega hni, nd, rw h0 refl, eq_path_sound nd.path p ht)
+      | inr hf ↦
+          let (hle, nd', hget, hp) = find_node_some ns p (suc k) ni (grind (hf, h)) in
+          let hsub : ni - k ≡ suc (ni - suc k) = omega hle in
+          (omega hle, nd', rw hsub hget, hp)
+    ]
+
+find_node_exists : (ns : List Node) (p : List (List ℕ)) (k idx : ℕ) (nd : Node) →
+    get_elem? ns idx ≡ Some nd → nd.path ≡ p →
+    (ni : ℕ) × (find_node_by_path ns p k ≡ Some ni)
+find_node_exists [] _ _ idx nd h _ = absurd (get_elem_nil nd idx h)
+find_node_exists (x ∷ ns) p k zero nd h hp =
+    let hxn : x ≡ nd = cc h in
+    let heq : eq_path x.path p ≡ true = rw (sym hp, sym hxn) (eq_path_refl x.path) in
+    (k, grind heq)
+find_node_exists (x ∷ ns) p k (suc idx) nd h hp =
+    elim (bool_cases (eq_path x.path p)) [
+      | inl ht ↦ (k, grind ht)
+      | inr hf ↦
+          let (ni, hni) = find_node_exists ns p (suc k) idx nd h hp in
+          (ni, grind (hf, hni))
+    ]
+
+pub find_node_mono : (t' t : Table) (p : List (List ℕ)) (ni' : ℕ) →
+    ValidTable t' → ValidTable t → SubTable t' t →
+    find_node_by_path t'.nodes p 0 ≡ Some ni' →
+    (n' : Node) × (get_elem? t'.nodes ni' ≡ Some n')
+    × (ni : ℕ) × (n : Node) × (find_node_by_path t.nodes p 0 ≡ Some ni)
+    × (get_elem? t.nodes ni ≡ Some n) × SubNode n' n
+find_node_mono t' t p ni' hvt' hvt hst hfind' =
+    let (_, n', hn', hp') = find_node_some t'.nodes p 0 ni' hfind' in
+    let hn'_0 : get_elem? t'.nodes ni' ≡ Some n' = grind hn' in
+    let (ni0, n0, hn0, hsn0) = hst.1 ni' n' hn'_0 in
+    let hp0 : n0.path ≡ p = sym hsn0.0 ∙ hp' in
+    let (ni, hfind) = find_node_exists t.nodes p 0 ni0 n0 hn0 hp0 in
+    let (_, n, hn, hp) = find_node_some t.nodes p 0 ni hfind in
+    let hn_0 : get_elem? t.nodes ni ≡ Some n = grind hn in
+    let huniq : ni ≡ ni0 = hvt.1 ni ni0 n n0 hn_0 hn0 (hp ∙ sym hp0) in
+    let hneq : n ≡ n0 = grind (hn_0, hn0, huniq) in
+    (n', hn'_0, ni, n, hfind, hn_0, rw hneq hsn0)
+
+find_opt_some : (os : List Opt) (nm : List ℕ) (k oi : ℕ) →
+    find_opt_by_name os nm k ≡ Some oi →
+    (k ≤ oi) × (o : Opt) × (get_elem? os (oi - k) ≡ Some o) × (o.name ≡ nm)
+find_opt_some [] _ _ _ h = absurd cc
+find_opt_some (o ∷ os) nm k oi h =
+    elim (bool_cases (eq_bytes o.name nm)) [
+      | inl ht ↦
+          let hoi : k ≡ oi = grind (ht, h) in
+          let h0 : oi - k ≡ 0 = omega hoi in
+          (omega hoi, o, rw h0 refl, eq_bytes_sound o.name nm ht)
+      | inr hf ↦
+          let (hle, o', hget, hnm) = find_opt_some os nm (suc k) oi (grind (hf, h)) in
+          let hsub : oi - k ≡ suc (oi - suc k) = omega hle in
+          (omega hle, o', rw hsub hget, hnm)
+    ]
+
+find_opt_exists : (os : List Opt) (nm : List ℕ) (k idx : ℕ) (o : Opt) →
+    get_elem? os idx ≡ Some o → o.name ≡ nm →
+    (oi : ℕ) × (find_opt_by_name os nm k ≡ Some oi)
+find_opt_exists [] _ _ idx o h _ = absurd (get_elem_nil o idx h)
+find_opt_exists (x ∷ os) nm k zero o h hnm =
+    let hxo : x ≡ o = cc h in
+    let heq : eq_bytes x.name nm ≡ true = rw (sym hnm, sym hxo) (eq_bytes_refl x.name) in
+    (k, grind heq)
+find_opt_exists (x ∷ os) nm k (suc idx) o h hnm =
+    elim (bool_cases (eq_bytes x.name nm)) [
+      | inl ht ↦ (k, grind ht)
+      | inr hf ↦
+          let (oi, hoi) = find_opt_exists os nm (suc k) idx o h hnm in
+          (oi, grind (hf, hoi))
+    ]
+
+pub find_opt_mono : (n' n : Node) (nm : List ℕ) (oi' : ℕ) →
+    ValidNode n' → ValidNode n → SubNode n' n →
+    find_opt_by_name n'.options nm 0 ≡ Some oi' →
+    (o' : Opt) × (get_elem? n'.options oi' ≡ Some o')
+    × (oi : ℕ) × (o : Opt) × (find_opt_by_name n.options nm 0 ≡ Some oi)
+    × (get_elem? n.options oi ≡ Some o) × SubOpt o' o
+find_opt_mono n' n nm oi' hvn' hvn hsn hfind' =
+    let (_, o', ho', hnm') = find_opt_some n'.options nm 0 oi' hfind' in
+    let ho'_0 : get_elem? n'.options oi' ≡ Some o' = grind ho' in
+    let (oi0, o0, ho0, hso0) = hsn.8 oi' o' ho'_0 in
+    let hnm0 : o0.name ≡ nm = sym hso0.0 ∙ hnm' in
+    let (oi, hfind) = find_opt_exists n.options nm 0 oi0 o0 ho0 hnm0 in
+    let (_, o, ho, hnm) = find_opt_some n.options nm 0 oi hfind in
+    let ho_0 : get_elem? n.options oi ≡ Some o = grind ho in
+    let huniq : oi ≡ oi0 = hvn.8 oi oi0 o o0 ho_0 ho0 (hnm ∙ sym hnm0) in
+    let hoeq : o ≡ o0 = grind (ho_0, ho0, huniq) in
+    (o', ho'_0, oi, o, hfind, ho_0, rw hoeq hso0)
+
+-- 3. UsedEquiv and ArgRefsEquiv
+
+abbrev pub UsedEquiv : Node → Node → List Bool → List Bool → Type 0
+UsedEquiv n' n u' u =
+    (length u' ≡ length n'.options)
+    × (length u ≡ length n.options)
+    × ((oi' oi : ℕ) (o' o : Opt) →
+        get_elem? n'.options oi' ≡ Some o' →
+        get_elem? n.options oi ≡ Some o →
+        o'.name ≡ o.name →
+        get_bool u' oi' ≡ get_bool u oi)
+
+rep_false_len : (k : ℕ) → length (rep_false k) ≡ k
+rep_false_len zero = refl
+rep_false_len (suc k) = ap suc (rep_false_len k)
+
+get_bool_rep_false : (k i : ℕ) → get_bool (rep_false k) i ≡ false
+get_bool_rep_false zero zero = refl
+get_bool_rep_false zero (suc _) = refl
+get_bool_rep_false (suc _) zero = refl
+get_bool_rep_false (suc k) (suc i) = get_bool_rep_false k i
+
+pub used_equiv_rep_false : (n' n : Node) →
+    UsedEquiv n' n (rep_false (length n'.options)) (rep_false (length n.options))
+used_equiv_rep_false n' n =
+    (rep_false_len (length n'.options), rep_false_len (length n.options),
+     λ oi' oi _ _ _ _ _. get_bool_rep_false (length n'.options) oi' ∙ sym (get_bool_rep_false (length n.options) oi))
+
+set_true_len : (u : List Bool) (i : ℕ) → length (set_true u i) ≡ length u
+set_true_len [] _ = refl
+set_true_len (_ ∷ _) zero = refl
+set_true_len (_ ∷ xs) (suc i) = ap suc (set_true_len xs i)
+
+get_bool_set_true_eq : (u : List Bool) (i : ℕ) → i < length u → get_bool (set_true u i) i ≡ true
+get_bool_set_true_eq [] _ h = absurd (omega h)
+get_bool_set_true_eq (_ ∷ _) zero _ = refl
+get_bool_set_true_eq (_ ∷ xs) (suc i) h = get_bool_set_true_eq xs i (omega h)
+
+get_bool_set_true_ne : (u : List Bool) (i j : ℕ) → i ≢ j → get_bool (set_true u i) j ≡ get_bool u j
+get_bool_set_true_ne [] _ _ _ = refl
+get_bool_set_true_ne (_ ∷ _) zero zero h = absurd (h refl)
+get_bool_set_true_ne (_ ∷ _) zero (suc _) _ = refl
+get_bool_set_true_ne (_ ∷ _) (suc _) zero _ = refl
+get_bool_set_true_ne (_ ∷ xs) (suc i) (suc j) h = get_bool_set_true_ne xs i j (λ e. h (ap suc e))
+
+pub used_equiv_set_true : (n' n : Node) (u' u : List Bool) (oi' oi : ℕ) (o' o : Opt) →
+    ValidNode n' → ValidNode n → UsedEquiv n' n u' u →
+    get_elem? n'.options oi' ≡ Some o' → get_elem? n.options oi ≡ Some o →
+    o'.name ≡ o.name →
+    UsedEquiv n' n (set_true u' oi') (set_true u oi)
+used_equiv_set_true n' n u' u oi' oi o' o hvn' hvn hue ho' ho hnm =
+    (set_true_len u' oi' ∙ hue.0,
+     set_true_len u oi ∙ hue.1,
+     λ j' j a' a ha' ha hanm.
+       elim (nat_trichotomy oi' j') [
+         | inl heq' ↦
+             let ha'o' : a' ≡ o' = grind (ha', ho', heq') in
+             let hnm_o : a.name ≡ o.name = sym hanm ∙ ap (λ x. x.name) ha'o' ∙ hnm in
+             let heq : j ≡ oi = hvn.8 j oi a o ha ho hnm_o in
+             let hlt' : oi' < length u' = rw hue.0 (get_elem_lt n'.options oi' o' ho') in
+             let hlt : oi < length u = rw hue.1 (get_elem_lt n.options oi o ho) in
+             rw (sym heq', heq) (get_bool_set_true_eq u' oi' hlt' ∙ sym (get_bool_set_true_eq u oi hlt))
+         | inr hne_or ↦
+             let hne' : oi' ≢ j' = elim hne_or [ | inl l ↦ omega l | inr g ↦ omega g ] in
+             let hne : oi ≢ j = λ heq.
+               let hao : a ≡ o = grind (ha, ho, heq) in
+               let hnm_o' : o'.name ≡ a'.name = hnm ∙ sym (ap (λ x. x.name) hao) ∙ sym hanm in
+               hne' (hvn'.8 oi' j' o' a' ho' ha' hnm_o') in
+             get_bool_set_true_ne u' oi' j' hne'
+             ∙ hue.2 j' j a' a ha' ha hanm
+             ∙ sym (get_bool_set_true_ne u oi j hne)
+       ])
+
+abbrev pub ArgRefEquiv : Table → Table → ArgRef → ArgRef → Type 0
+ArgRefEquiv t' t ar' ar =
+    (ar'.word_idx ≡ ar.word_idx)
+    × (ar'.offset ≡ ar.offset)
+    × (a' : Arg) × (a : Arg)
+    × (lookup_arg t' ar' ≡ Some a')
+    × (lookup_arg t ar ≡ Some a)
+    × SubArg a' a
+
+pub data ArgRefsEquiv (t' t : Table) : List ArgRef → List ArgRef → Type 0 where
+  nil-are : ArgRefsEquiv t' t [] []
+  cons-are :
+    {ar' ar : ArgRef} {xs' xs : List ArgRef} →
+    ArgRefEquiv t' t ar' ar →
+    ArgRefsEquiv t' t xs' xs →
+    ArgRefsEquiv t' t (ar' ∷ xs') (ar ∷ xs)
+
+pub are_len : {t' t : Table} {xs' xs : List ArgRef} → ArgRefsEquiv t' t xs' xs → length xs' ≡ length xs
+are_len nil-are = refl
+are_len (cons-are _ r) = ap suc (are_len r)
+
+pub are_append : {t' t : Table} {xs' xs ys' ys : List ArgRef} →
+    ArgRefsEquiv t' t xs' xs → ArgRefsEquiv t' t ys' ys →
+    ArgRefsEquiv t' t (xs' ++ ys') (xs ++ ys)
+are_append nil-are hy = hy
+are_append (cons-are h r) hy = cons-are h (are_append r hy)
+
+pub are_merge_fuel : {t' t : Table} (f : ℕ) {oa' oa op' op : List ArgRef} →
+    ArgRefsEquiv t' t oa' oa → ArgRefsEquiv t' t op' op →
+    ArgRefsEquiv t' t (merge_args_fuel f oa' op') (merge_args_fuel f oa op)
+are_merge_fuel zero _ _ = nil-are
+are_merge_fuel (suc _) nil-are nil-are = nil-are
+are_merge_fuel (suc f) (cons-are ha ra) nil-are = cons-are ha (are_merge_fuel f ra nil-are)
+are_merge_fuel (suc f) nil-are (cons-are hb rb) = cons-are hb (are_merge_fuel f nil-are rb)
+are_merge_fuel (suc f) (cons-are {ar' = a'} {ar = a} ha ra) (cons-are {ar' = b'} {ar = b} hb rb) =
+    elim (bool_cases (leb a'.word_idx b'.word_idx)) [
+      | inl ht ↦
+          let ht2 : leb a.word_idx b.word_idx ≡ true = rw (sym ha.0, sym hb.0) ht in
+          rw (ht, ht2) (cons-are ha (are_merge_fuel f ra (cons-are hb rb)))
+      | inr hf ↦
+          let hf2 : leb a.word_idx b.word_idx ≡ false = rw (sym ha.0, sym hb.0) hf in
+          rw (hf, hf2) (cons-are hb (are_merge_fuel f (cons-are ha ra) rb))
+    ]
+
+pub are_all_cands : {t' t : Table} (words : List (List ℕ)) {ars' ars : List ArgRef} →
+    ArgRefsEquiv t' t ars' ars →
+    all_cands_spec t' words ars' ≡ all_cands_spec t words ars
+are_all_cands _ nil-are = refl
+are_all_cands {t' = t'} {t = t} words (cons-are {ar' = ar'} {ar = ar} h r) =
+    let (hwi, hoff, a', a, hla', hla, hsa) = h in
+    let hrest = are_all_cands words r in
+    let hhere :
+        (elim (get_elem? words ar'.word_idx) as (λ _. List Cand) [
+           | None ↦ []
+           | Some w ↦ elim (lookup_arg t' ar') as (λ _. List Cand) [
+               | None ↦ []
+               | Some arg ↦ arg_cands_spec (drop ar'.offset w) arg ar'.word_idx ar'.offset
+             ]
+         ])
+        ≡
+        (elim (get_elem? words ar.word_idx) as (λ _. List Cand) [
+           | None ↦ []
+           | Some w ↦ elim (lookup_arg t ar) as (λ _. List Cand) [
+               | None ↦ []
+               | Some arg ↦ arg_cands_spec (drop ar.offset w) arg ar.word_idx ar.offset
+             ]
+         ]) =
+      rw (hwi, hoff, hla', hla)
+        (elim (get_elem? words ar.word_idx) as (λ mw.
+           elim mw as (λ _. List Cand) [ | None ↦ [] | Some w ↦ arg_cands_spec (drop ar.offset w) a' ar.word_idx ar.offset ]
+           ≡ elim mw as (λ _. List Cand) [ | None ↦ [] | Some w ↦ arg_cands_spec (drop ar.offset w) a ar.word_idx ar.offset ]) [
+          | None ↦ refl
+          | Some w ↦ sub_arg_cands (drop ar.offset w) a' a ar.word_idx ar.offset hsa
+        ]) in
+    grind (hhere, hrest)
+
+pub are_has_target : {t' t : Table} (words : List (List ℕ)) {ars' ars : List ArgRef} →
+    ArgRefsEquiv t' t ars' ars →
+    has_target_spec t' words ars' ≡ has_target_spec t words ars
+are_has_target _ nil-are = refl
+are_has_target {t' = t'} {t = t} words (cons-are {ar' = ar'} {ar = ar} h r) =
+    let (hwi, hoff, a', a, hla', hla, hsa) = h in
+    let hrest = are_has_target words r in
+    grind (hwi, hoff, hla', hla, hsa.1, hrest)
+
+-- 4. Step-by-step monotonicity of take_sep, parse_long, parse_cluster, walk_fuel, ops_check, eval_non_unknown
+
+mk_opt_are : (t' t : Table) (wi off ni' ni oi' oi : ℕ) (n' n : Node) (o' o : Opt) (a' a : Arg) →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    get_elem? n'.options oi' ≡ Some o' → get_elem? n.options oi ≡ Some o →
+    o'.arg ≡ Some a' → o.arg ≡ Some a → SubArg a' a →
+    ArgRefEquiv t' t
+      (record { word_idx = wi; offset = off; node_idx = ni'; is_opt = true; idx = oi' })
+      (record { word_idx = wi; offset = off; node_idx = ni; is_opt = true; idx = oi })
+mk_opt_are _ _ _ _ _ _ _ _ _ _ _ _ a' a hn' hn ho' ho ha' ha hsa =
+    (refl, refl, a', a, grind (hn', ho', ha'), grind (hn, ho, ha), hsa)
+
+mk_slot_are : (t' t : Table) (wi ni' ni si : ℕ) (n' n : Node) (a' a : Arg) →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    get_elem? n'.slots si ≡ Some a' → get_elem? n.slots si ≡ Some a → SubArg a' a →
+    ArgRefEquiv t' t
+      (record { word_idx = wi; offset = 0; node_idx = ni'; is_opt = false; idx = si })
+      (record { word_idx = wi; offset = 0; node_idx = ni; is_opt = false; idx = si })
+mk_slot_are _ _ _ _ _ _ _ _ a' a hn' hn hs' hs hsa =
+    (refl, refl, a', a, grind (hn', hs'), grind (hn, hs), hsa)
+
+take_sep_mono :
+    (t' t : Table) (ni' ni oi' oi : ℕ) (n' n : Node) (o' o : Opt)
+    (words : List (List ℕ)) (i : ℕ) (oa' oa oa1' : List ArgRef) →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    get_elem? n'.options oi' ≡ Some o' → get_elem? n.options oi ≡ Some o →
+    SubNode n' n → SubOpt o' o → ArgRefsEquiv t' t oa' oa →
+    take_sep_spec t' ni' oi' words i oa' ≡ Some oa1' →
+    (oa1 : List ArgRef) × (take_sep_spec t ni oi words i oa ≡ Some oa1) × ArgRefsEquiv t' t oa1' oa1
+take_sep_mono t' t ni' ni oi' oi n' n o' o words i oa' oa oa1' hn' hn ho' ho hsn hso hare hspec =
+    let h1 : elim (get_elem? words (i + 1)) as (λ _. Option (List ArgRef)) [
+               | None ↦ None
+               | Some v ↦ cond (is_opt_like_b v) None
+                   (elim o'.arg as (λ _. Option (List ArgRef)) [
+                     | None ↦ None
+                     | Some arg ↦ cond (arg_fits_spec v arg n'.flags)
+                         (Some (oa' ++ (record { word_idx = i + 1; offset = 0; node_idx = ni'; is_opt = true; idx = oi' } ∷ [])))
+                         None
+                   ])
+             ] ≡ Some oa1' = grind (hn', ho', hspec) in
+    elim (get_elem? words (i + 1)) as (λ mw.
+        (elim mw as (λ _. Option (List ArgRef)) [
+          | None ↦ None
+          | Some v ↦ cond (is_opt_like_b v) None
+              (elim o'.arg as (λ _. Option (List ArgRef)) [
+                | None ↦ None
+                | Some arg ↦ cond (arg_fits_spec v arg n'.flags)
+                    (Some (oa' ++ (record { word_idx = i + 1; offset = 0; node_idx = ni'; is_opt = true; idx = oi' } ∷ [])))
+                    None
+              ])
+        ] ≡ Some oa1') →
+        (get_elem? words (i + 1) ≡ mw) →
+        (oa1 : List ArgRef) × (take_sep_spec t ni oi words i oa ≡ Some oa1) × ArgRefsEquiv t' t oa1' oa1) [
+      | None ↦ λ h _. absurd cc
+      | Some v ↦ λ h hv.
+          elim (bool_cases (is_opt_like_b v)) [
+            | inl ht ↦ absurd (grind (ht, h))
+            | inr hf ↦ elim hso.4 [
+                | inl (ha'0, _) ↦ absurd (grind (hf, ha'0, h))
+                | inr (a', a, ha', ha, hsa) ↦
+                    let hfit' : arg_fits_spec v a' n'.flags ≡ true =
+                      elim (bool_cases (arg_fits_spec v a' n'.flags)) [
+                        | inl ht ↦ ht
+                        | inr hff ↦ absurd (grind (hf, ha', hff, h))
+                      ] in
+                    let hfit : arg_fits_spec v a n.flags ≡ true =
+                      rw (sym hsn.3) (sub_arg_fits v a' a n'.flags hsa hfit') in
+                    let ar1' : ArgRef = record { word_idx = i + 1; offset = 0; node_idx = ni'; is_opt = true; idx = oi' } in
+                    let hoa1'_eq : oa1' ≡ oa' ++ (ar1' ∷ []) = grind (hf, ha', hfit', h) in
+                    let ar1 : ArgRef = record { word_idx = i + 1; offset = 0; node_idx = ni; is_opt = true; idx = oi } in
+                    (oa ++ (ar1 ∷ []),
+                     grind (hn, ho, hv, hf, ha, hfit),
+                     rw hoa1'_eq (are_append hare (cons-are (mk_opt_are t' t (i + 1) 0 ni' ni oi' oi n' n o' o a' a hn' hn ho' ho ha' ha hsa) nil-are)))
+              ]
+          ]
+    ] h1 refl
+
+parse_long_mono :
+    (t' t : Table) (ni' ni : ℕ) (n' n : Node) (words : List (List ℕ)) (i : ℕ)
+    (u' u u1' : List Bool) (st st1' : WalkState) (oa' oa oa1' : List ArgRef) (delta : ℕ) →
+    ValidNode n' → ValidNode n → SubNode n' n →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    UsedEquiv n' n u' u → ArgRefsEquiv t' t oa' oa →
+    parse_long_spec t' ni' words i u' st oa' ≡ Some (delta, u1', st1', oa1') →
+    (u1 : List Bool) × (oa1 : List ArgRef)
+    × (parse_long_spec t ni words i u st oa ≡ Some (delta, u1, st1', oa1))
+    × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1
+parse_long_mono t' t ni' ni n' n words i u' u u1' st st1' oa' oa oa1' delta hvn' hvn hsn hn' hn hue hare hspec =
+    elim (get_elem? words i) as (λ mw.
+      (get_elem? words i ≡ mw) →
+      (u1 : List Bool) × (oa1 : List ArgRef)
+      × (parse_long_spec t ni words i u st oa ≡ Some (delta, u1, st1', oa1))
+      × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+      | None ↦ λ hw. absurd (grind (hn', hw, hspec))
+      | Some w ↦ λ hw.
+          let eq = find_first_eq_from w 0 in
+          let nm : List ℕ = elim eq [ | Some ep ↦ take ep w | None ↦ w ] in
+          elim (find_opt_by_name n'.options nm 0) as (λ mo'.
+            (find_opt_by_name n'.options nm 0 ≡ mo') →
+            (u1 : List Bool) × (oa1 : List ArgRef)
+            × (parse_long_spec t ni words i u st oa ≡ Some (delta, u1, st1', oa1))
+            × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+            | None ↦ λ hfo'. absurd (grind (hn', hw, hfo', hspec))
+            | Some oi' ↦ λ hfo'.
+                let (o', ho', oi, o, hfo, ho, hso) = find_opt_mono n' n nm oi' hvn' hvn hsn hfo' in
+                let hrep : (get_bool u' oi' && eqb (bit_and o'.flags 1) 0) ≡ false =
+                  elim (bool_cases (get_bool u' oi' && eqb (bit_and o'.flags 1) 0)) [
+                    | inl ht ↦ absurd (grind (hn', hw, hfo', ho', ht, hspec))
+                    | inr hf ↦ hf
+                  ] in
+                let hrep2 : (get_bool u oi && eqb (bit_and o.flags 1) 0) ≡ false =
+                  rw (sym (hue.2 oi' oi o' o ho' ho hso.0), sym hso.3) hrep in
+                let hue1 = used_equiv_set_true n' n u' u oi' oi o' o hvn' hvn hue ho' ho hso.0 in
+                let hst_eq : rec_opt_state st o' i ≡ rec_opt_state st o i = grind (hso.2, hso.3) in
+                elim eq as (λ meq.
+                  (find_first_eq_from w 0 ≡ meq) →
+                  (u1 : List Bool) × (oa1 : List ArgRef)
+                  × (parse_long_spec t ni words i u st oa ≡ Some (delta, u1, st1', oa1))
+                  × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+                  | Some ep ↦ λ heq.
+                      elim (bool_cases (eqb o'.mode 0 || eqb o'.mode 2)) [
+                        | inl hm ↦ absurd (grind (hn', hw, heq, hfo', ho', hrep, hm, hspec))
+                        | inr hnm ↦ elim hso.4 [
+                            | inl (ha'0, _) ↦ absurd (grind (hn', hw, heq, hfo', ho', hrep, hnm, ha'0, hspec))
+                            | inr (a', a, ha', ha, hsa) ↦
+                                let hfit' : arg_fits_spec (drop (ep + 1) w) a' n'.flags ≡ true =
+                                  elim (bool_cases (arg_fits_spec (drop (ep + 1) w) a' n'.flags)) [
+                                    | inl ht ↦ ht
+                                    | inr hf ↦ absurd (grind (hn', hw, heq, hfo', ho', hrep, hnm, ha', hf, hspec))
+                                  ] in
+                                let hfit : arg_fits_spec (drop (ep + 1) w) a n.flags ≡ true =
+                                  rw (sym hsn.3) (sub_arg_fits (drop (ep + 1) w) a' a n'.flags hsa hfit') in
+                                let ar1 : ArgRef = record { word_idx = i; offset = ep + 1; node_idx = ni; is_opt = true; idx = oi } in
+                                let hu1'_eq : u1' ≡ set_true u' oi' = grind (hn', hw, heq, hfo', ho', hrep, hnm, ha', hfit', hspec) in
+                                let hoa1'_eq : oa1' ≡ oa' ++ (record { word_idx = i; offset = ep + 1; node_idx = ni'; is_opt = true; idx = oi' } ∷ []) =
+                                  grind (hn', hw, heq, hfo', ho', hrep, hnm, ha', hfit', hspec) in
+                                (set_true u oi, oa ++ (ar1 ∷ []),
+                                 grind (hn, hw, heq, hfo, ho, hrep2, hso.1, hnm, ha, hfit, hst_eq, hn', hfo', ho', hrep, ha', hfit', hspec),
+                                 rw hu1'_eq hue1,
+                                 rw hoa1'_eq (are_append hare (cons-are (mk_opt_are t' t i (ep + 1) ni' ni oi' oi n' n o' o a' a hn' hn ho' ho ha' ha hsa) nil-are)))
+                          ]
+                      ]
+                  | None ↦ λ heq.
+                      elim (bool_cases (eqb o'.mode 0 || eqb o'.mode 4)) [
+                        | inl hm ↦
+                            let hu1'_eq : u1' ≡ set_true u' oi' = grind (hn', hw, heq, hfo', ho', hrep, hm, hspec) in
+                            let hoa1'_eq : oa1' ≡ oa' = grind (hn', hw, heq, hfo', ho', hrep, hm, hspec) in
+                            (set_true u oi, oa,
+                             grind (hn, hw, heq, hfo, ho, hrep2, hso.1, hm, hst_eq, hn', hfo', ho', hrep, hspec),
+                             rw hu1'_eq hue1,
+                             rw hoa1'_eq hare)
+                        | inr hnm ↦
+                            elim (bool_cases (eqb o'.mode 1)) [
+                              | inl hm1 ↦ absurd (grind (hn', hw, heq, hfo', ho', hrep, hnm, hm1, hspec))
+                              | inr hnm1 ↦
+                                  elim (take_sep_spec t' ni' oi' words i oa') as (λ mts.
+                                    (take_sep_spec t' ni' oi' words i oa' ≡ mts) →
+                                    (u1 : List Bool) × (oa1 : List ArgRef)
+                                    × (parse_long_spec t ni words i u st oa ≡ Some (delta, u1, st1', oa1))
+                                    × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+                                    | None ↦ λ hts. absurd (grind (hn', hw, heq, hfo', ho', hrep, hnm, hnm1, hts, hspec))
+                                    | Some oa_s' ↦ λ hts.
+                                        let (oa_s, hts2, hare_s) = take_sep_mono t' t ni' ni oi' oi n' n o' o words i oa' oa oa_s' hn' hn ho' ho hsn hso hare hts in
+                                        let hu1'_eq : u1' ≡ set_true u' oi' = grind (hn', hw, heq, hfo', ho', hrep, hnm, hnm1, hts, hspec) in
+                                        let hoa1'_eq : oa1' ≡ oa_s' = grind (hn', hw, heq, hfo', ho', hrep, hnm, hnm1, hts, hspec) in
+                                        (set_true u oi, oa_s,
+                                         grind (hn, hw, heq, hfo, ho, hrep2, hso.1, hnm, hnm1, hts2, hst_eq, hn', hfo', ho', hrep, hts, hspec),
+                                         rw hu1'_eq hue1,
+                                         rw hoa1'_eq hare_s)
+                                  ] refl
+                            ]
+                      ]
+                ] refl
+          ] refl
+    ] refl
+
+parse_cluster_mono :
+    (t' t : Table) (ni' ni : ℕ) (n' n : Node) (words : List (List ℕ)) (i j : ℕ) (rem : List ℕ)
+    (u' u u1' : List Bool) (st st1' : WalkState) (oa' oa oa1' : List ArgRef) (delta : ℕ) →
+    ValidNode n' → ValidNode n → SubNode n' n →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    UsedEquiv n' n u' u → ArgRefsEquiv t' t oa' oa →
+    parse_cluster_from t' ni' words i j rem u' st oa' ≡ Some (delta, u1', st1', oa1') →
+    (u1 : List Bool) × (oa1 : List ArgRef)
+    × (parse_cluster_from t ni words i j rem u st oa ≡ Some (delta, u1, st1', oa1))
+    × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1
+parse_cluster_mono _ _ _ _ _ _ _ _ _ [] u' u u1' st st1' oa' oa oa1' delta _ _ _ _ _ hue hare hspec =
+    let hu_eq : u1' ≡ u' = grind hspec in
+    let hoa_eq : oa1' ≡ oa' = grind hspec in
+    (u, oa, grind hspec, rw hu_eq hue, rw hoa_eq hare)
+parse_cluster_mono t' t ni' ni n' n words i j (ch ∷ rest) u' u u1' st st1' oa' oa oa1' delta hvn' hvn hsn hn' hn hue hare hspec =
+    elim (find_opt_by_name n'.options (45 ∷ ch ∷ []) 0) as (λ mo'.
+      (find_opt_by_name n'.options (45 ∷ ch ∷ []) 0 ≡ mo') →
+      (u1 : List Bool) × (oa1 : List ArgRef)
+      × (parse_cluster_from t ni words i j (ch ∷ rest) u st oa ≡ Some (delta, u1, st1', oa1))
+      × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+      | None ↦ λ hfo'. absurd (grind (hn', hfo', hspec))
+      | Some oi' ↦ λ hfo'.
+          let (o', ho', oi, o, hfo, ho, hso) = find_opt_mono n' n (45 ∷ ch ∷ []) oi' hvn' hvn hsn hfo' in
+          let hrep : (get_bool u' oi' && eqb (bit_and o'.flags 1) 0) ≡ false =
+            elim (bool_cases (get_bool u' oi' && eqb (bit_and o'.flags 1) 0)) [
+              | inl ht ↦ absurd (grind (hn', hfo', ho', ht, hspec))
+              | inr hf ↦ hf
+            ] in
+          let hrep2 : (get_bool u oi && eqb (bit_and o.flags 1) 0) ≡ false =
+            rw (sym (hue.2 oi' oi o' o ho' ho hso.0), sym hso.3) hrep in
+          let hue1 = used_equiv_set_true n' n u' u oi' oi o' o hvn' hvn hue ho' ho hso.0 in
+          let hst_eq : rec_opt_state st o' i ≡ rec_opt_state st o i = grind (hso.2, hso.3) in
+          elim (bool_cases (eqb o'.mode 0)) [
+            | inl hm0 ↦
+                let hnext' : parse_cluster_from t' ni' words i (suc j) rest (set_true u' oi') (rec_opt_state st o' i) oa' ≡ Some (delta, u1', st1', oa1') =
+                  grind (hn', hfo', ho', hrep, hm0, hspec) in
+                let (u1, oa1, hnext, hue_f, hare_f) =
+                  parse_cluster_mono t' t ni' ni n' n words i (suc j) rest
+                    (set_true u' oi') (set_true u oi) u1' (rec_opt_state st o' i) st1' oa' oa oa1' delta
+                    hvn' hvn hsn hn' hn hue1 hare hnext' in
+                (u1, oa1, grind (hn, hfo, ho, hrep2, hso.1, hm0, hst_eq, hnext), hue_f, hare_f)
+            | inr hnm0 ↦ elim rest as (λ r.
+                (rest ≡ r) →
+                (u1 : List Bool) × (oa1 : List ArgRef)
+                × (parse_cluster_from t ni words i j (ch ∷ rest) u st oa ≡ Some (delta, u1, st1', oa1))
+                × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+                | [] ↦ λ hnil.
+                    elim (bool_cases (eqb o'.mode 4)) [
+                      | inl hm4 ↦
+                          let hu_eq : u1' ≡ set_true u' oi' = grind (hn', hfo', ho', hrep, hnm0, hnil, hm4, hspec) in
+                          let hoa_eq : oa1' ≡ oa' = grind (hn', hfo', ho', hrep, hnm0, hnil, hm4, hspec) in
+                          (set_true u oi, oa,
+                           grind (hn, hfo, ho, hrep2, hso.1, hnm0, hnil, hm4, hst_eq, hn', hfo', ho', hrep, hspec),
+                           rw hu_eq hue1,
+                           rw hoa_eq hare)
+                      | inr hnm4 ↦ elim (bool_cases (eqb o'.mode 1)) [
+                          | inl hm1 ↦ absurd (grind (hn', hfo', ho', hrep, hnm0, hnil, hnm4, hm1, hspec))
+                          | inr hnm1 ↦
+                              elim (take_sep_spec t' ni' oi' words i oa') as (λ mts.
+                                (take_sep_spec t' ni' oi' words i oa' ≡ mts) →
+                                (u1 : List Bool) × (oa1 : List ArgRef)
+                                × (parse_cluster_from t ni words i j (ch ∷ rest) u st oa ≡ Some (delta, u1, st1', oa1))
+                                × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1) [
+                                | None ↦ λ hts. absurd (grind (hn', hfo', ho', hrep, hnm0, hnil, hnm4, hnm1, hts, hspec))
+                                | Some oa_s' ↦ λ hts.
+                                    let (oa_s, hts2, hare_s) = take_sep_mono t' t ni' ni oi' oi n' n o' o words i oa' oa oa_s' hn' hn ho' ho hsn hso hare hts in
+                                    let hu_eq : u1' ≡ set_true u' oi' = grind (hn', hfo', ho', hrep, hnm0, hnil, hnm4, hnm1, hts, hspec) in
+                                    let hoa_eq : oa1' ≡ oa_s' = grind (hn', hfo', ho', hrep, hnm0, hnil, hnm4, hnm1, hts, hspec) in
+                                    (set_true u oi, oa_s,
+                                     grind (hn, hfo, ho, hrep2, hso.1, hnm0, hnil, hnm4, hnm1, hts2, hst_eq, hn', hfo', ho', hrep, hts, hspec),
+                                     rw hu_eq hue1,
+                                     rw hoa_eq hare_s)
+                              ] refl
+                        ]
+                    ]
+                | r0 ∷ rtail ↦ λ hcons.
+                    elim (bool_cases (eqb o'.mode 2 || eqb r0 61)) [
+                      | inl hvf ↦ absurd (grind (hn', hfo', ho', hrep, hnm0, hcons, hvf, hspec))
+                      | inr hnvf ↦ elim hso.4 [
+                          | inl (ha'0, _) ↦ absurd (grind (hn', hfo', ho', hrep, hnm0, hcons, hnvf, ha'0, hspec))
+                          | inr (a', a, ha', ha, hsa) ↦
+                              let hfit' : arg_fits_spec rest a' n'.flags ≡ true =
+                                elim (bool_cases (arg_fits_spec rest a' n'.flags)) [
+                                  | inl ht ↦ ht
+                                  | inr hf ↦ absurd (grind (hn', hfo', ho', hrep, hnm0, hcons, hnvf, ha', hf, hspec))
+                                ] in
+                              let hfit : arg_fits_spec rest a n.flags ≡ true =
+                                rw (sym hsn.3) (sub_arg_fits rest a' a n'.flags hsa hfit') in
+                              let ar1' : ArgRef = record { word_idx = i; offset = j + 1; node_idx = ni'; is_opt = true; idx = oi' } in
+                              let ar1 : ArgRef = record { word_idx = i; offset = j + 1; node_idx = ni; is_opt = true; idx = oi } in
+                              let hu_eq : u1' ≡ set_true u' oi' = grind (hn', hfo', ho', hrep, hnm0, hcons, hnvf, ha', hfit', hspec) in
+                              let hoa_eq : oa1' ≡ oa' ++ (ar1' ∷ []) = grind (hn', hfo', ho', hrep, hnm0, hcons, hnvf, ha', hfit', hspec) in
+                              (set_true u oi, oa ++ (ar1 ∷ []),
+                               grind (hn, hfo, ho, hrep2, hso.1, hnm0, hcons, hnvf, ha, hfit, hst_eq, hn', hfo', ho', hrep, ha', hfit', hspec),
+                               rw hu_eq hue1,
+                               rw hoa_eq
+                                 (are_append hare (cons-are (mk_opt_are t' t i (j + 1) ni' ni oi' oi n' n o' o a' a hn' hn ho' ho ha' ha hsa) nil-are)))
+                        ]
+                    ]
+              ] refl
+          ]
+    ] refl
+
+walk_fuel_mono :
+    (f : ℕ) (t' t : Table) (words : List (List ℕ)) (i ni' ni : ℕ) (n' n : Node)
+    (u' u : List Bool) (st : WalkState) (ended : Bool) (ops : List ℕ) (oa' oa : List ArgRef)
+    (leaf_idx' : ℕ) (st_f : WalkState) (ops_f : List ℕ) (oa_f' : List ArgRef) →
+    ValidTable t' → ValidTable t → SubTable t' t →
+    get_elem? t'.nodes ni' ≡ Some n' → get_elem? t.nodes ni ≡ Some n →
+    SubNode n' n → UsedEquiv n' n u' u → ArgRefsEquiv t' t oa' oa →
+    walk_fuel f t' words i ni' u' st ended ops oa' ≡ Some (leaf_idx', st_f, ops_f, oa_f') →
+    (leaf_idx : ℕ) × (lf' lf : Node) × (oa_f : List ArgRef)
+    × (walk_fuel f t words i ni u st ended ops oa ≡ Some (leaf_idx, st_f, ops_f, oa_f))
+    × (get_elem? t'.nodes leaf_idx' ≡ Some lf') × (get_elem? t.nodes leaf_idx ≡ Some lf)
+    × SubNode lf' lf × ArgRefsEquiv t' t oa_f' oa_f
+walk_fuel_mono zero _ _ _ _ ni' ni n' n _ _ st _ ops oa' oa leaf_idx' st_f ops_f oa_f' _ _ _ hn' hn hsn _ hare hspec =
+    let hli : leaf_idx' ≡ ni' = grind hspec in
+    let hoa : oa_f' ≡ oa' = grind hspec in
+    (ni, n', n, oa, grind hspec, rw hli hn', hn, hsn, rw hoa hare)
+walk_fuel_mono (suc f) t' t words i ni' ni n' n u' u st ended ops oa' oa leaf_idx' st_f ops_f oa_f' hvt' hvt hst hn' hn hsn hue hare hspec =
+    let hvn' = hvt'.0 ni' n' hn' in
+    let hvn = hvt.0 ni n hn in
+    elim (bool_cases (leb (length words) i)) [
+      | inl hge ↦
+          let hli : leaf_idx' ≡ ni' = grind (hge, hspec) in
+          let hoa : oa_f' ≡ oa' = grind (hge, hspec) in
+          (ni, n', n, oa, grind (hge, hspec), rw hli hn', hn, hsn, rw hoa hare)
+      | inr hlt ↦
+          elim (get_elem? words i) as (λ mw.
+            (get_elem? words i ≡ mw) →
+            (leaf_idx : ℕ) × (lf' lf : Node) × (oa_f : List ArgRef)
+            × (walk_fuel (suc f) t words i ni u st ended ops oa ≡ Some (leaf_idx, st_f, ops_f, oa_f))
+            × (get_elem? t'.nodes leaf_idx' ≡ Some lf') × (get_elem? t.nodes leaf_idx ≡ Some lf)
+            × SubNode lf' lf × ArgRefsEquiv t' t oa_f' oa_f) [
+            | None ↦ λ hw. absurd (grind (hlt, hw, hspec))
+            | Some w ↦ λ hw.
+                elim (bool_cases (not ended && is_double_dash_b w)) [
+                  | inl hdd ↦
+                      let hok1 : (ltb 0 (length ops) && eqb (bit_and n'.flags 2) 0) ≡ false =
+                        elim (bool_cases (ltb 0 (length ops) && eqb (bit_and n'.flags 2) 0)) [
+                          | inl ht ↦ absurd (grind (hlt, hw, hn', hdd, ht, hspec))
+                          | inr hf ↦ hf
+                        ] in
+                      let hok2 : (eqb n'.kind 1 || eqb (bit_and n'.flags 1) 0) ≡ false =
+                        elim (bool_cases (eqb n'.kind 1 || eqb (bit_and n'.flags 1) 0)) [
+                          | inl ht ↦ absurd (grind (hlt, hw, hn', hdd, hok1, ht, hspec))
+                          | inr hf ↦ hf
+                        ] in
+                      let hnext' : walk_fuel f t' words (suc i) ni' u' st true ops oa' ≡ Some (leaf_idx', st_f, ops_f, oa_f') =
+                        grind (hlt, hw, hn', hdd, hok1, hok2, hspec) in
+                      let (li, lf', lf, oaf, hnext, hlf', hlf, hslf, haref) =
+                        walk_fuel_mono f t' t words (suc i) ni' ni n' n u' u st true ops oa' oa leaf_idx' st_f ops_f oa_f'
+                          hvt' hvt hst hn' hn hsn hue hare hnext' in
+                      (li, lf', lf, oaf, grind (hlt, hw, hn, hdd, hsn.1, hsn.3, hok1, hok2, hnext), hlf', hlf, hslf, haref)
+                  | inr hndd ↦ elim (bool_cases (not ended && is_opt_like_b w)) [
+                      | inl hopt ↦
+                          let hok1 : (ltb 0 (length ops) && eqb (bit_and n'.flags 2) 0) ≡ false =
+                            elim (bool_cases (ltb 0 (length ops) && eqb (bit_and n'.flags 2) 0)) [
+                              | inl ht ↦ absurd (grind (hlt, hw, hn', hndd, hopt, ht, hspec))
+                              | inr hf ↦ hf
+                            ] in
+                          let is_long : Bool = elim (get_elem? w 1) [
+                            | Some b1 ↦ eqb b1 45 || not (eqb (bit_and n'.flags 4) 0)
+                            | None ↦ false
+                          ] in
+                          let step' : Option (ℕ × List Bool × WalkState × List ArgRef) =
+                            cond is_long
+                              (parse_long_spec t' ni' words i u' st oa')
+                              (parse_cluster_from t' ni' words i 1 (drop 1 w) u' st oa') in
+                          elim step' as (λ ms'.
+                            (step' ≡ ms') →
+                            (leaf_idx : ℕ) × (lf' lf : Node) × (oa_f : List ArgRef)
+                            × (walk_fuel (suc f) t words i ni u st ended ops oa ≡ Some (leaf_idx, st_f, ops_f, oa_f))
+                            × (get_elem? t'.nodes leaf_idx' ≡ Some lf') × (get_elem? t.nodes leaf_idx ≡ Some lf)
+                            × SubNode lf' lf × ArgRefsEquiv t' t oa_f' oa_f) [
+                            | None ↦ λ hst'. absurd (grind (hlt, hw, hn', hndd, hopt, hok1, hst', hspec))
+                            | Some (delta, u1', st1', oa1') ↦ λ hst'.
+                                let (u1, oa1, hst2, hue1, hare1) :
+                                    (u1 : List Bool) × (oa1 : List ArgRef)
+                                    × (cond is_long (parse_long_spec t ni words i u st oa) (parse_cluster_from t ni words i 1 (drop 1 w) u st oa)
+                                       ≡ Some (delta, u1, st1', oa1))
+                                    × UsedEquiv n' n u1' u1 × ArgRefsEquiv t' t oa1' oa1 =
+                                  elim (bool_cases is_long) [
+                                    | inl hl ↦
+                                        let (u1, oa1, h, hue1, hare1) =
+                                          parse_long_mono t' t ni' ni n' n words i u' u u1' st st1' oa' oa oa1' delta
+                                            hvn' hvn hsn hn' hn hue hare (grind (hl, hst')) in
+                                        (u1, oa1, grind (hl, h), hue1, hare1)
+                                    | inr hc ↦
+                                        let (u1, oa1, h, hue1, hare1) =
+                                          parse_cluster_mono t' t ni' ni n' n words i 1 (drop 1 w) u' u u1' st st1' oa' oa oa1' delta
+                                            hvn' hvn hsn hn' hn hue hare (grind (hc, hst')) in
+                                        (u1, oa1, grind (hc, h), hue1, hare1)
+                                  ] in
+                                let hnext' : walk_fuel f t' words (i + delta) ni' u1' st1' ended ops oa1' ≡ Some (leaf_idx', st_f, ops_f, oa_f') =
+                                  grind (hlt, hw, hn', hndd, hopt, hok1, hst', hspec) in
+                                let (li, lf', lf, oaf, hnext, hlf', hlf, hslf, haref) =
+                                  walk_fuel_mono f t' t words (i + delta) ni' ni n' n u1' u1 st1' ended ops oa1' oa1 leaf_idx' st_f ops_f oa_f'
+                                    hvt' hvt hst hn' hn hsn hue1 hare1 hnext' in
+                                (li, lf', lf, oaf, grind (hlt, hw, hn, hndd, hopt, hsn.3, hok1, hst2, hnext), hlf', hlf, hslf, haref)
+                          ] refl
+                      | inr hnopt ↦ elim (bool_cases (eqb n'.kind 1)) [
+                          | inl hgrp ↦
+                              elim (find_node_by_path t'.nodes (n'.path ++ (w ∷ [])) 0) as (λ msub.
+                                (find_node_by_path t'.nodes (n'.path ++ (w ∷ [])) 0 ≡ msub) →
+                                (leaf_idx : ℕ) × (lf' lf : Node) × (oa_f : List ArgRef)
+                                × (walk_fuel (suc f) t words i ni u st ended ops oa ≡ Some (leaf_idx, st_f, ops_f, oa_f))
+                                × (get_elem? t'.nodes leaf_idx' ≡ Some lf') × (get_elem? t.nodes leaf_idx ≡ Some lf)
+                                × SubNode lf' lf × ArgRefsEquiv t' t oa_f' oa_f) [
+                                | None ↦ λ hfn'. absurd (grind (hlt, hw, hn', hndd, hnopt, hgrp, hfn', hspec))
+                                | Some sub_i' ↦ λ hfn'.
+                                    let (sub_n', hsub_n', sub_i, sub_n, hfn, hsub_n, hssub) =
+                                      find_node_mono t' t (n'.path ++ (w ∷ [])) sub_i' hvt' hvt hst hfn' in
+                                    let hst_sub : rec_node_state st sub_n'.effect sub_n'.flags i ≡ rec_node_state st sub_n.effect sub_n.flags i =
+                                      grind (hssub.2, hssub.3) in
+                                    let hnext' : walk_fuel f t' words (suc i) sub_i' (rep_false (length sub_n'.options)) (rec_node_state st sub_n'.effect sub_n'.flags i) ended ops oa'
+                                        ≡ Some (leaf_idx', st_f, ops_f, oa_f') =
+                                      grind (hlt, hw, hn', hndd, hnopt, hgrp, hfn', hsub_n', hspec) in
+                                    let (li, lf', lf, oaf, hnext, hlf', hlf, hslf, haref) =
+                                      walk_fuel_mono f t' t words (suc i) sub_i' sub_i sub_n' sub_n
+                                        (rep_false (length sub_n'.options)) (rep_false (length sub_n.options))
+                                        (rec_node_state st sub_n'.effect sub_n'.flags i) ended ops oa' oa leaf_idx' st_f ops_f oa_f'
+                                        hvt' hvt hst hsub_n' hsub_n hssub (used_equiv_rep_false sub_n' sub_n) hare hnext' in
+                                    (li, lf', lf, oaf,
+                                     grind (hlt, hw, hn, hndd, hnopt, hsn.0, hsn.1, hgrp, hfn, hsub_n, hst_sub, hnext),
+                                     hlf', hlf, hslf, haref)
+                              ] refl
+                          | inr hleaf ↦
+                              let hnext' : walk_fuel f t' words (suc i) ni' u' st ended (ops ++ (i ∷ [])) oa' ≡ Some (leaf_idx', st_f, ops_f, oa_f') =
+                                grind (hlt, hw, hn', hndd, hnopt, hleaf, hspec) in
+                              let (li, lf', lf, oaf, hnext, hlf', hlf, hslf, haref) =
+                                walk_fuel_mono f t' t words (suc i) ni' ni n' n u' u st ended (ops ++ (i ∷ [])) oa' oa leaf_idx' st_f ops_f oa_f'
+                                  hvt' hvt hst hn' hn hsn hue hare hnext' in
+                              (li, lf', lf, oaf, grind (hlt, hw, hn, hndd, hnopt, hsn.1, hleaf, hnext), hlf', hlf, hslf, haref)
+                        ]
+                    ]
+                ]
+          ] refl
+    ]
+
+ops_check_mono :
+    (t' t : Table) (ni' ni : ℕ) (lf' lf : Node) (words : List (List ℕ)) (s x : ℕ) (ops : List ℕ)
+    (acc' acc op_f' : List ArgRef) →
+    get_elem? t'.nodes ni' ≡ Some lf' → get_elem? t.nodes ni ≡ Some lf →
+    SubNode lf' lf → ArgRefsEquiv t' t acc' acc →
+    ops_check_spec lf' ni' words s x ops acc' ≡ Some op_f' →
+    (op_f : List ArgRef) × (ops_check_spec lf ni words s x ops acc ≡ Some op_f) × ArgRefsEquiv t' t op_f' op_f
+ops_check_mono _ _ _ _ _ _ _ _ _ [] acc' acc op_f' _ _ _ hare hspec =
+    let hacc : op_f' ≡ acc' = grind hspec in
+    (acc, refl, rw hacc hare)
+ops_check_mono t' t ni' ni lf' lf words s x (wi ∷ rest) acc' acc op_f' hlf' hlf hsn hare hspec =
+    let hns0 : eqb (length lf'.slots) 0 ≡ false =
+      elim (bool_cases (eqb (length lf'.slots) 0)) [
+        | inl ht ↦ absurd (grind (ht, hspec))
+        | inr hf ↦ hf
+      ] in
+    let si = cond (ltb (x + s) (length lf'.slots)) (x + s) (length lf'.slots - 1) in
+    elim (get_elem? words wi) as (λ mw.
+      (get_elem? words wi ≡ mw) →
+      (op_f : List ArgRef) × (ops_check_spec lf ni words s x (wi ∷ rest) acc ≡ Some op_f) × ArgRefsEquiv t' t op_f' op_f) [
+      | None ↦ λ hw. absurd (grind (hns0, hw, hspec))
+      | Some w ↦ λ hw. elim (get_elem? lf'.slots si) as (λ msl'.
+          (get_elem? lf'.slots si ≡ msl') →
+          (op_f : List ArgRef) × (ops_check_spec lf ni words s x (wi ∷ rest) acc ≡ Some op_f) × ArgRefsEquiv t' t op_f' op_f) [
+          | None ↦ λ hsl'. absurd (grind (hns0, hw, hsl', hspec))
+          | Some sl' ↦ λ hsl'.
+              let hsi_lt : si < length lf.slots = rw (sym hsn.6) (get_elem_lt lf'.slots si sl' hsl') in
+              let (sl, hsl) = get_elem_exists lf.slots si hsi_lt in
+              let hsa = hsn.7 si sl' sl hsl' hsl in
+              let hfit' : arg_fits_spec w sl' lf'.flags ≡ true =
+                elim (bool_cases (arg_fits_spec w sl' lf'.flags)) [
+                  | inl ht ↦ ht
+                  | inr hf ↦ absurd (grind (hns0, hw, hsl', hf, hspec))
+                ] in
+              let hfit : arg_fits_spec w sl lf.flags ≡ true =
+                rw (sym hsn.3) (sub_arg_fits w sl' sl lf'.flags hsa hfit') in
+              let ar1' : ArgRef = record { word_idx = wi; offset = 0; node_idx = ni'; is_opt = false; idx = si } in
+              let ar1 : ArgRef = record { word_idx = wi; offset = 0; node_idx = ni; is_opt = false; idx = si } in
+              let hare1 = are_append hare (cons-are (mk_slot_are t' t wi ni' ni si lf' lf sl' sl hlf' hlf hsl' hsl hsa) nil-are) in
+              let hnext' : ops_check_spec lf' ni' words s (suc x) rest (acc' ++ (ar1' ∷ [])) ≡ Some op_f' =
+                grind (hns0, hw, hsl', hfit', hspec) in
+              let (opf, hnext, haref) = ops_check_mono t' t ni' ni lf' lf words s (suc x) rest (acc' ++ (ar1' ∷ [])) (acc ++ (ar1 ∷ [])) op_f' hlf' hlf hsn hare1 hnext' in
+              (opf, grind (hsn.6, hns0, hw, hsl, hfit, hnext), haref)
+        ] refl
+    ] refl
+
+-- 5. Main P4 Theorem: "A smaller table never allows more."
+pub p4_monotonic :
+    (t' t : Table) (words : List (List ℕ)) (pos : ℕ) (e : StageEntry) →
+    ValidTable t' → ValidTable t → SubTable t' t → ValidStage words →
+    eval_non_unknown t' words pos ≡ Some e →
+    eval_non_unknown t words pos ≡ Some e
+p4_monotonic t' t words pos e hvt' hvt hst hvs hspec =
+    let (w0, hw0) = get_elem_exists words 0 (omega hvs.0) in
+    let first' : Option ℕ = elim (find_last_slash_from w0 0 None) [
+      | Some slash ↦
+          cond (verb_dir_matches_b w0 slash t'.verb_dirs)
+            (find_node_by_path t'.nodes (drop (slash + 1) w0 ∷ []) 0)
+            None
+      | None ↦ find_node_by_path t'.nodes (w0 ∷ []) 0
+    ] in
+    let first : Option ℕ = elim (find_last_slash_from w0 0 None) [
+      | Some slash ↦
+          cond (verb_dir_matches_b w0 slash t.verb_dirs)
+            (find_node_by_path t.nodes (drop (slash + 1) w0 ∷ []) 0)
+            None
+      | None ↦ find_node_by_path t.nodes (w0 ∷ []) 0
+    ] in
+    elim first' as (λ mf'. (first' ≡ mf') → eval_non_unknown t words pos ≡ Some e) [
+      | None ↦ λ hmf'. absurd (grind (hw0, hmf', hspec))
+      | Some ni0' ↦ λ hmf'.
+          let (n0', hn0', ni0, n0, hmf, hn0, hsn0) :
+              (n0' : Node) × (get_elem? t'.nodes ni0' ≡ Some n0')
+              × (ni0 : ℕ) × (n0 : Node) × (first ≡ Some ni0)
+              × (get_elem? t.nodes ni0 ≡ Some n0) × SubNode n0' n0 =
+            elim (find_last_slash_from w0 0 None) as (λ msl.
+              (find_last_slash_from w0 0 None ≡ msl) →
+              (n0' : Node) × (get_elem? t'.nodes ni0' ≡ Some n0')
+              × (ni0 : ℕ) × (n0 : Node) × (first ≡ Some ni0)
+              × (get_elem? t.nodes ni0 ≡ Some n0) × SubNode n0' n0) [
+              | Some slash ↦ λ hsl.
+                  let hvd' : verb_dir_matches_b w0 slash t'.verb_dirs ≡ true =
+                    elim (bool_cases (verb_dir_matches_b w0 slash t'.verb_dirs)) [
+                      | inl ht ↦ ht
+                      | inr hf ↦ absurd (grind (hsl, hf, hmf'))
+                    ] in
+                  let hvd : verb_dir_matches_b w0 slash t.verb_dirs ≡ true =
+                    verb_dir_matches_mono w0 slash t'.verb_dirs t.verb_dirs hvd' hst.0 in
+                  let hfn' : find_node_by_path t'.nodes (drop (slash + 1) w0 ∷ []) 0 ≡ Some ni0' =
+                    grind (hsl, hvd', hmf') in
+                  let (n0', hn0', ni0, n0, hfn, hn0, hsn0) =
+                    find_node_mono t' t (drop (slash + 1) w0 ∷ []) ni0' hvt' hvt hst hfn' in
+                  (n0', hn0', ni0, n0, grind (hsl, hvd, hfn), hn0, hsn0)
+              | None ↦ λ hsl.
+                  let hfn' : find_node_by_path t'.nodes (w0 ∷ []) 0 ≡ Some ni0' = grind (hsl, hmf') in
+                  let (n0', hn0', ni0, n0, hfn, hn0, hsn0) =
+                    find_node_mono t' t (w0 ∷ []) ni0' hvt' hvt hst hfn' in
+                  (n0', hn0', ni0, n0, grind (hsl, hfn), hn0, hsn0)
+            ] refl in
+          let st0_init : WalkState = record {
+            max_effect = 0; first_forbidden_word = 65535;
+            any_sends = false; any_recurses = false; any_follows = false;
+            any_selector = false; any_needs_selector = false; has_fills_first = false;
+          } in
+          let st0' = rec_node_state st0_init n0'.effect n0'.flags 0 in
+          let st0 = rec_node_state st0_init n0.effect n0.flags 0 in
+          let hst0 : st0' ≡ st0 = grind (hsn0.2, hsn0.3) in
+          elim (walk_fuel (length words - 1) t' words 1 ni0' (rep_false (length n0'.options)) st0' false [] []) as (λ mw'.
+            (walk_fuel (length words - 1) t' words 1 ni0' (rep_false (length n0'.options)) st0' false [] [] ≡ mw') →
+            eval_non_unknown t words pos ≡ Some e) [
+            | None ↦ λ hwk'. absurd (grind (hw0, hmf', hn0', hwk', hspec))
+            | Some (lf_i', st_f, ops_f, oa_f') ↦ λ hwk'.
+                let (lf_i, lf', lf, oa_f, hwk, hlf', hlf, hslf, hare_oa) =
+                  walk_fuel_mono (length words - 1) t' t words 1 ni0' ni0 n0' n0
+                    (rep_false (length n0'.options)) (rep_false (length n0.options)) st0' false [] [] []
+                    lf_i' st_f ops_f oa_f' hvt' hvt hst hn0' hn0 hsn0 (used_equiv_rep_false n0' n0) nil-are hwk' in
+                let hgrp0 : eqb lf'.kind 1 ≡ false =
+                  elim (bool_cases (eqb lf'.kind 1)) [
+                    | inl ht ↦ absurd (grind (hw0, hmf', hn0', hwk', hlf', ht, hspec))
+                    | inr hf ↦ hf
+                  ] in
+                let s = cond st_f.has_fills_first 1 0 in
+                let total = length ops_f + s in
+                let hbnd : (ltb total lf'.min || ltb lf'.max total) ≡ false =
+                  elim (bool_cases (ltb total lf'.min || ltb lf'.max total)) [
+                    | inl ht ↦ absurd (grind (hw0, hmf', hn0', hwk', hlf', hgrp0, ht, hspec))
+                    | inr hf ↦ hf
+                  ] in
+                elim (ops_check_spec lf' lf_i' words s 0 ops_f []) as (λ mop'.
+                  (ops_check_spec lf' lf_i' words s 0 ops_f [] ≡ mop') →
+                  eval_non_unknown t words pos ≡ Some e) [
+                  | None ↦ λ hop'. absurd (grind (hw0, hmf', hn0', hwk', hlf', hgrp0, hbnd, hop', hspec))
+                  | Some op_f' ↦ λ hop'.
+                      let (op_f, hop, hare_op) =
+                        ops_check_mono t' t lf_i' lf_i lf' lf words s 0 ops_f [] [] op_f' hlf' hlf hslf nil-are hop' in
+                      let hlen_m : length oa_f' + length op_f' ≡ length oa_f + length op_f =
+                        grind (are_len hare_oa, are_len hare_op) in
+                      let hare_all : ArgRefsEquiv t' t (merge_args_spec oa_f' op_f') (merge_args_spec oa_f op_f) =
+                        rw (sym hlen_m) (are_merge_fuel (length oa_f' + length op_f') hare_oa hare_op) in
+                      let hcands = are_all_cands words hare_all in
+                      let htar = are_has_target words hare_all in
+                      let hchk' : check_reading_spec t' words pos lf' st_f (merge_args_spec oa_f' op_f') ≡ Some e =
+                        grind (hw0, hmf', hn0', hwk', hlf', hgrp0, hbnd, hop', hspec) in
+                      let hchk : check_reading_spec t words pos lf st_f (merge_args_spec oa_f op_f) ≡ Some e =
+                        grind (hcands, htar, hslf.3, hchk') in
+                      grind (hw0, hmf, hn0, hst0, hwk, hlf, hslf.1, hslf.4, hslf.5, hgrp0, hbnd, hop, hchk)
+                ] refl
+          ] refl
+    ] refl

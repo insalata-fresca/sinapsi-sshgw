@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, Some, [], bit_and, false, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.wire.types use Arg, Node, Opt, StageEntry
+from Rattle.wire.specs use
+    PathsBounded, ValidArg, ValidNode, ValidOpt, ValidStage, be16, encode_entries_spec,
+    encode_ok_spec, encode_paths_spec
+from native.List use get_elem?
+from Rattle.wire.crate.given use
+    bytes_eq-given, encode_ok-given, parse_arg-given, parse_request-given, path_eq-given,
+    read_bytes-given, scan_arg-given, scan_payload-given, valid_arg-given, valid_node_path_word-given,
+    valid_option_name-given, valid_verb_dir-given, validate_stages-given, validate_table-given
+
+abbrev pub bytes_eq {𝓁} : bytes_eq-given {𝓁, _}
+bytes_eq = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now)
+    × ((k : ℕ) → k < now.i → get_elem? now.a.now k ≡ get_elem? now.b.now k);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub path_eq {𝓁} : path_eq-given {𝓁, _}
+path_eq = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now)
+    × ((k : ℕ) → k < now.i → get_elem? now.a.now k ≡ get_elem? now.b.now k);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub read_bytes {𝓁} : read_bytes-given {𝓁, _}
+read_bytes = record {
+  loop-i = λ now. now.i ≤ now.len;
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub scan_arg {𝓁} : scan_arg-given {𝓁, _}
+scan_arg = record {
+  loop-wi = λ now. (now.wi ≤ now.wc) × (now.pos.old ≤ length now.body.now);
+  loop-wi-measure = λ now. now.wc - now.wi;
+}
+
+abbrev pub scan_payload {𝓁} : scan_payload-given {𝓁, _}
+scan_payload = record {
+  loop-vi = λ now. (now.vi ≤ now.vd_count) × (now.pos ≤ length now.body.now);
+  loop-vi-measure = λ now. now.vd_count - now.vi;
+  loop-ni = λ now. (now.ni ≤ now.node_count) × (now.pos ≤ length now.body.now);
+  loop-ni-measure = λ now. now.node_count - now.ni;
+  loop-pi = λ now. (now.pi ≤ now.path_count) × (now.pos ≤ length now.body.now);
+  loop-pi-measure = λ now. now.path_count - now.pi;
+  loop-si = λ now. (now.si ≤ now.slots_count) × (now.pos ≤ length now.body.now);
+  loop-si-measure = λ now. now.slots_count - now.si;
+  loop-oi = λ now. (now.oi ≤ now.opts_count) × (now.pos ≤ length now.body.now);
+  loop-oi-measure = λ now. now.opts_count - now.oi;
+  loop-sti = λ now. (now.sti ≤ now.stage_count) × (now.pos ≤ length now.body.now);
+  loop-sti-measure = λ now. now.stage_count - now.sti;
+  loop-wi = λ now. (now.wi ≤ now.wc) × (now.pos ≤ length now.body.now);
+  loop-wi-measure = λ now. now.wc - now.wi;
+}
+
+abbrev pub parse_arg {𝓁} : parse_arg-given {𝓁, _}
+parse_arg = record {
+  loop-wi = λ now. (now.wi ≤ now.wc) × (now.pos.old ≤ length now.body.now);
+  loop-wi-measure = λ now. now.wc - now.wi;
+}
+
+abbrev pub parse_request {𝓁} : parse_request-given {𝓁, _}
+parse_request = record {
+  loop-vi = λ now. (now.vi ≤ now.vd_count) × (now.pos ≤ length now.body.now);
+  loop-vi-measure = λ now. now.vd_count - now.vi;
+  loop-ni = λ now. (now.ni ≤ now.node_count) × (now.pos ≤ length now.body.now);
+  loop-ni-measure = λ now. now.node_count - now.ni;
+  loop-pi = λ now. (now.pi ≤ now.path_count) × (now.pos ≤ length now.body.now);
+  loop-pi-measure = λ now. now.path_count - now.pi;
+  loop-si = λ now. (now.si ≤ now.slots_count) × (now.pos ≤ length now.body.now);
+  loop-si-measure = λ now. now.slots_count - now.si;
+  loop-oi = λ now. (now.oi ≤ now.opts_count) × (now.pos ≤ length now.body.now);
+  loop-oi-measure = λ now. now.opts_count - now.oi;
+  loop-sti = λ now. (now.sti ≤ now.stage_count) × (now.pos ≤ length now.body.now);
+  loop-sti-measure = λ now. now.stage_count - now.sti;
+  loop-wi = λ now. (now.wi ≤ now.wc) × (now.pos ≤ length now.body.now);
+  loop-wi-measure = λ now. now.wc - now.wi;
+}
+
+abbrev pub valid_verb_dir {𝓁} : valid_verb_dir-given {𝓁, _}
+valid_verb_dir = record {
+  loop-k = λ now. now.k ≤ length now.d.now;
+  loop-k-measure = λ now. length now.d - now.k;
+  loop-i = λ now. (now.i ≤ length now.d.now + 1) × (now.part_start ≤ now.i);
+  loop-i-measure = λ now. length now.d + 1 - now.i;
+}
+
+abbrev pub valid_node_path_word {𝓁} : valid_node_path_word-given {𝓁, _}
+valid_node_path_word = record {
+  loop-i = λ now. now.i ≤ length now.w.now;
+  loop-i-measure = λ now. length now.w - now.i;
+}
+
+abbrev pub valid_option_name {𝓁} : valid_option_name-given {𝓁, _}
+valid_option_name = record {
+  loop-i = λ now. now.i ≤ now.n;
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2 = λ now. now.i ≤ now.n;
+  loop-i-2-measure = λ now. now.n - now.i;
+}
+
+abbrev pub valid_arg {𝓁} : valid_arg-given {𝓁, _}
+valid_arg = record {
+  loop-i = λ now.
+    (now.i ≤ length now.arg.now.words)
+    × ((k : ℕ) (w : List ℕ) → k < now.i → get_elem? now.arg.now.words k ≡ Some w → 0 < length w);
+  loop-i-measure = λ now. length now.arg.words - now.i;
+}
+
+abbrev pub validate_table {𝓁} : validate_table-given {𝓁, _}
+validate_table = record {
+  loop-vi = λ now. now.vi ≤ length now.table.now.verb_dirs;
+  loop-vi-measure = λ now. length now.table.verb_dirs - now.vi;
+  loop-ni = λ now.
+    (now.ni ≤ now.nn)
+    × ((k : ℕ) (nd : Node) → k < now.ni → get_elem? now.table.now.nodes k ≡ Some nd → ValidNode nd)
+    × ((i j : ℕ) (n1 n2 : Node) → i < now.ni → i < j →
+        get_elem? now.table.now.nodes i ≡ Some n1 → get_elem? now.table.now.nodes j ≡ Some n2 →
+        n1.path ≢ n2.path);
+  loop-ni-measure = λ now. now.nn - now.ni;
+  loop-pi = λ now. now.pi ≤ length now.node.now.path;
+  loop-pi-measure = λ now. length now.node.path - now.pi;
+  loop-nj = λ now.
+    (now.ni < now.nj)
+    × (now.nj ≤ now.nn)
+    × ((j : ℕ) (n2 : Node) → now.ni < j → j < now.nj →
+        get_elem? now.table.now.nodes j ≡ Some n2 → now.node.now.path ≢ n2.path);
+  loop-nj-measure = λ now. now.nn - now.nj;
+  loop-oi = λ now.
+    (now.oi ≤ now.no)
+    × ((k : ℕ) (o : Opt) → k < now.oi → get_elem? now.node.now.options k ≡ Some o → ValidOpt o)
+    × ((a b : ℕ) (o1 o2 : Opt) → a < now.oi → a < b →
+        get_elem? now.node.now.options a ≡ Some o1 → get_elem? now.node.now.options b ≡ Some o2 →
+        o1.name ≢ o2.name)
+    × (now.has_fills_first ≡ false →
+        (k : ℕ) (o : Opt) → k < now.oi → get_elem? now.node.now.options k ≡ Some o →
+        bit_and o.flags 32 ≡ 0);
+  loop-oi-measure = λ now. now.no - now.oi;
+  loop-oj = λ now.
+    (now.oi < now.oj)
+    × (now.oj ≤ now.no)
+    × ((j : ℕ) (o2 : Opt) → now.oi < j → j < now.oj →
+        get_elem? now.node.now.options j ≡ Some o2 → now.opt.now.name ≢ o2.name);
+  loop-oj-measure = λ now. now.no - now.oj;
+  loop-si = λ now.
+    (now.si ≤ length now.node.now.slots)
+    × ((k : ℕ) (a : Arg) → k < now.si → get_elem? now.node.now.slots k ≡ Some a → ValidArg a);
+  loop-si-measure = λ now. length now.node.slots - now.si;
+}
+
+abbrev pub validate_stages {𝓁} : validate_stages-given {𝓁, _}
+validate_stages = record {
+  stage_loop = λ now.
+    (now.si ≤ length now.stages.now)
+    × ((k : ℕ) (st : List (List ℕ)) → k < now.si → get_elem? now.stages.now k ≡ Some st → ValidStage st);
+  stage_loop-measure = λ now. length now.stages - now.si;
+  word_loop = λ now.
+    (now.wi ≤ length now.st.now)
+    × ((k : ℕ) (w : List ℕ) → k < now.wi → get_elem? now.st.now k ≡ Some w → length w ≤ 4096);
+  word_loop-measure = λ now. length now.st - now.wi;
+}
+
+abbrev pub encode_ok {𝓁} : encode_ok-given {𝓁, _}
+encode_ok = record {
+  loop-e = λ now.
+    (now.out ++ encode_entries_spec now.e-iterator ≡ encode_ok_spec now.args.entries.now)
+    × PathsBounded now.e-iterator;
+  loop-p = λ now.
+    now.out ++ encode_paths_spec now.p-iterator ++ encode_entries_spec now.e-iterator
+    ≡ encode_ok_spec now.args.entries.now;
+}

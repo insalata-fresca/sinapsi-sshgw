@@ -1,0 +1,377 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, leb, length,
+    ltb, max, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌,
+    ◌↔◌
+from Rattle.wire.types use Arg, DecodeOutcome, Node, Opt, PathEntry, Request, StageEntry, Table
+from Rattle.wire.specs use
+    PathsBounded, ValidArg, ValidNode, ValidOpt, ValidRequest, ValidStage, ValidTable,
+    encode_ok_spec, eq_bytes
+from Rattle.eval.types use ArgRef, Cand, ChainNode, UsedOpt, WalkState
+from native.List use get_elem?
+
+pub mod P4
+
+-- Section 3.1: IN(v, arg, node)
+
+abbrev pub is_single_dash_b : List ℕ → Bool
+is_single_dash_b (c ∷ []) = eqb c 45
+is_single_dash_b _ = false
+
+abbrev pub is_digit_b : ℕ → Bool
+is_digit_b b = leb 48 b && leb b 57
+
+abbrev pub is_alnum_b : ℕ → Bool
+is_alnum_b b =
+    (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57)
+
+abbrev pub is_host_b : ℕ → Bool
+is_host_b b =
+    is_alnum_b b || eqb b 46 || eqb b 95 || eqb b 58 || eqb b 45
+
+abbrev pub is_url_b : ℕ → Bool
+is_url_b b =
+    leb 33 b && leb b 126
+    && not (eqb b 123) && not (eqb b 125)
+    && not (eqb b 91) && not (eqb b 93) && not (eqb b 92)
+
+abbrev pub lower_ascii : ℕ → ℕ
+lower_ascii b = cond (leb 65 b && leb b 90) (b + 32) b
+
+abbrev pub all_pred : (ℕ → Bool) → List ℕ → Bool
+all_pred _ [] = true
+all_pred p (x ∷ xs) = p x && all_pred p xs
+
+abbrev pub any_bytes : List ℕ → List (List ℕ) → Bool
+any_bytes _ [] = false
+any_bytes v (w ∷ ws) = eq_bytes v w || any_bytes v ws
+
+abbrev pub lower_prefix : List ℕ → ℕ → List ℕ
+lower_prefix [] _ = []
+lower_prefix _ zero = []
+lower_prefix (x ∷ xs) (suc k) = lower_ascii x ∷ lower_prefix xs k
+
+abbrev pub find_url_sep_from : List ℕ → ℕ → ℕ
+find_url_sep_from [] i = i
+find_url_sep_from (_ ∷ []) i = suc i
+find_url_sep_from (_ ∷ _ ∷ []) i = suc (suc i)
+find_url_sep_from (a ∷ b ∷ c ∷ rest) i =
+    cond (eqb a 58 && eqb b 47 && eqb c 47) i (find_url_sep_from (b ∷ c ∷ rest) (suc i))
+
+abbrev pub arg_fits_spec : List ℕ → Arg → ℕ → Bool
+arg_fits_spec v arg nflags =
+    cond (eqb arg.kind 1)
+      (cond (eqb (length v) 0) false
+        (cond (is_single_dash_b v) (not (eqb (bit_and nflags 8) 0)) true))
+    (cond (eqb arg.kind 2)
+      (elim v [
+        | [] ↦ false
+        | c ∷ rest ↦
+            let ds = cond (eqb c 43 || eqb c 45) rest (c ∷ rest) in
+            leb 1 (length ds) && leb (length ds) 18 && all_pred is_digit_b ds
+      ])
+    (cond (eqb arg.kind 3)
+      (any_bytes v arg.words)
+    (cond (eqb arg.kind 4)
+      (elim v [
+        | [] ↦ false
+        | c ∷ rest ↦ leb (length (c ∷ rest)) 253 && (is_alnum_b c || eqb c 58) && all_pred is_host_b (c ∷ rest)
+      ])
+    (cond (eqb arg.kind 5)
+      (let sep = find_url_sep_from v 0 in
+       all_pred is_url_b v
+       && ltb (sep + 3) (length v)
+       && any_bytes (lower_prefix v sep) arg.words)
+    (cond (eqb arg.kind 6) true false)))))
+
+-- List membership by index.
+
+abbrev pub InChain : Table → List ChainNode → (Node → Type 0) → Type 0
+InChain t ch P =
+    (ci : ℕ) (cn : ChainNode) (nd : Node) →
+    get_elem? ch ci ≡ Some cn → get_elem? t.nodes cn.node_idx ≡ Some nd → P nd
+
+abbrev pub SomeInChain : Table → List ChainNode → (Node → Type 0) → Type 0
+SomeInChain t ch P =
+    (ci : ℕ) × (cn : ChainNode) × (nd : Node)
+    × (get_elem? ch ci ≡ Some cn) × (get_elem? t.nodes cn.node_idx ≡ Some nd) × P nd
+
+abbrev pub InUsedOpts : Table → List UsedOpt → (Opt → Type 0) → Type 0
+InUsedOpts t uos P =
+    (ui : ℕ) (uo : UsedOpt) (nd : Node) (o : Opt) →
+    get_elem? uos ui ≡ Some uo →
+    get_elem? t.nodes uo.node_idx ≡ Some nd →
+    get_elem? nd.options uo.opt_idx ≡ Some o →
+    P o
+
+abbrev pub SomeInUsedOpts : Table → List UsedOpt → (Opt → Type 0) → Type 0
+SomeInUsedOpts t uos P =
+    (ui : ℕ) × (uo : UsedOpt) × (nd : Node) × (o : Opt)
+    × (get_elem? uos ui ≡ Some uo)
+    × (get_elem? t.nodes uo.node_idx ≡ Some nd)
+    × (get_elem? nd.options uo.opt_idx ≡ Some o)
+    × P o
+
+-- Reading validity predicates for P1, P2, P3, P5, P6.
+
+abbrev pub VerbDirMatches : List ℕ → ℕ → List (List ℕ) → Type 0
+VerbDirMatches w slash vdirs =
+    (vi : ℕ) × (d : List ℕ) × (get_elem? vdirs vi ≡ Some d)
+    × (((d ≡ 47 ∷ []) × (slash ≡ 0))
+       ⊎ ((d ≢ 47 ∷ []) × (length d ≡ slash)
+          × ((k : ℕ) → k < slash → get_elem? w k ≡ get_elem? d k)))
+
+abbrev pub NoSlash : List ℕ → Type 0
+NoSlash w = (k : ℕ) → get_elem? w k ≢ Some 47
+
+abbrev pub LastSlashAt : List ℕ → ℕ → Type 0
+LastSlashAt w s =
+    (get_elem? w s ≡ Some 47) × ((k : ℕ) → s < k → get_elem? w k ≢ Some 47)
+
+abbrev pub ValidChain : Table → List (List ℕ) → List ChainNode → Type 0
+ValidChain t words ch =
+    (1 ≤ length ch)
+    × ((ci : ℕ) (cn : ChainNode) → get_elem? ch ci ≡ Some cn →
+        (cn.node_idx < length t.nodes) × (cn.word_idx < length words))
+    -- Verb matches words[0] (exact name, and verbDir if '/' present)
+    × ((cn0 : ChainNode) (nd0 : Node) (w0 : List ℕ) →
+        get_elem? ch 0 ≡ Some cn0 →
+        get_elem? t.nodes cn0.node_idx ≡ Some nd0 →
+        get_elem? words 0 ≡ Some w0 →
+        (cn0.word_idx ≡ 0)
+        × ((NoSlash w0 × (nd0.path ≡ w0 ∷ []))
+           ⊎ ((slash : ℕ) × LastSlashAt w0 slash × VerbDirMatches w0 slash t.verb_dirs
+              × (nd0.path ≡ drop (slash + 1) w0 ∷ []))))
+    -- Every subcommand extends the previous node's path by words[cn_next.word_idx]
+    × ((ci : ℕ) (c1 c2 : ChainNode) (n1 n2 : Node) (w : List ℕ) →
+        get_elem? ch ci ≡ Some c1 →
+        get_elem? ch (suc ci) ≡ Some c2 →
+        get_elem? t.nodes c1.node_idx ≡ Some n1 →
+        get_elem? t.nodes c2.node_idx ≡ Some n2 →
+        get_elem? words c2.word_idx ≡ Some w →
+        n2.path ≡ n1.path ++ (w ∷ []))
+
+abbrev pub ValidUsedOpts : Table → List (List ℕ) → List UsedOpt → Type 0
+ValidUsedOpts t words uos =
+    (ui : ℕ) (uo : UsedOpt) → get_elem? uos ui ≡ Some uo →
+    (uo.node_idx < length t.nodes)
+    × (uo.word_idx < length words)
+    × ((nd : Node) → get_elem? t.nodes uo.node_idx ≡ Some nd → uo.opt_idx < length nd.options)
+
+-- WalkState exact correspondence with (chain, used_opts) -> directly proves P2, P5, P6!
+abbrev pub WalkMatches : Table → WalkState → List ChainNode → List UsedOpt → Type 0
+WalkMatches t st ch uos =
+    InChain t ch (λ nd. nd.effect ≤ st.max_effect)
+    × InUsedOpts t uos (λ o. o.effect ≤ st.max_effect)
+    × (SomeInChain t ch (λ nd. nd.effect ≡ st.max_effect)
+       ⊎ SomeInUsedOpts t uos (λ o. o.effect ≡ st.max_effect))
+    × (st.first_forbidden_word ≡ 65535 →
+        InChain t ch (λ nd. nd.effect < 3) × InUsedOpts t uos (λ o. o.effect < 3))
+    × (st.any_sends ≡ false →
+        InChain t ch (λ nd. bit_and nd.flags 16 ≡ 0)
+        × InUsedOpts t uos (λ o. bit_and o.flags 2 ≡ 0))
+    × (st.any_recurses ≡ false →
+        InChain t ch (λ nd. bit_and nd.flags 32 ≡ 0)
+        × InUsedOpts t uos (λ o. bit_and o.flags 4 ≡ 0))
+    × (st.any_recurses ≡ true →
+        SomeInChain t ch (λ nd. bit_and nd.flags 32 ≢ 0)
+        ⊎ SomeInUsedOpts t uos (λ o. bit_and o.flags 4 ≢ 0))
+    × (st.any_follows ≡ false →
+        InUsedOpts t uos (λ o. bit_and o.flags 8 ≡ 0))
+    × (st.any_needs_selector ≡ false →
+        InChain t ch (λ nd. bit_and nd.flags 64 ≡ 0))
+    × (st.any_selector ≡ true →
+        SomeInUsedOpts t uos (λ o. bit_and o.flags 16 ≢ 0))
+
+-- Argument references & Section 4.5 candidates -> directly proves P1, P3 & P6!
+
+abbrev pub ArgRefArg : Table → ArgRef → Arg → Type 0
+ArgRefArg t ar arg =
+    (nd : Node) × (get_elem? t.nodes ar.node_idx ≡ Some nd)
+    × ((ar.is_opt ≡ true →
+          (o : Opt) × (get_elem? nd.options ar.idx ≡ Some o) × (o.arg ≡ Some arg))
+       × (ar.is_opt ≡ false →
+          get_elem? nd.slots ar.idx ≡ Some arg))
+
+abbrev pub ValidArgRef : Table → List (List ℕ) → ArgRef → Type 0
+ValidArgRef t words ar =
+    (ar.word_idx < length words)
+    × (ar.node_idx < length t.nodes)
+    × ((w : List ℕ) → get_elem? words ar.word_idx ≡ Some w →
+        (ar.offset ≤ length w)
+        × (arg : Arg) × ArgRefArg t ar arg × ValidArg arg
+        × ((nd : Node) → get_elem? t.nodes ar.node_idx ≡ Some nd →
+            (arg_fits_spec (drop ar.offset w) arg nd.flags ≡ true)
+            × (arg.kind ≡ 1 → ar.offset < length w)))
+
+abbrev pub StrictlyAscArgs : List ArgRef → Type 0
+StrictlyAscArgs xs =
+    (i j : ℕ) (a b : ArgRef) → i < j →
+    get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b →
+    a.word_idx < b.word_idx
+
+abbrev pub ContainsByte : List ℕ → ℕ → Bool
+ContainsByte [] _ = false
+ContainsByte (x ∷ xs) b = eqb x b || ContainsByte xs b
+
+abbrev pub sep_cands_from : List ℕ → List ℕ → ℕ → ℕ → ℕ → List Cand
+sep_cands_from [] _ _ _ _ = []
+sep_cands_from (_ ∷ []) _ _ _ _ = []
+sep_cands_from (b ∷ rest) seps wi base i =
+    cond (ContainsByte seps b)
+      (record { word = wi; offset = base + i + 1; is_target_first = false }
+       ∷ sep_cands_from rest seps wi base (suc i))
+      (sep_cands_from rest seps wi base (suc i))
+
+abbrev pub arg_cands_spec : List ℕ → Arg → ℕ → ℕ → List Cand
+arg_cands_spec v arg wi base =
+    let is_t = not (eqb (bit_and arg.flags 1) 0) && not (is_single_dash_b v) in
+    let first = cond (eqb arg.kind 1 && not (is_single_dash_b v))
+                  (record { word = wi; offset = base; is_target_first = is_t } ∷ [])
+                  [] in
+    first ++ sep_cands_from v arg.seps wi base 0
+
+abbrev pub lookup_arg : Table → ArgRef → Option Arg
+lookup_arg t ar =
+    elim (get_elem? t.nodes ar.node_idx) [
+      | None ↦ None
+      | Some nd ↦ cond ar.is_opt
+          (elim (get_elem? nd.options ar.idx) [ | None ↦ None | Some o ↦ o.arg ])
+          (get_elem? nd.slots ar.idx)
+    ]
+
+abbrev pub all_cands_spec : Table → List (List ℕ) → List ArgRef → List Cand
+all_cands_spec _ _ [] = []
+all_cands_spec t words (ar ∷ rest) =
+    let here : List Cand = elim (get_elem? words ar.word_idx) [
+      | None ↦ []
+      | Some w ↦ elim (lookup_arg t ar) [
+          | None ↦ []
+          | Some arg ↦ arg_cands_spec (drop ar.offset w) arg ar.word_idx ar.offset
+        ]
+    ] in
+    here ++ all_cands_spec t words rest
+
+abbrev pub mark_paths_spec : Bool → List Cand → List PathEntry
+mark_paths_spec _ [] = []
+mark_paths_spec rec (c ∷ cs) =
+    record { word = c.word; offset = c.offset; flags = cond rec (cond c.is_target_first 1 0) 0 }
+    ∷ mark_paths_spec rec cs
+
+abbrev pub CandLt : Cand → Cand → Type 0
+CandLt a b = (a.word < b.word) ⊎ ((a.word ≡ b.word) × (a.offset < b.offset))
+
+abbrev pub SortedCands : List Cand → Type 0
+SortedCands cs =
+    (i j : ℕ) (a b : Cand) → i < j →
+    get_elem? cs i ≡ Some a → get_elem? cs j ≡ Some b →
+    CandLt a b
+
+abbrev pub CandsInBounds : List (List ℕ) → List Cand → Type 0
+CandsInBounds words cs =
+    (i : ℕ) (c : Cand) → get_elem? cs i ≡ Some c →
+    (w : List ℕ) × (get_elem? words c.word ≡ Some w) × (c.offset < length w)
+
+abbrev pub PathLt : PathEntry → PathEntry → Type 0
+PathLt a b = (a.word < b.word) ⊎ ((a.word ≡ b.word) × (a.offset < b.offset))
+
+abbrev pub SortedPaths : List PathEntry → Type 0
+SortedPaths ps =
+    (i j : ℕ) (a b : PathEntry) → i < j →
+    get_elem? ps i ≡ Some a → get_elem? ps j ≡ Some b →
+    PathLt a b
+
+abbrev pub PathsInBounds : List (List ℕ) → List PathEntry → Type 0
+PathsInBounds words ps =
+    (i : ℕ) (p : PathEntry) → get_elem? ps i ≡ Some p →
+    (w : List ℕ) × (get_elem? words p.word ≡ Some w) × (p.offset < length w)
+
+abbrev pub IsTargetArg : Table → List (List ℕ) → ArgRef → Type 0
+IsTargetArg t words ar =
+    (w : List ℕ) × (arg : Arg)
+    × (get_elem? words ar.word_idx ≡ Some w)
+    × ArgRefArg t ar arg
+    × (bit_and arg.flags 1 ≢ 0)
+    × (is_single_dash_b (drop ar.offset w) ≡ false)
+
+abbrev pub HasTargetIn : Table → List (List ℕ) → List ArgRef → Type 0
+HasTargetIn t words ars =
+    (i : ℕ) × (ar : ArgRef) × (get_elem? ars i ≡ Some ar) × IsTargetArg t words ar
+
+-- Every word index in a possible stage is accounted for (P1).
+abbrev pub WordAccounted :
+    List (List ℕ) → Node → List ChainNode → List UsedOpt → List ArgRef → ℕ → ℕ → Type 0
+WordAccounted words leaf ch uos ars dd wi =
+    ((ci : ℕ) × (cn : ChainNode) × (get_elem? ch ci ≡ Some cn) × (cn.word_idx ≡ wi))
+    ⊎ ((ui : ℕ) × (uo : UsedOpt) × (get_elem? uos ui ≡ Some uo) × (uo.word_idx ≡ wi))
+    ⊎ ((ai : ℕ) × (ar : ArgRef) × (get_elem? ars ai ≡ Some ar) × (ar.word_idx ≡ wi))
+    ⊎ ((wi ≡ dd) × (bit_and leaf.flags 1 ≢ 0) × (get_elem? words wi ≡ Some (45 ∷ 45 ∷ [])))
+
+-- Complete declarative summary of Promises P1, P2, P3, P5, P6 for a possible stage entry!
+abbrev pub PossiblePromises :
+    Table → List (List ℕ) → ℕ → StageEntry → Type 0
+PossiblePromises t words pos e =
+    (e.code ≡ 0)
+    × (e.detail ≡ 0)
+    × (e.word ≡ 65535)
+    × (length e.paths ≤ 64)
+    × (ch : List ChainNode) × (uos : List UsedOpt) × (ars : List ArgRef)
+    × (leaf_idx : ℕ) × (leaf : Node) × (dd : ℕ) × (rec : Bool)
+    × (get_elem? t.nodes leaf_idx ≡ Some leaf)
+    × (leaf.kind ≡ 0)
+    -- P1: valid chain (verb + verbDirs + subcommands), valid used options, valid args fitting IN, every word accounted for
+    × ValidChain t words ch
+    × ValidUsedOpts t words uos
+    × ((ai : ℕ) (ar : ArgRef) → get_elem? ars ai ≡ Some ar → ValidArgRef t words ar)
+    × ((wi : ℕ) → wi < length words → WordAccounted words leaf ch uos ars dd wi)
+    -- P2: exact highest effect among chain nodes and used options
+    × InChain t ch (λ nd. nd.effect ≤ e.class)
+    × InUsedOpts t uos (λ o. o.effect ≤ e.class)
+    × (SomeInChain t ch (λ nd. nd.effect ≡ e.class)
+       ⊎ SomeInUsedOpts t uos (λ o. o.effect ≡ e.class))
+    -- P3: exact Section 4.5 candidates with exact RECURSIVE flags, strictly ascending in (word, offset), each in bounds & non-empty
+    × (e.paths ≡ mark_paths_spec rec (all_cands_spec t words ars))
+    × SortedPaths e.paths
+    × PathsInBounds words e.paths
+    -- P5: if pos > 0, no node in chain and no used opt has SENDS
+    × (0 < pos →
+        InChain t ch (λ nd. bit_and nd.flags 16 ≡ 0)
+        × InUsedOpts t uos (λ o. bit_and o.flags 2 ≡ 0))
+    -- P6: if reading recurses, either PIPE_STDIN+pos>0+no target, or no FOLLOWS + has target + every target reported with RECURSIVE (and rec matches actual recurses!)
+    × (rec ≡ false →
+        InChain t ch (λ nd. bit_and nd.flags 32 ≡ 0)
+        × InUsedOpts t uos (λ o. bit_and o.flags 4 ≡ 0))
+    × (rec ≡ true →
+        SomeInChain t ch (λ nd. bit_and nd.flags 32 ≢ 0)
+        ⊎ SomeInUsedOpts t uos (λ o. bit_and o.flags 4 ≢ 0))
+    × ((SomeInChain t ch (λ nd. bit_and nd.flags 32 ≢ 0)
+        ⊎ SomeInUsedOpts t uos (λ o. bit_and o.flags 4 ≢ 0)) →
+       (((bit_and leaf.flags 128 ≢ 0) × (0 < pos) × (¬ HasTargetIn t words ars))
+        ⊎ (InUsedOpts t uos (λ o. bit_and o.flags 8 ≡ 0)
+           × HasTargetIn t words ars
+           × ((i : ℕ) (ar : ArgRef) → get_elem? ars i ≡ Some ar → IsTargetArg t words ar →
+                (pi : ℕ) × (p : PathEntry) × (get_elem? e.paths pi ≡ Some p)
+                × (p.word ≡ ar.word_idx) × (p.offset ≡ ar.offset) × (p.flags ≡ 1)))))
+
+-- Full stage entry contract (for all classes 0..4!)
+abbrev pub StagePromises : Table → List (List ℕ) → ℕ → StageEntry → Type 0
+StagePromises t words pos e =
+    (length e.paths ≤ 64)
+    × (e.class ≤ 4)
+    × (3 ≤ e.class → e.paths ≡ [])
+    × (e.class < 3 → PossiblePromises t words pos e)
+
+-- P7 + W5 end-to-end contract for process_request(body)
+abbrev pub CoreResponse : List ℕ → List ℕ → Type 0
+CoreResponse body resp =
+    (length resp ≤ 5235)
+    × (((s : ℕ) × (1 ≤ s) × (s ≤ 4) × (resp ≡ s ∷ []))
+       ⊎ ((t : Table) × (stages : List (List (List ℕ))) × (entries : List StageEntry)
+           × ValidTable t
+           × (length stages ≤ 16)
+           × (length entries ≡ length stages)
+           × ((pos : ℕ) (st : List (List ℕ)) (e : StageEntry) →
+               get_elem? stages pos ≡ Some st →
+               get_elem? entries pos ≡ Some e →
+               ValidStage st × StagePromises t st pos e)
+           × (resp ≡ encode_ok_spec entries)))

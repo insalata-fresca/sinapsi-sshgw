@@ -1,0 +1,260 @@
+-- Each number of a response fits its two bytes, and each response its four bytes of length. So a response says what the
+-- entries are, and nothing is cut off.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, max, not, refl, take, true, ℕ, ⊤,
+    ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.crate.proofs.Grammar use StageRead, arguments_of, parts_of, stage_reads, value_of
+from Rattle.commands.crate.proofs.Kept use each_at, each_both, each_so, gathered, in_list
+from Rattle.commands.crate.proofs.Refusals use last_word, paths_refuse, stage_refuses
+from Rattle.commands.specs.Checks use
+    any_part, either, entries_bytes, entries_from, entry, entry_bytes, find_paths, first_forbidden, highest, judge, nothing_found, path_bytes,
+    recurses, respond, settle, two_bytes, walk_refusal
+from Rattle.commands.specs.Frames use frame, number_of
+from Rattle.commands.specs.Promises use
+    Cluster, Each, In, IsInside, Use, Words, a_node, a_value, an_operand, an_option
+use Rattle.commands.specs.Promises as grammar
+from Rattle.commands.specs.Reading use forbidden, no_word, walk_stage
+from Rattle.commands.specs.Tables use all, each_within, good_table, sum, within
+from Rattle.commands.specs.Wire use question
+from Rattle.commands.types use
+    checks-Found as Found, reading-Argument as Argument, reading-Entry as Entry, reading-Part as Part,
+    reading-Path as Path, reading-Walk as Walk, table-Arg as Arg, table-Node as Node, table-Opt as Opt,
+    table-Table as Table, wire-Question as Question
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub record Fits (entry : Entry) : Type 0 where
+  pub word : entry.word < 65536
+  pub count : length entry.paths ≤ 64
+  pub paths : Each (λ path. (path.word < 65536) × (path.offset < 65536)) entry.paths
+
+-- ---- The words that a reading names are words of the stage
+
+use_word : Use → ℕ
+use_word (a_node word _) = word
+use_word (an_option word _) = word
+use_word (a_value word _ _ _) = word
+use_word (an_operand word _) = word
+
+cluster_below : {node : Node} {i at : ℕ} {letters : List ℕ} {awaited : Option Opt} {first : List Use}
+    → Cluster node i at letters awaited first → Each (λ u. use_word u ≤ i) first
+unfolding use_word
+cluster_below grammar.Cluster.no_more = tt
+cluster_below (grammar.Cluster.letter _ _ _ _ more) = (omega, cluster_below more)
+cluster_below (grammar.Cluster.letter_with _ _ _ _ _ _) = (omega, (omega, tt))
+cluster_below (grammar.Cluster.letter_before _ _ _ _) = (omega, tt)
+
+more_below : {i : ℕ} {rest : List (List ℕ)} (uses : List Use) (w : List ℕ)
+    → Each (λ u. use_word u < i + 1 + length rest) uses → Each (λ u. use_word u < i + length (w ∷ rest)) uses
+more_below uses w = each_so uses λ u below. omega only below
+
+words_below : {nodes : List Node} {node leaf : Node} {awaited : Option Opt} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use}
+    → Words nodes node awaited ended i words leaf uses → Each (λ u. use_word u < i + length words) uses
+unfolding use_word
+words_below (grammar.Words.the_end _) = tt
+words_below (grammar.Words.value {uses = uses} v _ _ _ more) = (omega, more_below uses v (words_below more))
+words_below (grammar.Words.subcommand {uses = uses} w _ _ _ _ more) = (omega, more_below uses w (words_below more))
+words_below (grammar.Words.operand {uses = uses} w _ _ more) = (omega, more_below uses w (words_below more))
+words_below (grammar.Words.dashes {uses = uses} _ _ more) = more_below uses [ 45, 45 ] (words_below more)
+words_below (grammar.Words.option {uses = uses} o _ _ more) = (omega, more_below uses o.name (words_below more))
+words_below (grammar.Words.option_with {uses = uses} o v _ _ _ more) =
+    (omega, (omega, more_below uses (o.name ++ 61 ∷ v) (words_below more)))
+words_below (grammar.Words.option_before {uses = uses} o _ _ more) =
+    (omega, more_below uses o.name (words_below more))
+words_below (grammar.Words.cluster {first = first} {uses = uses} letters _ derivation more) =
+    each_both first uses (each_so first (λ u below. omega only below) (cluster_below derivation))
+      (more_below uses (45 ∷ letters) (words_below more))
+
+-- The last argument, and the word of a forbidden effect.
+last_below : (n : ℕ) (uses : List Use) → Each (λ u. use_word u < n) uses → last_word (arguments_of uses) ≤ n
+unfolding use_word
+last_below _ [] _ = omega
+last_below n (a_node _ _ ∷ rest) (_, below) = last_below n rest below
+last_below n (an_option _ _ ∷ rest) (_, below) = last_below n rest below
+last_below n (a_value _ _ _ _ ∷ rest) (here, below) = grind only (here, last_below n rest below)
+last_below n (an_operand _ _ ∷ rest) (here, below) = grind only (here, last_below n rest below)
+
+never_below : (n : ℕ) (uses : List Use) (word : ℕ)
+    → Each (λ u. use_word u < n) uses → first_forbidden (parts_of uses) ≡ Some word → word < n
+unfolding use_word
+never_below _ [] _ _ e = absurd (cc only e)
+never_below n (a_node at node ∷ rest) word (here, below) e = go (eqb node.effect 3) refl (never_below n rest word below)
+  where
+    go : (test : Bool) → eqb node.effect 3 ≡ test → (first_forbidden (parts_of rest) ≡ Some word → word < n) → word < n
+    go true is _ = let it : at ≡ word = grind_qf only (e, is) in omega only (it, here)
+    go false is later = later (grind_qf only (e, is))
+never_below n (an_option at o ∷ rest) word (here, below) e = go (eqb o.effect 3) refl (never_below n rest word below)
+  where
+    go : (test : Bool) → eqb o.effect 3 ≡ test → (first_forbidden (parts_of rest) ≡ Some word → word < n) → word < n
+    go true is _ = let it : at ≡ word = grind_qf only (e, is) in omega only (it, here)
+    go false is later = later (grind_qf only (e, is))
+never_below n (a_value _ _ _ _ ∷ rest) word (_, below) e = never_below n rest word below e
+never_below n (an_operand _ _ ∷ rest) word (_, below) e = never_below n rest word below e
+
+-- ---- Entries
+
+no_paths : (entry : Entry) → entry.paths ≡ [] → entry.word < 65536 → Fits entry
+no_paths entry none word = record {
+  word = word;
+  count = subst (λ (paths : List Path). length paths ≤ 64) (sym none) omega;
+  paths = subst (Each (λ path. (path.word < 65536) × (path.offset < 65536))) (sym none) tt;
+}
+
+few_paths : (walk : Walk) (found : Found) → find_paths walk ≡ Ok found → length found.paths ≤ 64
+unfolding find_paths
+few_paths walk found e = go _ refl
+  where
+    go : (settled : Result Found Entry)
+        → settle walk.node.now (recurses walk.parts) nothing_found (cond (any_part 0 32 walk.parts) 1 0) walk.arguments ≡ settled
+        → length found.paths ≤ 64
+    go (Err _) settled = absurd (grind_qf only (e, settled))
+    go (Ok other) settled = grind_qf only (e, settled)
+
+judge_fits : (n pos : ℕ) (walk : Walk) (found : Found)
+    → n < 65536 → ((word : ℕ) → first_forbidden walk.parts ≡ Some word → word < n)
+    → length found.paths ≤ 64 → Each (λ path. (path.word < 65536) × (path.offset < 65536)) found.paths
+    → Fits (judge pos walk found)
+unfolding judge
+judge_fits n pos walk found small never few paths =
+    go (first_forbidden walk.parts) refl (any_part 64 0 walk.parts && not (any_part 0 16 walk.parts)) refl
+      (ltb 0 pos && any_part 16 2 walk.parts) refl (walk_refusal pos walk found.has_target) refl
+  where
+    refused : (code word : ℕ) → judge pos walk found ≡ forbidden code word → word < 65536 → Fits (judge pos walk found)
+    refused code word is fits =
+        no_paths _ (ap (λ (entry : Entry). entry.paths) is) (grind_qf only (ap (λ (entry : Entry). entry.word) is, fits))
+
+    go : (first : Option ℕ) → first_forbidden walk.parts ≡ first
+        → (selector : Bool) → (any_part 64 0 walk.parts && not (any_part 0 16 walk.parts)) ≡ selector
+        → (sending : Bool) → (ltb 0 pos && any_part 16 2 walk.parts) ≡ sending
+        → (refusal : Option ℕ) → walk_refusal pos walk found.has_target ≡ refusal
+        → Fits (judge pos walk found)
+    go (Some word) first _ _ _ _ _ _ =
+        refused 17 word (grind_qf only first) (omega only (never word first, small))
+    go None first true selector _ _ _ _ = refused 18 no_word (grind_qf only (first, selector)) omega
+    go None first false selector true sending _ _ =
+        refused 19 no_word (grind_qf only (first, selector, sending)) omega
+    go None first false selector false sending (Some code) refusal =
+        refused code no_word (grind_qf only (first, selector, sending, refusal)) omega
+    go None first false selector false sending None refusal =
+        let is : judge pos walk found ≡ record {
+            class = highest walk.parts; code = 0; detail = 0; word = no_word; paths = found.paths;
+          } = grind_qf only (first, selector, sending, refusal) in
+        subst Fits (sym is) (record { word = omega; count = few; paths = paths })
+
+pub entry_fits : (table : Table) (pos : ℕ) (stage : List (List ℕ))
+    → good_table table ≡ true → length stage < 65536 → Each (λ w. length w < 65536) stage
+    → Fits (entry table pos stage)
+unfolding entry use_word
+entry_fits table pos stage good few small = by_walk (walk_stage table stage) refl
+  where
+    by_walk : (walked : Result Walk Entry) → walk_stage table stage ≡ walked → Fits (entry table pos stage)
+    by_walk (Err other) walked =
+        let (_, (none, word)) = stage_refuses table stage other walked in
+        subst Fits (grind_qf only walked) (no_paths other none (grind only (word, few)))
+    by_walk (Ok walk) walked = by_paths (find_paths walk) refl
+      where
+        read : StageRead table stage walk
+        read = stage_reads table stage walk walked
+
+        size : 1 + length read.is_read.rest ≡ length stage
+        size = let it = ap (λ (stage : List (List ℕ)). length stage) read.is_read.is_stage in omega only it
+
+        below : Each (λ u. use_word u < length stage) read.uses
+        below = subst (Each (λ u. use_word u < length stage)) (sym read.is_read.is_uses)
+            (omega only size,
+              each_so read.is_read.later (λ u less. omega only (less, size)) (words_below read.is_read.words))
+
+        by_paths : (found : Result Found Entry) → find_paths walk ≡ found → Fits (entry table pos stage)
+        by_paths (Err other) paths =
+            let (_, (none, word)) = paths_refuse walk other paths in
+            let last = ap last_word read.arguments in
+            subst Fits (grind_qf only (walked, paths))
+              (no_paths other none (grind only (word, few, last, last_below (length stage) read.uses below)))
+        by_paths (Ok found) paths =
+            subst Fits (grind_qf only (walked, paths))
+              (judge_fits (length stage) pos walk found few
+                (λ word first. never_below (length stage) read.uses word below (ap first_forbidden (sym read.parts) ∙ first))
+                (few_paths walk found paths)
+                (each_so found.paths
+                  (λ path (w, (there, inside)).
+                    (omega only (at_bound stage path.word there, few),
+                      omega only (each_at stage small w (in_list stage path.word w there), inside)))
+                  (gathered table stage walk found good walked paths).inside))
+
+-- P7: one entry for each stage, which depends only on the table, the stage and its number.
+pub one_each : (table : Table) (pos : ℕ) (stages : List (List (List ℕ)))
+    → length (entries_from table pos stages) ≡ length stages
+one_each _ _ [] = refl
+one_each table pos (_ ∷ rest) = ap suc (one_each table (pos + 1) rest)
+
+pub is_entry_of : (table : Table) (pos k : ℕ) (stages : List (List (List ℕ))) (stage : List (List ℕ))
+    → get_elem? stages k ≡ Some stage → get_elem? (entries_from table pos stages) k ≡ Some (entry table (pos + k) stage)
+is_entry_of _ _ _ [] _ there = absurd (cc only there)
+is_entry_of table pos zero (first ∷ _) stage there =
+    let same_stage : first ≡ stage = cc only there in
+    let same_pos : pos ≡ pos + 0 = omega in
+    λ i. Some (entry table (same_pos i) (same_stage i))
+is_entry_of table pos (suc k) (_ ∷ rest) stage there =
+    let same_pos : pos + 1 + k ≡ pos + suc k = omega in
+    is_entry_of table (pos + 1) k rest stage there ∙ ap (λ pos. Some (entry table pos stage)) same_pos
+
+-- ---- The whole response
+
+pub entry_short : (e : Entry) → length e.paths ≤ 64 → length (entry_bytes e) ≤ 327
+unfolding entry_bytes
+entry_short e few = omega only (few, paths_size e.paths)
+  where
+    paths_size : (paths : List Path) → length (path_bytes paths) ≡ 5 * length paths
+    paths_size [] = refl
+    paths_size (_ ∷ rest) = omega only (paths_size rest)
+
+entries_short : (table : Table) (stages : List (List (List ℕ))) (pos : ℕ)
+    → good_table table ≡ true → sum length stages ≤ 512 → all (each_within 4096) stages ≡ true
+    → length (entries_bytes (entries_from table pos stages)) ≤ 327 * length stages
+entries_short _ [] _ _ _ _ = omega
+entries_short table (stage ∷ rest) pos good few small =
+    let words : each_within 4096 stage ≡ true = grind_qf only small in
+    let later : all (each_within 4096) rest ≡ true = grind_qf only small in
+    let here = entry_fits table pos stage good (omega only few) (each_small stage words) in
+    omega only (length-append (entry_bytes (entry table pos stage)) (entries_bytes (entries_from table (pos + 1) rest)),
+      entry_short (entry table pos stage) here.count,
+      entries_short table rest (pos + 1) good (omega only few) later)
+  where
+    each_small : (words : List (List ℕ)) → each_within 4096 words ≡ true → Each (λ w. length w < 65536) words
+    each_small [] _ = tt
+    each_small (w ∷ rest) e =
+        let here : leb (length w) 4096 ≡ true = grind_qf only e in
+        (grind only here, each_small rest (grind_qf only e))
+
+pub respond_short : (body : List ℕ) → length (respond body) ≤ 5235
+unfolding respond within
+respond_short [] = omega
+respond_short (op ∷ payload) = go (eqb op 1) refl (question (record { now = payload })) refl
+  where
+    go : (test : Bool) → eqb op 1 ≡ test
+        → (asked : Option Question) → question (record { now = payload }) ≡ asked
+        → length (respond (op ∷ payload)) ≤ 5235
+    go false is _ _ = grind_qf only is
+    go true is None asked = grind_qf only (is, asked)
+    go true is (Some q) asked = by_checks (within q) (good_table q.table) refl refl
+      where
+        by_checks : (fits good : Bool) → within q ≡ fits → good_table q.table ≡ good
+            → length (respond (op ∷ payload)) ≤ 5235
+        by_checks false _ fits _ = grind_qf only (is, asked, fits)
+        by_checks true false fits good = grind_qf only (is, asked, fits, good)
+        by_checks true true fits good =
+            let whole : respond (op ∷ payload)
+                ≡ 0 ∷ two_bytes (length q.stages) ++ entries_bytes (entries_from q.table 0 q.stages) =
+              grind_qf only (is, asked, fits, good) in
+            let count : leb (length q.stages) 16 ≡ true = grind_qf only fits in
+            let words : leb (sum length q.stages) 512 ≡ true = grind_qf only fits in
+            let small : all (each_within 4096) q.stages ≡ true = grind_qf only fits in
+            grind only (ap length whole, count, entries_short q.table q.stages 0 good (grind only words) small)
+
+-- The four bytes in front of a response are its length.
+pub framed : (body : List ℕ) → number_of (take 4 (frame (respond body))) ≡ length (respond body)
+framed body = omega only (respond_short body)

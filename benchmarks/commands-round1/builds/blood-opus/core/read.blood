@@ -1,0 +1,264 @@
+/// Reading one stage by section 4: from left to right, never back, the first problem ends it.
+namespace core
+
+/// Why a stage is not possible. The codes are those of section 6.
+@derive(Copy, Eq)
+pub struct Stop {
+    pub code: u8
+    pub word: u64
+    pub detail: u8 = 0
+}
+
+pub const NO_WORD: u64 = 0xFFFF
+
+pub const UNKNOWN_VERB: u8 = 0x01
+pub const VERB_DIRECTORY: u8 = 0x02
+pub const UNKNOWN_SUBCOMMAND: u8 = 0x03
+pub const MISSING_SUBCOMMAND: u8 = 0x04
+pub const UNKNOWN_OPTION: u8 = 0x05
+pub const UNEXPECTED_VALUE: u8 = 0x06
+pub const MISSING_VALUE: u8 = 0x07
+pub const VALUE_FORM: u8 = 0x08
+pub const OPTION_LIKE_VALUE: u8 = 0x09
+pub const REPEATED_OPTION: u8 = 0x0A
+pub const DASHDASH_REFUSED: u8 = 0x0B
+pub const OPTION_AFTER_OPERAND: u8 = 0x0C
+pub const BAD_ARGUMENT: u8 = 0x0D
+pub const TOO_FEW_OPERANDS: u8 = 0x0E
+pub const TOO_MANY_OPERANDS: u8 = 0x0F
+pub const CANDIDATE_LIMIT: u8 = 0x10
+pub const FORBIDDEN_EFFECT: u8 = 0x11
+pub const SELECTOR_MISSING: u8 = 0x12
+pub const SENDS_AFTER_PIPE: u8 = 0x13
+pub const FOLLOWS_LINKS: u8 = 0x14
+pub const NO_TARGET: u8 = 0x15
+
+/// What a stage says, as far as section 5 needs it.
+pub struct Reading {
+    /// The highest effect of the nodes and the used options, and the first word that has it.
+    pub effect: u8 = 0
+    pub effect_word: u64 = 0
+    /// The flags of all nodes of the chain, of its last node, and of all used options.
+    pub node_flags: u8 = 0
+    pub leaf_flags: u8 = 0
+    pub option_flags: u8 = 0
+    /// The candidates of section 4.5. Those of a target are marked as recursive.
+    pub paths: Vec<Path> = []
+}
+
+const MAX_CANDIDATES: u64 = 64
+
+pub fn read(table: Table, stage: Vec<Vec<u8>>) -> Reading fails { Stop } {
+    let reading = Reading {}
+    let no_parent: Vec<Vec<u8>> = []
+    let .Some(first) = find_node(table, no_parent, verb_name(table.verb_dirs, stage[0])?) else {
+        fail Stop { code: UNKNOWN_VERB, word: 0 }
+    }
+    let n = first
+    add_node(mut reading, table.nodes[n], 0)
+    let operands: Vec<u64> = []
+    let used: Vec<u64> = []
+    let ended = false
+    let i: u64 = 1
+    while i < stage.len() {
+        let node = table.nodes[n]
+        let w = stage[i]
+        let dashed = !ended && w.len() >= 2 && w[0] == '-'
+        if dashed && operands.len() > 0 && !has(node.flags, INTERLEAVE) {
+            fail Stop { code: OPTION_AFTER_OPERAND, word: i }
+        }
+        if dashed && w == b"--" {
+            if node.group || !has(node.flags, DASHDASH) { fail Stop { code: DASHDASH_REFUSED, word: i } }
+            ended = true
+            i += 1
+        } else if dashed {
+            i = read_option_word(stage, i, node, mut used, mut reading)?
+        } else if node.group {
+            let .Some(next) = find_node(table, node.path, w) else {
+                fail Stop { code: UNKNOWN_SUBCOMMAND, word: i }
+            }
+            n = next
+            add_node(mut reading, table.nodes[n], i)
+            used.clear()
+            i += 1
+        } else {
+            operands.push(i)
+            i += 1
+        }
+    }
+    if table.nodes[n].group { fail Stop { code: MISSING_SUBCOMMAND, word: NO_WORD } }
+    read_operands(stage, table.nodes[n], operands, mut reading)?
+    if reading.paths.len() > MAX_CANDIDATES { fail Stop { code: CANDIDATE_LIMIT, word: NO_WORD } }
+    // Values of options were added before the operands.
+    reading.paths.sort_by { a, b => if a.follows(b) { .Greater } else { .Less } }
+    reading
+}
+
+/// Section 4.1: what follows the last `/`, if what stands before it is a verb directory.
+fn verb_name(verb_dirs: Vec<Vec<u8>>, w: [u8]) -> [u8] from { w } fails { Stop } {
+    let start = w.len()
+    while start > 0 && w[start - 1] != '/' { start -= 1 }
+    if start == 0 { return w }
+    // The root is the one directory that is written with its last `/`.
+    for dir in verb_dirs {
+        let known = if dir.len() == 1 { start == 1 } else { dir.view_of().eq(w[..start - 1]) }
+        if known { return w[start..] }
+    }
+    fail Stop { code: VERB_DIRECTORY, word: 0 }
+}
+
+/// The index of the node with the path `parent ++ [word]`.
+fn find_node(table: Table, parent: Vec<Vec<u8>>, word: [u8]) -> Option<u64> {
+    for n in 0..table.nodes.len() {
+        let path = table.nodes[n].path
+        if path.len() == parent.len() + 1 && path[parent.len()].view_of().eq(word) && starts_with(path, parent) {
+            return .Some(n)
+        }
+    }
+    .None
+}
+
+fn starts_with(path: Vec<Vec<u8>>, parent: Vec<Vec<u8>>) -> bool {
+    for i in 0..parent.len() {
+        if path[i] != parent[i] { return false }
+    }
+    true
+}
+
+fn add_node(mut reading: Reading, node: Node, word: u64) {
+    reading.node_flags |= node.flags
+    reading.leaf_flags = node.flags
+    add_effect(mut reading, node.effect, word)
+}
+
+fn add_effect(mut reading: Reading, effect: u8, word: u64) {
+    if effect > reading.effect {
+        reading.effect = effect
+        reading.effect_word = word
+    }
+}
+
+/// Section 4.3: reads the option word `i` and returns the next index.
+fn read_option_word(stage: Vec<Vec<u8>>, i: u64, node: Node, mut used: Vec<u64>, mut reading: Reading) -> u64 fails { Stop } {
+    let w = stage[i].view_of()
+    if has(node.flags, WORD_STYLE) || w[1] == '-' {
+        let equals = w.find_byte(0, w.len(), '=')
+        let k = use_option(node, w[..equals], i, 0, mut used, mut reading)?
+        let option = node.options[k]
+        if equals == w.len() { return read_value_elsewhere(stage, i, node, option, mut reading)? }
+        if option.mode is .NoValue { fail Stop { code: UNEXPECTED_VALUE, word: i } }
+        if option.mode is .Separate { fail Stop { code: VALUE_FORM, word: i } }
+        add_argument(stage, i, equals + 1, node, option.arg, mut reading)?
+        return i + 1
+    }
+    for j in 1..w.len() {
+        let name: [u8; 2] = ['-', w[j]]
+        let k = use_option(node, name, i, w[j], mut used, mut reading)?
+        let option = node.options[k]
+        if option.mode != .NoValue {
+            if j + 1 == w.len() { return read_value_elsewhere(stage, i, node, option, mut reading)? }
+            if option.mode is .Separate || w[j + 1] == '=' { fail Stop { code: VALUE_FORM, word: i } }
+            add_argument(stage, i, j + 1, node, option.arg, mut reading)?
+            return i + 1
+        }
+    }
+    i + 1
+}
+
+/// The index of the option of `node` with exactly this name, counted as used. `used` holds the
+/// indices of those that may not come again.
+fn use_option(node: Node, name: [u8], i: u64, detail: u8, mut used: Vec<u64>, mut reading: Reading) -> u64 fails { Stop } {
+    for k in 0..node.options.len() {
+        let option = node.options[k]
+        if option.name.view_of().eq(name) {
+            if !has(option.flags, REPEATABLE) {
+                if used.contains(k) { fail Stop { code: REPEATED_OPTION, word: i } }
+                used.push(k)
+            }
+            reading.option_flags |= option.flags
+            add_effect(mut reading, option.effect, i)
+            return k
+        }
+    }
+    fail Stop { code: UNKNOWN_OPTION, word: i, detail }
+}
+
+/// The value of an option whose own word `i` holds none, if it takes one. Returns the next index.
+fn read_value_elsewhere(stage: Vec<Vec<u8>>, i: u64, node: Node, option: Opt, mut reading: Reading) -> u64 fails { Stop } {
+    if option.mode is .NoValue | .Optional { return i + 1 }
+    if option.mode is .Attached || i + 1 == stage.len() { fail Stop { code: MISSING_VALUE, word: i } }
+    let v = stage[i + 1]
+    if v.len() >= 2 && v[0] == '-' { fail Stop { code: OPTION_LIKE_VALUE, word: i + 1 } }
+    add_argument(stage, i + 1, 0, node, option.arg, mut reading)?
+    i + 2
+}
+
+/// Section 4.4: counts the operands and gives each one its slot. The last slot repeats.
+fn read_operands(stage: Vec<Vec<u8>>, leaf: Node, operands: Vec<u64>, mut reading: Reading) -> () fails { Stop } {
+    let shift: u64 = if has(reading.option_flags, FILLS_FIRST) { 1 } else { 0 }
+    let count = operands.len() + shift
+    if count < leaf.min { fail Stop { code: TOO_FEW_OPERANDS, word: NO_WORD } }
+    if count > leaf.max { fail Stop { code: TOO_MANY_OPERANDS, word: operands[leaf.max - shift] } }
+    for x in 0..operands.len() {
+        let slot = std.num.min(x + shift, leaf.slots.len() - 1)
+        add_argument(stage, operands[x], 0, leaf, leaf.slots[slot], mut reading)?
+    }
+}
+
+/// Takes the bytes of word `word` from `start` on as an argument, if they fit `arg`, and adds
+/// its candidates.
+fn add_argument(stage: Vec<Vec<u8>>, word: u64, start: u64, node: Node, arg: Arg, mut reading: Reading) -> () fails { Stop } {
+    let w = stage[word]
+    let v = w.view_of()[start..]
+    if !fits(v, arg, has(node.flags, STDIN)) { fail Stop { code: BAD_ARGUMENT, word } }
+    if arg.kind is .Path && !v.eq(b"-") { reading.paths.push(Path { word, offset: start, recursive: arg.target }) }
+    for offset in start + 1..w.len() {
+        if arg.seps.contains(w[offset - 1]) { reading.paths.push(Path { word, offset, recursive: false }) }
+    }
+}
+
+/// `IN` of section 3.1.
+fn fits(v: [u8], arg: Arg, stdin: bool) -> bool {
+    match arg.kind {
+        .Path => v.len() > 0 && (stdin || !v.eq(b"-")),
+        .Number => is_number(v),
+        .Word => holds(arg.words, v),
+        .Host => is_host(v),
+        .Url => is_url(v, arg.words),
+        .Text => true,
+    }
+}
+
+fn holds(words: Vec<Vec<u8>>, v: [u8]) -> bool {
+    for word in words {
+        if word.view_of().eq(v) { return true }
+    }
+    false
+}
+
+fn is_number(v: [u8]) -> bool {
+    let sign: u64 = if v.len() > 0 && (v[0] == '+' || v[0] == '-') { 1 } else { 0 }
+    let digits = v[sign..]
+    for c in digits {
+        if !is_digit(c) { return false }
+    }
+    digits.len() >= 1 && digits.len() <= 18
+}
+
+fn is_host(v: [u8]) -> bool {
+    if v.len() == 0 || v.len() > 253 { return false }
+    for c in v {
+        if !is_letter(c) && !is_digit(c) && c != '.' && c != '_' && c != ':' && c != '-' { return false }
+    }
+    is_letter(v[0]) || is_digit(v[0]) || v[0] == ':'
+}
+
+fn is_url(v: [u8], schemes: Vec<Vec<u8>>) -> bool {
+    for c in v {
+        if !is_visible(c) || c == '{' || c == '}' || c == '[' || c == ']' || c == '\\' { return false }
+    }
+    let end = v.find(0, v.len(), b"://")
+    if end + 3 >= v.len() { return false }
+    let scheme: Vec<u8> = [if c >= 'A' && c <= 'Z' { c + 32 } else { c } for c in v[..end]]
+    holds(schemes, scheme)
+}

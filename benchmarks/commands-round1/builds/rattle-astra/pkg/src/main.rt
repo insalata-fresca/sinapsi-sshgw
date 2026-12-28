@@ -1,0 +1,740 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use std::io::{self, Read, Write};
+
+ghost { from native.List use get_elem? as item_at };
+
+// Read strings by borrowing from a single immutable frame. A failed read
+// stops all enclosing list loops. Limits never suppress structural checks.
+type Words<'a> = Vec<&'a [u8]>;
+
+#[derive(Drop)]
+struct Arg<'a> {
+    kind: u8,
+    target: bool,
+    seps: &'a [u8],
+    words: Words<'a>,
+}
+
+#[derive(Drop)]
+struct Opt<'a> {
+    name: &'a [u8],
+    mode: u8,
+    effect: u8,
+    flags: u8,
+    arg: Option<Arg<'a>>,
+}
+
+#[derive(Drop)]
+struct Node<'a> {
+    path: Words<'a>,
+    group: bool,
+    effect: u8,
+    flags: u8,
+    low: usize,
+    high: usize,
+    slots: Vec<Arg<'a>>,
+    options: Vec<Opt<'a>>,
+}
+
+#[derive(Drop)]
+struct Reader<'a> {
+    rest: &'a [u8],
+    malformed: bool,
+    limited: bool,
+    options: usize,
+    choices: usize,
+    tokens: usize,
+    bytes: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> &'a [u8]
+        ensures short { length self.old.rest.now < n → self.new.malformed ≡ true }
+        ensures prefix { n ≤ length self.old.rest.now → result.now ≡ take n self.old.rest.now }
+        ensures suffix { n ≤ length self.old.rest.now → self.new.rest.now ≡ drop n self.old.rest.now }
+    {
+        let data = self.rest;
+        if n > data.len() {
+            self.malformed = true;
+            return &[];
+        }
+        let (item, rest) = data.split_at(n);
+        self.rest = rest;
+        item
+    }
+
+    fn byte(&mut self, max: u8) -> u8 {
+        let b = at(self.take(1), 0);
+        if b > max { self.malformed = true; }
+        b
+    }
+
+    fn count(&mut self, limit: usize) -> usize {
+        let data = self.take(2);
+        let n = u16::from_be_bytes([at(data, 0), at(data, 1)]) as usize;
+        if n > limit { self.limited = true; }
+        n
+    }
+
+    fn blob(&mut self, limit: usize) -> &'a [u8] {
+        let n = self.count(limit);
+        self.take(n)
+    }
+
+    fn words(&mut self, n: usize, width: usize) -> Words<'a> {
+        let mut list = Vec::new();
+        for _ in 0..n {
+            if self.malformed { break; }
+            list.push(self.blob(width));
+        }
+        list
+    }
+
+    fn arg(&mut self) -> Arg<'a> {
+        let kind = self.byte(6);
+        if kind == 0 { self.malformed = true; }
+        let target = self.byte(1) == 1;
+        let seps = self.blob(4);
+        let n = self.count(64);
+        self.choices = self.choices.saturating_add(n);
+        Arg { kind, target, seps, words: self.words(n, 64) }
+    }
+
+    fn option(&mut self) -> Opt<'a> {
+        let name = self.blob(64);
+        let mode = self.byte(4);
+        let effect = self.byte(3);
+        let flags = self.byte(63);
+        let arg = if mode == 0 { None } else { Some(self.arg()) };
+        Opt { name, mode, effect, flags, arg }
+    }
+
+    fn node(&mut self) -> Node<'a> {
+        let depth = self.count(4);
+        if depth == 0 { self.malformed = true; }
+        let path = self.words(depth, 64);
+        let group = self.byte(1) == 1;
+        let effect = self.byte(3);
+        let flags = self.byte(255);
+        let low = self.count(65535);
+        let high = self.count(65535);
+        let mut slots = Vec::new();
+        for _ in 0..self.count(4) {
+            if self.malformed { break; }
+            slots.push(self.arg());
+        }
+        let n = self.count(128);
+        self.options = self.options.saturating_add(n);
+        let mut options = Vec::new();
+        for _ in 0..n {
+            if self.malformed { break; }
+            options.push(self.option());
+        }
+        Node { path, group, effect, flags, low, high, slots, options }
+    }
+
+    fn stage(&mut self) -> Words<'a> {
+        let n = self.count(512);
+        if n == 0 { self.malformed = true; }
+        self.tokens = self.tokens.saturating_add(n);
+        let words = self.words(n, 4096);
+        for w in &words {
+            self.bytes = self.bytes.saturating_add(w.len());
+        }
+        words
+    }
+}
+
+fn at(s: &[u8], i: usize) -> u8
+    ensures { result ≢ 0 → item_at s.now i ≡ Some result }
+{
+    if i < s.len() { s[i] } else { 0 }
+}
+
+fn put(out: &mut Vec<u8>, x: usize)
+    ensures { out.new ≡ out.old ++ specs.be x }
+{
+    out.push(((x / 256) % 256) as u8);
+    out.push((x % 256) as u8);
+}
+
+fn emit(out: &mut Vec<u8>, effect: u8, recurses: bool, items: &[Path])
+    ensures size { length out.new ≡ length out.old + 7 + 5 * length items.now }
+    ensures { out.new ≡ out.old ++ [ effect ] ++ specs.be 0 ++ specs.be 65535 ++ specs.be (length items.now) ++ specs.paths recurses items.now }
+{
+    out.push(effect);
+    put(out, 0);
+    put(out, NONE);
+    put(out, items.len());
+    for p in items {
+        put(out, p.0);
+        put(out, p.1);
+        out.push(if recurses && p.2 { 1 } else { 0 });
+    }
+}
+
+fn alpha(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z') || (c >= b'a' && c <= b'z')
+}
+
+fn digit(c: u8) -> bool {
+    c >= b'0' && c <= b'9'
+}
+
+fn plain(c: u8) -> bool {
+    digit(c) || alpha(c)
+}
+
+fn name_byte(c: u8) -> bool {
+    plain(c) || c == b'.' || c == b'_' || c == b'-'
+}
+
+fn visible(c: u8) -> bool {
+    c >= 33 && c <= 126
+}
+
+fn tail(s: &[u8], start: usize) -> &[u8] {
+    if start <= s.len() { s.split_at(start).1 } else { &[] }
+}
+
+fn prefix(s: &[u8], end: usize) -> &[u8] {
+    if end <= s.len() { s.split_at(end).0 } else { s }
+}
+
+fn directory(s: &[u8]) -> bool {
+    if at(s, 0) != b'/' { return false; }
+    if s.len() == 1 { return true; }
+    let mut only_dots = true;
+    let mut size = 0usize;
+    for &c in tail(s, 1) {
+        if !visible(c) { return false; }
+        if c == b'/' {
+            if only_dots && size <= 2 { return false; }
+            only_dots = true;
+            size = 0;
+        } else {
+            if c != b'.' { only_dots = false; }
+            size = size.saturating_add(1);
+        }
+    }
+    !only_dots || size > 2
+}
+
+fn spelling(s: &[u8], whole: bool) -> bool {
+    if s.len() < 2 || at(s, 0) != b'-' { return false; }
+    if at(s, 1) == b'-' {
+        if s.len() < 3 || s.len() > 64 || at(s, 2) == b'-' { return false; }
+    } else {
+        if !plain(at(s, 1)) || s.len() > 63 || (!whole && s.len() != 2) { return false; }
+    }
+    for &c in s {
+        if !name_byte(c) { return false; }
+    }
+    true
+}
+
+fn valid_arg(a: &Arg<'_>) -> bool {
+    if a.target && a.kind != 1 { return false; }
+    if a.kind != 3 && a.kind != 5 && !a.words.is_empty() { return false; }
+    for w in &a.words {
+        if w.is_empty() { return false; }
+    }
+    true
+}
+
+fn valid_node(node: &Node<'_>) -> bool {
+    for w in &node.path {
+        if w.is_empty() || at(w, 0) == b'-' { return false; }
+        for &c in *w {
+            if !visible(c) || c == b'/' || c == b'=' { return false; }
+        }
+    }
+    if node.low > node.high || node.high > 512 || (node.group && node.high != 0)
+        || node.slots.is_empty() != (node.high == 0) { return false; }
+    for a in &node.slots {
+        if !valid_arg(a) { return false; }
+    }
+    let mut names = Vec::new();
+    for o in &node.options {
+        if !spelling(o.name, node.flags & 4 != 0) { return false; }
+        if o.flags & 32 != 0 && node.slots.len() < 2 { return false; }
+        if let Some(a) = &o.arg {
+            if !valid_arg(a) { return false; }
+        }
+        if names.contains(&o.name) { return false; }
+        names.push(o.name);
+    }
+    true
+}
+
+fn valid(dirs: &[&[u8]], nodes: &[Node<'_>]) -> bool {
+    for d in dirs {
+        if !directory(d) { return false; }
+    }
+    let mut paths = Vec::new();
+    for node in nodes {
+        if !valid_node(node) || paths.contains(&node.path.as_slice()) { return false; }
+        paths.push(node.path.as_slice());
+    }
+    true
+}
+
+fn number(s: &[u8]) -> bool {
+    let first = at(s, 0);
+    let digits = if first == b'+' || first == b'-' { tail(s, 1) } else { s };
+    if digits.is_empty() || digits.len() > 18 { return false; }
+    for &c in digits {
+        if !digit(c) { return false; }
+    }
+    true
+}
+
+fn host(s: &[u8]) -> bool {
+    if s.len() > 253 || !(plain(at(s, 0)) || at(s, 0) == b':') { return false; }
+    for &c in s {
+        if !name_byte(c) && c != b':' { return false; }
+    }
+    true
+}
+
+fn url(s: &[u8], schemes: &[&[u8]]) -> bool {
+    for &c in s {
+        if !visible(c) || c == 123 || c == 125 || c == 91 || c == 93 || c == 92 {
+            return false;
+        }
+    }
+    let mut lower = Vec::new();
+    for i in 0..s.len() {
+        let c = at(s, i);
+        if c == b':' && at(s, i.saturating_add(1)) == b'/' && at(s, i.saturating_add(2)) == b'/' {
+            return i.saturating_add(3) < s.len() && schemes.contains(&lower.as_slice());
+        }
+        lower.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+    }
+    false
+}
+
+fn fits(s: &[u8], arg: &Arg<'_>, flags: u8) -> bool {
+    match arg.kind {
+        1 => !s.is_empty() && (s != b"-" || flags & 8 != 0),
+        2 => number(s),
+        3 => arg.words.contains(&s),
+        4 => host(s),
+        5 => url(s, &arg.words),
+        _ => true,
+    }
+}
+
+// Each node and option contributes one event in spelling order. Keep the
+// two flag namespaces separate. Local-only flags are read from the leaf.
+type Event = (u8, usize, u8, u8);
+
+fn summarize(events: &[Event]) -> Event
+    ensures peak { result.0 ≡ specs.peak 0 events.now }
+    ensures first { result.1 ≡ specs.first 65535 events.now }
+    ensures nodes { result.2 ≡ specs.nodes 0 events.now }
+    ensures opts { result.3 ≡ specs.options 0 events.now }
+{
+    let mut effect = 0u8;
+    let mut word = NONE;
+    let mut n = 0u8;
+    let mut o = 0u8;
+    for event in events {
+        if effect < event.0 { effect = event.0; }
+        if word == NONE && event.0 == 3 { word = event.1; }
+        n |= event.2;
+        o |= event.3;
+    }
+    (effect, word, n, o)
+}
+
+const NONE: usize = 65535;
+type Failure = (u8, u8, usize);
+type Argument<'n, 'a> = (usize, usize, Option<&'n Arg<'a>>);
+type Path = (usize, usize, bool);
+
+fn reject(code: u8, word: usize) -> Failure {
+    (code, 0, word)
+}
+
+fn check(effect: u8, needs: bool, selector: bool, piped: bool, sends: bool,
+         recurses: bool, target: bool, pipe_stdin: bool, follows: bool) -> u8
+    ensures exact { result ≡ specs.verdict effect needs selector piped sends recurses target pipe_stdin follows }
+    ensures safe { result ≡ 0 → effect < 3 }
+    ensures select { result ≡ 0 → needs ≡ true → selector ≡ true }
+    ensures sending { result ≡ 0 → piped ≡ true → sends ≡ false }
+    ensures walking { result ≡ 0 → recurses ≡ true → ((target ≡ false) × (piped ≡ true) × (pipe_stdin ≡ true)) ⊎ ((target ≡ true) × (follows ≡ false)) }
+{
+    if effect >= 3 { return 17; }
+    if needs && !selector { return 18; }
+    if piped && sends { return 19; }
+    if recurses && !(!target && pipe_stdin && piped) {
+        if follows { return 20; }
+        if !target { return 21; }
+    }
+    0
+}
+
+fn has_target(items: &[Path]) -> bool
+    ensures { result ≡ specs.has_target false items.now }
+{
+    let mut found = false;
+    for p in items {
+        found = found || p.2;
+    }
+    found
+}
+
+fn member(c: u8, seps: &[u8]) -> bool
+    ensures { result ≡ specs.contains c seps.now }
+{
+    let mut found = false;
+    for &x in seps {
+        found = found || c == x;
+    }
+    found
+}
+
+fn suffixes(paths: &mut Vec<Path>, bytes: &[u8], seps: &[u8], i: usize, mut b: usize)
+    ensures complete { length paths.new ≤ 64 → paths.new ≡ paths.old ++ specs.suffixes i b seps.now bytes.now }
+    ensures overflow { length paths.new > 64 → length (paths.old ++ specs.suffixes i b seps.now bytes.now) > 64 }
+{
+    for &x in bytes {
+        if paths.len() > 64 { break; }
+        b = b.saturating_add(1);
+        if member(x, seps) {
+            paths.push((i, b, false));
+        }
+    }
+}
+
+fn candidates(paths: &mut Vec<Path>, arg: &Arg<'_>, s: &[u8], i: usize, b: usize)
+    ensures excess {
+        length paths.new > 64 → length paths.old + length (specs.suffixes i b arg.now.seps.now (take (length s.now - 1) s.now)) > 64 ⊎
+        ((arg.now.kind ≡ 1) × (s.now ≢ [ 45 ]) × (length paths.old + length (specs.suffixes i b arg.now.seps.now (take (length s.now - 1) s.now)) ≡ 64))
+    }
+    ensures base {
+        length paths.new ≤ 64 → arg.now.kind ≡ 1 → s.now ≢ [ 45 ] →
+        paths.new ≡ paths.old ++ [ (i, b, arg.now.target) ] ++ specs.suffixes i b arg.now.seps.now (take (length s.now - 1) s.now)
+    }
+    ensures other {
+        length paths.new ≤ 64 → ((arg.now.kind ≢ 1) ⊎ (s.now ≡ [ 45 ])) →
+        paths.new ≡ paths.old ++ specs.suffixes i b arg.now.seps.now (take (length s.now - 1) s.now)
+    }
+{
+    if arg.kind == 1 && s != b"-" {
+        paths.push((i, b, arg.target));
+    }
+    let bytes = s.split_at(s.len().saturating_sub(1)).0;
+    suffixes(paths, bytes, arg.seps, i, b);
+}
+
+fn token<'a>(stage: &[&'a [u8]], i: usize) -> &'a [u8] {
+    if i < stage.len() { stage[i] } else { &[] }
+}
+
+fn finish(out: &mut Vec<u8>, stage: &[&[u8]], leaf: &Node<'_>, events: &[Event],
+          operands: &[usize], args: &[Argument<'_, '_>], piped: bool) -> Result<(), Failure>
+    ensures peak { result ≡ Ok tt → item_at out.new (length out.old) ≡ Some (specs.peak 0 events.now) }
+    ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+    ensures size { result ≡ Ok tt → (length out.old + 7 ≤ length out.new) × (length out.new ≤ length out.old + 327) }
+    ensures possible { result ≡ Ok tt → specs.peak 0 events.now < 3 }
+    ensures sends { result ≡ Ok tt → piped ≡ true → (bit_and (specs.nodes 0 events.now) 16 ≡ 0) × (bit_and (specs.options 0 events.now) 2 ≡ 0) }
+    ensures failure { (e : ℕ × ℕ × ℕ) → result ≡ Err e → out.new ≡ out.old }
+{
+    if leaf.group { return Err(reject(4, NONE)); }
+    let (effect, forbidden, n, o) = summarize(events);
+    let shift = if o & 32 != 0 { 1usize } else { 0usize };
+    let count = operands.len().saturating_add(shift);
+    if count < leaf.low { return Err(reject(14, NONE)); }
+    if count > leaf.high {
+        let index = leaf.high.saturating_sub(shift);
+        if index < operands.len() { return Err(reject(15, operands[index])); }
+        return Err(reject(15, NONE));
+    }
+    // The shift applies even to earlier operands. A bad operand still
+    // wins over an excess of candidates discovered in an earlier word.
+    let mut slot = shift;
+    let mut paths = Vec::new();
+    for &(i, b, option) in args {
+        let s = tail(token(stage, i), b);
+        let arg = match option {
+            Some(a) => a,
+            None => {
+                if slot >= leaf.slots.len() { slot = leaf.slots.len().saturating_sub(1); }
+                let a = match leaf.slots.get(slot) {
+                    Some(a) => a,
+                    None => return Err(reject(13, i)),
+                };
+                if !fits(s, a, leaf.flags) { return Err(reject(13, i)); }
+                slot = slot.saturating_add(1);
+                a
+            }
+        };
+        if paths.len() <= 64 { candidates(&mut paths, arg, s, i, b); }
+    }
+    if paths.len() > 64 { return Err(reject(16, NONE)); }
+    resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0)
+}
+
+fn resolve(out: &mut Vec<u8>, summary: Event, paths: &[Path], piped: bool, pipe_stdin: bool)
+    -> Result<(), Failure>
+    ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+    ensures size { result ≡ Ok tt → length out.new ≡ length out.old + 7 + 5 * length paths.now }
+    ensures peak { result ≡ Ok tt → item_at out.new (length out.old) ≡ Some summary.0 }
+    ensures possible { result ≡ Ok tt → summary.0 < 3 }
+    ensures sends { result ≡ Ok tt → piped ≡ true → (bit_and summary.2 16 ≡ 0) × (bit_and summary.3 2 ≡ 0) }
+    ensures failure { (e : ℕ × ℕ × ℕ) → result ≡ Err e → out.new ≡ out.old }
+    ensures walks {
+        result ≡ Ok tt → ((bit_and summary.2 32 ≢ 0) ⊎ (bit_and summary.3 4 ≢ 0)) →
+        ((specs.has_target false paths.now ≡ false) × (piped ≡ true) × (pipe_stdin ≡ true)) ⊎
+        ((specs.has_target false paths.now ≡ true) × (bit_and summary.3 8 ≡ 0))
+    }
+    ensures encoding {
+        result ≡ Ok tt → out.new ≡ out.old ++ [ summary.0 ] ++ specs.be 0 ++ specs.be 65535 ++
+        specs.be (length paths.now) ++ specs.paths (not (eqb (bit_and summary.2 32) 0) || not (eqb (bit_and summary.3 4) 0)) paths.now
+    }
+{
+    let (effect, forbidden, n, o) = summary;
+    let target = has_target(paths);
+    let recurses = n & 32 != 0 || o & 4 != 0;
+    let code = check(effect, n & 64 != 0, o & 16 != 0, piped, n & 16 != 0 || o & 2 != 0,
+                     recurses, target, pipe_stdin, o & 8 != 0);
+    if code != 0 {
+        return Err(reject(code, if code == 17 { forbidden } else { NONE }));
+    }
+    emit(out, effect, recurses, paths);
+    Ok(())
+}
+
+fn verb<'a>(s: &'a [u8], dirs: &[&[u8]]) -> Result<&'a [u8], Failure> {
+    let mut start = 0usize;
+    for i in 0..s.len() {
+        if at(s, i) == b'/' { start = i.saturating_add(1); }
+    }
+    if start > 0 {
+        // With exactly one byte before the slash, only a doubled root
+        // could match a valid directory. Root already includes the slash.
+        if start == 2 || !dirs.contains(&prefix(s, if start == 1 { 1 } else { start - 1 })) {
+            return Err(reject(2, 0));
+        }
+    }
+    Ok(tail(s, start))
+}
+
+fn lookup<'n, 'a>(nodes: &'n [Node<'a>], path: &[&[u8]]) -> Option<&'n Node<'a>>
+    ensures { (v : _) → result ≡ Some v → v.now.path ≡ path.now }
+{
+    for node in nodes {
+        if node.path.as_slice() == path { return Some(node); }
+    }
+    None
+}
+
+fn option_like(s: &[u8]) -> bool {
+    s.len() >= 2 && at(s, 0) == b'-'
+}
+
+fn equal_sign(s: &[u8]) -> usize {
+    for i in 0..s.len() {
+        if at(s, i) == b'=' { return i; }
+    }
+    s.len()
+}
+
+fn use_name<'n, 'a>(node: &'n Node<'a>, seen: &mut Vec<&'a [u8]>, name: &[u8],
+                    detail: u8, i: usize) -> Result<&'n Opt<'a>, Failure>
+    ensures { (v : _) → result ≡ Ok v → v.now.name.now ≡ name.now }
+{
+    for o in &node.options {
+        if o.name == name {
+            if o.flags & 1 == 0 {
+                if seen.contains(&o.name) { return Err(reject(10, i)); }
+                seen.push(o.name);
+            }
+            return Ok(o);
+        }
+    }
+    Err((5, detail, i))
+}
+
+// True means the following word was consumed as a separate argument.
+fn options<'n, 'a>(node: &'n Node<'a>, seen: &mut Vec<&'a [u8]>, events: &mut Vec<Event>,
+                   stage: &[&[u8]], i: usize, args: &mut Vec<Argument<'n, 'a>>)
+                   -> Result<bool, Failure> {
+    let w = token(stage, i);
+    let whole = at(w, 1) == b'-' || node.flags & 4 != 0;
+    for j in 1..w.len() {
+        let letter = at(w, j);
+        let short = [b'-', letter];
+        let cut = if whole { equal_sign(w) } else { j.saturating_add(1) };
+        let o = if whole {
+            use_name(node, seen, prefix(w, cut), 0, i)?
+        } else {
+            use_name(node, seen, &short, letter, i)?
+        };
+        events.push((o.effect, i, 0, o.flags));
+        let attached = cut < w.len();
+        if o.mode == 0 {
+            if !whole { continue; }
+            if attached { return Err(reject(6, i)); }
+            return Ok(false);
+        }
+        let (index, offset) = if attached {
+            if o.mode == 2 || (!whole && at(w, cut) == b'=') { return Err(reject(8, i)); }
+            (i, if whole { cut.saturating_add(1) } else { cut })
+        } else {
+            if o.mode == 4 { return Ok(false); }
+            let next = i.saturating_add(1);
+            if o.mode == 1 || next >= stage.len() { return Err(reject(7, i)); }
+            if option_like(token(stage, next)) { return Err(reject(9, next)); }
+            (next, 0)
+        };
+        if let Some(a) = &o.arg {
+            if !fits(tail(token(stage, index), offset), a, node.flags) {
+                return Err(reject(13, index));
+            }
+            args.push((index, offset, Some(a)));
+        }
+        return Ok(!attached);
+    }
+    Ok(false)
+}
+
+fn walk(out: &mut Vec<u8>, dirs: &[&[u8]], nodes: &[Node<'_>],
+        stage: &[&[u8]], piped: bool) -> Result<(), Failure>
+    ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+    ensures size { result ≡ Ok tt → (length out.old + 7 ≤ length out.new) × (length out.new ≤ length out.old + 327) }
+    ensures failure { (e : ℕ × ℕ × ℕ) → result ≡ Err e → out.new ≡ out.old }
+{
+    let mut chain = Vec::new();
+    chain.push(verb(token(stage, 0), dirs)?);
+    let mut node = match lookup(nodes, &chain) {
+        Some(n) => n,
+        None => return Err(reject(1, 0)),
+    };
+    let mut events = vec![(node.effect, 0, node.flags, 0)];
+    let mut args = Vec::new();
+    let mut operands = Vec::new();
+    let mut seen = Vec::new();
+    let mut ended = false;
+    // A separate value was validated and recorded with its option.
+    let mut skip = false;
+    for i in 1..stage.len() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        let w = token(stage, i);
+        if !ended && option_like(w) {
+            if !operands.is_empty() && node.flags & 2 == 0 { return Err(reject(12, i)); }
+            if w == b"--" {
+                if node.group || node.flags & 1 == 0 { return Err(reject(11, i)); }
+                ended = true;
+            } else {
+                skip = options(node, &mut seen, &mut events, stage, i, &mut args)?;
+            }
+        } else if node.group {
+            chain.push(w);
+            node = match lookup(nodes, &chain) {
+                Some(n) => n,
+                None => return Err(reject(3, i)),
+            };
+            events.push((node.effect, i, node.flags, 0));
+            seen.clear();
+        } else {
+            operands.push(i);
+            args.push((i, 0, None));
+        }
+    }
+    finish(out, stage, node, &events, &operands, &args, piped)
+}
+
+fn core(body: &[u8]) -> Vec<u8>
+    ensures bounded { (1 ≤ length result) × (length result ≤ 5235) }
+    ensures opcode { item_at body.now 0 ≢ Some 1 → result ≡ [ 2 ] }
+{
+    if at(body, 0) != 1 { return vec![2]; }
+    let mut r = Reader {
+        rest: tail(body, 1), malformed: false, limited: false,
+        options: 0, choices: 0, tokens: 0, bytes: 0,
+    };
+    let nd = r.count(8);
+    let dirs = r.words(nd, 256);
+    let mut nodes = Vec::new();
+    for _ in 0..r.count(512) {
+        if r.malformed { break; }
+        nodes.push(r.node());
+    }
+    let mut stages = Vec::new();
+    for _ in 0..r.count(65535) {
+        if r.malformed { break; }
+        stages.push(r.stage());
+    }
+    if r.malformed || !r.rest.is_empty() { return vec![1]; }
+    if r.limited || stages.len() > 16 || r.options > 4096 || r.choices > 2048 || r.tokens > 512 || r.bytes > 24576 {
+        return vec![3];
+    }
+    if !valid(&dirs, &nodes) { return vec![4]; }
+    answers(&dirs, &nodes, &stages)
+}
+
+fn answers(dirs: &[&[u8]], nodes: &[Node<'_>], stages: &[Words<'_>]) -> Vec<u8>
+    ensures count { take 3 result ≡ [ 0 ] ++ specs.be (length stages.now) }
+    ensures size { (3 + 7 * length stages.now ≤ length result) × (length result ≤ 3 + 327 * length stages.now) }
+{
+    let mut out = vec![0];
+    put(&mut out, stages.len());
+    let mut piped = false;
+    for stage in stages {
+        if let Err((code, detail, word)) = walk(&mut out, dirs, nodes, stage, piped) {
+            out.push(if code < 17 { 4 } else { 3 });
+            out.push(code);
+            out.push(detail);
+            put(&mut out, word);
+            put(&mut out, 0);
+        }
+        piped = true;
+    }
+    out
+}
+
+fn frame_length(a: u8, b: u8, c: u8, d: u8) -> usize
+    ensures { result ≡ a * 16777216 + b * 65536 + c * 256 + d }
+{
+    u32::from_be_bytes([a, b, c, d]) as usize
+}
+
+fn response_header(n: usize) -> [u8; 4]
+    requires { n ≤ 5235 }
+    ensures { result ≡ [ 0, 0 ] ++ specs.be n }
+{
+    (n as u32).to_be_bytes()
+}
+
+#[partial]
+#[never_panics]
+#[unconfined]
+fn main() -> u8 {
+    let mut input = io::stdin();
+    let mut output = io::stdout();
+    loop {
+        let mut head = [0u8; 4];
+        match input.read(&mut head[..1]) {
+            Ok(0) => return 0,
+            Err(_) => return 2,
+            Ok(_) => {}
+        }
+        if input.read_exact(&mut head[1..]).is_err() { return 2; }
+        let n = frame_length(head[0], head[1], head[2], head[3]);
+        if n == 0 || n > 262144 { return 2; }
+        let mut body = vec![0u8; n];
+        if input.read_exact(&mut body).is_err() { return 2; }
+        let answer = core(&body);
+        let prefix = response_header(answer.len());
+        if output.write_all(&prefix).is_err() || output.write_all(&answer).is_err()
+            || output.flush().is_err() { return 2; }
+    }
+}

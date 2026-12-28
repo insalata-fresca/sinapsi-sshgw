@@ -1,0 +1,50 @@
+-- The checks and the response, whose specifications are opaque elsewhere.
+from RattleGenerated.Prelude use ThisTarget
+mod Checks ⦃this_target : ThisTarget⦄ where
+
+use Rattle.commands.crate.needs as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.commands.crate.proofs.Kept use kept
+from Rattle.commands.crate.proofs.Smaller use smaller_allows_less
+from Rattle.commands.specs.Promises use Promised
+from std.List use append-nil, append_assoc
+from std.Path use subst, sym, ◌∙◌
+from Rattle.commands.specs.Checks use
+    candidates, entry, entry_bytes, find_paths, judge, respond, walk_refusal
+
+pub checks-add_candidates {𝓁} : needs.checks-add_candidates-needs {𝓁}
+unfolding candidates
+checks-add_candidates = grind (auto, append-nil, append_assoc)
+
+pub checks-find_paths {𝓁} : needs.checks-find_paths-needs {𝓁}
+unfolding find_paths
+checks-find_paths = grind_qf
+
+pub checks-walk_refusal {𝓁} : needs.checks-walk_refusal-needs {𝓁}
+unfolding walk_refusal
+checks-walk_refusal = grind_qf
+
+pub checks-judge {𝓁} : needs.checks-judge-needs {𝓁}
+unfolding judge
+checks-judge = grind_qf
+
+pub checks-entry-prove {𝓁} : needs.checks-entry-prove-goal {𝓁}
+unfolding entry
+checks-entry-prove = grind_qf
+
+pub checks-entry-returns-clause-promises {𝓁} : needs.checks-entry-returns-clause-promises-goal {𝓁}
+checks-entry-returns-clause-promises known =
+    subst (Promised known.args.table.now known.args.pos known.args.stage.now) (sym known.prove)
+      (kept known.args.table.now known.args.pos known.args.stage.now known.requires)
+
+pub checks-entry-returns-clause-smaller {𝓁} : needs.checks-entry-returns-clause-smaller-goal {𝓁}
+checks-entry-returns-clause-smaller known small is understood =
+    known.prove ∙ smaller_allows_less small known.args.table.now known.args.pos known.args.stage.now is known.requires understood
+
+pub wire-put_entry {𝓁} : needs.wire-put_entry-needs {𝓁}
+unfolding entry_bytes
+wire-put_entry = grind (auto, append-nil, append_assoc)
+
+pub wire-respond {𝓁} : needs.wire-respond-needs {𝓁}
+unfolding respond
+wire-respond = grind (auto, append-nil, append_assoc)

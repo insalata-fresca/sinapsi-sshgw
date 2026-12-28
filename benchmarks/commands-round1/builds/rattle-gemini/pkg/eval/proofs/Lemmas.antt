@@ -1,0 +1,767 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, length, max,
+    true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.wire.types use Arg, Node, Opt, PathEntry, StageEntry, Table
+from Rattle.wire.specs use PathsBounded, ValidArg, ValidNode, ValidOpt, ValidStage, ValidTable, eq_bytes, eq_path
+from Rattle.eval.types use Advance, ArgRef, Cand, ChainNode, OptStep, Stop, UsedOpt, WalkState
+from Rattle.eval.specs use
+    CandLt, CandsInBounds, ContainsByte, InChain, InUsedOpts, LastSlashAt, NoSlash, PathLt,
+    PathsInBounds, SomeInChain, SomeInUsedOpts, SortedCands, SortedPaths, StrictlyAscArgs,
+    ValidArgRef, ValidChain, ValidUsedOpts, WalkMatches, arg_fits_spec, find_url_sep_from,
+    lower_ascii, lower_prefix, sep_cands_from
+from Rattle.eval.specs.P4 use get_bool, rep_false, set_true, take_sep_spec
+from native.List use get_elem?, lengths, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub get_elem_lt : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem_lt [] zero _ h = absurd cc
+get_elem_lt [] (suc _) _ h = absurd cc
+get_elem_lt (_ ∷ _) zero _ _ = omega
+get_elem_lt (_ ∷ xs) (suc i) x h = omega (get_elem_lt xs i x h)
+
+pub get_elem_append_left : {A : Type 0} (xs ys : List A) (i : ℕ) →
+    i < length xs → get_elem? (xs ++ ys) i ≡ get_elem? xs i
+get_elem_append_left [] _ _ h = absurd (omega h)
+get_elem_append_left (_ ∷ _) _ zero _ = refl
+get_elem_append_left (_ ∷ xs) ys (suc i) h = get_elem_append_left xs ys i (omega h)
+
+pub get_elem_append_last : {A : Type 0} (xs : List A) (x : A) →
+    get_elem? (xs ++ (x ∷ [])) (length xs) ≡ Some x
+get_elem_append_last [] _ = refl
+get_elem_append_last (_ ∷ xs) x = get_elem_append_last xs x
+
+pub nat_trichotomy : (i j : ℕ) → (i ≡ j) ⊎ ((i < j) ⊎ (j < i))
+nat_trichotomy zero zero = inl refl
+nat_trichotomy zero (suc _) = inr (inl omega)
+nat_trichotomy (suc _) zero = inr (inr omega)
+nat_trichotomy (suc a) (suc b) = elim (nat_trichotomy a b) [
+  | inl eq ↦ inl (ap suc eq)
+  | inr (inl lt) ↦ inr (inl (omega lt))
+  | inr (inr gt) ↦ inr (inr (omega gt))
+]
+
+pub get_elem_snoc_cases : {A : Type 0} (xs : List A) (x : A) (i : ℕ) (y : A) →
+    get_elem? (xs ++ (x ∷ [])) i ≡ Some y →
+    ((i < length xs) × (get_elem? xs i ≡ Some y))
+    ⊎ ((i ≡ length xs) × (y ≡ x))
+get_elem_snoc_cases xs x i y h =
+    let hlt : i < length (xs ++ (x ∷ [])) = get_elem_lt (xs ++ (x ∷ [])) i y h in
+    elim (nat_trichotomy i (length xs)) [
+      | inl eq ↦
+          let hlast = get_elem_append_last xs x in
+          let h' : get_elem? (xs ++ (x ∷ [])) (length xs) ≡ Some y = rw (sym eq) h in
+          inr (eq, cc (sym h' ∙ hlast))
+      | inr (inl lt) ↦
+          let hl = get_elem_append_left xs (x ∷ []) i lt in
+          inl (lt, sym hl ∙ h)
+      | inr (inr gt) ↦
+          absurd (grind (lengths, hlt, gt))
+    ]
+
+pub get_elem_exists : {A : Type 0} (xs : List A) (i : ℕ) →
+    i < length xs → (x : A) × (get_elem? xs i ≡ Some x)
+get_elem_exists [] _ h = absurd (omega h)
+get_elem_exists (x ∷ _) zero _ = (x, refl)
+get_elem_exists (_ ∷ xs) (suc i) h = get_elem_exists xs i (omega h)
+
+pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub max_cases : (a b : ℕ) → (a ≤ max a b) × (b ≤ max a b) × ((max a b ≡ a) ⊎ (max a b ≡ b))
+max_cases a b = elim (nat_trichotomy a b) [
+  | inl eq ↦ (grind eq, grind eq, inl (grind eq))
+  | inr (inl lt) ↦ (grind lt, grind lt, inr (grind lt))
+  | inr (inr gt) ↦ (grind gt, grind gt, inl (grind gt))
+]
+
+-- Pushing an element onto a strictly ascending ArgRef list.
+pub push_strictly_asc : (xs : List ArgRef) (x : ArgRef) →
+    StrictlyAscArgs xs →
+    ((k : ℕ) (a : ArgRef) → get_elem? xs k ≡ Some a → a.word_idx < x.word_idx) →
+    StrictlyAscArgs (xs ++ (x ∷ []))
+push_strictly_asc xs x hxs hlt i j a b hij ha hb =
+    elim (get_elem_snoc_cases xs x i a ha) [
+      | inl (hi, ha') ↦ elim (get_elem_snoc_cases xs x j b hb) [
+          | inl (_, hb') ↦ hxs i j a b hij ha' hb'
+          | inr (_, hbx) ↦ rw hbx (hlt i a ha')
+        ]
+      | inr (hi, _) ↦
+          let hltj = get_elem_lt (xs ++ (x ∷ [])) j b hb in
+          absurd (grind (lengths, hi, hij, hltj))
+    ]
+
+-- Pushing a Cand onto a SortedCands list.
+pub push_sorted_cands : (xs : List Cand) (x : Cand) →
+    SortedCands xs →
+    ((k : ℕ) (c : Cand) → get_elem? xs k ≡ Some c → CandLt c x) →
+    SortedCands (xs ++ (x ∷ []))
+push_sorted_cands xs x hxs hlt i j a b hij ha hb =
+    elim (get_elem_snoc_cases xs x i a ha) [
+      | inl (hi, ha') ↦ elim (get_elem_snoc_cases xs x j b hb) [
+          | inl (_, hb') ↦ hxs i j a b hij ha' hb'
+          | inr (_, hbx) ↦ rw hbx (hlt i a ha')
+        ]
+      | inr (hi, _) ↦
+          let hltj = get_elem_lt (xs ++ (x ∷ [])) j b hb in
+          absurd (grind (lengths, hi, hij, hltj))
+    ]
+
+-- Pushing an element preserves PathsBounded.
+pub push_paths_bounded : (es : List StageEntry) (e : StageEntry) →
+    PathsBounded es → length e.paths ≤ 64 → PathsBounded (es ++ (e ∷ []))
+push_paths_bounded es e hpb he i x hx =
+    elim (get_elem_snoc_cases es e i x hx) [
+      | inl (_, hx') ↦ hpb i x hx'
+      | inr (_, hxe) ↦ rw hxe he
+    ]
+
+-- WalkMatches preserved when pushing a node and updating WalkState.
+pub walk_push_node :
+    (t : Table) (st0 st1 : WalkState) (ch : List ChainNode) (uos : List UsedOpt)
+    (cn : ChainNode) (nd : Node) →
+    get_elem? t.nodes cn.node_idx ≡ Some nd →
+    WalkMatches t st0 ch uos →
+    (st1.max_effect ≡ max st0.max_effect nd.effect) →
+    (st1.first_forbidden_word ≡ 65535 → (st0.first_forbidden_word ≡ 65535) × (nd.effect < 3)) →
+    (st1.any_sends ≡ false → (st0.any_sends ≡ false) × (bit_and nd.flags 16 ≡ 0)) →
+    (st1.any_recurses ≡ false → (st0.any_recurses ≡ false) × (bit_and nd.flags 32 ≡ 0)) →
+    (st1.any_recurses ≡ true → (st0.any_recurses ≡ true) ⊎ (bit_and nd.flags 32 ≢ 0)) →
+    (st1.any_follows ≡ st0.any_follows) →
+    (st1.any_selector ≡ st0.any_selector) →
+    (st1.any_needs_selector ≡ false → (st0.any_needs_selector ≡ false) × (bit_and nd.flags 64 ≡ 0)) →
+    WalkMatches t st1 (ch ++ (cn ∷ [])) uos
+walk_push_node t st0 st1 ch uos cn nd hnd wm hmax hforb hsends hrec0 hrec1 hfol hsel hns =
+    let mc = max_cases st0.max_effect nd.effect in
+    let hle0 : st0.max_effect ≤ st1.max_effect = rw hmax mc.0 in
+    let hle1 : nd.effect ≤ st1.max_effect = rw hmax mc.1 in
+    let ch' = ch ++ (cn ∷ []) in
+    (λ ci cn' nd' hci hnd'. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+       | inl (_, hci') ↦ omega (wm.0 ci cn' nd' hci' hnd', hle0)
+       | inr (_, heq) ↦
+           let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+           rw hnd_eq hle1
+     ],
+     λ ui uo nd' o hui hnd' ho. omega (wm.1 ui uo nd' o hui hnd' ho, hle0),
+     elim mc.2 [
+       | inl h0 ↦ elim wm.2 [
+           | inl (ci, cn', nd', hci, hnd', heff) ↦
+               let hci' : get_elem? ch' ci ≡ Some cn' =
+                 get_elem_append_left ch (cn ∷ []) ci (get_elem_lt ch ci cn' hci) ∙ hci in
+               inl (ci, cn', nd', hci', hnd', heff ∙ sym h0 ∙ sym hmax)
+           | inr (ui, uo, nd', o, hui, hnd', ho, heff) ↦
+               inr (ui, uo, nd', o, hui, hnd', ho, heff ∙ sym h0 ∙ sym hmax)
+         ]
+       | inr h1 ↦
+           inl (length ch, cn, nd, get_elem_append_last ch cn, hnd, sym h1 ∙ sym hmax)
+     ],
+     λ hf. let (hf0, hlt) = hforb hf in
+       (λ ci cn' nd' hci hnd'. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+          | inl (_, hci') ↦ (wm.3 hf0).0 ci cn' nd' hci' hnd'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              rw hnd_eq hlt
+        ],
+        (wm.3 hf0).1),
+     λ hs. let (hs0, hb) = hsends hs in
+       (λ ci cn' nd' hci hnd'. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+          | inl (_, hci') ↦ (wm.4 hs0).0 ci cn' nd' hci' hnd'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              rw hnd_eq hb
+        ],
+        (wm.4 hs0).1),
+     λ hr. let (hr0, hb) = hrec0 hr in
+       (λ ci cn' nd' hci hnd'. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+          | inl (_, hci') ↦ (wm.5 hr0).0 ci cn' nd' hci' hnd'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              rw hnd_eq hb
+        ],
+        (wm.5 hr0).1),
+     λ hr. elim (hrec1 hr) [
+       | inl hr0 ↦ elim (wm.6 hr0) [
+           | inl (ci, cn', nd', hci, hnd', hb) ↦
+               let hci' : get_elem? ch' ci ≡ Some cn' =
+                 get_elem_append_left ch (cn ∷ []) ci (get_elem_lt ch ci cn' hci) ∙ hci in
+               inl (ci, cn', nd', hci', hnd', hb)
+           | inr u ↦ inr u
+         ]
+       | inr hb ↦
+           inl (length ch, cn, nd, get_elem_append_last ch cn, hnd, hb)
+     ],
+     λ hf. wm.7 (sym hfol ∙ hf),
+     λ hn. let (hn0, hb) = hns hn in
+       λ ci cn' nd' hci hnd'. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+         | inl (_, hci') ↦ wm.8 hn0 ci cn' nd' hci' hnd'
+         | inr (_, heq) ↦
+             let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+             rw hnd_eq hb
+       ],
+     λ hs. wm.9 (sym hsel ∙ hs))
+
+-- WalkMatches preserved when pushing a UsedOpt and updating WalkState.
+pub walk_push_opt :
+    (t : Table) (st0 st1 : WalkState) (ch : List ChainNode) (uos : List UsedOpt)
+    (uo : UsedOpt) (nd : Node) (o : Opt) →
+    get_elem? t.nodes uo.node_idx ≡ Some nd →
+    get_elem? nd.options uo.opt_idx ≡ Some o →
+    WalkMatches t st0 ch uos →
+    (st1.max_effect ≡ max st0.max_effect o.effect) →
+    (st1.first_forbidden_word ≡ 65535 → (st0.first_forbidden_word ≡ 65535) × (o.effect < 3)) →
+    (st1.any_sends ≡ false → (st0.any_sends ≡ false) × (bit_and o.flags 2 ≡ 0)) →
+    (st1.any_recurses ≡ false → (st0.any_recurses ≡ false) × (bit_and o.flags 4 ≡ 0)) →
+    (st1.any_recurses ≡ true → (st0.any_recurses ≡ true) ⊎ (bit_and o.flags 4 ≢ 0)) →
+    (st1.any_follows ≡ false → (st0.any_follows ≡ false) × (bit_and o.flags 8 ≡ 0)) →
+    (st1.any_selector ≡ true → (st0.any_selector ≡ true) ⊎ (bit_and o.flags 16 ≢ 0)) →
+    (st1.any_needs_selector ≡ st0.any_needs_selector) →
+    WalkMatches t st1 ch (uos ++ (uo ∷ []))
+walk_push_opt t st0 st1 ch uos uo nd o hnd ho wm hmax hforb hsends hrec0 hrec1 hfol hsel hns =
+    let mc = max_cases st0.max_effect o.effect in
+    let hle0 : st0.max_effect ≤ st1.max_effect = rw hmax mc.0 in
+    let hle1 : o.effect ≤ st1.max_effect = rw hmax mc.1 in
+    let uos' = uos ++ (uo ∷ []) in
+    (λ ci cn' nd' hci hnd'. omega (wm.0 ci cn' nd' hci hnd', hle0),
+     λ ui uo' nd' o' hui hnd' ho'. elim (get_elem_snoc_cases uos uo ui uo' hui) [
+       | inl (_, hui') ↦ omega (wm.1 ui uo' nd' o' hui' hnd' ho', hle0)
+       | inr (_, heq) ↦
+           let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+           let ho_eq : o' ≡ o = grind (ho', ho, heq, hnd_eq) in
+           rw ho_eq hle1
+     ],
+     elim mc.2 [
+       | inl h0 ↦ elim wm.2 [
+           | inl c ↦
+               let (ci, cn', nd', hci, hnd', heff) = c in
+               inl (ci, cn', nd', hci, hnd', heff ∙ sym h0 ∙ sym hmax)
+           | inr (ui, uo', nd', o', hui, hnd', ho', heff) ↦
+               let hui' : get_elem? uos' ui ≡ Some uo' =
+                 get_elem_append_left uos (uo ∷ []) ui (get_elem_lt uos ui uo' hui) ∙ hui in
+               inr (ui, uo', nd', o', hui', hnd', ho', heff ∙ sym h0 ∙ sym hmax)
+         ]
+       | inr h1 ↦
+           inr (length uos, uo, nd, o, get_elem_append_last uos uo, hnd, ho, sym h1 ∙ sym hmax)
+     ],
+     λ hf. let (hf0, hlt) = hforb hf in
+       ((wm.3 hf0).0,
+        λ ui uo' nd' o' hui hnd' ho'. elim (get_elem_snoc_cases uos uo ui uo' hui) [
+          | inl (_, hui') ↦ (wm.3 hf0).1 ui uo' nd' o' hui' hnd' ho'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              let ho_eq : o' ≡ o = grind (ho', ho, heq, hnd_eq) in
+              rw ho_eq hlt
+        ]),
+     λ hs. let (hs0, hb) = hsends hs in
+       ((wm.4 hs0).0,
+        λ ui uo' nd' o' hui hnd' ho'. elim (get_elem_snoc_cases uos uo ui uo' hui) [
+          | inl (_, hui') ↦ (wm.4 hs0).1 ui uo' nd' o' hui' hnd' ho'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              let ho_eq : o' ≡ o = grind (ho', ho, heq, hnd_eq) in
+              rw ho_eq hb
+        ]),
+     λ hr. let (hr0, hb) = hrec0 hr in
+       ((wm.5 hr0).0,
+        λ ui uo' nd' o' hui hnd' ho'. elim (get_elem_snoc_cases uos uo ui uo' hui) [
+          | inl (_, hui') ↦ (wm.5 hr0).1 ui uo' nd' o' hui' hnd' ho'
+          | inr (_, heq) ↦
+              let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+              let ho_eq : o' ≡ o = grind (ho', ho, heq, hnd_eq) in
+              rw ho_eq hb
+        ]),
+     λ hr. elim (hrec1 hr) [
+       | inl hr0 ↦ elim (wm.6 hr0) [
+           | inl c ↦ inl c
+           | inr (ui, uo', nd', o', hui, hnd', ho', hb) ↦
+               let hui' : get_elem? uos' ui ≡ Some uo' =
+                 get_elem_append_left uos (uo ∷ []) ui (get_elem_lt uos ui uo' hui) ∙ hui in
+               inr (ui, uo', nd', o', hui', hnd', ho', hb)
+         ]
+       | inr hb ↦
+           inr (length uos, uo, nd, o, get_elem_append_last uos uo, hnd, ho, hb)
+     ],
+     λ hf. let (hf0, hb) = hfol hf in
+       λ ui uo' nd' o' hui hnd' ho'. elim (get_elem_snoc_cases uos uo ui uo' hui) [
+         | inl (_, hui') ↦ wm.7 hf0 ui uo' nd' o' hui' hnd' ho'
+         | inr (_, heq) ↦
+             let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+             let ho_eq : o' ≡ o = grind (ho', ho, heq, hnd_eq) in
+             rw ho_eq hb
+       ],
+     λ hn. wm.8 (sym hns ∙ hn),
+     λ hs. elim (hsel hs) [
+       | inl hs0 ↦
+           let (ui, uo', nd', o', hui, hnd', ho', hb) = wm.9 hs0 in
+           let hui' : get_elem? uos' ui ≡ Some uo' =
+             get_elem_append_left uos (uo ∷ []) ui (get_elem_lt uos ui uo' hui) ∙ hui in
+           (ui, uo', nd', o', hui', hnd', ho', hb)
+       | inr hb ↦
+           (length uos, uo, nd, o, get_elem_append_last uos uo, hnd, ho, hb)
+     ])
+
+pub push_valid_used_opts :
+    (t : Table) (words : List (List ℕ)) (uos : List UsedOpt) (uo : UsedOpt) →
+    ValidUsedOpts t words uos →
+    uo.node_idx < length t.nodes →
+    uo.word_idx < length words →
+    ((nd : Node) → get_elem? t.nodes uo.node_idx ≡ Some nd → uo.opt_idx < length nd.options) →
+    ValidUsedOpts t words (uos ++ (uo ∷ []))
+push_valid_used_opts t words uos uo hvu hni hwi hoi ui uo' hui =
+    elim (get_elem_snoc_cases uos uo ui uo' hui) [
+      | inl (_, hui') ↦ hvu ui uo' hui'
+      | inr (_, heq) ↦ rw heq (hni, hwi, hoi)
+    ]
+
+pub push_valid_chain :
+    (t : Table) (words : List (List ℕ)) (ch : List ChainNode) (cn : ChainNode) (parent_idx : ℕ) →
+    ValidChain t words ch →
+    ((c_last : ChainNode) → get_elem? ch (length ch - 1) ≡ Some c_last → c_last.node_idx ≡ parent_idx) →
+    cn.node_idx < length t.nodes →
+    cn.word_idx < length words →
+    ((p nd : Node) (w : List ℕ) →
+      get_elem? t.nodes parent_idx ≡ Some p →
+      get_elem? t.nodes cn.node_idx ≡ Some nd →
+      get_elem? words cn.word_idx ≡ Some w →
+      nd.path ≡ p.path ++ (w ∷ [])) →
+    ValidChain t words (ch ++ (cn ∷ []))
+push_valid_chain t words ch cn parent_idx hvc hlast hni hwi hpath =
+    (grind (lengths, hvc.0),
+     λ ci cn' hci. elim (get_elem_snoc_cases ch cn ci cn' hci) [
+       | inl (_, hci') ↦ hvc.1 ci cn' hci'
+       | inr (_, heq) ↦ rw heq (hni, hwi)
+     ],
+     λ cn0 nd0 w0 hc0 hnd0 hw0.
+       let hlt0 : 0 < length ch = omega hvc.0 in
+       let hc0' : get_elem? ch 0 ≡ Some cn0 =
+         sym (get_elem_append_left ch (cn ∷ []) 0 hlt0) ∙ hc0 in
+       hvc.2 cn0 nd0 w0 hc0' hnd0 hw0,
+     λ ci c1 c2 n1 n2 w hc1 hc2 hn1 hn2 hw.
+       elim (get_elem_snoc_cases ch cn (suc ci) c2 hc2) [
+         | inl (hsuclt, hc2') ↦
+             let hc1' : get_elem? ch ci ≡ Some c1 =
+               sym (get_elem_append_left ch (cn ∷ []) ci (omega hsuclt)) ∙ hc1 in
+             hvc.3 ci c1 c2 n1 n2 w hc1' hc2' hn1 hn2 hw
+         | inr (hsuceq, hc2eq) ↦
+             let hci_last : ci ≡ length ch - 1 = omega (hvc.0, hsuceq) in
+             let hc1' : get_elem? ch (length ch - 1) ≡ Some c1 =
+               rw (sym hci_last) (sym (get_elem_append_left ch (cn ∷ []) ci (omega (hvc.0, hsuceq))) ∙ hc1) in
+             let hp_idx : c1.node_idx ≡ parent_idx = hlast c1 hc1' in
+             let hn1' : get_elem? t.nodes parent_idx ≡ Some n1 = rw (sym hp_idx) hn1 in
+             let hn2' : get_elem? t.nodes cn.node_idx ≡ Some n2 = grind (hc2eq, hn2) in
+             let hw' : get_elem? words cn.word_idx ≡ Some w = grind (hc2eq, hw) in
+             hpath n1 n2 w hn1' hn2' hw'
+       ])
+
+pub valid_opt_arg :
+    (t : Table) (ni oi : ℕ) (nd : Node) (o : Opt) (a : Arg) →
+    ValidTable t →
+    get_elem? t.nodes ni ≡ Some nd →
+    get_elem? nd.options oi ≡ Some o →
+    o.arg ≡ Some a →
+    ValidArg a
+valid_opt_arg t ni oi nd o a hvt hnd ho ha =
+    let hvo = (hvt.0 ni nd hnd).7 oi o ho in
+    elim (nat_trichotomy o.mode 0) [
+      | inl hm0 ↦ absurd (grind (hvo.3 hm0, ha))
+      | inr _ ↦
+          let (a', ha', hva') = hvo.4 grind in
+          let heq : a ≡ a' = cc (sym ha ∙ ha') in
+          rw heq hva'
+    ]
+
+pub mk_valid_arg_ref_opt :
+    (t : Table) (words : List (List ℕ)) (wi off ni oi : ℕ) (nd : Node) (o : Opt) (a : Arg) →
+    ValidTable t →
+    wi < length words →
+    ni < length t.nodes →
+    get_elem? t.nodes ni ≡ Some nd →
+    get_elem? nd.options oi ≡ Some o →
+    o.arg ≡ Some a →
+    ((w : List ℕ) → get_elem? words wi ≡ Some w →
+      (off ≤ length w) × (arg_fits_spec (drop off w) a nd.flags ≡ true) × (a.kind ≡ 1 → off < length w)) →
+    ValidArgRef t words (record { word_idx = wi; offset = off; node_idx = ni; is_opt = true; idx = oi })
+mk_valid_arg_ref_opt t words wi off ni oi nd o a hvt hwi hni hnd ho ha hoff =
+    let hva = valid_opt_arg t ni oi nd o a hvt hnd ho ha in
+    (hwi, hni,
+     λ w hw.
+       let (hle, hfit, hk1) = hoff w hw in
+       (hle, a, (nd, hnd, (λ _. (o, ho, ha), λ hf. absurd cc)), hva,
+        λ nd' hnd'.
+          let hnd_eq : nd' ≡ nd = cc (sym hnd' ∙ hnd) in
+          (rw hnd_eq hfit, λ h1. hk1 h1)))
+
+pub mk_valid_arg_ref_slot :
+    (t : Table) (words : List (List ℕ)) (wi ni si : ℕ) (nd : Node) (a : Arg) →
+    ValidTable t →
+    wi < length words →
+    ni < length t.nodes →
+    get_elem? t.nodes ni ≡ Some nd →
+    get_elem? nd.slots si ≡ Some a →
+    ((w : List ℕ) → get_elem? words wi ≡ Some w →
+      (arg_fits_spec w a nd.flags ≡ true) × (a.kind ≡ 1 → 0 < length w)) →
+    ValidArgRef t words (record { word_idx = wi; offset = 0; node_idx = ni; is_opt = false; idx = si })
+mk_valid_arg_ref_slot t words wi ni si nd a hvt hwi hni hnd ha hfit_k1 =
+    let hva = (hvt.0 ni nd hnd).6 si a ha in
+    (hwi, hni,
+     λ w hw.
+       let (hfit, hk1) = hfit_k1 w hw in
+       (omega, a, (nd, hnd, (λ ht. absurd cc, λ _. ha)), hva,
+        λ nd' hnd'.
+          let hnd_eq : nd' ≡ nd = cc (sym hnd' ∙ hnd) in
+          (rw hnd_eq hfit, λ h1. hk1 h1)))
+
+pub get_elem_singleton : {A : Type 0} (x y : A) (i : ℕ) → get_elem? (x ∷ []) i ≡ Some y → (i ≡ 0) × (y ≡ x)
+get_elem_singleton _ _ zero h = (refl, sym (cc h))
+get_elem_singleton _ _ (suc _) h = absurd cc
+
+pub get_elem_nil : {A : Type 0} (y : A) (i : ℕ) → get_elem? [] i ≡ Some y → ⊥
+get_elem_nil _ zero h = cc h
+get_elem_nil _ (suc _) h = cc h
+
+pub drop_len : {A : Type 0} (k : ℕ) (xs : List A) → length (drop k xs) ≡ length xs - k
+drop_len zero xs = omega
+drop_len (suc k) [] = omega
+drop_len (suc k) (_ ∷ xs) = omega (drop_len k xs)
+
+pub drop_step : {A : Type 0} (xs : List A) (i : ℕ) (x : A) →
+    get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (suc i) xs
+drop_step [] zero _ h = absurd cc
+drop_step [] (suc _) _ h = absurd cc
+drop_step (y ∷ _) zero x h =
+    let heq : x ≡ y = sym (cc h) in
+    rw heq refl
+drop_step (_ ∷ xs) (suc i) x h = drop_step xs i x h
+
+pub drop_all : {A : Type 0} (xs : List A) (i : ℕ) → length xs ≤ i → drop i xs ≡ []
+drop_all [] zero _ = refl
+drop_all [] (suc _) _ = refl
+drop_all (_ ∷ _) zero h = absurd (omega h)
+drop_all (_ ∷ xs) (suc i) h = drop_all xs i (omega h)
+
+pub get_elem_take : {A : Type 0} (n k : ℕ) (xs : List A) →
+    k < n → get_elem? (take n xs) k ≡ get_elem? xs k
+get_elem_take zero _ _ h = absurd (omega h)
+get_elem_take (suc _) zero [] _ = refl
+get_elem_take (suc _) (suc _) [] _ = refl
+get_elem_take (suc _) zero (_ ∷ _) _ = refl
+get_elem_take (suc n) (suc k) (_ ∷ xs) h = get_elem_take n k xs (omega h)
+
+pub list_ext : {A : Type 0} (xs ys : List A) →
+    length xs ≡ length ys →
+    ((k : ℕ) → k < length xs → get_elem? xs k ≡ get_elem? ys k) →
+    xs ≡ ys
+list_ext [] [] _ _ = refl
+list_ext [] (_ ∷ _) h _ = absurd (omega h)
+list_ext (_ ∷ _) [] h _ = absurd (omega h)
+list_ext (x ∷ xs) (y ∷ ys) hlen hall =
+    let hxy : x ≡ y = cc (hall 0 omega) in
+    let hrest : xs ≡ ys = list_ext xs ys (omega hlen) (λ k hk. hall (suc k) (omega hk)) in
+    rw (hxy, hrest) refl
+
+pub lower_prefix_len : (xs : List ℕ) (n : ℕ) → n ≤ length xs → length (lower_prefix xs n) ≡ n
+lower_prefix_len [] zero _ = refl
+lower_prefix_len [] (suc _) h = absurd (omega h)
+lower_prefix_len (_ ∷ _) zero _ = refl
+lower_prefix_len (_ ∷ xs) (suc n) h = ap suc (lower_prefix_len xs n (omega h))
+
+pub lower_prefix_at : (xs : List ℕ) (n k b : ℕ) → k < n →
+    get_elem? xs k ≡ Some b → get_elem? (lower_prefix xs n) k ≡ Some (lower_ascii b)
+lower_prefix_at [] _ k b _ h = absurd (get_elem_nil b k h)
+lower_prefix_at (_ ∷ _) zero _ _ hk _ = absurd (omega hk)
+lower_prefix_at (x ∷ _) (suc _) zero b _ h =
+    let hx : b ≡ x = sym (cc h) in
+    rw hx refl
+lower_prefix_at (_ ∷ xs) (suc n) (suc k) b hk h = lower_prefix_at xs n k b (omega hk) h
+
+pub eq_bytes_refl : (xs : List ℕ) → eq_bytes xs xs ≡ true
+eq_bytes_refl [] = refl
+eq_bytes_refl (_ ∷ xs) = grind (eq_bytes_refl xs)
+
+pub eq_bytes_sound : (xs ys : List ℕ) → eq_bytes xs ys ≡ true → xs ≡ ys
+eq_bytes_sound [] [] _ = refl
+eq_bytes_sound [] (_ ∷ _) h = absurd cc
+eq_bytes_sound (_ ∷ _) [] h = absurd cc
+eq_bytes_sound (x ∷ xs) (y ∷ ys) h =
+    let hxy : x ≡ y = grind h in
+    let hrest : xs ≡ ys = eq_bytes_sound xs ys (grind h) in
+    rw (hxy, hrest) refl
+
+pub eq_bytes_false : (xs ys : List ℕ) → xs ≢ ys → eq_bytes xs ys ≡ false
+eq_bytes_false xs ys hne =
+    elim (bool_cases (eq_bytes xs ys)) [
+      | inl ht ↦ absurd (hne (eq_bytes_sound xs ys ht))
+      | inr hf ↦ hf
+    ]
+
+pub eq_path_refl_l : (p : List (List ℕ)) → eq_path p p ≡ true
+eq_path_refl_l [] = refl
+eq_path_refl_l (w ∷ ws) = grind (eq_bytes_refl w, eq_path_refl_l ws)
+
+pub eq_path_sound_l : (p1 p2 : List (List ℕ)) → eq_path p1 p2 ≡ true → p1 ≡ p2
+eq_path_sound_l [] [] _ = refl
+eq_path_sound_l [] (_ ∷ _) h = absurd cc
+eq_path_sound_l (_ ∷ _) [] h = absurd cc
+eq_path_sound_l (x ∷ xs) (y ∷ ys) h =
+    let hxy = eq_bytes_sound x y (grind h) in
+    let hrest = eq_path_sound_l xs ys (grind h) in
+    rw (hxy, hrest) refl
+
+pub eq_path_false_l : (p1 p2 : List (List ℕ)) → p1 ≢ p2 → eq_path p1 p2 ≡ false
+eq_path_false_l p1 p2 hne =
+    elim (bool_cases (eq_path p1 p2)) [
+      | inl ht ↦ absurd (hne (eq_path_sound_l p1 p2 ht))
+      | inr hf ↦ hf
+    ]
+
+pub rep_false_snoc : (n : ℕ) → rep_false n ++ (false ∷ []) ≡ rep_false (suc n)
+rep_false_snoc zero = refl
+rep_false_snoc (suc n) = ap (λ xs. false ∷ xs) (rep_false_snoc n)
+
+set_true_len_l : (u : List Bool) (i : ℕ) → length (set_true u i) ≡ length u
+set_true_len_l [] _ = refl
+set_true_len_l (_ ∷ _) zero = refl
+set_true_len_l (_ ∷ xs) (suc i) = ap suc (set_true_len_l xs i)
+
+get_elem_set_true_eq : (u : List Bool) (i : ℕ) → i < length u → get_elem? (set_true u i) i ≡ Some true
+get_elem_set_true_eq [] _ h = absurd (omega h)
+get_elem_set_true_eq (_ ∷ _) zero _ = refl
+get_elem_set_true_eq (_ ∷ xs) (suc i) h = get_elem_set_true_eq xs i (omega h)
+
+get_elem_set_true_ne : (u : List Bool) (i j : ℕ) → i ≢ j → get_elem? (set_true u i) j ≡ get_elem? u j
+get_elem_set_true_ne [] _ _ _ = refl
+get_elem_set_true_ne (_ ∷ _) zero zero h = absurd (h refl)
+get_elem_set_true_ne (_ ∷ _) zero (suc _) _ = refl
+get_elem_set_true_ne (_ ∷ _) (suc _) zero _ = refl
+get_elem_set_true_ne (_ ∷ xs) (suc i) (suc j) h = get_elem_set_true_ne xs i j (λ e. h (ap suc e))
+
+pub eq_set_true : (u0 u1 : List Bool) (oi : ℕ) →
+    oi < length u0 → length u1 ≡ length u0 →
+    get_elem? u1 oi ≡ Some true →
+    ((k : ℕ) → k ≢ oi → get_elem? u1 k ≡ get_elem? u0 k) →
+    u1 ≡ set_true u0 oi
+eq_set_true u0 u1 oi hlt hlen heq hne =
+    list_ext u1 (set_true u0 oi)
+      (hlen ∙ sym (set_true_len_l u0 oi))
+      (λ k _. elim (nat_trichotomy oi k) [
+        | inl heqk ↦ rw (sym heqk) (heq ∙ sym (get_elem_set_true_eq u0 oi hlt))
+        | inr hne_or ↦
+            let hne' : oi ≢ k = elim hne_or [ | inl l ↦ omega l | inr g ↦ omega g ] in
+            hne k (λ e. hne' (sym e)) ∙ sym (get_elem_set_true_ne u0 oi k hne')
+      ])
+
+pub find_url_sep_tail : (xs : List ℕ) (j : ℕ) → length xs ≤ 2 → find_url_sep_from xs j ≡ j + length xs
+find_url_sep_tail [] _ _ = omega
+find_url_sep_tail (_ ∷ []) _ _ = omega
+find_url_sep_tail (_ ∷ _ ∷ []) _ _ = omega
+find_url_sep_tail (_ ∷ _ ∷ _ ∷ _) _ h = absurd (omega h)
+
+pub non_empty_cons : {A : Type 0} (xs : List A) → 0 < length xs → (x : A) × (rest : List A) × (xs ≡ x ∷ rest)
+non_empty_cons [] h = absurd (omega h)
+non_empty_cons (x ∷ rest) _ = (x, rest, refl)
+
+pub find_url_sep_hit : (v : List ℕ) (j : ℕ) →
+    get_elem? v j ≡ Some 58 → get_elem? v (suc j) ≡ Some 47 → get_elem? v (suc (suc j)) ≡ Some 47 →
+    find_url_sep_from (drop j v) j ≡ j
+find_url_sep_hit v j ha hb hc =
+    let h2 = drop_step v (suc (suc j)) 47 hc in
+    let h1 = drop_step v (suc j) 47 hb ∙ ap (λ xs. 47 ∷ xs) h2 in
+    let h0 = drop_step v j 58 ha ∙ ap (λ xs. 58 ∷ xs) h1 in
+    rw h0 refl
+
+pub find_url_sep_miss : (v : List ℕ) (j a b c : ℕ) →
+    get_elem? v j ≡ Some a → get_elem? v (suc j) ≡ Some b → get_elem? v (suc (suc j)) ≡ Some c →
+    (eqb a 58 && eqb b 47 && eqb c 47) ≡ false →
+    find_url_sep_from (drop j v) j ≡ find_url_sep_from (drop (suc j) v) (suc j)
+find_url_sep_miss v j a b c ha hb hc hf =
+    let h2 = drop_step v (suc (suc j)) c hc in
+    let h1 = drop_step v (suc j) b hb ∙ ap (λ xs. b ∷ xs) h2 in
+    let h0 = drop_step v j a ha ∙ ap (λ xs. a ∷ xs) h1 in
+    rw (h0, h1, hf) refl
+
+pub finish_last_slash : (w : List ℕ) (f : Option ℕ) →
+    (elim f [
+      | Some s ↦ (s < length w) × (get_elem? w s ≡ Some 47)
+          × ((k : ℕ) → s < k → k < length w → get_elem? w k ≢ Some 47)
+      | None ↦ (k : ℕ) → k < length w → get_elem? w k ≢ Some 47
+    ]) →
+    (elim f [
+      | Some s ↦ (s < length w) × LastSlashAt w s
+      | None ↦ NoSlash w
+    ])
+finish_last_slash w (Some s) (hslt, h47, hnone) =
+    (hslt, (h47, λ k hsk h47k. hnone k hsk (get_elem_lt w k 47 h47k) h47k))
+finish_last_slash w None hnone =
+    λ k h47k. hnone k (get_elem_lt w k 47 h47k) h47k
+
+pub sep_cands_step : (v seps : List ℕ) (wi base i b : ℕ) →
+    i + 1 < length v → get_elem? v i ≡ Some b →
+    sep_cands_from (drop i v) seps wi base i
+    ≡ cond (ContainsByte seps b)
+        (record { word = wi; offset = base + i + 1; is_target_first = false }
+         ∷ sep_cands_from (drop (suc i) v) seps wi base (suc i))
+        (sep_cands_from (drop (suc i) v) seps wi base (suc i))
+sep_cands_step v seps wi base i b hlt hb =
+    let (b2, hb2) = get_elem_exists v (suc i) (omega hlt) in
+    let h1 : drop (suc i) v ≡ b2 ∷ drop (suc (suc i)) v = drop_step v (suc i) b2 hb2 in
+    let h0 : drop i v ≡ b ∷ b2 ∷ drop (suc (suc i)) v =
+      drop_step v i b hb ∙ ap (λ xs. b ∷ xs) h1 in
+    rw (h0, h1) refl
+
+pub sep_cands_tail : (xs seps : List ℕ) (wi base i : ℕ) →
+    length xs ≤ 1 → sep_cands_from xs seps wi base i ≡ []
+sep_cands_tail [] _ _ _ _ _ = refl
+sep_cands_tail (_ ∷ []) _ _ _ _ _ = refl
+sep_cands_tail (_ ∷ _ ∷ _) _ _ _ _ h = absurd (omega h)
+
+pub init_walk_matches :
+    (t : Table) (st1 : WalkState) (cn : ChainNode) (nd : Node) →
+    get_elem? t.nodes cn.node_idx ≡ Some nd →
+    (st1.max_effect ≡ nd.effect) →
+    (st1.first_forbidden_word ≡ 65535 → nd.effect < 3) →
+    (st1.any_sends ≡ false → bit_and nd.flags 16 ≡ 0) →
+    (st1.any_recurses ≡ false → bit_and nd.flags 32 ≡ 0) →
+    (st1.any_recurses ≡ true → bit_and nd.flags 32 ≢ 0) →
+    (st1.any_needs_selector ≡ false → bit_and nd.flags 64 ≡ 0) →
+    (st1.any_selector ≡ false) →
+    WalkMatches t st1 (cn ∷ []) []
+init_walk_matches t st1 cn nd hnd hmax hforb hsends hrec0 hrec1 hns hsel =
+    (λ ci cn' nd' hci hnd'.
+       let (_, heq) = get_elem_singleton cn cn' ci hci in
+       let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+       rw (hnd_eq, hmax) omega,
+     λ ui uo _ _ hui _ _. absurd (get_elem_nil uo ui hui),
+     inl (0, cn, nd, refl, hnd, sym hmax),
+     λ hf.
+       (λ ci cn' nd' hci hnd'.
+          let (_, heq) = get_elem_singleton cn cn' ci hci in
+          let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+          rw hnd_eq (hforb hf),
+        λ ui uo _ _ hui _ _. absurd (get_elem_nil uo ui hui)),
+     λ hs.
+       (λ ci cn' nd' hci hnd'.
+          let (_, heq) = get_elem_singleton cn cn' ci hci in
+          let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+          rw hnd_eq (hsends hs),
+        λ ui uo _ _ hui _ _. absurd (get_elem_nil uo ui hui)),
+     λ hr.
+       (λ ci cn' nd' hci hnd'.
+          let (_, heq) = get_elem_singleton cn cn' ci hci in
+          let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+          rw hnd_eq (hrec0 hr),
+        λ ui uo _ _ hui _ _. absurd (get_elem_nil uo ui hui)),
+     λ hr. inl (0, cn, nd, refl, hnd, hrec1 hr),
+     λ _ ui uo _ _ hui _ _. absurd (get_elem_nil uo ui hui),
+     λ hn ci cn' nd' hci hnd'.
+       let (_, heq) = get_elem_singleton cn cn' ci hci in
+       let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+       rw hnd_eq (hns hn),
+     λ hs. absurd (grind (hs, hsel)))
+
+pub valid_arg_ref_opt_bound :
+    (t : Table) (words : List (List ℕ)) (ar : ArgRef) (nd : Node) →
+    ValidArgRef t words ar →
+    get_elem? t.nodes ar.node_idx ≡ Some nd →
+    ar.is_opt ≡ true →
+    ar.idx < length nd.options
+valid_arg_ref_opt_bound t words ar nd hvar hnd his =
+    let (w, hw) = get_elem_exists words ar.word_idx hvar.0 in
+    let (_, _, (nd', hnd', (hopt, _)), _, _) = hvar.2 w hw in
+    let (o, ho, _) = hopt his in
+    let hnd_eq : nd' ≡ nd = cc (sym hnd' ∙ hnd) in
+    get_elem_lt nd.options ar.idx o (rw (sym hnd_eq) ho)
+
+pub valid_arg_ref_slot_bound :
+    (t : Table) (words : List (List ℕ)) (ar : ArgRef) (nd : Node) →
+    ValidArgRef t words ar →
+    get_elem? t.nodes ar.node_idx ≡ Some nd →
+    ar.is_opt ≡ false →
+    ar.idx < length nd.slots
+valid_arg_ref_slot_bound t words ar nd hvar hnd his =
+    let (w, hw) = get_elem_exists words ar.word_idx hvar.0 in
+    let (_, a, (nd', hnd', (_, hslot)), _, _) = hvar.2 w hw in
+    let hs = hslot his in
+    let hnd_eq : nd' ≡ nd = cc (sym hnd' ∙ hnd) in
+    get_elem_lt nd.slots ar.idx a (rw (sym hnd_eq) hs)
+
+pub paths_sorted_from_cands :
+    (cs : List Cand) (ps : List PathEntry) (rec : Bool) →
+    SortedCands cs →
+    length ps ≡ length cs →
+    ((k : ℕ) (c : Cand) (p : PathEntry) → k < length cs →
+      get_elem? cs k ≡ Some c → get_elem? ps k ≡ Some p →
+      (p.word ≡ c.word) × (p.offset ≡ c.offset)
+      × (p.flags ≡ cond rec (cond c.is_target_first 1 0) 0)) →
+    SortedPaths ps
+paths_sorted_from_cands cs ps rec hsc hlen hmap i j a b hij ha hb =
+    let hi : i < length cs = rw (sym hlen) (get_elem_lt ps i a ha) in
+    let hj : j < length cs = rw (sym hlen) (get_elem_lt ps j b hb) in
+    let (ca, hca) = get_elem_exists cs i hi in
+    let (cb, hcb) = get_elem_exists cs j hj in
+    let (hwa, hoa, _) = hmap i ca a hi hca ha in
+    let (hwb, hob, _) = hmap j cb b hj hcb hb in
+    elim (hsc i j ca cb hij hca hcb) [
+      | inl hlt ↦ inl (grind (hwa, hwb, hlt))
+      | inr (hweq, holt) ↦ inr (grind (hwa, hwb, hweq), grind (hoa, hob, holt))
+    ]
+
+pub paths_in_bounds_from_cands :
+    (words : List (List ℕ)) (cs : List Cand) (ps : List PathEntry) (rec : Bool) →
+    CandsInBounds words cs →
+    length ps ≡ length cs →
+    ((k : ℕ) (c : Cand) (p : PathEntry) → k < length cs →
+      get_elem? cs k ≡ Some c → get_elem? ps k ≡ Some p →
+      (p.word ≡ c.word) × (p.offset ≡ c.offset)
+      × (p.flags ≡ cond rec (cond c.is_target_first 1 0) 0)) →
+    PathsInBounds words ps
+paths_in_bounds_from_cands words cs ps rec hcib hlen hmap i p hp =
+    let hi : i < length cs = rw (sym hlen) (get_elem_lt ps i p hp) in
+    let (c, hc) = get_elem_exists cs i hi in
+    let (hw, ho, _) = hmap i c p hi hc hp in
+    let (w, hgw, hlt) = hcib i c hc in
+    (w, grind (hw, hgw), grind (ho, hlt))
+
+pub lift_opt_step :
+    (t : Table) (words : List (List ℕ)) (i : ℕ)
+    (st : WalkState) (ch : List ChainNode) (uos0 uos1 : List UsedOpt)
+    (oa0 oa1 : List ArgRef) (r : OptStep) →
+    WalkMatches t st ch uos1 →
+    ValidUsedOpts t words uos1 →
+    ((k : ℕ) (uo : UsedOpt) → get_elem? uos0 k ≡ Some uo → get_elem? uos1 k ≡ Some uo) →
+    ((ui : ℕ) × (uo : UsedOpt) × (get_elem? uos1 ui ≡ Some uo) × (uo.word_idx ≡ i)) →
+    (elim r [
+      | Advance step ↦
+          (step ≡ 2) × (i + step ≤ length words)
+          × StrictlyAscArgs oa1
+          × ((k : ℕ) (ar : ArgRef) → get_elem? oa1 k ≡ Some ar →
+              ValidArgRef t words ar × (ar.word_idx < i + step) × ((ar.word_idx < i) ⊎ (i ≤ ar.word_idx)))
+          × ((k : ℕ) (ar : ArgRef) → get_elem? oa1 k ≡ Some ar →
+              ar.word_idx < i → (k0 : ℕ) × (get_elem? oa0 k0 ≡ Some ar))
+          × ((k : ℕ) (ar : ArgRef) → get_elem? oa0 k ≡ Some ar →
+              get_elem? oa1 k ≡ Some ar)
+          × ((k : ℕ) × (ar : ArgRef) × (get_elem? oa1 k ≡ Some ar) × (ar.word_idx ≡ i + 1))
+      | Stop e ↦ (e.class ≡ 4) × (e.paths ≡ [])
+    ]) →
+    (elim r [
+      | Advance step ↦
+          (1 ≤ step) × (step ≤ 2) × (i + step ≤ length words)
+          × WalkMatches t st ch uos1
+          × ValidUsedOpts t words uos1
+          × StrictlyAscArgs oa1
+          × ((k : ℕ) (ar : ArgRef) → get_elem? oa1 k ≡ Some ar →
+              ValidArgRef t words ar × (ar.word_idx < i + step)
+              × (ar.word_idx < i → (k0 : ℕ) × (get_elem? oa0 k0 ≡ Some ar)))
+          × ((k : ℕ) (uo : UsedOpt) → get_elem? uos0 k ≡ Some uo →
+              get_elem? uos1 k ≡ Some uo)
+          × ((k : ℕ) (ar : ArgRef) → get_elem? oa0 k ≡ Some ar →
+              get_elem? oa1 k ≡ Some ar)
+          × ((ui : ℕ) × (uo : UsedOpt) × (get_elem? uos1 ui ≡ Some uo) × (uo.word_idx ≡ i))
+          × (step ≡ 2 → (k : ℕ) × (ar : ArgRef) × (get_elem? oa1 k ≡ Some ar) × (ar.word_idx ≡ i + 1))
+      | Stop e ↦ (e.class ≡ 4) × (e.paths ≡ [])
+    ])
+lift_opt_step _ _ _ _ _ _ _ _ _ (Advance step) hwm hvu huo_pre huo_i h =
+    (omega h.0, omega h.0, h.1, hwm, hvu, h.2,
+     λ k ar har. let (hv, hlt, _) = h.3 k ar har in (hv, hlt, h.4 k ar har),
+     huo_pre, h.5, huo_i, λ _. h.6)
+lift_opt_step _ _ _ _ _ _ _ _ _ (Stop e) _ _ _ _ h = h

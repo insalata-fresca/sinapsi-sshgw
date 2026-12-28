@@ -1,0 +1,251 @@
+namespace shim;
+
+// =========================================================================
+// Finite-state model of the framing protocol (W1-W5) via pkg/verify
+// =========================================================================
+
+@derive(Eq, Hash, Show, Copy)
+priv enum FramePhase {
+    Header,
+    Body,
+    DoneOk,
+    DoneErr,
+}
+
+@derive(Eq, Hash, Show, Copy)
+priv struct FrameState {
+    phase: FramePhase,
+    hdr_bytes: u8,
+    body_need: u8,
+    body_got: u8,
+    frames_done: u8,
+    responses_written: u8,
+}
+
+@derive(Eq, Hash, Show, Copy)
+priv enum FrameAct {
+    FeedHeaderLen { len_tag: u8 }, // 0=invalid(0), 1=valid(1), 2=valid(2), 3=invalid(>MAX)
+    FeedHeaderByte,
+    FeedBodyByte,
+    Eof,
+}
+
+@derive(Copy)
+priv enum FrameFault {
+    None,
+    ZeroLenExitsOk,
+    SkipWriteOnComplete,
+}
+
+@derive(Copy)
+priv struct FrameSpec {
+    max_frames: u8,
+    fault: FrameFault,
+}
+
+impl verify.Model<FrameState, FrameAct> for FrameSpec {
+    fn init(_m: Self, mut out: Vec<FrameState>) {
+        out.push(FrameState {
+            phase: FramePhase.Header,
+            hdr_bytes: 0,
+            body_need: 0,
+            body_got: 0,
+            frames_done: 0,
+            responses_written: 0,
+        })
+    }
+
+    fn actions(m: Self, s: FrameState, mut out: Vec<FrameAct>) {
+        match s.phase {
+            FramePhase.Header => {
+                if s.hdr_bytes < 3 {
+                    out.push(FrameAct.FeedHeaderByte)
+                } else {
+                    if s.frames_done < m.max_frames {
+                        out.push(FrameAct.FeedHeaderLen { len_tag: 1 })
+                        out.push(FrameAct.FeedHeaderLen { len_tag: 2 })
+                    }
+                    out.push(FrameAct.FeedHeaderLen { len_tag: 0 })
+                    out.push(FrameAct.FeedHeaderLen { len_tag: 3 })
+                }
+                out.push(FrameAct.Eof)
+            },
+            FramePhase.Body => {
+                out.push(FrameAct.FeedBodyByte)
+                out.push(FrameAct.Eof)
+            },
+            FramePhase.DoneOk | FramePhase.DoneErr => (),
+        }
+    }
+
+    fn step(m: Self, s: FrameState, a: FrameAct) -> Option<FrameState> {
+        match a {
+            FrameAct.FeedHeaderByte => {
+                if !(s.phase is FramePhase.Header) || s.hdr_bytes >= 3 { return .None }
+                .Some(FrameState { hdr_bytes: s.hdr_bytes + 1, ..s })
+            },
+            FrameAct.FeedHeaderLen { len_tag } => {
+                if !(s.phase is FramePhase.Header) || s.hdr_bytes != 3 { return .None }
+                if len_tag == 0 || len_tag == 3 {
+                    let next_phase = if len_tag == 0 && (m.fault is FrameFault.ZeroLenExitsOk) {
+                        FramePhase.DoneOk
+                    } else {
+                        FramePhase.DoneErr
+                    }
+                    .Some(FrameState { phase: next_phase, hdr_bytes: 4, ..s })
+                } else {
+                    .Some(FrameState {
+                        phase: FramePhase.Body,
+                        hdr_bytes: 0,
+                        body_need: len_tag,
+                        body_got: 0,
+                        ..s
+                    })
+                }
+            },
+            FrameAct.FeedBodyByte => {
+                if !(s.phase is FramePhase.Body) { return .None }
+                let next_got = s.body_got + 1
+                if next_got < s.body_need {
+                    .Some(FrameState { body_got: next_got, ..s })
+                } else {
+                    let rw = if m.fault is FrameFault.SkipWriteOnComplete {
+                        s.responses_written
+                    } else {
+                        s.responses_written + 1
+                    }
+                    .Some(FrameState {
+                        phase: FramePhase.Header,
+                        hdr_bytes: 0,
+                        body_need: 0,
+                        body_got: 0,
+                        frames_done: s.frames_done + 1,
+                        responses_written: rw,
+                    })
+                }
+            },
+            FrameAct.Eof => {
+                match s.phase {
+                    FramePhase.Header => {
+                        if s.hdr_bytes == 0 {
+                            .Some(FrameState { phase: FramePhase.DoneOk, ..s })
+                        } else {
+                            .Some(FrameState { phase: FramePhase.DoneErr, ..s })
+                        }
+                    },
+                    FramePhase.Body => {
+                        .Some(FrameState { phase: FramePhase.DoneErr, ..s })
+                    },
+                    FramePhase.DoneOk | FramePhase.DoneErr => .None,
+                }
+            },
+        }
+    }
+
+    fn check(_m: Self, s: FrameState, mut broken: Vec<verify.FailureId>) {
+        // W4: responses written always equals complete frames processed
+        if s.responses_written != s.frames_done {
+            broken.push(verify.FailureId.invariant("w4", verify.FailureKind.Custom("response_count")))
+        }
+        // W2/W3: DoneOk only reachable with 0 pending header bytes and 0 pending body bytes
+        if (s.phase is FramePhase.DoneOk) && (s.hdr_bytes != 0 || s.body_need != 0) {
+            broken.push(verify.FailureId.invariant("w2_w3", verify.FailureKind.Custom("bad_exit_ok")))
+        }
+    }
+}
+
+impl verify.Named<FrameAct> for FrameSpec {
+    fn action_name(_m: Self, a: FrameAct) -> str {
+        match a {
+            FrameAct.FeedHeaderByte => "hdr_byte",
+            FrameAct.FeedHeaderLen { len_tag } => "hdr_len($len_tag)",
+            FrameAct.FeedBodyByte => "body_byte",
+            FrameAct.Eof => "eof",
+        }
+    }
+}
+
+test "shim finite model exhaustive check and mutation gate" {
+    let sp = verify.spec<FrameSpec, FrameState, FrameAct>(FrameSpec { max_frames: 2, fault: .None })
+    let space = sp.explore(.{ name: "frame_protocol", deadlock: false })
+    assert space.is_exhausted() && space.states_len() > 10
+
+    let m1 = verify.spec<FrameSpec, FrameState, FrameAct>(FrameSpec { max_frames: 2, fault: .ZeroLenExitsOk })
+        .try_explore(.{ name: "frame_m1", deadlock: false }).verdict
+    let m2 = verify.spec<FrameSpec, FrameState, FrameAct>(FrameSpec { max_frames: 2, fault: .SkipWriteOnComplete })
+        .try_explore(.{ name: "frame_m2", deadlock: false }).verdict
+    verify.assert_all_break([
+        verify.breaks("zero_len_exits_ok", m1, .{}),
+        verify.breaks("skip_write_on_complete", m2, .{}),
+    ])
+}
+
+// =========================================================================
+// Property tests on real shim.run_loop over randomized chunked streams
+// =========================================================================
+
+test "shim prop W1-W5 randomized multi-frame streams and chunk sizes" {
+    verify.property(.{ name: "shim_w1_w5_prop", seed: 700007, trials: 200 }) { mut t =>
+        let n_frames = t.pick(5)
+        let stream = std.bytes.Bytes.new()
+        let expected: Vec<Vec<u8>> = []
+
+        for _ in 0..n_frames {
+            let blen = t.pick(40) + 1
+            let body = std.bytes.Bytes.with_capacity(blen)
+            let op: u8 = if t.bool() { 0x01 } else { 0x02 }
+            body.push_byte(op)
+            for _ in 1..blen {
+                body.push_byte(t.pick(256).to_u8())
+            }
+            stream.push_u32_be(blen.to_u32())
+            stream.push_bytes(body.view_of())
+
+            let exp_resp = core.handle(body.view_of())
+            let exp_frame = std.bytes.Bytes.with_capacity(4 + exp_resp.len())
+            exp_frame.push_u32_be(exp_resp.len().to_u32())
+            exp_frame.push_bytes(exp_resp.view_of())
+            expected.push(std.bytes.Bytes.into_vec(move exp_frame))
+        }
+
+        // Tail mode: 0 = clean EOF (exit 0), 1 = length 0 (exit 2), 2 = length 262145 (exit 2),
+        // 3 = partial header 1..3 bytes (exit 2), 4 = partial body (exit 2)
+        let tail_mode = t.pick(5)
+        let exp_exit: u8 = if tail_mode == 0 {
+            0
+        } else if tail_mode == 1 {
+            stream.push_u32_be(0)
+            2
+        } else if tail_mode == 2 {
+            stream.push_u32_be(262145)
+            2
+        } else if tail_mode == 3 {
+            let k = t.pick(3) + 1
+            for _ in 0..k { stream.push_byte(0x00) }
+            2
+        } else {
+            let declared = t.pick(10) + 2
+            stream.push_u32_be(declared.to_u32())
+            let actual = t.pick(declared)
+            for _ in 0..actual { stream.push_byte(0x01) }
+            2
+        }
+
+        let chunk = match t.pick(5) {
+            0 => 1u64,
+            1 => 2u64,
+            2 => 5u64,
+            3 => 17u64,
+            _ => 4096u64,
+        }
+        let (code, writes) = run_with_mock(move std.bytes.Bytes.into_vec(move stream), chunk)
+        if code != exp_exit { return false }
+        if writes.len() != expected.len() { return false }
+        for i in 0..expected.len() {
+            if !vec_eq(writes[i].view_of(), expected[i].view_of()) {
+                return false
+            }
+        }
+        true
+    }
+}

@@ -1,0 +1,200 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, max, take, ◌^◌, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+use Rattle.commands.specs as specs
+use Rattle.commands.crate.given as given
+
+abbrev pub bytes-listed {𝓁} : given.bytes-listed-given {𝓁, _}
+bytes-listed = record { loop-x = λ now. specs.listed now.w.now now.x-iterator ≡ specs.listed now.w.now now.words.now }
+
+abbrev pub bytes-contains {𝓁} : given.bytes-contains-given {𝓁, _}
+bytes-contains = record { loop-x = λ now. specs.contains now.c now.x-iterator ≡ specs.contains now.c now.bytes.now }
+
+abbrev pub bytes-first_index {𝓁} : given.bytes-first_index-given {𝓁, _}
+bytes-first_index = record {
+  loop-x = λ now. (specs.first_index now.c now.x-iterator now.at ≡ specs.first_index now.c now.bytes.now 0) × (now.at + length now.x-iterator ≡ length now.bytes.now);
+}
+
+abbrev pub bytes-last_slash {𝓁} : given.bytes-last_slash-given {𝓁, _}
+bytes-last_slash = record {
+  loop-x = λ now. (specs.last_slash now.x-iterator now.at now.found ≡ specs.last_slash now.bytes.now 0 None) × (now.at + length now.x-iterator ≡ length now.bytes.now) × specs.is_below now.found now.at;
+}
+
+abbrev pub bytes-all_digits {𝓁} : given.bytes-all_digits-given {𝓁, _}
+bytes-all_digits = record { loop-c! = λ now. specs.all_of specs.is_digit now.c!-iterator ≡ specs.all_of specs.is_digit now.bytes!.now }
+
+abbrev pub bytes-all_visible {𝓁} : given.bytes-all_visible-given {𝓁, _}
+bytes-all_visible = record { loop-c! = λ now. specs.all_of specs.is_visible now.c!-iterator ≡ specs.all_of specs.is_visible now.bytes!.now }
+
+abbrev pub bytes-all_name_bytes {𝓁} : given.bytes-all_name_bytes-given {𝓁, _}
+bytes-all_name_bytes = record { loop-c! = λ now. specs.all_of specs.is_name_byte now.c!-iterator ≡ specs.all_of specs.is_name_byte now.bytes!.now }
+
+abbrev pub bytes-all_host_bytes {𝓁} : given.bytes-all_host_bytes-given {𝓁, _}
+bytes-all_host_bytes = record { loop-c! = λ now. specs.all_of specs.is_host_byte now.c!-iterator ≡ specs.all_of specs.is_host_byte now.bytes!.now }
+
+abbrev pub bytes-all_url_bytes {𝓁} : given.bytes-all_url_bytes-given {𝓁, _}
+bytes-all_url_bytes = record { loop-c! = λ now. specs.all_of specs.is_url_byte now.c!-iterator ≡ specs.all_of specs.is_url_byte now.bytes!.now }
+
+abbrev pub bytes-all_path_word_bytes {𝓁} : given.bytes-all_path_word_bytes-given {𝓁, _}
+bytes-all_path_word_bytes = record { loop-c! = λ now. specs.all_of specs.is_path_word_byte now.c!-iterator ≡ specs.all_of specs.is_path_word_byte now.bytes!.now }
+
+abbrev pub wire-list {𝓁} : (g : _) → given.wire-list-given {𝓁, _} g
+wire-list g = record {
+  loop-left = λ now. specs.items_from g.T-Wire.reads now.items now.left now.rest ≡ specs.list g.T-Wire.reads now.args.rest;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub table-each_within {𝓁} : given.table-each_within-given {𝓁, _}
+table-each_within = record { loop-s = λ now. specs.all (λ s. leb (length s) now.size) now.s-iterator ≡ specs.all (λ s. leb (length s) now.size) now.strings.now }
+
+abbrev pub table-slots_within {𝓁} : given.table-slots_within-given {𝓁, _}
+table-slots_within = record { loop-arg = λ now. specs.all specs.arg_within now.arg-iterator ≡ specs.all specs.arg_within now.slots.now }
+
+abbrev pub table-options_within {𝓁} : given.table-options_within-given {𝓁, _}
+table-options_within = record { loop-o = λ now. specs.all specs.option_within now.o-iterator ≡ specs.all specs.option_within now.options.now }
+
+abbrev pub table-nodes_within {𝓁} : given.table-nodes_within-given {𝓁, _}
+table-nodes_within = record { loop-node = λ now. specs.all specs.node_within now.node-iterator ≡ specs.all specs.node_within now.nodes.now }
+
+abbrev pub table-stage_words_within {𝓁} : given.table-stage_words_within-given {𝓁, _}
+table-stage_words_within = record { loop-stage = λ now. specs.all (specs.each_within 4096) now.stage-iterator ≡ specs.all (specs.each_within 4096) now.stages.now }
+
+abbrev pub table-good_dirs {𝓁} : given.table-good_dirs-given {𝓁, _}
+table-good_dirs = record { loop-dir = λ now. specs.all specs.good_dir now.dir-iterator ≡ specs.all specs.good_dir now.dirs.now }
+
+abbrev pub table-good_path {𝓁} : given.table-good_path-given {𝓁, _}
+table-good_path = record { loop-w = λ now. specs.all specs.good_path_word now.w-iterator ≡ specs.all specs.good_path_word now.path.now }
+
+abbrev pub table-good_slots {𝓁} : given.table-good_slots-given {𝓁, _}
+table-good_slots = record { loop-arg = λ now. specs.all specs.good_arg now.arg-iterator ≡ specs.all specs.good_arg now.slots.now }
+
+abbrev pub table-good_options {𝓁} : given.table-good_options-given {𝓁, _}
+table-good_options = record { loop-o = λ now. specs.all (specs.good_option now.word_style) now.o-iterator ≡ specs.all (specs.good_option now.word_style) now.options.now }
+
+abbrev pub table-good_nodes {𝓁} : given.table-good_nodes-given {𝓁, _}
+table-good_nodes = record { loop-node = λ now. specs.all specs.good_node now.node-iterator ≡ specs.all specs.good_node now.nodes.now }
+
+abbrev pub table-options_fit {𝓁} : given.table-options_fit-given {𝓁, _}
+table-options_fit = record { loop-node = λ now. leb (specs.sum (λ node. length node.options) now.node-iterator) now.budget ≡ leb (specs.sum (λ node. length node.options) now.nodes.now) now.args.budget }
+
+abbrev pub table-words_fit {𝓁} : given.table-words_fit-given {𝓁, _}
+table-words_fit = record { loop-node = λ now. leb (specs.sum specs.words_of now.node-iterator) now.budget ≡ leb (specs.sum specs.words_of now.nodes.now) now.args.budget }
+
+abbrev pub table-stages_fit {𝓁} : given.table-stages_fit-given {𝓁, _}
+table-stages_fit = record { loop-stage = λ now. leb (specs.sum length now.stage-iterator) now.budget ≡ leb (specs.sum length now.stages.now) now.args.budget }
+
+abbrev pub table-bytes_fit {𝓁} : given.table-bytes_fit-given {𝓁, _}
+table-bytes_fit = record { loop-stage = λ now. leb (specs.sum (specs.sum length) now.stage-iterator) now.budget ≡ leb (specs.sum (specs.sum length) now.stages.now) now.args.budget }
+
+abbrev pub table-spend_slots {𝓁} : given.table-spend_slots-given {𝓁, _}
+table-spend_slots = record { loop-arg = λ now. specs.spend now.budget (specs.sum (λ arg. length arg.words) now.arg-iterator) ≡ specs.spend now.args.budget (specs.sum (λ arg. length arg.words) now.slots.now) }
+
+abbrev pub table-spend_options {𝓁} : given.table-spend_options-given {𝓁, _}
+table-spend_options = record { loop-o = λ now. specs.spend now.budget (specs.sum (λ o. length o.arg.words) now.o-iterator) ≡ specs.spend now.args.budget (specs.sum (λ o. length o.arg.words) now.options.now) }
+
+abbrev pub table-spend_bytes {𝓁} : given.table-spend_bytes-given {𝓁, _}
+table-spend_bytes = record { loop-w = λ now. specs.spend now.budget (specs.sum length now.w-iterator) ≡ specs.spend now.args.budget (specs.sum length now.stage.now) }
+
+abbrev pub table-good_parts {𝓁} : given.table-good_parts-given {𝓁, _}
+table-good_parts = record { loop-c = λ now. specs.good_parts now.part now.c-iterator ≡ specs.good_parts [] now.bytes.now }
+
+abbrev pub table-fills_first {𝓁} : given.table-fills_first-given {𝓁, _}
+table-fills_first = record { loop-o = λ now. specs.fills_first now.o-iterator ≡ specs.fills_first now.options.now }
+
+abbrev pub table-same_path {𝓁} : given.table-same_path-given {𝓁, _}
+table-same_path = record { loop-x = λ now. (specs.same_path now.x-iterator now.right.now ≡ specs.same_path now.a.now now.b.now) }
+
+abbrev pub table-find_node {𝓁} : given.table-find_node-given {𝓁, _}
+table-find_node = record { loop-node = λ now. specs.find_node now.path.now now.node-iterator ≡ specs.find_node now.path.now now.nodes.now }
+
+abbrev pub table-find_option {𝓁} : given.table-find_option-given {𝓁, _}
+table-find_option = record { loop-o = λ now. specs.find_option now.name.now now.o-iterator ≡ specs.find_option now.name.now now.options.now }
+
+abbrev pub table-distinct_paths {𝓁} : given.table-distinct_paths-given {𝓁, _}
+table-distinct_paths = record {
+  loop-rest = λ now. specs.distinct_paths now.rest.now ≡ specs.distinct_paths now.nodes.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub table-distinct_names {𝓁} : given.table-distinct_names-given {𝓁, _}
+table-distinct_names = record {
+  loop-rest = λ now. specs.distinct_names now.rest.now ≡ specs.distinct_names now.options.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub reading-lower {𝓁} : given.reading-lower-given {𝓁, _}
+reading-lower = record { loop-c = λ now. now.lowered ++ specs.lower now.c-iterator ≡ specs.lower now.bytes.now }
+
+abbrev pub reading-scheme_end {𝓁} : given.reading-scheme_end-given {𝓁, _}
+reading-scheme_end = record {
+  loop-rest = λ now. (specs.scheme_end now.rest.now now.at ≡ specs.scheme_end now.v.now 0) × (now.at + length now.rest.now ≡ length now.v.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub reading-was_seen {𝓁} : given.reading-was_seen-given {𝓁, _}
+reading-was_seen = record { loop-x = λ now. specs.was_seen now.name.now now.x-iterator ≡ specs.was_seen now.name.now now.seen.now }
+
+abbrev pub reading-cluster {𝓁} : given.reading-cluster-given {𝓁, _}
+reading-cluster = record {
+  loop-left = λ now. (specs.cluster now.walk now.i now.at now.left.now ≡ specs.cluster now.args.walk now.i 1 now.letters.now) × (now.at + length now.left.now ≡ 1 + length now.letters.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub reading-child_path {𝓁} : given.reading-child_path-given {𝓁, _}
+reading-child_path = record { loop-x = λ now. now.path ++ now.x-iterator ≡ now.parent.now }
+
+abbrev pub reading-walk_stage {𝓁} : given.reading-walk_stage-given {𝓁, _}
+reading-walk_stage = record {
+  loop-w = λ now. (specs.steps now.table.now.nodes now.walk now.i now.w-iterator ≡ specs.steps now.table.now.nodes (specs.start now.node) 1 now.rest.now) × (now.i + length now.w-iterator ≡ 1 + length now.rest.now);
+}
+
+abbrev pub checks-count_operands {𝓁} : given.checks-count_operands-given {𝓁, _}
+checks-count_operands = record {
+  loop-a = λ now. (now.count + specs.count_operands now.a-iterator ≡ specs.count_operands now.arguments.now) × (now.count + length now.a-iterator ≤ length now.arguments.now);
+}
+
+abbrev pub checks-operand_word {𝓁} : given.checks-operand_word-given {𝓁, _}
+checks-operand_word = record { loop-a = λ now. specs.operand_word now.n now.a-iterator ≡ specs.operand_word now.args.n now.arguments.now }
+
+abbrev pub checks-add_candidates {𝓁} : given.checks-add_candidates-given {𝓁, _}
+checks-add_candidates = record {
+  loop-rest = λ now. (now.paths ++ specs.after_seps now.a.now.word now.arg.now.seps now.at now.rest.now ≡ now.args.paths ++ specs.candidates now.args.recurses now.a.now now.arg.now) × (now.at + length now.rest.now ≤ 2 ^ 63);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub checks-settle {𝓁} : given.checks-settle-given {𝓁, _}
+checks-settle = record {
+  loop-a = λ now. (specs.settle now.leaf.now now.recurses now.found now.x now.a-iterator ≡ specs.settle now.leaf.now now.recurses specs.nothing_found now.args.x now.arguments.now) × (now.x + length now.a-iterator < 2 ^ 64);
+}
+
+abbrev pub checks-any_part {𝓁} : given.checks-any_part-given {𝓁, _}
+checks-any_part = record { loop-part = λ now. specs.any_part now.node_flag now.option_flag now.part-iterator ≡ specs.any_part now.node_flag now.option_flag now.parts.now }
+
+abbrev pub checks-first_forbidden {𝓁} : given.checks-first_forbidden-given {𝓁, _}
+checks-first_forbidden = record { loop-part = λ now. specs.first_forbidden now.part-iterator ≡ specs.first_forbidden now.parts.now }
+
+abbrev pub checks-highest {𝓁} : given.checks-highest-given {𝓁, _}
+checks-highest = record { loop-part = λ now. max now.most (specs.highest now.part-iterator) ≡ specs.highest now.parts.now }
+
+abbrev pub wire-put_entry {𝓁} : given.wire-put_entry-given {𝓁, _}
+wire-put_entry = record { loop-path = λ now. now.out.old ++ specs.path_bytes now.path-iterator ≡ now.args.out.old ++ specs.entry_bytes now.entry.now }
+
+abbrev pub wire-respond {𝓁} : given.wire-respond-given {𝓁, _}
+wire-respond = record {
+  loop-stage = λ now. (now.out ++ specs.entries_bytes (specs.entries_from now.question.table now.pos now.stage-iterator) ≡ specs.respond now.body.now) × (now.pos + length now.stage-iterator ≡ length now.question.stages);
+}
+
+-- ---- The wrapper
+
+abbrev pub fill {𝓁} : given.fill-given {𝓁, _}
+fill = record {
+  loop-filled = λ now. specs.Took (take now.filled now.buffer.old) now.io.old now.io.now × (now.filled ≤ length now.buffer.old);
+}
+
+abbrev pub write_all {𝓁} : given.write_all-given {𝓁, _}
+write_all = record { loop-bytes = λ now. specs.State [] now.bytes.now now.io.now }
+
+abbrev pub serve {𝓁} : given.serve-given {𝓁, _}
+serve = record { frames = λ now. specs.State [] [] now.io.now }

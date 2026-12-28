@@ -1,0 +1,230 @@
+namespace core;
+
+// =========================================================================
+// Exhaustive finite-state model of stage walk & Section 5 checks
+// =========================================================================
+// Models every token sequence up to length 4 for a representative group+leaf
+// command (tool [-C /p] (show [--brief] [x] | send host | drop)) at pos 0 and 1,
+// and cross-checks EVERY terminal state directly against core.handle!
+
+@derive(Eq, Hash, Show, Copy)
+priv enum WalkPhase {
+    AtGroup,
+    AtShow,
+    AtSend,
+    AtDrop,
+    Error(u8),
+}
+
+@derive(Eq, Hash, Show, Copy)
+priv struct WalkState {
+    pos: u8,
+    phase: WalkPhase,
+    depth: u8,
+    used_c: bool,
+    used_brief: bool,
+    ops: u8,
+    word_c_path: u8,
+    word_sub: u8,
+    err_word: u8,
+}
+
+@derive(Eq, Hash, Show, Copy)
+priv enum WalkTok {
+    OptCPath,   // "-C", "/p" (2 words)
+    SubShow,    // "show"
+    SubSend,    // "send"
+    SubDrop,    // "drop"
+    OptBrief,   // "--brief"
+    Operand,    // "h.invalid"
+    DashDash,   // "--"
+}
+
+@derive(Copy)
+priv struct WalkSpec {
+    max_steps: u8,
+}
+
+impl verify.Model<WalkState, WalkTok> for WalkSpec {
+    fn init(_m: Self, mut out: Vec<WalkState>) {
+        for pos in [0u8, 1u8] {
+            out.push(WalkState {
+                pos,
+                phase: WalkPhase.AtGroup,
+                depth: 0,
+                used_c: false,
+                used_brief: false,
+                ops: 0,
+                word_c_path: 0,
+                word_sub: 0,
+                err_word: 0,
+            })
+        }
+    }
+
+    fn actions(m: Self, s: WalkState, mut out: Vec<WalkTok>) {
+        if s.depth >= m.max_steps || (s.phase is WalkPhase.Error(_)) {
+            return
+        }
+        out.push(WalkTok.OptCPath)
+        out.push(WalkTok.SubShow)
+        out.push(WalkTok.SubSend)
+        out.push(WalkTok.SubDrop)
+        out.push(WalkTok.OptBrief)
+        out.push(WalkTok.Operand)
+        out.push(WalkTok.DashDash)
+    }
+
+    fn step(m: Self, s: WalkState, a: WalkTok) -> Option<WalkState> {
+        if s.depth >= m.max_steps || (s.phase is WalkPhase.Error(_)) { return .None }
+        let cur_word: u8 = 1 + s.depth + (if s.used_c { 1 } else { 0 })
+        let next_d = s.depth + 1
+        match s.phase {
+            WalkPhase.AtGroup => match a {
+                WalkTok.OptCPath => {
+                    if s.used_c {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_REPEATED_OPTION), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { depth: next_d, used_c: true, word_c_path: cur_word + 1, ..s })
+                    }
+                },
+                WalkTok.SubShow => .Some(WalkState { phase: WalkPhase.AtShow, depth: next_d, word_sub: cur_word, ..s }),
+                WalkTok.SubSend => .Some(WalkState { phase: WalkPhase.AtSend, depth: next_d, word_sub: cur_word, ..s }),
+                WalkTok.SubDrop => .Some(WalkState { phase: WalkPhase.AtDrop, depth: next_d, word_sub: cur_word, ..s }),
+                WalkTok.OptBrief => .Some(WalkState { phase: WalkPhase.Error(CODE_UNKNOWN_OPTION), depth: next_d, err_word: cur_word, ..s }),
+                WalkTok.Operand => .Some(WalkState { phase: WalkPhase.Error(CODE_UNKNOWN_SUBCOMMAND), depth: next_d, err_word: cur_word, ..s }),
+                WalkTok.DashDash => .Some(WalkState { phase: WalkPhase.Error(CODE_DASHDASH_REFUSED), depth: next_d, err_word: cur_word, ..s }),
+            },
+            WalkPhase.AtShow => match a {
+                WalkTok.OptBrief => {
+                    if s.ops > 0 {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_OPTION_AFTER_OPERAND), depth: next_d, err_word: cur_word, ..s })
+                    } else if s.used_brief {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_REPEATED_OPTION), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { depth: next_d, used_brief: true, ..s })
+                    }
+                },
+                WalkTok.OptCPath => {
+                    if s.ops > 0 {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_OPTION_AFTER_OPERAND), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_UNKNOWN_OPTION), depth: next_d, err_word: cur_word, ..s })
+                    }
+                },
+                WalkTok.DashDash => {
+                    if s.ops > 0 {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_OPTION_AFTER_OPERAND), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_DASHDASH_REFUSED), depth: next_d, err_word: cur_word, ..s })
+                    }
+                },
+                WalkTok.SubShow | WalkTok.SubSend | WalkTok.SubDrop | WalkTok.Operand => {
+                    .Some(WalkState { depth: next_d, ops: s.ops + 1, ..s })
+                },
+            },
+            WalkPhase.AtSend | WalkPhase.AtDrop => match a {
+                WalkTok.OptBrief | WalkTok.OptCPath => {
+                    if s.ops > 0 {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_OPTION_AFTER_OPERAND), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_UNKNOWN_OPTION), depth: next_d, err_word: cur_word, ..s })
+                    }
+                },
+                WalkTok.DashDash => {
+                    if s.ops > 0 {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_OPTION_AFTER_OPERAND), depth: next_d, err_word: cur_word, ..s })
+                    } else {
+                        .Some(WalkState { phase: WalkPhase.Error(CODE_DASHDASH_REFUSED), depth: next_d, err_word: cur_word, ..s })
+                    }
+                },
+                WalkTok.SubShow | WalkTok.SubSend | WalkTok.SubDrop | WalkTok.Operand => {
+                    .Some(WalkState { depth: next_d, ops: s.ops + 1, ..s })
+                },
+            },
+            WalkPhase.Error(_) => .None,
+        }
+    }
+
+    fn check(_m: Self, s: WalkState, mut broken: Vec<verify.FailureId>) {
+        // Basic structural invariants of the walk state machine
+        if (s.phase is WalkPhase.AtGroup) && (s.ops != 0 || s.used_brief) {
+            broken.push(verify.FailureId.invariant("walk", verify.FailureKind.Custom("group_state")))
+        }
+    }
+}
+
+impl verify.Named<WalkTok> for WalkSpec {
+    fn action_name(_m: Self, a: WalkTok) -> str {
+        match a {
+            WalkTok.OptCPath => "-C /p",
+            WalkTok.SubShow => "show",
+            WalkTok.SubSend => "send",
+            WalkTok.SubDrop => "drop",
+            WalkTok.OptBrief => "--brief",
+            WalkTok.Operand => "h.invalid",
+            WalkTok.DashDash => "--",
+        }
+    }
+}
+
+priv fn expected_outcome(s: WalkState) -> (u8, u8) {
+    match s.phase {
+        WalkPhase.Error(code) => (CLASS_UNKNOWN, code),
+        WalkPhase.AtGroup => (CLASS_UNKNOWN, CODE_MISSING_SUBCOMMAND),
+        WalkPhase.AtShow => {
+            if s.ops > 1 { return (CLASS_UNKNOWN, CODE_TOO_MANY_OPERANDS) }
+            if !s.used_brief { return (CLASS_FORBIDDEN, CODE_SELECTOR_MISSING) }
+            (CLASS_READ, CODE_UNDERSTOOD)
+        },
+        WalkPhase.AtSend => {
+            if s.ops < 1 { return (CLASS_UNKNOWN, CODE_TOO_FEW_OPERANDS) }
+            if s.ops > 1 { return (CLASS_UNKNOWN, CODE_TOO_MANY_OPERANDS) }
+            if s.pos > 0 { return (CLASS_FORBIDDEN, CODE_SENDS_AFTER_PIPE) }
+            (CLASS_READ, CODE_UNDERSTOOD)
+        },
+        WalkPhase.AtDrop => {
+            if s.ops > 0 { return (CLASS_UNKNOWN, CODE_TOO_MANY_OPERANDS) }
+            (CLASS_FORBIDDEN, CODE_FORBIDDEN_EFFECT)
+        },
+    }
+}
+
+test "core finite model exhaustive walk conformance against core.handle" {
+    let sp = verify.spec<WalkSpec, WalkState, WalkTok>(WalkSpec { max_steps: 5 })
+    let space = sp.explore(.{ name: "core_walk_model", deadlock: false })
+    assert space.is_exhausted() && space.states_len() >= 100
+
+    let tbl = spec_table()
+    // Replay EVERY reachable state's shortest trace from the model directly through core.handle!
+    for sid in 0..space.states_len() {
+        let .Some(state) = space.get_cloned(sid) else { assert false; continue }
+        let trace = space.trace(verify.StateId.of(sid))
+        let words: Vec<str> = ["tool"]
+        for tok in trace {
+            match tok {
+                WalkTok.OptCPath => { words.push("-C"); words.push("/p") },
+                WalkTok.SubShow => words.push("show"),
+                WalkTok.SubSend => words.push("send"),
+                WalkTok.SubDrop => words.push("drop"),
+                WalkTok.OptBrief => words.push("--brief"),
+                WalkTok.Operand => words.push("h.invalid"),
+                WalkTok.DashDash => words.push("--"),
+            }
+        }
+        let stages: Vec<Vec<Vec<u8>>> = if state.pos == 0 {
+            [strs_bytes(words)]
+        } else {
+            [strs_bytes(["demo"]), strs_bytes(words)]
+        }
+        let dec = decode_resp(handle(encode_request(tbl, stages).view_of()).view_of())
+        assert dec.status == STATUS_OK
+        let got = dec.entries[state.pos.to_u64()]
+        let (exp_class, exp_code) = expected_outcome(state)
+        assert got.class == exp_class
+        assert got.code == exp_code
+        if exp_class == CLASS_READ && state.used_c {
+            assert got.paths.len() == 1 && got.paths[0] == po(state.word_c_path.to_u16(), 0)
+        }
+    }
+}

@@ -1,0 +1,192 @@
+-- Operands, path candidates and the checks on a reading (sections 4.4, 4.5 and 5), and the whole answer.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, max, min, not,
+    true, ℕ, ◌%◌, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.specs.Bytes use contains, has, is_dash, is_empty
+from Rattle.commands.specs.Reading use and_then, fits, forbidden, no_word, unknown, walk_stage
+from Rattle.commands.specs.Tables use good_table, within
+from Rattle.commands.specs.Wire use question
+from Rattle.commands.types use
+    checks-Found as Found, reading-Argument as Argument, reading-Entry as Entry, reading-Part as Part,
+    reading-Path as Path, reading-Walk as Walk, table-Arg as Arg, table-Node as Node, table-Table as Table
+from native.List use get_elem?
+
+-- ---- Operands (section 4.4)
+
+abbrev pub is_operand : Argument → Bool
+is_operand a = elim a.arg [ None ↦ true | Some _ ↦ false ]
+
+abbrev pub count_operands : List Argument → ℕ
+count_operands [] = 0
+count_operands (a ∷ rest) = cond (is_operand a) 1 0 + count_operands rest
+
+-- The word of operand number `n`, counted from 0.
+abbrev pub operand_word : (n : ℕ) → List Argument → ℕ
+operand_word _ [] = no_word
+operand_word n (a ∷ rest) =
+    cond (is_operand a) (cond (eqb n 0) a.word (operand_word (n - 1) rest)) (operand_word n rest)
+
+-- The slot of number `x`. The last slot repeats.
+abbrev pub slot_at : List Arg → (x : ℕ) → Option (RefValue Arg)
+slot_at slots x = elim (get_elem? slots (min x (length slots - 1))) [
+  | None ↦ None
+  | Some arg ↦ Some (record { now = arg })
+  ]
+
+-- ---- Path candidates (section 4.5)
+
+-- One for each separator that isn't the last byte. `at` is the offset of the first byte in its word.
+abbrev pub after_seps : (word : ℕ) (seps : List ℕ) (at : ℕ) → List ℕ → List Path
+after_seps _ _ _ [] = []
+after_seps word seps at (c ∷ rest) =
+    cond (contains c seps && not (is_empty rest)) [ record { word = word; offset = at + 1; flags = 0 } ] []
+    ++ after_seps word seps (at + 1) rest
+
+-- Flag 1 of an `Arg` is `TARGET`, and flag 1 of a path is `RECURSIVE`.
+abbrev pub is_target : (arg : Arg) (v : List ℕ) → Bool
+is_target arg v = has arg.flags 1 && not (is_dash v)
+
+unfoldable pub candidates : (recurses : Bool) → Argument → Arg → List Path
+candidates recurses a arg =
+    cond (eqb arg.kind 1 && not (is_dash a.value.now))
+      [ record {
+        word = a.word;
+        offset = a.start;
+        flags = cond (recurses && is_target arg a.value.now) 1 0;
+      } ]
+      []
+    ++ after_seps a.word arg.seps a.start a.value.now
+
+abbrev pub nothing_found : Found
+nothing_found = record { paths = []; has_target = false }
+
+abbrev pub found_with : (recurses : Bool) → Found → Argument → Arg → Found
+found_with recurses found a arg = record {
+  paths = found.paths ++ candidates recurses a arg;
+  has_target = found.has_target || is_target arg a.value.now;
+}
+
+-- The arguments that are left. The next operand belongs to slot number `x`.
+abbrev pub settle :
+    (leaf : Node) (recurses : Bool) → Found → (x : ℕ) → List Argument → Result Found Entry
+settle _ _ found _ [] = Ok found
+settle leaf recurses found x (a ∷ rest) = elim a.arg [
+  | Some arg ↦ settle leaf recurses (found_with recurses found a arg.now) x rest
+  | None ↦ elim (slot_at leaf.slots x) [
+    | None ↦ Err (unknown 0x0D 0 a.word)
+    | Some arg ↦
+        cond (fits a.value.now arg.now (has leaf.flags 8))
+          (settle leaf recurses (found_with recurses found a arg.now) (x + 1) rest)
+          (Err (unknown 0x0D 0 a.word))
+    ]
+  ]
+
+-- ---- What the parts of a reading say
+
+-- A node with this flag, or an option with that one. A flag of 0 stands for none.
+abbrev pub any_part : (node_flag option_flag : ℕ) → List Part → Bool
+any_part _ _ [] = false
+any_part node_flag option_flag (part ∷ rest) =
+    (has part.node node_flag || has part.option option_flag) || any_part node_flag option_flag rest
+
+abbrev pub recurses : List Part → Bool
+recurses = any_part 32 4
+
+abbrev pub first_forbidden : List Part → Option ℕ
+first_forbidden [] = None
+first_forbidden (part ∷ rest) = cond (eqb part.effect 3) (Some part.word) (first_forbidden rest)
+
+abbrev pub highest : List Part → ℕ
+highest [] = 0
+highest (part ∷ rest) = max part.effect (highest rest)
+
+unfoldable pub find_paths : Walk → Result Found Entry
+find_paths walk =
+    let leaf = walk.node.now in
+    let shift = cond (any_part 0 32 walk.parts) 1 0 in
+    let count = count_operands walk.arguments + shift in
+    cond (ltb count leaf.min) (Err (unknown 0x0E 0 no_word))
+      (cond (ltb leaf.max count)
+        (Err (unknown 0x0F 0 (operand_word (leaf.max - shift) walk.arguments)))
+        (and_then
+          (settle leaf (recurses walk.parts) nothing_found shift walk.arguments)
+          λ found.
+          cond (ltb 64 (length found.paths)) (Err (unknown 0x10 0 no_word)) (Ok found)))
+
+-- ---- The checks (section 5)
+
+-- What a walk of folders is refused for, if it is.
+unfoldable pub walk_refusal : (pos : ℕ) → Walk → (has_target : Bool) → Option ℕ
+walk_refusal pos walk has_target =
+    cond (not (recurses walk.parts)) None
+      (cond (not has_target && (has walk.node.now.flags 128 && ltb 0 pos)) None
+        (cond (any_part 0 8 walk.parts) (Some 0x14) (cond has_target None (Some 0x15))))
+
+unfoldable pub judge : (pos : ℕ) → Walk → Found → Entry
+judge pos walk found = elim (first_forbidden walk.parts) [
+  | Some word ↦ forbidden 0x11 word
+  | None ↦
+      cond (any_part 64 0 walk.parts && not (any_part 0 16 walk.parts)) (forbidden 0x12 no_word)
+        (cond (ltb 0 pos && any_part 16 2 walk.parts) (forbidden 0x13 no_word)
+          (elim (walk_refusal pos walk found.has_target) [
+            | Some code ↦ forbidden code no_word
+            | None ↦ record {
+              class = highest walk.parts;
+              code = 0;
+              detail = 0;
+              word = no_word;
+              paths = found.paths;
+            }
+          ]))
+  ]
+
+abbrev pub either : Result Entry Entry → Entry
+either (Ok entry) = entry
+either (Err entry) = entry
+
+unfoldable pub entry : Table → (pos : ℕ) → (stage : List (List ℕ)) → Entry
+entry table pos stage =
+    either
+      (and_then (walk_stage table stage) λ walk. and_then (find_paths walk) λ found.
+        Ok (judge pos walk found))
+
+-- ---- The response (section 7)
+
+abbrev pub two_bytes : ℕ → List ℕ
+two_bytes n = [ n / 256 % 256, n % 256 ]
+
+abbrev pub path_bytes : List Path → List ℕ
+path_bytes [] = []
+path_bytes (path ∷ rest) =
+    two_bytes path.word ++ (two_bytes path.offset ++ ([ path.flags ] ++ path_bytes rest))
+
+unfoldable pub entry_bytes : Entry → List ℕ
+entry_bytes e =
+    [ e.class, e.code, e.detail ]
+    ++ (two_bytes e.word ++ (two_bytes (length e.paths) ++ path_bytes e.paths))
+
+abbrev pub entries_bytes : List Entry → List ℕ
+entries_bytes [] = []
+entries_bytes (e ∷ rest) = entry_bytes e ++ entries_bytes rest
+
+-- One entry for each stage. The first is stage number `pos`.
+abbrev pub entries_from : Table → (pos : ℕ) → (stages : List (List (List ℕ))) → List Entry
+entries_from _ _ [] = []
+entries_from table pos (stage ∷ rest) = entry table pos stage ∷ entries_from table (pos + 1) rest
+
+-- The response body to a request body. The program never asks for that of an empty one.
+unfoldable pub respond : List ℕ → List ℕ
+respond [] = [ 2 ]
+respond (op ∷ payload) =
+    cond (eqb op 1)
+      (elim (question (record { now = payload })) [
+        | None ↦ [ 1 ]
+        | Some asked ↦
+            cond (within asked)
+              (cond (good_table asked.table)
+                (0 ∷ two_bytes (length asked.stages) ++ entries_bytes (entries_from asked.table 0 asked.stages))
+                [ 4 ])
+              [ 3 ]
+      ])
+      [ 2 ]

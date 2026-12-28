@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌-◌, ◌≤◌, ◌≡◌
+from Rattle.commands.specs use FramedStream, Moved, be32
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from native.List use take
+from Rattle.commands.crate.given use
+    frame_response-given, main-given, read_body-given, read_header-given, write_all_fd-given
+
+abbrev pub read_header {𝓁} : read_header-given {𝓁, _}
+read_header = record {
+  hdr = λ now.
+    (now.filled ≤ 4)
+    × (length now.buf.old ≡ 4)
+    × Moved now.io.now (bytes_in 0 now.io.old ++ take now.filled now.buf.old) (bytes_out 1 now.io.old);
+}
+
+abbrev pub read_body {𝓁} : read_body-given {𝓁, _}
+read_body = record {
+  body = λ now.
+    (now.filled ≤ now.total)
+    × (length now.buf.old ≡ now.total)
+    × Moved now.io.now (bytes_in 0 now.io.old ++ take now.filled now.buf.old) (bytes_out 1 now.io.old);
+}
+
+abbrev pub write_all_fd {𝓁} : write_all_fd-given {𝓁, _}
+write_all_fd = record {
+  wr = λ now.
+    Moved now.io.now (bytes_in 0 now.io.old) (bytes_out 1 now.io.now)
+    × (bytes_out 1 now.io.now ++ now.bytes.now ≡ bytes_out 1 now.io.old ++ now.args.bytes.now);
+}
+
+abbrev pub frame_response {𝓁} : frame_response-given {𝓁, _}
+frame_response = record {
+  loop-b = λ now.
+    now.out ++ now.b-iterator ≡ be32 (length now.args.resp.now) ++ now.args.resp.now;
+}
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  frames = λ now.
+    (length now.hdr ≡ 4)
+    × (length now.body_buf ≡ 262144)
+    × Moved now.io.now (bytes_in 0 now.io.now) (bytes_out 1 now.io.now)
+    × FramedStream (bytes_in 0 now.io.now) (bytes_out 1 now.io.now);
+}

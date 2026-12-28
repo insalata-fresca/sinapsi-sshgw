@@ -1,0 +1,108 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, length, ltb, true, ℕ, ⊤, ◌%◌,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌↔◌
+from Rattle.wire.types use Arg, Node, Opt, PathEntry, Request, StageEntry, Table
+from native.List use get_elem?
+
+abbrev pub eq_bytes : List ℕ → List ℕ → Bool
+eq_bytes [] [] = true
+eq_bytes [] (_ ∷ _) = false
+eq_bytes (_ ∷ _) [] = false
+eq_bytes (x ∷ xs) (y ∷ ys) = eqb x y && eq_bytes xs ys
+
+abbrev pub eq_path : List (List ℕ) → List (List ℕ) → Bool
+eq_path [] [] = true
+eq_path [] (_ ∷ _) = false
+eq_path (_ ∷ _) [] = false
+eq_path (x ∷ xs) (y ∷ ys) = eq_bytes x y && eq_path xs ys
+
+abbrev pub ValidArg : Arg → Type 0
+ValidArg a =
+    (1 ≤ a.kind)
+    × (a.kind ≤ 6)
+    × (length a.seps ≤ 4)
+    × (bit_and a.flags 1 ≢ 0 → a.kind ≡ 1)
+    × (0 < length a.words → (a.kind ≡ 3) ⊎ (a.kind ≡ 5))
+    × ((i : ℕ) (w : List ℕ) → get_elem? a.words i ≡ Some w → 0 < length w)
+
+abbrev pub ValidOpt : Opt → Type 0
+ValidOpt o =
+    (o.mode ≤ 4)
+    × (o.effect ≤ 3)
+    × (bit_and o.flags 192 ≡ 0)
+    × (o.mode ≡ 0 → o.arg ≡ None)
+    × (o.mode ≢ 0 → (a : Arg) × (o.arg ≡ Some a) × ValidArg a)
+
+abbrev pub ValidNode : Node → Type 0
+ValidNode nd =
+    (1 ≤ length nd.path)
+    × (length nd.path ≤ 4)
+    × (nd.kind ≤ 1)
+    × (nd.effect ≤ 3)
+    × (length nd.slots ≤ 4)
+    × (length nd.options ≤ 128)
+    × ((si : ℕ) (a : Arg) → get_elem? nd.slots si ≡ Some a → ValidArg a)
+    × ((oi : ℕ) (o : Opt) → get_elem? nd.options oi ≡ Some o → ValidOpt o)
+    × ((i j : ℕ) (o1 o2 : Opt) →
+        get_elem? nd.options i ≡ Some o1 → get_elem? nd.options j ≡ Some o2 →
+        o1.name ≡ o2.name → i ≡ j)
+    × (nd.kind ≡ 0 →
+        (nd.min ≤ nd.max)
+        × (nd.max ≤ 512)
+        × (length nd.slots ≡ 0 ↔ nd.max ≡ 0)
+        × ((oi : ℕ) (o : Opt) → get_elem? nd.options oi ≡ Some o →
+            bit_and o.flags 32 ≢ 0 → 2 ≤ length nd.slots))
+    × (nd.kind ≡ 1 →
+        (nd.min ≡ 0)
+        × (nd.max ≡ 0)
+        × (length nd.slots ≡ 0)
+        × ((oi : ℕ) (o : Opt) → get_elem? nd.options oi ≡ Some o →
+            bit_and o.flags 32 ≡ 0))
+
+abbrev pub ValidTable : Table → Type 0
+ValidTable t =
+    ((ni : ℕ) (nd : Node) → get_elem? t.nodes ni ≡ Some nd → ValidNode nd)
+    × ((i j : ℕ) (n1 n2 : Node) →
+        get_elem? t.nodes i ≡ Some n1 → get_elem? t.nodes j ≡ Some n2 →
+        n1.path ≡ n2.path → i ≡ j)
+
+abbrev pub ValidStage : List (List ℕ) → Type 0
+ValidStage st =
+    (1 ≤ length st)
+    × (length st ≤ 512)
+    × ((wi : ℕ) (w : List ℕ) → get_elem? st wi ≡ Some w → length w ≤ 4096)
+
+abbrev pub ValidRequest : Request → Type 0
+ValidRequest r =
+    ValidTable r.table
+    × (length r.stages ≤ 16)
+    × ((si : ℕ) (st : List (List ℕ)) → get_elem? r.stages si ≡ Some st → ValidStage st)
+
+abbrev pub PathsBounded : List StageEntry → Type 0
+PathsBounded es =
+    (i : ℕ) (e : StageEntry) → get_elem? es i ≡ Some e → length e.paths ≤ 64
+
+abbrev pub be16 : ℕ → List ℕ
+be16 v = (v / 256) ∷ (v % 256) ∷ []
+
+abbrev pub encode_path_spec : PathEntry → List ℕ
+encode_path_spec p = be16 p.word ++ be16 p.offset ++ (p.flags ∷ [])
+
+abbrev pub encode_paths_spec : List PathEntry → List ℕ
+encode_paths_spec [] = []
+encode_paths_spec (p ∷ ps) = encode_path_spec p ++ encode_paths_spec ps
+
+abbrev pub encode_entry_spec : StageEntry → List ℕ
+encode_entry_spec e =
+    (e.class ∷ e.code ∷ e.detail ∷ [])
+    ++ be16 e.word
+    ++ be16 (length e.paths)
+    ++ encode_paths_spec e.paths
+
+abbrev pub encode_entries_spec : List StageEntry → List ℕ
+encode_entries_spec [] = []
+encode_entries_spec (e ∷ es) = encode_entry_spec e ++ encode_entries_spec es
+
+abbrev pub encode_ok_spec : List StageEntry → List ℕ
+encode_ok_spec es = (0 ∷ []) ++ be16 (length es) ++ encode_entries_spec es

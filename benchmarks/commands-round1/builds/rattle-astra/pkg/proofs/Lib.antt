@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists, with_elements
+from std.List use append-nil, append_assoc
+from native.List use get_elem?, length
+from RattleGenerated.Prelude use List, ℕ, Some, [], ◌∷◌, ◌++◌, ◌≡◌, refl, take, ◌≤◌
+from Prim.Native.Nat use suc, zero
+from std.Path use ap
+
+pub head-after : (xs : List ℕ) (x : ℕ) (ys : List ℕ) → get_elem? (xs ++ (x ∷ ys)) (length xs) ≡ Some x
+head-after [] x ys = refl
+head-after (a ∷ xs) x ys = head-after xs x ys
+
+pub keep : (j : ℕ) (xs ys : List ℕ) → j ≤ length xs → take j (xs ++ ys) ≡ take j xs
+keep zero xs ys le = refl
+keep (suc j) [] ys le = absurd omega
+keep (suc j) (x ∷ xs) ys le = ap (λ zs. x ∷ zs) (keep j xs ys omega)
+
+pub ruleset default_tactic = (auto, keep, with_lists, with_elements, head-after, append-nil, append_assoc)

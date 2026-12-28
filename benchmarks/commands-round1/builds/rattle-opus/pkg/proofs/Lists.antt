@@ -1,0 +1,32 @@
+-- Facts about lists of numbers.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], eqb, false, refl, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.commands.specs.Wire use Reader, Rest, items_from, then
+from std.Path use ap
+from Rattle.commands.specs.Bytes use same
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+
+pub eq_is_same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
+eq_is_same [] [] = grind
+eq_is_same [] (_ ∷ _) = grind
+eq_is_same (_ ∷ _) [] = grind
+eq_is_same (x ∷ xs) (y ∷ ys) = grind (eq_is_same xs ys)
+
+pub eqb_is_same : (xs ys : List ℕ) → list_eq eqb xs ys ≡ same xs ys
+eqb_is_same [] [] = grind
+eqb_is_same [] (_ ∷ _) = grind
+eqb_is_same (_ ∷ _) [] = grind
+eqb_is_same (x ∷ xs) (y ∷ ys) = grind (eqb_is_same xs ys)
+
+pub items_next : {A : Type 0} (item : Reader A) (items : List A) (count : ℕ) (rest : Rest)
+    → 0 < count
+    → items_from item items count rest
+      ≡ then (item rest) λ value rest. items_from item (items ++ [ value ]) (count - 1) rest
+items_next _ _ zero _ some = absurd (omega only some)
+items_next item items (suc count) rest _ =
+    ap (λ n. then (item rest) λ value rest. items_from item (items ++ [ value ]) n rest) omega
+
+pub items_done : {A : Type 0} (item : Reader A) (items : List A) (count : ℕ) (rest : Rest)
+    → count ≤ 0 → items_from item items count rest ≡ Some (items, rest)
+items_done _ _ zero _ _ = refl
+items_done _ _ (suc _) _ none = absurd (omega only none)

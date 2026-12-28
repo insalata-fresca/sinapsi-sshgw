@@ -1,0 +1,30 @@
+namespace core;
+
+priv fn response_valid(resp: std.bytes.Bytes) -> bool {
+    let b = resp.view_of()
+    if b.len == 0 { return false }
+    let status = b[0]
+    if status > STATUS_BAD_TABLE { return false }
+    if status != STATUS_OK { return b.len == 1 }
+    b.len >= 3
+}
+
+pub fn handle(body: [u8]) -> std.bytes.Bytes
+    ensures { r => response_valid(r) }
+{
+    match decode_request(body) {
+        .UnknownOpcode => encode_error(STATUS_UNKNOWN_OPCODE),
+        .Malformed => encode_error(STATUS_MALFORMED),
+        .LimitExceeded => encode_error(STATUS_LIMIT_EXCEEDED),
+        .Ok(req) => {
+            if !validate_table(body, req.table) {
+                return encode_error(STATUS_BAD_TABLE)
+            }
+            let entries: Vec<StageEntry> = Vec.with_capacity(req.stages.len())
+            for pos in 0..req.stages.len() {
+                entries.push(eval_stage(body, req.table, req.stages[pos], pos))
+            }
+            encode_ok(entries)
+        },
+    }
+}

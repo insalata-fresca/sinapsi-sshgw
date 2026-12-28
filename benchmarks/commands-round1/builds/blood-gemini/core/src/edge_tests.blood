@@ -1,0 +1,552 @@
+namespace core;
+
+priv fn minimal_leaf(name: str) -> NodeDef {
+    NodeDef {
+        path: [str_bytes(name)],
+        kind: NODE_LEAF,
+        effect: 0,
+        flags: 0,
+        min: 0,
+        max: 0,
+        slots: [],
+        options: [],
+    }
+}
+
+priv fn check_status(raw: [u8], expected: u8) needs { std.test.Asserts } {
+    let resp = handle(raw)
+    let b = resp.view_of()
+    assert b.len >= 1
+    assert b[0] == expected
+    if expected != STATUS_OK {
+        assert b.len == 1
+    }
+}
+
+test "edge 7.3 malformed truncations, opcodes, ranges and reserved bits" {
+    // Empty body -> MALFORMED
+    check_status([], STATUS_MALFORMED)
+    // Non-0x01 opcodes -> UNKNOWN_OPCODE regardless of trailing garbage
+    check_status([0x00], STATUS_UNKNOWN_OPCODE)
+    check_status([0x02], STATUS_UNKNOWN_OPCODE)
+    check_status([0xFF, 0xDE, 0xAD], STATUS_UNKNOWN_OPCODE)
+
+    // Every prefix truncation 1..len-1 of a rich valid request is MALFORMED
+    let full = encode_request(spec_table(), [strs_bytes(["demo", "-ab", "/x"])])
+    let fb = full.view_of()
+    check_status(fb, STATUS_OK)
+    for cut in 1..fb.len {
+        check_status(fb[0..cut], STATUS_MALFORMED)
+    }
+
+    // Extra trailing byte -> MALFORMED
+    let with_extra = std.bytes.Bytes.new()
+    with_extra.push_bytes(fb)
+    with_extra.push_byte(0xAA)
+    check_status(with_extra.view_of(), STATUS_MALFORMED)
+
+    // Node path with 0 words -> MALFORMED
+    let p0 = hex_bytes("01 0000 0001 0000 00 00 00 0000 0000 0000 0000 0000")
+    check_status(p0.view_of(), STATUS_MALFORMED)
+
+    // Node kind out of range (2, 255) -> MALFORMED
+    let k2 = hex_bytes("01 0000 0001 0001 0001 61 02 00 00 0000 0000 0000 0000 0000")
+    check_status(k2.view_of(), STATUS_MALFORMED)
+
+    // Option mode 5 -> MALFORMED
+    let m5 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 05 00 00 0000")
+    check_status(m5.view_of(), STATUS_MALFORMED)
+
+    // Option effect 4 -> MALFORMED
+    let oe4 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 00 04 00 0000")
+    check_status(oe4.view_of(), STATUS_MALFORMED)
+
+    // Option flags reserved bits 0x40, 0x80 -> MALFORMED
+    let of64 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 00 00 40 0000")
+    check_status(of64.view_of(), STATUS_MALFORMED)
+    let of128 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 00 00 80 0000")
+    check_status(of128.view_of(), STATUS_MALFORMED)
+
+    // Arg kind 0 and 7 on slot -> MALFORMED
+    let ak0 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0001 0001 00 00 0000 0000 0000 0000")
+    check_status(ak0.view_of(), STATUS_MALFORMED)
+    let ak7 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0001 0001 07 00 0000 0000 0000 0000")
+    check_status(ak7.view_of(), STATUS_MALFORMED)
+
+    // Arg flags reserved bit 0x02 on slot -> MALFORMED
+    let af2 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0001 0001 01 02 0000 0000 0000 0000")
+    check_status(af2.view_of(), STATUS_MALFORMED)
+
+    // Arg kind 0 and reserved flag 0x80 on option -> MALFORMED
+    let oak0 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 01 00 00 00 00 0000 0000 0000")
+    check_status(oak0.view_of(), STATUS_MALFORMED)
+    let oaf80 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0001 0002 2d61 01 00 00 01 80 0000 0000 0000")
+    check_status(oaf80.view_of(), STATUS_MALFORMED)
+
+    // Empty stage as second stage -> MALFORMED
+    let es2 = hex_bytes("01 0000 0001 0001 0001 61 00 00 00 0000 0000 0000 0000 0002 0001 0001 61 0000")
+    check_status(es2.view_of(), STATUS_MALFORMED)
+}
+
+test "edge 7.4 limits exact vs limit+1" {
+    // verbDirs: 8 OK vs 9 LIMIT_EXCEEDED
+    let t_vd8 = TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }
+    for _ in 0..8 { t_vd8.verb_dirs.push(str_bytes("/bin")) }
+    check_status(encode_request(t_vd8, []).view_of(), STATUS_OK)
+    let t_vd9 = TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }
+    for _ in 0..9 { t_vd9.verb_dirs.push(str_bytes("/bin")) }
+    check_status(encode_request(t_vd9, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // verbDir length: 256 OK vs 257 LIMIT_EXCEEDED
+    let d256 = "/${repeat_byte_str(0x61, 255)?}"
+    let d257 = "/${repeat_byte_str(0x61, 256)?}"
+    check_status(encode_request(TableDef { verb_dirs: strs_bytes([d256]), nodes: [] }, []).view_of(), STATUS_OK)
+    check_status(encode_request(TableDef { verb_dirs: strs_bytes([d257]), nodes: [] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // nodes: 512 OK vs 513 LIMIT_EXCEEDED
+    let t_n512 = TableDef { verb_dirs: [], nodes: [] }
+    for i in 0..512 { t_n512.nodes.push(minimal_leaf("n$i")) }
+    check_status(encode_request(t_n512, []).view_of(), STATUS_OK)
+    let t_n513 = TableDef { verb_dirs: [], nodes: [] }
+    for i in 0..513 { t_n513.nodes.push(minimal_leaf("n$i")) }
+    check_status(encode_request(t_n513, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // node path words: 4 OK vs 5 LIMIT_EXCEEDED
+    let p4 = minimal_leaf("a")
+    p4.path = strs_bytes(["a", "b", "c", "d"])
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move p4] }, []).view_of(), STATUS_OK)
+    let p5 = minimal_leaf("a")
+    p5.path = strs_bytes(["a", "b", "c", "d", "e"])
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move p5] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // path word len: 64 OK vs 65 LIMIT_EXCEEDED
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf(repeat_byte_str(0x61, 64)?)] }, []).view_of(), STATUS_OK)
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf(repeat_byte_str(0x61, 65)?)] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // slots: 4 OK vs 5 LIMIT_EXCEEDED; seps: 4 OK vs 5 LIMIT_EXCEEDED
+    let sl4 = minimal_leaf("a")
+    sl4.max = 4
+    for _ in 0..4 { sl4.slots.push(arg_def(ARG_TEXT, 0, "abcd", [])) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move sl4] }, []).view_of(), STATUS_OK)
+    let sl5 = minimal_leaf("a")
+    sl5.max = 5
+    for _ in 0..5 { sl5.slots.push(arg_def(ARG_TEXT, 0, "", [])) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move sl5] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+    let sep5 = minimal_leaf("a")
+    sep5.max = 1
+    sep5.slots.push(arg_def(ARG_TEXT, 0, "abcde", []))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move sep5] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // options per node: 128 OK vs 129 LIMIT_EXCEEDED; option name len 64 OK vs 65 LIMIT_EXCEEDED
+    let o128 = minimal_leaf("a")
+    for i in 0..128 { o128.options.push(opt_none("--opt-$i", 0, 0)) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move o128] }, []).view_of(), STATUS_OK)
+    let o129 = minimal_leaf("a")
+    for i in 0..129 { o129.options.push(opt_none("--opt-$i", 0, 0)) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move o129] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+    let on64 = minimal_leaf("a")
+    on64.options.push(opt_none("--${repeat_byte_str(0x61, 62)?}", 0, 0))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move on64] }, []).view_of(), STATUS_OK)
+    let on65 = minimal_leaf("a")
+    on65.options.push(opt_none("--${repeat_byte_str(0x61, 63)?}", 0, 0))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move on65] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // total options across table: 4096 (32 nodes * 128) OK vs 4097 LIMIT_EXCEEDED
+    let t_opt4096 = TableDef { verb_dirs: [], nodes: [] }
+    for n_i in 0..32 {
+        let nd = minimal_leaf("n$n_i")
+        for o_i in 0..128 { nd.options.push(opt_none("--o$o_i", 0, 0)) }
+        t_opt4096.nodes.push(move nd)
+    }
+    check_status(encode_request(t_opt4096, []).view_of(), STATUS_OK)
+    let t_opt4097 = TableDef { verb_dirs: [], nodes: [] }
+    for n_i in 0..32 {
+        let nd = minimal_leaf("n$n_i")
+        for o_i in 0..128 { nd.options.push(opt_none("--o$o_i", 0, 0)) }
+        t_opt4097.nodes.push(move nd)
+    }
+    let extra_nd = minimal_leaf("extra")
+    extra_nd.options.push(opt_none("--x", 0, 0))
+    t_opt4097.nodes.push(move extra_nd)
+    check_status(encode_request(t_opt4097, []).view_of(), STATUS_LIMIT_EXCEEDED)
+}
+
+test "edge 7.4 words and stage limits exact vs limit+1" {
+    // words in one list: 64 OK vs 65 LIMIT_EXCEEDED; word len 64 OK vs 65 LIMIT_EXCEEDED
+    let w64: Vec<str> = []
+    for i in 0..64 { w64.push("w$i") }
+    let nw64 = minimal_leaf("a")
+    nw64.max = 1
+    nw64.slots.push(arg_def(ARG_WORD, 0, "", w64))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move nw64] }, []).view_of(), STATUS_OK)
+
+    let w65: Vec<str> = []
+    for i in 0..65 { w65.push("w$i") }
+    let nw65 = minimal_leaf("a")
+    nw65.max = 1
+    nw65.slots.push(arg_def(ARG_WORD, 0, "", w65))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move nw65] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    let wl64 = minimal_leaf("a")
+    wl64.max = 1
+    wl64.slots.push(arg_def(ARG_WORD, 0, "", [repeat_byte_str(0x61, 64)?]))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move wl64] }, []).view_of(), STATUS_OK)
+    let wl65 = minimal_leaf("a")
+    wl65.max = 1
+    wl65.slots.push(arg_def(ARG_WORD, 0, "", [repeat_byte_str(0x61, 65)?]))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move wl65] }, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // total words across table: 2048 (32 * 64) OK vs 2049 LIMIT_EXCEEDED
+    let t_w2048 = TableDef { verb_dirs: [], nodes: [] }
+    for n_i in 0..32 {
+        let nd = minimal_leaf("n$n_i")
+        nd.max = 1
+        let ws: Vec<str> = []
+        for j in 0..64 { ws.push("x$j") }
+        nd.slots.push(arg_def(ARG_WORD, 0, "", ws))
+        t_w2048.nodes.push(move nd)
+    }
+    check_status(encode_request(t_w2048, []).view_of(), STATUS_OK)
+    let t_w2049 = TableDef { verb_dirs: [], nodes: [] }
+    for n_i in 0..32 {
+        let nd = minimal_leaf("n$n_i")
+        nd.max = 1
+        let ws: Vec<str> = []
+        for j in 0..64 { ws.push("x$j") }
+        nd.slots.push(arg_def(ARG_WORD, 0, "", ws))
+        t_w2049.nodes.push(move nd)
+    }
+    let nw_extra = minimal_leaf("ex")
+    nw_extra.max = 1
+    nw_extra.slots.push(arg_def(ARG_WORD, 0, "", ["z"]))
+    t_w2049.nodes.push(move nw_extra)
+    check_status(encode_request(t_w2049, []).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // stages: 16 OK vs 17 LIMIT_EXCEEDED
+    let st16: Vec<Vec<Vec<u8>>> = []
+    for _ in 0..16 { st16.push(strs_bytes(["a"])) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, st16).view_of(), STATUS_OK)
+    let st17: Vec<Vec<Vec<u8>>> = []
+    for _ in 0..17 { st17.push(strs_bytes(["a"])) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, st17).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // total stage words: 512 OK vs 513 LIMIT_EXCEEDED
+    let w512: Vec<Vec<u8>> = []
+    for _ in 0..512 { w512.push(str_bytes("a")) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [w512]).view_of(), STATUS_OK)
+    let w513: Vec<Vec<u8>> = []
+    for _ in 0..513 { w513.push(str_bytes("a")) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [w513]).view_of(), STATUS_LIMIT_EXCEEDED)
+
+    // one word len: 4096 OK vs 4097 LIMIT_EXCEEDED
+    check_status(
+        encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [strs_bytes([repeat_byte_str(0x61, 4096)?])]).view_of(),
+        STATUS_OK,
+    )
+    check_status(
+        encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [strs_bytes([repeat_byte_str(0x61, 4097)?])]).view_of(),
+        STATUS_LIMIT_EXCEEDED,
+    )
+
+    // total stage bytes: 24576 (6 * 4096) OK vs 24577 LIMIT_EXCEEDED
+    let b4096 = str_bytes(repeat_byte_str(0x61, 4096)?)
+    let sb_ok: Vec<Vec<u8>> = []
+    for _ in 0..6 { sb_ok.push(str_bytes(repeat_byte_str(0x61, 4096)?)) }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [sb_ok]).view_of(), STATUS_OK)
+    let sb_over: Vec<Vec<u8>> = [b4096]
+    for _ in 0..5 { sb_over.push(str_bytes(repeat_byte_str(0x61, 4096)?)) }
+    sb_over.push(str_bytes("x"))
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf("a")] }, [sb_over]).view_of(), STATUS_LIMIT_EXCEEDED)
+}
+
+test "edge 3.2 bad tables and allowed tables" {
+    // Bad verbDirs
+    for bad_vd in ["", "bin", "a/b", "//", "/a/", "/a//b", "/.", "/..", "/./a", "/../a", "/a/.", "/a/..", "/a b", "/a\x7f"] {
+        check_status(encode_request(TableDef { verb_dirs: [str_bytes(bad_vd)], nodes: [] }, []).view_of(), STATUS_BAD_TABLE)
+    }
+    // Non-ASCII byte in verbDir
+    check_status(encode_request(TableDef { verb_dirs: [[0x2F, 0x80]], nodes: [] }, []).view_of(), STATUS_BAD_TABLE)
+    // Valid verbDirs including duplicates and dot-prefixed names
+    check_status(
+        encode_request(TableDef { verb_dirs: strs_bytes(["/", "/", "/.a", "/..b", "/...", "/usr/local/bin"]), nodes: [] }, []).view_of(),
+        STATUS_OK,
+    )
+
+    // Bad path words
+    for bad_pw in ["", "-a", "a/b", "a=b", "a b", "a\x7f"] {
+        check_status(encode_request(TableDef { verb_dirs: [], nodes: [minimal_leaf(bad_pw)] }, []).view_of(), STATUS_BAD_TABLE)
+    }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [NodeDef {
+        path: [[0x61, 0x80]], kind: NODE_LEAF, effect: 0, flags: 0, min: 0, max: 0, slots: [], options: []
+    }] }, []).view_of(), STATUS_BAD_TABLE)
+
+    // Duplicate option on same node -> BAD_TABLE
+    let dup_opt = minimal_leaf("a")
+    dup_opt.options = [opt_none("-x", 0, 0), opt_none("-x", 0, 0)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move dup_opt] }, []).view_of(), STATUS_BAD_TABLE)
+
+    // Bad option spellings
+    for bad_on in ["", "-", "--", "---a", "x", "-_", "-.", "-ab", "--a/b", "--a=b", "--a b"] {
+        let nd = minimal_leaf("a")
+        nd.options = [opt_none(bad_on, 0, 0)]
+        check_status(encode_request(TableDef { verb_dirs: [], nodes: [move nd] }, []).view_of(), STATUS_BAD_TABLE)
+    }
+    // Valid long option starting with '.' or '_' after "--", and valid 63-byte vs invalid 64-byte WORD_STYLE single-dash
+    let good_long = minimal_leaf("a")
+    good_long.options = [opt_none("--.", 0, 0), opt_none("--_", 0, 0), opt_none("--0", 0, 0)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move good_long] }, []).view_of(), STATUS_OK)
+
+    let ws63 = minimal_leaf("a")
+    ws63.flags = NF_WORD_STYLE
+    ws63.options = [opt_none("-${repeat_byte_str(0x61, 62)?}", 0, 0), opt_none("--long", 0, 0)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move ws63] }, []).view_of(), STATUS_OK)
+
+    let ws64 = minimal_leaf("a")
+    ws64.flags = NF_WORD_STYLE
+    ws64.options = [opt_none("-${repeat_byte_str(0x61, 63)?}", 0, 0)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move ws64] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let ws_dot = minimal_leaf("a")
+    ws_dot.flags = NF_WORD_STYLE
+    ws_dot.options = [opt_none("-.a", 0, 0)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move ws_dot] }, []).view_of(), STATUS_BAD_TABLE)
+
+    // LEAF rules: min > max, max > 512 (BAD_TABLE not LIMIT_EXCEEDED!), slots/max mismatch, FILLS_FIRST with <2 slots
+    let lf1 = minimal_leaf("a")
+    lf1.min = 2
+    lf1.max = 1
+    lf1.slots = [arg_def(ARG_TEXT, 0, "", [])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move lf1] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let lf2 = minimal_leaf("a")
+    lf2.max = 513
+    lf2.slots = [arg_def(ARG_TEXT, 0, "", [])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move lf2] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let lf3 = minimal_leaf("a")
+    lf3.max = 1
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move lf3] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let lf4 = minimal_leaf("a")
+    lf4.slots = [arg_def(ARG_TEXT, 0, "", [])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move lf4] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let lf5 = minimal_leaf("a")
+    lf5.max = 2
+    lf5.slots = [arg_def(ARG_TEXT, 0, "", [])]
+    lf5.options = [opt_none("-f", 0, OF_FILLS_FIRST)]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move lf5] }, []).view_of(), STATUS_BAD_TABLE)
+
+    // GROUP rules: min/max != 0, slots non-empty, FILLS_FIRST option -> BAD_TABLE
+    let g1 = NodeDef { path: strs_bytes(["g"]), kind: NODE_GROUP, effect: 0, flags: 0, min: 1, max: 0, slots: [], options: [] }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move g1] }, []).view_of(), STATUS_BAD_TABLE)
+    let g2 = NodeDef { path: strs_bytes(["g"]), kind: NODE_GROUP, effect: 0, flags: 0, min: 0, max: 1, slots: [], options: [] }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move g2] }, []).view_of(), STATUS_BAD_TABLE)
+    let g3 = NodeDef { path: strs_bytes(["g"]), kind: NODE_GROUP, effect: 0, flags: 0, min: 0, max: 0, slots: [arg_def(ARG_TEXT, 0, "", [])], options: [] }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move g3] }, []).view_of(), STATUS_BAD_TABLE)
+    let g4 = NodeDef { path: strs_bytes(["g"]), kind: NODE_GROUP, effect: 0, flags: 0, min: 0, max: 0, slots: [], options: [opt_none("-f", 0, OF_FILLS_FIRST)] }
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move g4] }, []).view_of(), STATUS_BAD_TABLE)
+
+    // Allowed: GROUP with leaf flags, orphan node, empty words list, repeated words
+    let allowed = TableDef {
+        verb_dirs: [],
+        nodes: [
+            NodeDef {
+                path: strs_bytes(["g"]),
+                kind: NODE_GROUP,
+                effect: 0,
+                flags: NF_DASHDASH | NF_INTERLEAVE | NF_STDIN | NF_PIPE_STDIN,
+                min: 0,
+                max: 0,
+                slots: [],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["orphan", "sub"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: 0,
+                min: 0,
+                max: 1,
+                slots: [arg_def(ARG_WORD, 0, "", [])],
+                options: [opt_arg("-w", MODE_EITHER, move arg_def(ARG_WORD, 0, "", ["dup", "dup"]), 0, 0)],
+            },
+        ],
+    }
+    check_status(encode_request(allowed, []).view_of(), STATUS_OK)
+
+    // Rule 7: TARGET on non-PATH, words on non-WORD/URL, empty word in words
+    let a1 = minimal_leaf("a")
+    a1.max = 1
+    a1.slots = [arg_def(ARG_TEXT, AF_TARGET, "", [])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move a1] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let a2 = minimal_leaf("a")
+    a2.max = 1
+    a2.slots = [arg_def(ARG_PATH, 0, "", ["x"])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move a2] }, []).view_of(), STATUS_BAD_TABLE)
+
+    let a3 = minimal_leaf("a")
+    a3.max = 1
+    a3.slots = [arg_def(ARG_URL, 0, "", ["https", ""])]
+    check_status(encode_request(TableDef { verb_dirs: [], nodes: [move a3] }, []).view_of(), STATUS_BAD_TABLE)
+}
+
+test "edge 3.1 arg kinds boundaries" {
+    let tbl = TableDef {
+        verb_dirs: [],
+        nodes: [
+            NodeDef {
+                path: strs_bytes(["num"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_DASHDASH,
+                min: 1,
+                max: 1,
+                slots: [arg_def(ARG_NUMBER, 0, "", [])],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["host"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_DASHDASH,
+                min: 1,
+                max: 1,
+                slots: [arg_def(ARG_HOST, 0, "", [])],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["url"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: 0,
+                min: 1,
+                max: 1,
+                slots: [arg_def(ARG_URL, 0, "", ["http", "HTTPS"])],
+                options: [],
+            },
+        ],
+    }
+    // NUMBER: 18 digits with +/- OK, 19 digits FAIL
+    check_stage_tbl(tbl, 0, ["num", "0"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["num", "+123456789012345678"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["num", "--", "-123456789012345678"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["num", "1234567890123456789"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["num", "+"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["num", "-"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["num", ""], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+
+    // HOST: 253 bytes OK, 254 FAIL, leading ':' OK, leading '_' or '-' FAIL
+    check_stage_tbl(tbl, 0, ["host", "::1"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["host", repeat_byte_str(0x61, 253)?], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["host", repeat_byte_str(0x61, 254)?], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["host", "_a"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["host", "--", "-a"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_stage_tbl(tbl, 0, ["host", "a_b-c.d:80"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+
+    // URL: lowercase scheme matching; uppercase entry "HTTPS" in words cannot match lowercased s
+    check_stage_tbl(tbl, 0, ["url", "HTTP://x://y"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["url", "HTTPS://x"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["url", "http://a\\b"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["url", "http://a[0]"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_stage_tbl(tbl, 0, ["url", "http://a b"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+}
+
+test "edge 4 & 5 deep groups, flag scoping, target seps, and precedence" {
+    let tbl = TableDef {
+        verb_dirs: [],
+        nodes: [
+            NodeDef {
+                path: strs_bytes(["g1"]),
+                kind: NODE_GROUP,
+                effect: 1,
+                flags: NF_DASHDASH | NF_STDIN | NF_PIPE_STDIN | NF_NEEDS_SELECTOR,
+                min: 0,
+                max: 0,
+                slots: [],
+                options: [
+                    opt_none("-s", 0, OF_SELECTOR),
+                    opt_none("-x", 3, 0),
+                    opt_arg("-d", MODE_SEPARATE, move arg_def(ARG_PATH, AF_TARGET, "@@", []), 0, OF_RECURSES),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["g1", "g2"]),
+                kind: NODE_GROUP,
+                effect: 2,
+                flags: 0,
+                min: 0,
+                max: 0,
+                slots: [],
+                options: [
+                    opt_none("-f", 0, OF_FOLLOWS),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["g1", "g2", "leaf"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: 0,
+                min: 0,
+                max: 2,
+                slots: [
+                    arg_def(ARG_TEXT, 0, "", []),
+                    arg_def(ARG_PATH, AF_TARGET, "=", []),
+                ],
+                options: [
+                    opt_none("-r", 0, OF_RECURSES),
+                    opt_none("-e", 3, 0),
+                    opt_arg("-o", MODE_OPTIONAL, move arg_def(ARG_TEXT, 0, "", []), 0, 0),
+                    opt_arg("-p", MODE_ATTACHED, move arg_def(ARG_TEXT, 0, "", []), 0, 0),
+                ],
+            },
+        ],
+    }
+
+    // GROUP with DASHDASH flag still refuses '--'
+    check_stage_tbl(tbl, 0, ["g1", "--", "g2", "leaf"], 4, CODE_DASHDASH_REFUSED, 0, 1, [])
+
+    // Selector on g1 satisfies NEEDS_SELECTOR on g1; effect rolls up max(1, 2, 0) = 2
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+
+    // Missing selector on g1 -> SELECTOR_MISSING
+    check_stage_tbl(tbl, 0, ["g1", "g2", "leaf"], 3, CODE_SELECTOR_MISSING, 0, WORD_NONE, [])
+
+    // FORBIDDEN_EFFECT picks FIRST word (word 1 '-x' before word 4 '-e')
+    check_stage_tbl(tbl, 0, ["g1", "-x", "g2", "leaf", "-e"], 3, CODE_FORBIDDEN_EFFECT, 0, 1, [])
+
+    // PIPE_STDIN on g1 does NOT exempt leaf at pos 1!
+    let stages_pipe: Vec<Vec<Vec<u8>>> = [strs_bytes(["g1", "-s", "g2", "leaf"]), strs_bytes(["g1", "-s", "g2", "leaf", "-r"])]
+    let dec = decode_resp(handle(encode_request(tbl, stages_pipe).view_of()).view_of())
+    assert dec.status == STATUS_OK
+    assert dec.entries[1].class == CLASS_FORBIDDEN
+    assert dec.entries[1].code == CODE_NO_TARGET
+
+    // TARGET on g1 option -d with duplicate seps "@@" sets PF_RECURSIVE ONLY on first candidate, no dupes
+    check_stage_tbl(tbl, 0, ["g1", "-s", "-d", "a@b", "g2", "leaf"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [por(3, 0), po(3, 2)])
+
+    // g1 has STDIN so -d - is valid PATH, not a target -> recurses with no target -> NO_TARGET
+    check_stage_tbl(tbl, 0, ["g1", "-s", "-d", "-", "g2", "leaf"], 3, CODE_NO_TARGET, 0, WORD_NONE, [])
+
+    // Target with seps "=" on leaf operand: first candidate recursive, sep candidate non-recursive
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-r", "pat", "k=v"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [por(6, 0), po(6, 2)])
+
+    // Cluster OPTIONAL and ATTACHED modes
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-o"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-oval"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-o=val"], 4, CODE_VALUE_FORM, 0, 4, [])
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-p"], 4, CODE_MISSING_VALUE, 0, 4, [])
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-pval"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(tbl, 0, ["g1", "-s", "g2", "leaf", "-p=val"], 4, CODE_VALUE_FORM, 0, 4, [])
+
+    // Non-UTF-8 bytes in PATH and cluster UNKNOWN_OPTION detail
+    let req_bin = encode_request(tbl, [
+        [str_bytes("g1"), str_bytes("-s"), str_bytes("g2"), str_bytes("leaf"), [0x2D, 0xFF]],
+        [str_bytes("g1"), str_bytes("-s"), str_bytes("g2"), str_bytes("leaf"), str_bytes("t"), [0xFF, 0x00, 0xFE]],
+    ])
+    let dec_bin = decode_resp(handle(req_bin.view_of()).view_of())
+    assert dec_bin.status == STATUS_OK
+    assert dec_bin.entries[0].code == CODE_UNKNOWN_OPTION && dec_bin.entries[0].detail == 0xFF && dec_bin.entries[0].word == 4
+    assert dec_bin.entries[1].class == 2 && dec_bin.entries[1].paths.len() == 1 && dec_bin.entries[1].paths[0] == po(5, 0)
+}

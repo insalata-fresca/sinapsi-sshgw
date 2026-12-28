@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.commands.crate.given use summarize-given
+from Rattle.commands.specs use peak, first, nodes, options
+from std.Path use ◌≡◌
+
+from Rattle.commands.crate.given use answers-given, emit-given, has_target-given, member-given, suffixes-given
+from Rattle.commands.specs use paths, be, has_target as any_target, contains, suffixes as suffix_list
+from RattleGenerated.Prelude use ◌++◌, length, take, ◌≤◌, ◌+◌, ◌*◌, false, ◌||◌, [], ◌∷◌
+
+abbrev pub summarize {𝓁} : summarize-given {𝓁, _}
+summarize = record {
+  loop-event = λ now.
+    (peak now.effect now.event-iterator ≡ peak 0 now.events.now) ×
+    (first now.word now.event-iterator ≡ first 65535 now.events.now) ×
+    (nodes now.n now.event-iterator ≡ nodes 0 now.events.now) ×
+    (options now.o now.event-iterator ≡ options 0 now.events.now);
+}
+
+abbrev pub emit {𝓁} : emit-given {𝓁, _}
+emit = record {
+  loop-p = λ now. (length now.out.old + 5 * length now.p-iterator ≡ length now.args.out.old + 7 + 5 * length now.items.now) ×
+    (now.out.old ++ paths now.recurses now.p-iterator ≡
+    now.args.out.old ++ [ now.effect ] ++ be 0 ++ be 65535 ++ be (length now.items.now) ++ paths now.recurses now.items.now);
+}
+
+abbrev pub has_target {𝓁} : has_target-given {𝓁, _}
+has_target = record {
+  loop-p = λ now. any_target now.found now.p-iterator ≡ any_target false now.items.now;
+}
+
+abbrev pub member {𝓁} : member-given {𝓁, _}
+member = record {
+  loop-x = λ now. (now.found || contains now.c now.x-iterator) ≡ contains now.c now.seps.now;
+}
+
+abbrev pub suffixes {𝓁} : suffixes-given {𝓁, _}
+suffixes = record {
+  loop-x = λ now. now.paths.old ++ suffix_list now.i now.b now.seps.now now.x-iterator ≡
+    now.args.paths.old ++ suffix_list now.i now.args.b now.seps.now now.bytes.now;
+}
+
+abbrev pub answers {𝓁} : answers-given {𝓁, _}
+answers = record {
+  loop-stage = λ now.
+    (take 3 now.out ≡ [ 0 ] ++ be (length now.stages.now)) ×
+    (3 ≤ length now.out) ×
+    (3 + 7 * length now.stages.now ≤ length now.out + 7 * length now.stage-iterator) ×
+    (length now.out + 327 * length now.stage-iterator ≤ 3 + 327 * length now.stages.now);
+}

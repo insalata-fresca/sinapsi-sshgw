@@ -1,0 +1,187 @@
+/// The messages of section 7: decoding a request, its limits, encoding the entries.
+namespace core
+
+pub struct Request {
+    pub table: Table
+    pub stages: Vec<Vec<Vec<u8>>>
+}
+
+/// The bytes of word `word` from `offset` to its end are a path.
+@derive(Copy)
+pub struct Path {
+    pub word: u64
+    pub offset: u64
+    pub recursive: bool
+}
+
+/// The order of the answer.
+pub fn Path.follows(path: Path, earlier: Path) -> bool {
+    path.word > earlier.word || (path.word == earlier.word && path.offset > earlier.offset)
+}
+
+/// The answer for one stage.
+pub struct Entry {
+    pub class: u8
+    pub code: u8
+    pub detail: u8
+    pub word: u64
+    pub paths: Vec<Path>
+}
+
+/// The request in a body whose opcode is known, or `.None` when it is malformed.
+pub fn decode(body: [u8]) -> Option<Request> {
+    // `at` is the first byte that is not read yet. The opcode is.
+    let at: u64 = 1
+    let verb_dirs = strings(body, mut at)?
+    let nodes: Vec<Node> = []
+    let node_count = number(body, mut at)?
+    for _ in 0..node_count { nodes.push(node(body, mut at)?) }
+    let stages: Vec<Vec<Vec<u8>>> = []
+    let stage_count = number(body, mut at)?
+    for _ in 0..stage_count { stages.push(nonempty_strings(body, mut at)?) }
+    if at != body.len() { return .None }
+    .Some(Request { table: Table { verb_dirs, nodes }, stages })
+}
+
+fn node(body: [u8], mut at: u64) -> Option<Node> {
+    let path = nonempty_strings(body, mut at)?
+    let group = at_most(1, body, mut at)? == 1
+    let effect = at_most(3, body, mut at)?
+    let flags = byte(body, mut at)?
+    let min = number(body, mut at)?
+    let max = number(body, mut at)?
+    let slots: Vec<Arg> = []
+    let slot_count = number(body, mut at)?
+    for _ in 0..slot_count { slots.push(arg(body, mut at)?) }
+    let options: Vec<Opt> = []
+    let option_count = number(body, mut at)?
+    for _ in 0..option_count { options.push(option(body, mut at)?) }
+    .Some(Node { path, group, effect, flags, min, max, slots, options })
+}
+
+fn option(body: [u8], mut at: u64) -> Option<Opt> {
+    let name = string(body, mut at)?
+    let mode: Mode = match byte(body, mut at)? {
+        0 => .NoValue,
+        1 => .Attached,
+        2 => .Separate,
+        3 => .Either,
+        4 => .Optional,
+        _ => return .None,
+    }
+    let effect = at_most(3, body, mut at)?
+    let flags = at_most(0x3F, body, mut at)?
+    let arg = if mode is .NoValue { Arg { kind: .Word, target: false, seps: [], words: [] } } else { arg(body, mut at)? }
+    .Some(Opt { name, mode, effect, flags, arg })
+}
+
+fn arg(body: [u8], mut at: u64) -> Option<Arg> {
+    let kind: Kind = match byte(body, mut at)? {
+        1 => .Path,
+        2 => .Number,
+        3 => .Word,
+        4 => .Host,
+        5 => .Url,
+        6 => .Text,
+        _ => return .None,
+    }
+    let target = at_most(1, body, mut at)? == 1
+    let seps = string(body, mut at)?
+    let words = strings(body, mut at)?
+    .Some(Arg { kind, target, seps, words })
+}
+
+fn byte(body: [u8], mut at: u64) -> Option<u8> {
+    if at == body.len() { return .None }
+    at += 1
+    .Some(body[at - 1])
+}
+
+fn number(body: [u8], mut at: u64) -> Option<u64> {
+    let high = byte(body, mut at)?.to_u64()
+    let low = byte(body, mut at)?.to_u64()
+    .Some(high << 8 | low)
+}
+
+/// One byte, malformed above `max`.
+fn at_most(max: u8, body: [u8], mut at: u64) -> Option<u8> {
+    let value = byte(body, mut at)?
+    if value > max { .None } else { .Some(value) }
+}
+
+fn string(body: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let length = number(body, mut at)?
+    if length > body.len() - at { return .None }
+    at += length
+    .Some(body[at - length..at].to_vec())
+}
+
+fn strings(body: [u8], mut at: u64) -> Option<Vec<Vec<u8>>> {
+    let out: Vec<Vec<u8>> = []
+    let count = number(body, mut at)?
+    for _ in 0..count { out.push(string(body, mut at)?) }
+    .Some(out)
+}
+
+fn nonempty_strings(body: [u8], mut at: u64) -> Option<Vec<Vec<u8>>> {
+    let out = strings(body, mut at)?
+    if out.len() == 0 { .None } else { .Some(out) }
+}
+
+/// Section 7.4.
+pub fn exceeds_limits(request: Request) -> bool {
+    let options: u64 = 0
+    let words: u64 = 0
+    for node in request.table.nodes {
+        if node.path.len() > 4 || any_longer(node.path, 64) { return true }
+        if node.slots.len() > 4 || node.options.len() > 128 { return true }
+        options += node.options.len()
+        for slot in node.slots {
+            if exceeds_arg_limits(slot) { return true }
+            words += slot.words.len()
+        }
+        for option in node.options {
+            if option.name.len() > 64 || exceeds_arg_limits(option.arg) { return true }
+            words += option.arg.words.len()
+        }
+    }
+    let stage_words: u64 = 0
+    let stage_bytes: u64 = 0
+    for stage in request.stages {
+        if any_longer(stage, 4096) { return true }
+        stage_words += stage.len()
+        for word in stage { stage_bytes += word.len() }
+    }
+    request.table.verb_dirs.len() > 8
+        || any_longer(request.table.verb_dirs, 256)
+        || request.table.nodes.len() > 512
+        || options > 4096
+        || words > 2048
+        || request.stages.len() > 16
+        || stage_words > 512
+        || stage_bytes > 24576
+}
+
+fn exceeds_arg_limits(arg: Arg) -> bool {
+    arg.seps.len() > 4 || arg.words.len() > 64 || any_longer(arg.words, 64)
+}
+
+fn any_longer(items: Vec<Vec<u8>>, limit: u64) -> bool {
+    for item in items {
+        if item.len() > limit { return true }
+    }
+    false
+}
+
+pub fn encode_entry(mut out: std.bytes.Bytes, entry: Entry) {
+    out.push_byte(entry.class)
+    out.push_byte(entry.code)
+    out.push_byte(entry.detail)
+    out.push_u16_be(entry.word.to_u16())
+    out.push_u16_be(entry.paths.len().to_u16())
+    for path in entry.paths {
+        out.push_u16_be(path.word.to_u16())
+        out.push_u16_be(path.offset.to_u16())
+        out.push_byte(if path.recursive { 1 } else { 0 })
+    }
+}

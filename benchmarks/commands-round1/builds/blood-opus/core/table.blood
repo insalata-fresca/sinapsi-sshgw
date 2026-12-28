@@ -1,0 +1,160 @@
+/// The table of section 3: its types and the rules that make it bad (section 3.2).
+namespace core
+
+/// What an argument may be (section 3.1).
+@derive(Copy, Eq)
+pub enum Kind { Path, Number, Word, Host, Url, Text }
+
+/// Where the value of an option stands.
+@derive(Copy, Eq)
+pub enum Mode { NoValue, Attached, Separate, Either, Optional }
+
+pub struct Arg {
+    pub kind: Kind
+    pub target: bool
+    pub seps: Vec<u8>
+    pub words: Vec<Vec<u8>>
+}
+
+pub struct Opt {
+    pub name: Vec<u8>
+    pub mode: Mode
+    pub effect: u8
+    pub flags: u8
+    /// Accepts nothing and is never asked when `mode` is `NoValue`.
+    pub arg: Arg
+}
+
+pub struct Node {
+    pub path: Vec<Vec<u8>>
+    pub group: bool
+    pub effect: u8
+    pub flags: u8
+    pub min: u64
+    pub max: u64
+    pub slots: Vec<Arg>
+    pub options: Vec<Opt>
+}
+
+pub struct Table {
+    pub verb_dirs: Vec<Vec<u8>>
+    pub nodes: Vec<Node>
+}
+
+// Node flags.
+pub const DASHDASH: u8 = 0x01
+pub const INTERLEAVE: u8 = 0x02
+pub const WORD_STYLE: u8 = 0x04
+pub const STDIN: u8 = 0x08
+pub const NODE_SENDS: u8 = 0x10
+pub const NODE_RECURSES: u8 = 0x20
+pub const NEEDS_SELECTOR: u8 = 0x40
+pub const PIPE_STDIN: u8 = 0x80
+
+// Option flags.
+pub const REPEATABLE: u8 = 0x01
+pub const OPTION_SENDS: u8 = 0x02
+pub const OPTION_RECURSES: u8 = 0x04
+pub const FOLLOWS: u8 = 0x08
+pub const SELECTOR: u8 = 0x10
+pub const FILLS_FIRST: u8 = 0x20
+
+const MAX_OPERANDS: u64 = 512
+
+pub fn has(flags: u8, flag: u8) -> bool { flags & flag != 0 }
+
+pub fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+pub fn is_visible(c: u8) -> bool { c >= 0x21 && c <= 0x7E }
+
+/// Section 3.2, over every node, also one that no stage can reach.
+pub fn is_bad(table: Table) -> bool {
+    for dir in table.verb_dirs {
+        if !is_verb_dir(dir) { return true }
+    }
+    for i in 0..table.nodes.len() {
+        if is_bad_node(table.nodes[i]) { return true }
+        for j in 0..i {
+            if table.nodes[i].path == table.nodes[j].path { return true }
+        }
+    }
+    false
+}
+
+/// `/`, or `/` followed by nonempty parts joined by single `/`, none of them `.` or `..`.
+fn is_verb_dir(dir: [u8]) -> bool {
+    if dir.len() == 0 || dir[0] != '/' { return false }
+    if dir.len() == 1 { return true }
+    let start: u64 = 1
+    for i in 1..=dir.len() {
+        if i < dir.len() && dir[i] != '/' {
+            if !is_visible(dir[i]) { return false }
+        } else {
+            let part = dir[start..i]
+            if part.len() == 0 || part.eq(b".") || part.eq(b"..") { return false }
+            start = i + 1
+        }
+    }
+    true
+}
+
+fn is_bad_node(node: Node) -> bool {
+    for word in node.path {
+        if !is_path_word(word) { return true }
+    }
+    let fills_first = false
+    for i in 0..node.options.len() {
+        let option = node.options[i]
+        if !is_option_name(option.name, has(node.flags, WORD_STYLE)) { return true }
+        for j in 0..i {
+            if option.name == node.options[j].name { return true }
+        }
+        if is_bad_arg(option.arg) { return true }
+        if has(option.flags, FILLS_FIRST) { fills_first = true }
+    }
+    for slot in node.slots {
+        if is_bad_arg(slot) { return true }
+    }
+    let slots = node.slots.len()
+    if node.group { return node.min != 0 || node.max != 0 || slots != 0 || fills_first }
+    node.min > node.max
+        || node.max > MAX_OPERANDS
+        || (slots == 0) != (node.max == 0)
+        || (fills_first && slots < 2)
+}
+
+fn is_path_word(word: [u8]) -> bool {
+    if word.len() == 0 || word[0] == '-' { return false }
+    for c in word {
+        if !is_visible(c) || c == '/' || c == '=' { return false }
+    }
+    true
+}
+
+/// `--` and a rest, or `-` and one letter or digit, or in word style `-` and a rest that starts
+/// with a letter or digit.
+fn is_option_name(name: [u8], word_style: bool) -> bool {
+    if name.len() < 2 || name[0] != '-' { return false }
+    if name[1] == '-' { return is_name_rest(name[2..]) && name[2] != '-' }
+    (is_letter(name[1]) || is_digit(name[1])) && (name.len() == 2 || (word_style && is_name_rest(name[1..])))
+}
+
+/// 1 to 62 bytes of `A-Z a-z 0-9 . _ -`.
+fn is_name_rest(rest: [u8]) -> bool {
+    if rest.len() == 0 || rest.len() > 62 { return false }
+    for c in rest {
+        if !is_letter(c) && !is_digit(c) && c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+fn is_bad_arg(arg: Arg) -> bool {
+    if arg.target && arg.kind != .Path { return true }
+    if arg.words.len() > 0 && arg.kind != .Word && arg.kind != .Url { return true }
+    for word in arg.words {
+        if word.len() == 0 { return true }
+    }
+    false
+}

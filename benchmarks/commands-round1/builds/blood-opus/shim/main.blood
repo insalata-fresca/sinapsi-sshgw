@@ -1,0 +1,43 @@
+/// The wrapper: reads frames from standard input, asks the core, writes one frame per request.
+namespace shim
+
+const MAX_LENGTH: u64 = 262144
+
+/// The exit code of section 7.1; 1 when a stream itself fails.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { serve()? } catch { std.sys.IoError { .. } => 1 }
+    }
+}
+
+/// Answers frames until the input ends (0) or a frame is broken (2).
+fn serve() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    // Everything before `at` is answered.
+    let at: u64 = 0
+    let out = std.bytes.Bytes.new()
+    loop {
+        if !fill(mut input, mut at, 4)? { return if input.len() == 0 { 0 } else { 2 } }
+        let size: u64 = 0
+        for byte in input.view_range(at, at + 4) { size = size << 8 | byte.to_u64() }
+        if size == 0 || size > MAX_LENGTH { return 2 }
+        if !fill(mut input, mut at, 4 + size)? { return 2 }
+        let response = core.answer(input.view_range(at + 4, at + 4 + size))
+        at += 4 + size
+        out.clear()
+        out.push_u32_be(response.len().to_u32())
+        out.push_bytes(response.view_of())
+        std.sys.Stdio.write_out(out.view_of())?
+    }
+}
+
+/// Reads until `input` holds `size` bytes from `at` on. False when the input ends before.
+fn fill(mut input: std.bytes.Bytes, mut at: u64, size: u64) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if input.len() - at >= size { return true }
+    input.consume(at)
+    at = 0
+    while input.len() < size {
+        if std.sys.Stdio.read_in(mut input)? == 0 { return false }
+    }
+    true
+}

@@ -1,0 +1,1192 @@
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.eval.types use Advance, Stop };
+ghost {
+    from Rattle.eval.specs.P4 use
+        eval_non_unknown, find_first_eq_from, find_last_slash_from, find_node_by_path, find_opt_by_name,
+        is_double_dash_b, is_opt_like_b, merge_args_spec, parse_cluster_from, parse_long_spec,
+        rec_node_state, rec_opt_state, rep_false, take_sep_spec, to_u16_sat_spec, verb_dir_matches_b
+};
+ghost { from Rattle.wire.types use Error, Node, Parsed };
+ghost { from Rattle.wire.specs use PathsBounded, ValidArg, ValidNode, ValidRequest, ValidStage, ValidTable, encode_ok_spec, eq_bytes };
+ghost { from native.List use get_elem? };
+
+use wire::{
+    AF_TARGET, ARG_HOST, ARG_NUMBER, ARG_PATH, ARG_TEXT, ARG_URL, ARG_WORD, Arg,
+    CLASS_FORBIDDEN, CLASS_UNKNOWN, DecodeOutcome, KIND_GROUP, MAX_CANDIDATES,
+    MODE_ATTACHED, MODE_EITHER, MODE_NONE, MODE_OPTIONAL, MODE_SEPARATE, NF_DASHDASH,
+    NF_INTERLEAVE, NF_NEEDS_SELECTOR, NF_PIPE_STDIN, NF_RECURSES, NF_SENDS, NF_STDIN,
+    NF_WORD_STYLE, Node, OF_FILLS_FIRST, OF_FOLLOWS, OF_RECURSES, OF_REPEATABLE,
+    OF_SELECTOR, OF_SENDS, Opt, PF_RECURSIVE, PathEntry, StageEntry, Table, WORD_NONE,
+    bytes_eq, decode_request, encode_error, encode_ok, is_ascii_alnum,
+};
+
+pub const CODE_UNDERSTOOD: u8 = 0x00;
+pub const CODE_UNKNOWN_VERB: u8 = 0x01;
+pub const CODE_VERB_DIRECTORY: u8 = 0x02;
+pub const CODE_UNKNOWN_SUBCOMMAND: u8 = 0x03;
+pub const CODE_MISSING_SUBCOMMAND: u8 = 0x04;
+pub const CODE_UNKNOWN_OPTION: u8 = 0x05;
+pub const CODE_UNEXPECTED_VALUE: u8 = 0x06;
+pub const CODE_MISSING_VALUE: u8 = 0x07;
+pub const CODE_VALUE_FORM: u8 = 0x08;
+pub const CODE_OPTION_LIKE_VALUE: u8 = 0x09;
+pub const CODE_REPEATED_OPTION: u8 = 0x0A;
+pub const CODE_DASHDASH_REFUSED: u8 = 0x0B;
+pub const CODE_OPTION_AFTER_OPERAND: u8 = 0x0C;
+pub const CODE_BAD_ARGUMENT: u8 = 0x0D;
+pub const CODE_TOO_FEW_OPERANDS: u8 = 0x0E;
+pub const CODE_TOO_MANY_OPERANDS: u8 = 0x0F;
+pub const CODE_CANDIDATE_LIMIT: u8 = 0x10;
+pub const CODE_FORBIDDEN_EFFECT: u8 = 0x11;
+pub const CODE_SELECTOR_MISSING: u8 = 0x12;
+pub const CODE_SENDS_AFTER_PIPE: u8 = 0x13;
+pub const CODE_FOLLOWS_LINKS: u8 = 0x14;
+pub const CODE_NO_TARGET: u8 = 0x15;
+
+#[derive(Clone, Copy)]
+pub struct ChainNode {
+    pub node_idx: usize,
+    pub word_idx: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct UsedOpt {
+    pub node_idx: usize,
+    pub opt_idx: usize,
+    pub word_idx: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct ArgRef {
+    pub word_idx: usize,
+    pub offset: usize,
+    pub node_idx: usize,
+    pub is_opt: bool,
+    pub idx: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Cand {
+    pub word: u16,
+    pub offset: u16,
+    pub is_target_first: bool,
+}
+
+#[derive(Drop)]
+pub struct WalkState {
+    pub max_effect: u8,
+    pub first_forbidden_word: u16,
+    pub any_sends: bool,
+    pub any_recurses: bool,
+    pub any_follows: bool,
+    pub any_selector: bool,
+    pub any_needs_selector: bool,
+    pub has_fills_first: bool,
+}
+
+#[derive(Drop)]
+enum OptStep {
+    Advance(usize),
+    Stop(StageEntry),
+}
+
+fn unknown_entry(code: u8, detail: u8, word: u16) -> StageEntry
+    ensures { (result.class ≡ 4) × (result.paths ≡ []) }
+{
+    StageEntry {
+        class: CLASS_UNKNOWN,
+        code,
+        detail,
+        word,
+        paths: Vec::new(),
+    }
+}
+
+fn forbidden_entry(code: u8, word: u16) -> StageEntry
+    ensures { (result.class ≡ 3) × (result.paths ≡ []) }
+{
+    StageEntry {
+        class: CLASS_FORBIDDEN,
+        code,
+        detail: 0,
+        word,
+        paths: Vec::new(),
+    }
+}
+
+fn to_u16_sat(x: usize) -> u16
+    ensures { (x ≤ 65535 → result ≡ x) × (result ≡ to_u16_sat_spec x) }
+{
+    if x <= 65535 {
+        x as u16
+    } else {
+        WORD_NONE
+    }
+}
+
+fn is_single_dash(v: &[u8]) -> bool
+    ensures { result ≡ specs.is_single_dash_b v.now }
+{
+    v.len() == 1 && v[0] == b'-'
+}
+
+fn is_double_dash(v: &[u8]) -> bool
+    ensures { (result ≡ true → v.now ≡ 45 ∷ 45 ∷ []) × (result ≡ is_double_dash_b v.now) }
+{
+    v.len() == 2 && v[0] == b'-' && v[1] == b'-'
+}
+
+fn is_option_like(v: &[u8]) -> bool
+    ensures { (result ≡ true → 2 ≤ length v.now) × (result ≡ is_opt_like_b v.now) }
+{
+    v.len() >= 2 && v[0] == b'-'
+}
+
+fn scheme_eq_lower(v: &[u8], len: usize, word: &[u8]) -> bool
+    requires { len ≤ length v.now }
+    ensures { result ≡ eq_bytes (specs.lower_prefix v.now len) word.now }
+{
+    if len != word.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < len {
+        let raw = v[i];
+        let b = if raw >= b'A' && raw <= b'Z' {
+            raw + 32
+        } else {
+            raw
+        };
+        if b != word[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn is_url_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_url_b b }
+{
+    b >= 0x21
+        && b <= 0x7E
+        && b != b'{'
+        && b != b'}'
+        && b != b'['
+        && b != b']'
+        && b != b'\\'
+}
+
+fn is_host_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_host_b b }
+{
+    is_ascii_alnum(b) || b == b'.' || b == b'_' || b == b':' || b == b'-'
+}
+
+pub fn arg_fits(v: &[u8], arg: &Arg, node_flags: u8) -> bool
+    ensures {
+        (result ≡ specs.arg_fits_spec v.now arg.now node_flags)
+        × (result ≡ true → arg.now.kind ≡ 1 → 0 < length v.now)
+    }
+{
+    let k = arg.kind;
+    if k == ARG_PATH {
+        if v.len() == 0 {
+            return false;
+        }
+        if is_single_dash(v) {
+            return (node_flags & NF_STDIN) != 0;
+        }
+        return true;
+    }
+    if k == ARG_NUMBER {
+        if v.len() == 0 {
+            return false;
+        }
+        let start: usize = if v[0] == b'+' || v[0] == b'-' { 1 } else { 0 };
+        let digits = v.len() - start;
+        if digits < 1 || digits > 18 {
+            return false;
+        }
+        let mut i = start;
+        'num_loop: while i < v.len() {
+            if v[i] < b'0' || v[i] > b'9' {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    }
+    if k == ARG_WORD {
+        let mut i: usize = 0;
+        'word_loop: while i < arg.words.len() {
+            if bytes_eq(v, &arg.words[i]) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if k == ARG_HOST {
+        if v.len() < 1 || v.len() > 253 {
+            return false;
+        }
+        let first = v[0];
+        if !is_ascii_alnum(first) && first != b':' {
+            return false;
+        }
+        let mut i: usize = 0;
+        'host_loop: while i < v.len() {
+            if !is_host_byte(v[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    }
+    if k == ARG_URL {
+        let mut i: usize = 0;
+        'url_bytes: while i < v.len() {
+            if !is_url_byte(v[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        let mut sep: usize = v.len();
+        let mut j: usize = 0;
+        'url_sep: while j + 2 < v.len() && sep == v.len() {
+            if v[j] == b':' && v[j + 1] == b'/' && v[j + 2] == b'/' {
+                sep = j;
+            } else {
+                j += 1;
+            }
+        }
+        if sep + 3 >= v.len() {
+            return false;
+        }
+        let mut wi: usize = 0;
+        'url_scheme: while wi < arg.words.len() {
+            if scheme_eq_lower(v, sep, &arg.words[wi]) {
+                return true;
+            }
+            wi += 1;
+        }
+        return false;
+    }
+    if k == ARG_TEXT {
+        return true;
+    }
+    false
+}
+
+fn find_last_slash(w: &[u8]) -> Option<usize>
+    ensures {
+        (elim result [
+          | Some s ↦ (s < length w.now) × specs.LastSlashAt w.now s
+          | None ↦ specs.NoSlash w.now
+        ])
+        × (result ≡ find_last_slash_from w.now 0 None)
+    }
+{
+    let mut found: Option<usize> = None;
+    let mut i: usize = 0;
+    while i < w.len() {
+        if w[i] == b'/' {
+            found = Some(i);
+        }
+        i += 1;
+    }
+    found
+}
+
+fn find_first_eq(w: &[u8]) -> Option<usize>
+    ensures {
+        (elim result [ Some s ↦ s < length w.now | None ↦ ⊤ ])
+        × (result ≡ find_first_eq_from w.now 0)
+    }
+{
+    let mut i: usize = 0;
+    while i < w.len() {
+        if w[i] == b'=' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn verb_dir_matches(w: &[u8], slash: usize, verb_dirs: &[Vec<u8>]) -> bool
+    requires { slash < length w.now }
+    ensures {
+        (result ≡ true → specs.VerbDirMatches w.now slash verb_dirs.now)
+        × (result ≡ verb_dir_matches_b w.now slash verb_dirs.now)
+    }
+{
+    let mut i: usize = 0;
+    while i < verb_dirs.len() {
+        let d = &verb_dirs[i];
+        if d.len() == 1 && d[0] == b'/' {
+            if slash == 0 {
+                return true;
+            }
+        } else if d.len() == slash {
+            if bytes_eq(&w[0..slash], d) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn find_verb_node(table: &Table, name: &[u8]) -> Option<usize>
+    ensures {
+        (elim result [
+          | Some ni ↦ (ni < length table.now.nodes)
+              × ((nd : Node) → get_elem? table.now.nodes ni ≡ Some nd → nd.path ≡ name.now ∷ [])
+          | None ↦ ⊤
+        ])
+        × (result ≡ find_node_by_path table.now.nodes (name.now ∷ []) 0)
+    }
+{
+    let mut i: usize = 0;
+    while i < table.nodes.len() {
+        let node = &table.nodes[i];
+        if node.path.len() == 1 && bytes_eq(&node.path[0], name) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn path_matches_sub(candidate: &[Vec<u8>], parent: &[Vec<u8>], sub: &[u8]) -> bool
+    ensures { result ≡ true ↔ candidate.now ≡ parent.now ++ (sub.now ∷ []) }
+{
+    if candidate.len() == 0 || candidate.len() - 1 != parent.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < parent.len() {
+        if !bytes_eq(&candidate[i], &parent[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    bytes_eq(&candidate[parent.len()], sub)
+}
+
+fn find_sub_node(table: &Table, parent_idx: usize, sub: &[u8]) -> Option<usize>
+    requires { parent_idx < length table.now.nodes }
+    ensures {
+        (elim result [
+          | Some ni ↦ (ni < length table.now.nodes)
+              × ((p nd : Node) →
+                  get_elem? table.now.nodes parent_idx ≡ Some p →
+                  get_elem? table.now.nodes ni ≡ Some nd →
+                  nd.path ≡ p.path ++ (sub.now ∷ []))
+          | None ↦ ⊤
+        ])
+        × ((p : Node) → get_elem? table.now.nodes parent_idx ≡ Some p →
+            result ≡ find_node_by_path table.now.nodes (p.path ++ (sub.now ∷ [])) 0)
+    }
+{
+    let parent_path = &table.nodes[parent_idx].path;
+    let mut i: usize = 0;
+    while i < table.nodes.len() {
+        if path_matches_sub(&table.nodes[i].path, parent_path, sub) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_long_opt(opts: &[Opt], name: &[u8]) -> Option<usize>
+    ensures {
+        (elim result [ Some oi ↦ oi < length opts.now | None ↦ ⊤ ])
+        × (result ≡ find_opt_by_name opts.now name.now 0)
+    }
+{
+    let mut i: usize = 0;
+    while i < opts.len() {
+        if bytes_eq(&opts[i].name, name) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_short_opt(opts: &[Opt], ch: u8) -> Option<usize>
+    ensures {
+        (elim result [ Some oi ↦ oi < length opts.now | None ↦ ⊤ ])
+        × (result ≡ find_opt_by_name opts.now (45 ∷ ch ∷ []) 0)
+    }
+{
+    let mut i: usize = 0;
+    while i < opts.len() {
+        let name = &opts[i].name;
+        if name.len() == 2 && name[0] == b'-' && name[1] == ch {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn record_node_state(st: &mut WalkState, effect: u8, flags: u8, word_idx: usize)
+    requires { (effect ≤ 3) × (word_idx < 512) }
+    ensures {
+        (st.new.max_effect ≡ max st.old.max_effect effect)
+        × (st.new.first_forbidden_word ≡ 65535 → (st.old.first_forbidden_word ≡ 65535) × (effect < 3))
+        × (st.new.any_sends ≡ false → (st.old.any_sends ≡ false) × (bit_and flags 16 ≡ 0))
+        × (st.new.any_recurses ≡ false → (st.old.any_recurses ≡ false) × (bit_and flags 32 ≡ 0))
+        × (st.new.any_recurses ≡ true → (st.old.any_recurses ≡ true) ⊎ (bit_and flags 32 ≢ 0))
+        × (st.new.any_follows ≡ st.old.any_follows)
+        × (st.new.any_selector ≡ st.old.any_selector)
+        × (st.new.any_needs_selector ≡ false → (st.old.any_needs_selector ≡ false) × (bit_and flags 64 ≡ 0))
+        × (st.new ≡ rec_node_state st.old effect flags word_idx)
+    }
+{
+    if effect > st.max_effect {
+        st.max_effect = effect;
+    }
+    if effect == CLASS_FORBIDDEN && st.first_forbidden_word == WORD_NONE {
+        st.first_forbidden_word = to_u16_sat(word_idx);
+    }
+    if (flags & NF_SENDS) != 0 {
+        st.any_sends = true;
+    }
+    if (flags & NF_RECURSES) != 0 {
+        st.any_recurses = true;
+    }
+    if (flags & NF_NEEDS_SELECTOR) != 0 {
+        st.any_needs_selector = true;
+    }
+}
+
+fn record_opt_state(st: &mut WalkState, opt: &Opt, word_idx: usize)
+    requires { (opt.now.effect ≤ 3) × (word_idx < 512) }
+    ensures {
+        (st.new.max_effect ≡ max st.old.max_effect opt.now.effect)
+        × (st.new.first_forbidden_word ≡ 65535 → (st.old.first_forbidden_word ≡ 65535) × (opt.now.effect < 3))
+        × (st.new.any_sends ≡ false → (st.old.any_sends ≡ false) × (bit_and opt.now.flags 2 ≡ 0))
+        × (st.new.any_recurses ≡ false → (st.old.any_recurses ≡ false) × (bit_and opt.now.flags 4 ≡ 0))
+        × (st.new.any_recurses ≡ true → (st.old.any_recurses ≡ true) ⊎ (bit_and opt.now.flags 4 ≢ 0))
+        × (st.new.any_follows ≡ false → (st.old.any_follows ≡ false) × (bit_and opt.now.flags 8 ≡ 0))
+        × (st.new.any_selector ≡ true → (st.old.any_selector ≡ true) ⊎ (bit_and opt.now.flags 16 ≢ 0))
+        × (st.new.any_needs_selector ≡ st.old.any_needs_selector)
+        × (st.new ≡ rec_opt_state st.old opt.now word_idx)
+    }
+{
+    if opt.effect > st.max_effect {
+        st.max_effect = opt.effect;
+    }
+    if opt.effect == CLASS_FORBIDDEN && st.first_forbidden_word == WORD_NONE {
+        st.first_forbidden_word = to_u16_sat(word_idx);
+    }
+    if (opt.flags & OF_SENDS) != 0 {
+        st.any_sends = true;
+    }
+    if (opt.flags & OF_RECURSES) != 0 {
+        st.any_recurses = true;
+    }
+    if (opt.flags & OF_FOLLOWS) != 0 {
+        st.any_follows = true;
+    }
+    if (opt.flags & OF_SELECTOR) != 0 {
+        st.any_selector = true;
+    }
+    if (opt.flags & OF_FILLS_FIRST) != 0 {
+        st.has_fills_first = true;
+    }
+}
+
+fn reset_used(used: &mut Vec<bool>, count: usize)
+    ensures { (length used.new ≡ count) × (used.new ≡ rep_false count) }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < count {
+        out.push(false);
+        i += 1;
+    }
+    *used = out;
+}
+
+fn take_separate_value(
+    table: &Table,
+    node_idx: usize,
+    oi: usize,
+    words: &[Vec<u8>],
+    i: usize,
+    opt_args: &mut Vec<ArgRef>,
+) -> OptStep
+    requires {
+        ValidTable table.now
+        × ValidStage words.now
+        × (i < length words.now)
+        × (node_idx < length table.now.nodes)
+        × ((nd : Node) → get_elem? table.now.nodes node_idx ≡ Some nd → oi < length nd.options)
+        × specs.StrictlyAscArgs opt_args.old
+        × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+            specs.ValidArgRef table.now words.now ar × (ar.word_idx < i))
+    }
+    ensures {
+        elim result [
+          | Advance step ↦
+              (step ≡ 2) × (i + step ≤ length words.now)
+              × specs.StrictlyAscArgs opt_args.new
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.new k ≡ Some ar →
+                  specs.ValidArgRef table.now words.now ar
+                  × (ar.word_idx < i + step)
+                  × ((ar.word_idx < i) ⊎ (i ≤ ar.word_idx)))
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.new k ≡ Some ar →
+                  (ar.word_idx < i → (k0 : ℕ) × (get_elem? opt_args.old k0 ≡ Some ar)))
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+                  get_elem? opt_args.new k ≡ Some ar)
+              × ((k : ℕ) × (ar : types.ArgRef) × (get_elem? opt_args.new k ≡ Some ar)
+                  × (ar.word_idx ≡ i + 1))
+          | Stop e ↦ (e.class ≡ 4) × (e.paths ≡ [])
+        ]
+    }
+{
+    let node = &table.nodes[node_idx];
+    let opt = &node.options[oi];
+    if i + 1 >= words.len() {
+        return OptStep::Stop(unknown_entry(CODE_MISSING_VALUE, 0, to_u16_sat(i)));
+    }
+    let v = &words[i + 1];
+    if is_option_like(v) {
+        return OptStep::Stop(unknown_entry(CODE_OPTION_LIKE_VALUE, 0, to_u16_sat(i + 1)));
+    }
+    let Some(ref arg) = opt.arg else {
+        return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i + 1)));
+    };
+    if !arg_fits(v, arg, node.flags) {
+        return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i + 1)));
+    }
+    opt_args.push(ArgRef {
+        word_idx: i + 1,
+        offset: 0,
+        node_idx,
+        is_opt: true,
+        idx: oi,
+    });
+    OptStep::Advance(2)
+}
+
+fn parse_long_option(
+    table: &Table,
+    node_idx: usize,
+    words: &[Vec<u8>],
+    i: usize,
+    used: &mut Vec<bool>,
+    st: &mut WalkState,
+    chain: &[ChainNode],
+    used_opts: &mut Vec<UsedOpt>,
+    opt_args: &mut Vec<ArgRef>,
+) -> OptStep
+    requires {
+        ValidTable table.now
+        × ValidStage words.now
+        × (i < length words.now)
+        × (node_idx < length table.now.nodes)
+        × ((nd : Node) → get_elem? table.now.nodes node_idx ≡ Some nd → length used.old ≡ length nd.options)
+        × specs.WalkMatches table.now st.old chain.now used_opts.old
+        × specs.ValidUsedOpts table.now words.now used_opts.old
+        × specs.StrictlyAscArgs opt_args.old
+        × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+            specs.ValidArgRef table.now words.now ar × (ar.word_idx < i))
+    }
+    ensures {
+        ((nd : Node) → get_elem? table.now.nodes node_idx ≡ Some nd → length used.new ≡ length nd.options)
+        × elim result [
+          | Advance step ↦
+              (1 ≤ step) × (step ≤ 2) × (i + step ≤ length words.now)
+              × specs.WalkMatches table.now st.new chain.now used_opts.new
+              × specs.ValidUsedOpts table.now words.now used_opts.new
+              × specs.StrictlyAscArgs opt_args.new
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.new k ≡ Some ar →
+                  specs.ValidArgRef table.now words.now ar
+                  × (ar.word_idx < i + step)
+                  × (ar.word_idx < i → (k0 : ℕ) × (get_elem? opt_args.old k0 ≡ Some ar)))
+              × ((k : ℕ) (uo : types.UsedOpt) → get_elem? used_opts.old k ≡ Some uo →
+                  get_elem? used_opts.new k ≡ Some uo)
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+                  get_elem? opt_args.new k ≡ Some ar)
+              × ((ui : ℕ) × (uo : types.UsedOpt) × (get_elem? used_opts.new ui ≡ Some uo)
+                  × (uo.word_idx ≡ i))
+              × (step ≡ 2 → (k : ℕ) × (ar : types.ArgRef) × (get_elem? opt_args.new k ≡ Some ar)
+                  × (ar.word_idx ≡ i + 1))
+          | Stop e ↦ (e.class ≡ 4) × (e.paths ≡ [])
+        ]
+    }
+{
+    let node = &table.nodes[node_idx];
+    let w = &words[i];
+    let eq = find_first_eq(w);
+    let name: &[u8] = match eq {
+        Some(eq_pos) => &w[0..eq_pos],
+        None => w,
+    };
+    let Some(oi) = find_long_opt(&node.options, name) else {
+        return OptStep::Stop(unknown_entry(CODE_UNKNOWN_OPTION, 0, to_u16_sat(i)));
+    };
+    let opt = &node.options[oi];
+    if used[oi] && (opt.flags & OF_REPEATABLE) == 0 {
+        return OptStep::Stop(unknown_entry(CODE_REPEATED_OPTION, 0, to_u16_sat(i)));
+    }
+    used[oi] = true;
+    used_opts.push(UsedOpt {
+        node_idx,
+        opt_idx: oi,
+        word_idx: i,
+    });
+    record_opt_state(st, opt, i);
+
+    match eq {
+        Some(eq_pos) => {
+            if opt.mode == MODE_NONE {
+                return OptStep::Stop(unknown_entry(CODE_UNEXPECTED_VALUE, 0, to_u16_sat(i)));
+            }
+            if opt.mode == MODE_SEPARATE {
+                return OptStep::Stop(unknown_entry(CODE_VALUE_FORM, 0, to_u16_sat(i)));
+            }
+            let v = &w[eq_pos + 1..];
+            let Some(ref arg) = opt.arg else {
+                return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i)));
+            };
+            if !arg_fits(v, arg, node.flags) {
+                return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i)));
+            }
+            opt_args.push(ArgRef {
+                word_idx: i,
+                offset: eq_pos + 1,
+                node_idx,
+                is_opt: true,
+                idx: oi,
+            });
+            OptStep::Advance(1)
+        }
+        None => {
+            if opt.mode == MODE_NONE || opt.mode == MODE_OPTIONAL {
+                OptStep::Advance(1)
+            } else if opt.mode == MODE_ATTACHED {
+                OptStep::Stop(unknown_entry(CODE_MISSING_VALUE, 0, to_u16_sat(i)))
+            } else {
+                take_separate_value(table, node_idx, oi, words, i, opt_args)
+            }
+        }
+    }
+}
+
+fn parse_cluster_option(
+    table: &Table,
+    node_idx: usize,
+    words: &[Vec<u8>],
+    i: usize,
+    used: &mut Vec<bool>,
+    st: &mut WalkState,
+    chain: &[ChainNode],
+    used_opts: &mut Vec<UsedOpt>,
+    opt_args: &mut Vec<ArgRef>,
+) -> OptStep
+    requires {
+        ValidTable table.now
+        × ValidStage words.now
+        × (i < length words.now)
+        × ((w : List ℕ) → get_elem? words.now i ≡ Some w → 2 ≤ length w)
+        × (node_idx < length table.now.nodes)
+        × ((nd : Node) → get_elem? table.now.nodes node_idx ≡ Some nd → length used.old ≡ length nd.options)
+        × specs.WalkMatches table.now st.old chain.now used_opts.old
+        × specs.ValidUsedOpts table.now words.now used_opts.old
+        × specs.StrictlyAscArgs opt_args.old
+        × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+            specs.ValidArgRef table.now words.now ar × (ar.word_idx < i))
+    }
+    ensures {
+        ((nd : Node) → get_elem? table.now.nodes node_idx ≡ Some nd → length used.new ≡ length nd.options)
+        × elim result [
+          | Advance step ↦
+              (1 ≤ step) × (step ≤ 2) × (i + step ≤ length words.now)
+              × specs.WalkMatches table.now st.new chain.now used_opts.new
+              × specs.ValidUsedOpts table.now words.now used_opts.new
+              × specs.StrictlyAscArgs opt_args.new
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.new k ≡ Some ar →
+                  specs.ValidArgRef table.now words.now ar
+                  × (ar.word_idx < i + step)
+                  × (ar.word_idx < i → (k0 : ℕ) × (get_elem? opt_args.old k0 ≡ Some ar)))
+              × ((k : ℕ) (uo : types.UsedOpt) → get_elem? used_opts.old k ≡ Some uo →
+                  get_elem? used_opts.new k ≡ Some uo)
+              × ((k : ℕ) (ar : types.ArgRef) → get_elem? opt_args.old k ≡ Some ar →
+                  get_elem? opt_args.new k ≡ Some ar)
+              × ((ui : ℕ) × (uo : types.UsedOpt) × (get_elem? used_opts.new ui ≡ Some uo)
+                  × (uo.word_idx ≡ i))
+              × (step ≡ 2 → (k : ℕ) × (ar : types.ArgRef) × (get_elem? opt_args.new k ≡ Some ar)
+                  × (ar.word_idx ≡ i + 1))
+          | Stop e ↦ (e.class ≡ 4) × (e.paths ≡ [])
+        ]
+    }
+{
+    let node = &table.nodes[node_idx];
+    let w = &words[i];
+    let mut j: usize = 1;
+    'cluster: while j < w.len() {
+        let ch = w[j];
+        let Some(oi) = find_short_opt(&node.options, ch) else {
+            return OptStep::Stop(unknown_entry(CODE_UNKNOWN_OPTION, ch, to_u16_sat(i)));
+        };
+        let opt = &node.options[oi];
+        if used[oi] && (opt.flags & OF_REPEATABLE) == 0 {
+            return OptStep::Stop(unknown_entry(CODE_REPEATED_OPTION, 0, to_u16_sat(i)));
+        }
+        used[oi] = true;
+        used_opts.push(UsedOpt {
+            node_idx,
+            opt_idx: oi,
+            word_idx: i,
+        });
+        record_opt_state(st, opt, i);
+
+        if opt.mode == MODE_NONE {
+            j += 1;
+        } else {
+            let rest = &w[j + 1..];
+            if rest.len() > 0 {
+                if opt.mode == MODE_SEPARATE || rest[0] == b'=' {
+                    return OptStep::Stop(unknown_entry(CODE_VALUE_FORM, 0, to_u16_sat(i)));
+                }
+                let Some(ref arg) = opt.arg else {
+                    return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i)));
+                };
+                if !arg_fits(rest, arg, node.flags) {
+                    return OptStep::Stop(unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(i)));
+                }
+                opt_args.push(ArgRef {
+                    word_idx: i,
+                    offset: j + 1,
+                    node_idx,
+                    is_opt: true,
+                    idx: oi,
+                });
+                return OptStep::Advance(1);
+            } else {
+                if opt.mode == MODE_OPTIONAL {
+                    return OptStep::Advance(1);
+                } else if opt.mode == MODE_ATTACHED {
+                    return OptStep::Stop(unknown_entry(CODE_MISSING_VALUE, 0, to_u16_sat(i)));
+                } else {
+                    return take_separate_value(table, node_idx, oi, words, i, opt_args);
+                }
+            }
+        }
+    }
+    OptStep::Advance(1)
+}
+
+fn contains_byte(seps: &[u8], b: u8) -> bool
+    ensures { result ≡ specs.ContainsByte seps.now b }
+{
+    let mut i: usize = 0;
+    while i < seps.len() {
+        if seps[i] == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn collect_arg_cands(
+    words: &[Vec<u8>],
+    v: &[u8],
+    arg: &Arg,
+    word_idx: usize,
+    base_offset: usize,
+    cands: &mut Vec<Cand>,
+    has_target: &mut bool,
+) -> bool
+    requires {
+        ValidStage words.now
+        × ValidArg arg.now
+        × (word_idx < length words.now)
+        × ((w : List ℕ) → get_elem? words.now word_idx ≡ Some w →
+            (base_offset + length v.now ≡ length w) × (v.now ≡ drop base_offset w))
+        × (arg.now.kind ≡ 1 → 0 < length v.now)
+        × (length cands.old ≤ 64)
+        × specs.SortedCands cands.old
+        × specs.CandsInBounds words.now cands.old
+        × ((k : ℕ) (c : types.Cand) → get_elem? cands.old k ≡ Some c → c.word < word_idx)
+    }
+    ensures {
+        (result ≡ true →
+            (length cands.new ≤ 64)
+            × specs.SortedCands cands.new
+            × specs.CandsInBounds words.now cands.new
+            × ((k : ℕ) (c : types.Cand) → get_elem? cands.new k ≡ Some c → c.word ≤ word_idx)
+            × ((k : ℕ) (c : types.Cand) → get_elem? cands.old k ≡ Some c → get_elem? cands.new k ≡ Some c)
+            × ((bit_and arg.now.flags 1 ≢ 0) → (specs.is_single_dash_b v.now ≡ false) →
+                (has_target.new ≡ true)
+                × (ci : ℕ) × (c : types.Cand) × (get_elem? cands.new ci ≡ Some c)
+                × (c.word ≡ word_idx) × (c.offset ≡ base_offset) × (c.is_target_first ≡ true))
+            × (has_target.old ≡ true → has_target.new ≡ true)
+            × (has_target.new ≡ true →
+                (has_target.old ≡ true) ⊎ ((bit_and arg.now.flags 1 ≢ 0) × (specs.is_single_dash_b v.now ≡ false)))
+            × (cands.new ≡ cands.old ++ specs.arg_cands_spec v.now arg.now word_idx base_offset))
+        × (result ≡ false → 64 < length (cands.old ++ specs.arg_cands_spec v.now arg.now word_idx base_offset))
+    }
+{
+    let is_target = (arg.flags & AF_TARGET) != 0 && !is_single_dash(v);
+    if is_target {
+        *has_target = true;
+    }
+    if arg.kind == ARG_PATH && !is_single_dash(v) {
+        if cands.len() >= MAX_CANDIDATES {
+            return false;
+        }
+        cands.push(Cand {
+            word: to_u16_sat(word_idx),
+            offset: to_u16_sat(base_offset),
+            is_target_first: is_target,
+        });
+    }
+    let mut i: usize = 0;
+    while i + 1 < v.len() {
+        if contains_byte(&arg.seps, v[i]) {
+            if cands.len() >= MAX_CANDIDATES {
+                return false;
+            }
+            cands.push(Cand {
+                word: to_u16_sat(word_idx),
+                offset: to_u16_sat(base_offset + i + 1),
+                is_target_first: false,
+            });
+        }
+        i += 1;
+    }
+    true
+}
+
+fn merge_args(opt_args: &[ArgRef], op_args: &[ArgRef]) -> Vec<ArgRef>
+    requires {
+        specs.StrictlyAscArgs opt_args.now
+        × specs.StrictlyAscArgs op_args.now
+        × ((i j : ℕ) (a b : types.ArgRef) →
+            get_elem? opt_args.now i ≡ Some a → get_elem? op_args.now j ≡ Some b →
+            a.word_idx ≢ b.word_idx)
+    }
+    ensures {
+        specs.StrictlyAscArgs result
+        × ((k : ℕ) (ar : types.ArgRef) → get_elem? result k ≡ Some ar →
+            ((i : ℕ) × (get_elem? opt_args.now i ≡ Some ar))
+            ⊎ ((j : ℕ) × (get_elem? op_args.now j ≡ Some ar)))
+        × ((i : ℕ) (ar : types.ArgRef) → get_elem? opt_args.now i ≡ Some ar →
+            (k : ℕ) × (get_elem? result k ≡ Some ar))
+        × ((j : ℕ) (ar : types.ArgRef) → get_elem? op_args.now j ≡ Some ar →
+            (k : ℕ) × (get_elem? result k ≡ Some ar))
+        × (result ≡ merge_args_spec opt_args.now op_args.now)
+    }
+{
+    let mut out = Vec::new();
+    let mut a: usize = 0;
+    let mut b: usize = 0;
+    while a < opt_args.len() || b < op_args.len() {
+        if a < opt_args.len() && (b >= op_args.len() || opt_args[a].word_idx <= op_args[b].word_idx)
+        {
+            out.push(opt_args[a]);
+            a += 1;
+        } else if b < op_args.len() {
+            out.push(op_args[b]);
+            b += 1;
+        }
+    }
+    out
+}
+
+pub fn eval_stage(table: &Table, words: &[Vec<u8>], pos: usize) -> StageEntry
+    requires { ValidTable table.now × ValidStage words.now }
+    ensures { specs.StagePromises table.now words.now pos result }
+{
+    let n = words.len();
+
+    // 4.1 The verb
+    let w0 = &words[0];
+    let first_node_idx = match find_last_slash(w0) {
+        Some(slash) => {
+            if !verb_dir_matches(w0, slash, &table.verb_dirs) {
+                return unknown_entry(CODE_VERB_DIRECTORY, 0, 0);
+            }
+            let name = &w0[slash + 1..];
+            match find_verb_node(table, name) {
+                Some(ni) => ni,
+                None => return unknown_entry(CODE_UNKNOWN_VERB, 0, 0),
+            }
+        }
+        None => match find_verb_node(table, w0) {
+            Some(ni) => ni,
+            None => return unknown_entry(CODE_UNKNOWN_VERB, 0, 0),
+        },
+    };
+
+    let mut st = WalkState {
+        max_effect: 0,
+        first_forbidden_word: WORD_NONE,
+        any_sends: false,
+        any_recurses: false,
+        any_follows: false,
+        any_selector: false,
+        any_needs_selector: false,
+        has_fills_first: false,
+    };
+
+    let mut chain: Vec<ChainNode> = Vec::new();
+    let mut used_opts: Vec<UsedOpt> = Vec::new();
+
+    let mut node_idx = first_node_idx;
+    chain.push(ChainNode {
+        node_idx,
+        word_idx: 0,
+    });
+    record_node_state(
+        &mut st,
+        table.nodes[node_idx].effect,
+        table.nodes[node_idx].flags,
+        0,
+    );
+
+    let mut used = Vec::new();
+    reset_used(&mut used, table.nodes[node_idx].options.len());
+
+    let mut ended = false;
+    let mut dd_word: usize = n;
+    let mut ops: Vec<usize> = Vec::new();
+    let mut opt_args: Vec<ArgRef> = Vec::new();
+
+    // 4.2 The walk
+    let mut i: usize = 1;
+    'walk: while i < n {
+        let w = &words[i];
+        let node = &table.nodes[node_idx];
+        if !ended && is_double_dash(w) {
+            if ops.len() > 0 && (node.flags & NF_INTERLEAVE) == 0 {
+                return unknown_entry(CODE_OPTION_AFTER_OPERAND, 0, to_u16_sat(i));
+            }
+            if node.kind == KIND_GROUP || (node.flags & NF_DASHDASH) == 0 {
+                return unknown_entry(CODE_DASHDASH_REFUSED, 0, to_u16_sat(i));
+            }
+            ended = true;
+            dd_word = i;
+            i += 1;
+        } else if !ended && is_option_like(w) {
+            if ops.len() > 0 && (node.flags & NF_INTERLEAVE) == 0 {
+                return unknown_entry(CODE_OPTION_AFTER_OPERAND, 0, to_u16_sat(i));
+            }
+            let is_long = (w[1] == b'-') || ((node.flags & NF_WORD_STYLE) != 0);
+            let step = if is_long {
+                parse_long_option(
+                    table,
+                    node_idx,
+                    words,
+                    i,
+                    &mut used,
+                    &mut st,
+                    &chain,
+                    &mut used_opts,
+                    &mut opt_args,
+                )
+            } else {
+                parse_cluster_option(
+                    table,
+                    node_idx,
+                    words,
+                    i,
+                    &mut used,
+                    &mut st,
+                    &chain,
+                    &mut used_opts,
+                    &mut opt_args,
+                )
+            };
+            match step {
+                OptStep::Advance(delta) => i += delta,
+                OptStep::Stop(entry) => return entry,
+            }
+        } else if node.kind == KIND_GROUP {
+            let Some(next_idx) = find_sub_node(table, node_idx, w) else {
+                return unknown_entry(CODE_UNKNOWN_SUBCOMMAND, 0, to_u16_sat(i));
+            };
+            node_idx = next_idx;
+            chain.push(ChainNode {
+                node_idx,
+                word_idx: i,
+            });
+            record_node_state(
+                &mut st,
+                table.nodes[node_idx].effect,
+                table.nodes[node_idx].flags,
+                i,
+            );
+            reset_used(&mut used, table.nodes[node_idx].options.len());
+            i += 1;
+        } else {
+            ops.push(i);
+            i += 1;
+        }
+    }
+
+    let leaf = &table.nodes[node_idx];
+    if leaf.kind == KIND_GROUP {
+        return unknown_entry(CODE_MISSING_SUBCOMMAND, 0, WORD_NONE);
+    }
+
+    // 4.4 Operands
+    let k = ops.len();
+    let s: usize = if st.has_fills_first { 1 } else { 0 };
+    let leaf_min = leaf.min as usize;
+    let leaf_max = leaf.max as usize;
+    let total_ops = k.saturating_add(s);
+    if total_ops < leaf_min {
+        return unknown_entry(CODE_TOO_FEW_OPERANDS, 0, WORD_NONE);
+    }
+    if total_ops > leaf_max {
+        let bad_op_idx = if leaf_max >= s { leaf_max - s } else { 0 };
+        let bad_word = if bad_op_idx < ops.len() {
+            to_u16_sat(ops[bad_op_idx])
+        } else {
+            WORD_NONE
+        };
+        return unknown_entry(CODE_TOO_MANY_OPERANDS, 0, bad_word);
+    }
+
+    let mut op_args: Vec<ArgRef> = Vec::new();
+    let num_slots = leaf.slots.len();
+    let mut x: usize = 0;
+    'ops_check: while x < k {
+        let wi = ops[x];
+        if num_slots == 0 || wi >= n {
+            return unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(wi));
+        }
+        let xs = x.saturating_add(s);
+        let slot_idx = if xs < num_slots { xs } else { num_slots - 1 };
+        if !arg_fits(&words[wi], &leaf.slots[slot_idx], leaf.flags) {
+            return unknown_entry(CODE_BAD_ARGUMENT, 0, to_u16_sat(wi));
+        }
+        op_args.push(ArgRef {
+            word_idx: wi,
+            offset: 0,
+            node_idx,
+            is_opt: false,
+            idx: slot_idx,
+        });
+        x += 1;
+    }
+
+    // 4.5 Path candidates
+    let all_args = merge_args(&opt_args, &op_args);
+    let mut cands: Vec<Cand> = Vec::new();
+    let mut has_target = false;
+    let mut ai: usize = 0;
+    'cands_loop: while ai < all_args.len() {
+        let ar = all_args[ai];
+        let full_word = &words[ar.word_idx];
+        let v = &full_word[ar.offset..];
+        let nd = &table.nodes[ar.node_idx];
+        if ar.is_opt {
+            if let Some(ref arg) = nd.options[ar.idx].arg {
+                if !collect_arg_cands(
+                    words,
+                    v,
+                    arg,
+                    ar.word_idx,
+                    ar.offset,
+                    &mut cands,
+                    &mut has_target,
+                ) {
+                    return unknown_entry(CODE_CANDIDATE_LIMIT, 0, WORD_NONE);
+                }
+            }
+        } else {
+            if !collect_arg_cands(
+                words,
+                v,
+                &nd.slots[ar.idx],
+                ar.word_idx,
+                ar.offset,
+                &mut cands,
+                &mut has_target,
+            ) {
+                return unknown_entry(CODE_CANDIDATE_LIMIT, 0, WORD_NONE);
+            }
+        }
+        ai += 1;
+    }
+
+    // 5. Checks on a reading
+    if st.first_forbidden_word != WORD_NONE {
+        return forbidden_entry(CODE_FORBIDDEN_EFFECT, st.first_forbidden_word);
+    }
+    if st.any_needs_selector && !st.any_selector {
+        return forbidden_entry(CODE_SELECTOR_MISSING, WORD_NONE);
+    }
+    if pos > 0 && st.any_sends {
+        return forbidden_entry(CODE_SENDS_AFTER_PIPE, WORD_NONE);
+    }
+    if st.any_recurses {
+        let pipe_ok = !has_target && ((leaf.flags & NF_PIPE_STDIN) != 0) && pos > 0;
+        if !pipe_ok {
+            if st.any_follows {
+                return forbidden_entry(CODE_FOLLOWS_LINKS, WORD_NONE);
+            }
+            if !has_target {
+                return forbidden_entry(CODE_NO_TARGET, WORD_NONE);
+            }
+        }
+    }
+
+    let mut paths: Vec<PathEntry> = Vec::new();
+    let mut ci: usize = 0;
+    'paths_loop: while ci < cands.len() {
+        let c = cands[ci];
+        let pflags = if st.any_recurses && c.is_target_first {
+            PF_RECURSIVE
+        } else {
+            0
+        };
+        paths.push(PathEntry {
+            word: c.word,
+            offset: c.offset,
+            flags: pflags,
+        });
+        ci += 1;
+    }
+
+    StageEntry {
+        class: st.max_effect,
+        code: CODE_UNDERSTOOD,
+        detail: 0,
+        word: WORD_NONE,
+        paths,
+    }
+}
+
+pub fn process_request(body: &[u8]) -> Vec<u8>
+    ensures { specs.CoreResponse body.now result }
+{
+    match decode_request(body) {
+        DecodeOutcome::Error(status) => encode_error(status),
+        DecodeOutcome::Parsed(req) => {
+            let mut entries: Vec<StageEntry> = Vec::new();
+            let mut pos: usize = 0;
+            while pos < req.stages.len() {
+                let entry = eval_stage(&req.table, &req.stages[pos], pos);
+                entries.push(entry);
+                pos += 1;
+            }
+            encode_ok(&entries)
+        }
+    }
+}

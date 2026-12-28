@@ -1,0 +1,644 @@
+namespace core;
+
+priv fn arg_matches_number(v: [u8]) -> bool {
+    if v.len == 0 { return false }
+    let start: u64 = if v[0] == 0x2B || v[0] == 0x2D { 1 } else { 0 }
+    let digits = v.len - start
+    if digits < 1 || digits > 18 { return false }
+    for i in start..v.len {
+        if !is_ascii_digit(v[i]) { return false }
+    }
+    true
+}
+
+priv fn arg_matches_host(v: [u8]) -> bool {
+    if v.len < 1 || v.len > 253 { return false }
+    let first = v[0]
+    if !is_ascii_alnum(first) && first != 0x3A { return false }
+    for i in 1..v.len {
+        let b = v[i]
+        if !is_ascii_alnum(b) && b != 0x2E && b != 0x5F && b != 0x3A && b != 0x2D {
+            return false
+        }
+    }
+    true
+}
+
+priv fn ascii_lower_eq(s: [u8], target: [u8]) -> bool {
+    if s.len != target.len { return false }
+    for i in 0..s.len {
+        let c = if s[i] >= 0x41 && s[i] <= 0x5A { s[i] + 32 } else { s[i] }
+        if c != target[i] { return false }
+    }
+    true
+}
+
+priv fn arg_matches_url(body: [u8], v: [u8], words: Vec<Span>) -> bool {
+    // Every byte in 0x21..=0x7E and none of { } [ ] \
+    for i in 0..v.len {
+        let b = v[i]
+        if !is_vchar(b) { return false }
+        if b == 0x7B || b == 0x7D || b == 0x5B || b == 0x5D || b == 0x5C { return false }
+    }
+    // Split at the first "://"
+    if v.len < 4 { return false }
+    let sep_idx: Option<u64> = .None
+    for i in 0..(v.len - 2) {
+        if v[i] == 0x3A && v[i + 1] == 0x2F && v[i + 2] == 0x2F {
+            sep_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = sep_idx else { return false }
+    // r must be non-empty
+    if idx + 3 >= v.len { return false }
+    let scheme = v[0..idx]
+    for w in words {
+        if ascii_lower_eq(scheme, span_slice(body, w)) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn arg_matches(body: [u8], v: [u8], arg: Arg, node_flags: u8) -> bool {
+    match arg.kind {
+        1 => {
+            if v.len == 0 { return false }
+            if v.len == 1 && v[0] == 0x2D { return has_flag(node_flags, NF_STDIN) }
+            true
+        },
+        2 => arg_matches_number(v),
+        3 => {
+            for w in arg.words {
+                if bytes_eq(v, span_slice(body, w)) { return true }
+            }
+            false
+        },
+        4 => arg_matches_host(v),
+        5 => arg_matches_url(body, v, arg.words),
+        6 => true,
+        _ => false,
+    }
+}
+
+priv fn find_verb_node(body: [u8], table: Table, name: [u8]) -> Option<u64> {
+    for i in 0..table.nodes.len() {
+        let p = table.nodes[i].path
+        if p.len() == 1 && bytes_eq(span_slice(body, p[0]), name) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_sub_node(body: [u8], table: Table, parent_idx: u64, sub: [u8]) -> Option<u64> {
+    let parent_path = table.nodes[parent_idx].path
+    let want_len = parent_path.len() + 1
+    for i in 0..table.nodes.len() {
+        let p = table.nodes[i].path
+        if p.len() != want_len { continue }
+        let matched = for j in 0..parent_path.len() {
+            if !span_eq(body, p[j], parent_path[j]) {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched && bytes_eq(span_slice(body, p[parent_path.len()]), sub) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_option(body: [u8], node: Node, name: [u8]) -> Option<u64> {
+    for i in 0..node.options.len() {
+        if bytes_eq(span_slice(body, node.options[i].name), name) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_short_option(body: [u8], node: Node, ch: u8) -> Option<u64> {
+    for i in 0..node.options.len() {
+        let nm = span_slice(body, node.options[i].name)
+        if nm.len == 2 && nm[0] == 0x2D && nm[1] == ch {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn verb_dir_matches(body: [u8], table: Table, dir_bytes: [u8], is_root: bool) -> bool {
+    for vd in table.verb_dirs {
+        let d = span_slice(body, vd)
+        if is_root {
+            if d.len == 1 && d[0] == 0x2F { return true }
+        } else {
+            if d.len > 1 && bytes_eq(d, dir_bytes) { return true }
+        }
+    }
+    false
+}
+
+@derive(Copy)
+priv struct ChainItem {
+    node_idx: u64,
+    word_idx: u16,
+}
+
+@derive(Copy)
+priv struct UsedOpt {
+    node_idx: u64,
+    opt_idx: u64,
+    word_idx: u16,
+}
+
+@derive(Copy)
+priv struct ArgRef {
+    word_idx: u16,
+    offset: u16,
+    node_idx: u64,
+    is_slot: bool,
+    idx: u64,
+}
+
+@derive(Copy)
+priv struct Candidate {
+    word_idx: u16,
+    offset: u16,
+    is_target: bool,
+}
+
+priv fn opt_bit_is_set(lo: u64, hi: u64, idx: u64) -> bool {
+    if idx < 64 {
+        (lo & (1u64 << idx)) != 0
+    } else {
+        (hi & (1u64 << (idx - 64))) != 0
+    }
+}
+
+priv fn set_opt_bit(mut lo: u64, mut hi: u64, idx: u64) {
+    if idx < 64 {
+        lo = lo | (1u64 << idx)
+    } else {
+        hi = hi | (1u64 << (idx - 64))
+    }
+}
+
+priv fn slice_contains_byte(s: [u8], target: u8) -> bool {
+    for i in 0..s.len {
+        if s[i] == target { return true }
+    }
+    false
+}
+
+priv fn collect_arg_candidates(
+    body: [u8],
+    word_span: Span,
+    word_idx: u16,
+    offset: u16,
+    arg: Arg,
+    mut cands: Vec<Candidate>,
+) -> bool {
+    let w = span_slice(body, word_span)
+    let off = offset.to_u64()
+    let v = w[off..w.len]
+    if arg.kind == ARG_PATH && !(v.len == 1 && v[0] == 0x2D) {
+        if cands.len() >= MAX_CANDIDATES { return false }
+        cands.push(Candidate {
+            word_idx,
+            offset,
+            is_target: has_flag(arg.flags, AF_TARGET),
+        })
+    }
+    let seps = span_slice(body, arg.seps)
+    if seps.len > 0 && v.len > 1 {
+        for i in 0..(v.len - 1) {
+            if slice_contains_byte(seps, v[i]) {
+                if cands.len() >= MAX_CANDIDATES { return false }
+                cands.push(Candidate {
+                    word_idx,
+                    offset: (off + i + 1).to_u16(),
+                    is_target: false,
+                })
+            }
+        }
+    }
+    true
+}
+
+priv fn entry_invariants_ok(entry: StageEntry, word_count: u64, body: [u8], stage: Stage) -> bool {
+    if entry.class > CLASS_UNKNOWN { return false }
+    if entry.class <= CLASS_IRREVERSIBLE {
+        if entry.code != CODE_UNDERSTOOD || entry.detail != 0 || entry.word != WORD_NONE {
+            return false
+        }
+        if entry.paths.len() > MAX_CANDIDATES { return false }
+        for i in 0..entry.paths.len() {
+            let p = entry.paths[i]
+            if p.word.to_u64() >= word_count { return false }
+            if p.offset.to_u64() >= stage.words[p.word.to_u64()].len { return false }
+            if (p.flags & 0xFE) != 0 { return false }
+            if i > 0 {
+                let prev = entry.paths[i - 1]
+                if p.word < prev.word { return false }
+                if p.word == prev.word && p.offset <= prev.offset { return false }
+            }
+        }
+        let _ = body
+        true
+    } else {
+        entry.code != CODE_UNDERSTOOD && entry.paths.is_empty()
+    }
+}
+
+priv fn eval_stage(body: [u8], table: Table, stage: Stage, pos: u64) -> StageEntry
+    ensures { r => entry_invariants_ok(r, stage.words.len(), body, stage) }
+{
+    let n = stage.words.len()
+    // 4.1 The verb
+    let w0 = span_slice(body, stage.words[0])
+    let last_slash: Option<u64> = .None
+    for j in 0..w0.len {
+        if w0[j] == 0x2F { last_slash = .Some(j) }
+    }
+    let verb_name: [u8] = match last_slash {
+        .None => w0,
+        .Some(sl) => {
+            let ok = if sl == 0 {
+                verb_dir_matches(body, table, w0[0..0], true)
+            } else {
+                verb_dir_matches(body, table, w0[0..sl], false)
+            }
+            if !ok { return make_unknown(CODE_VERB_DIRECTORY, 0, 0) }
+            w0[sl + 1..w0.len]
+        },
+    }
+    let .Some(first_node_idx) = find_verb_node(body, table, verb_name) else {
+        return make_unknown(CODE_UNKNOWN_VERB, 0, 0)
+    }
+
+    // 4.2 The walk & 4.3 Options
+    let cur_idx: u64 = first_node_idx
+    let chain: Vec<ChainItem> = [ChainItem { node_idx: first_node_idx, word_idx: 0 }]
+    let used_opts: Vec<UsedOpt> = []
+    let opt_args: Vec<ArgRef> = []
+    let ops: Vec<u16> = []
+    let ended = false
+    let used_lo: u64 = 0
+    let used_hi: u64 = 0
+    let i: u64 = 1
+
+    while i < n {
+        let w = span_slice(body, stage.words[i])
+        let cur_node = table.nodes[cur_idx]
+        if !ended && w.len == 2 && w[0] == 0x2D && w[1] == 0x2D {
+            if !ops.is_empty() && !has_flag(cur_node.flags, NF_INTERLEAVE) {
+                return make_unknown(CODE_OPTION_AFTER_OPERAND, 0, i.to_u16())
+            }
+            if cur_node.kind == NODE_GROUP || !has_flag(cur_node.flags, NF_DASHDASH) {
+                return make_unknown(CODE_DASHDASH_REFUSED, 0, i.to_u16())
+            }
+            ended = true
+            i += 1
+        } else if !ended && w.len >= 2 && w[0] == 0x2D {
+            if !ops.is_empty() && !has_flag(cur_node.flags, NF_INTERLEAVE) {
+                return make_unknown(CODE_OPTION_AFTER_OPERAND, 0, i.to_u16())
+            }
+            let is_long = w[1] == 0x2D || has_flag(cur_node.flags, NF_WORD_STYLE)
+            if is_long {
+                // Long form
+                let eq_pos: Option<u64> = .None
+                for k in 0..w.len {
+                    if w[k] == 0x3D {
+                        eq_pos = .Some(k)
+                        break
+                    }
+                }
+                let opt_name = match eq_pos {
+                    .Some(ep) => w[0..ep],
+                    .None => w,
+                }
+                let .Some(oi) = find_option(body, cur_node, opt_name) else {
+                    return make_unknown(CODE_UNKNOWN_OPTION, 0, i.to_u16())
+                }
+                let opt = cur_node.options[oi]
+                if opt_bit_is_set(used_lo, used_hi, oi) && !has_flag(opt.flags, OF_REPEATABLE) {
+                    return make_unknown(CODE_REPEATED_OPTION, 0, i.to_u16())
+                }
+                set_opt_bit(mut used_lo, mut used_hi, oi)
+                used_opts.push(UsedOpt { node_idx: cur_idx, opt_idx: oi, word_idx: i.to_u16() })
+                match eq_pos {
+                    .Some(ep) => {
+                        if opt.mode == MODE_NONE {
+                            return make_unknown(CODE_UNEXPECTED_VALUE, 0, i.to_u16())
+                        }
+                        if opt.mode == MODE_SEPARATE {
+                            return make_unknown(CODE_VALUE_FORM, 0, i.to_u16())
+                        }
+                        let v = w[ep + 1..w.len]
+                        let .Some(oa) = opt.arg else {
+                            return make_unknown(CODE_UNEXPECTED_VALUE, 0, i.to_u16())
+                        }
+                        if !arg_matches(body, v, oa, cur_node.flags) {
+                            return make_unknown(CODE_BAD_ARGUMENT, 0, i.to_u16())
+                        }
+                        opt_args.push(ArgRef {
+                            word_idx: i.to_u16(),
+                            offset: (ep + 1).to_u16(),
+                            node_idx: cur_idx,
+                            is_slot: false,
+                            idx: oi,
+                        })
+                        i += 1
+                    },
+                    .None => {
+                        if opt.mode == MODE_NONE || opt.mode == MODE_OPTIONAL {
+                            i += 1
+                        } else if opt.mode == MODE_ATTACHED {
+                            return make_unknown(CODE_MISSING_VALUE, 0, i.to_u16())
+                        } else {
+                            // SEPARATE or EITHER -> separate value
+                            if i + 1 == n {
+                                return make_unknown(CODE_MISSING_VALUE, 0, i.to_u16())
+                            }
+                            let v = span_slice(body, stage.words[i + 1])
+                            if v.len >= 2 && v[0] == 0x2D {
+                                return make_unknown(CODE_OPTION_LIKE_VALUE, 0, (i + 1).to_u16())
+                            }
+                            let .Some(oa) = opt.arg else {
+                                return make_unknown(CODE_BAD_ARGUMENT, 0, (i + 1).to_u16())
+                            }
+                            if !arg_matches(body, v, oa, cur_node.flags) {
+                                return make_unknown(CODE_BAD_ARGUMENT, 0, (i + 1).to_u16())
+                            }
+                            opt_args.push(ArgRef {
+                                word_idx: (i + 1).to_u16(),
+                                offset: 0,
+                                node_idx: cur_idx,
+                                is_slot: false,
+                                idx: oi,
+                            })
+                            i += 2
+                        }
+                    },
+                }
+            } else {
+                // Cluster form
+                let next_i = i + 1
+                for j in 1..w.len {
+                    let ch = w[j]
+                    let .Some(oi) = find_short_option(body, cur_node, ch) else {
+                        return make_unknown(CODE_UNKNOWN_OPTION, ch, i.to_u16())
+                    }
+                    let opt = cur_node.options[oi]
+                    if opt_bit_is_set(used_lo, used_hi, oi) && !has_flag(opt.flags, OF_REPEATABLE) {
+                        return make_unknown(CODE_REPEATED_OPTION, 0, i.to_u16())
+                    }
+                    set_opt_bit(mut used_lo, mut used_hi, oi)
+                    used_opts.push(UsedOpt { node_idx: cur_idx, opt_idx: oi, word_idx: i.to_u16() })
+                    if opt.mode == MODE_NONE {
+                        continue
+                    }
+                    let rest = w[j + 1..w.len]
+                    if rest.len > 0 {
+                        if opt.mode == MODE_SEPARATE || rest[0] == 0x3D {
+                            return make_unknown(CODE_VALUE_FORM, 0, i.to_u16())
+                        }
+                        let .Some(oa) = opt.arg else {
+                            return make_unknown(CODE_BAD_ARGUMENT, 0, i.to_u16())
+                        }
+                        if !arg_matches(body, rest, oa, cur_node.flags) {
+                            return make_unknown(CODE_BAD_ARGUMENT, 0, i.to_u16())
+                        }
+                        opt_args.push(ArgRef {
+                            word_idx: i.to_u16(),
+                            offset: (j + 1).to_u16(),
+                            node_idx: cur_idx,
+                            is_slot: false,
+                            idx: oi,
+                        })
+                        break
+                    } else {
+                        if opt.mode == MODE_OPTIONAL {
+                            break
+                        } else if opt.mode == MODE_ATTACHED {
+                            return make_unknown(CODE_MISSING_VALUE, 0, i.to_u16())
+                        } else {
+                            if i + 1 == n {
+                                return make_unknown(CODE_MISSING_VALUE, 0, i.to_u16())
+                            }
+                            let v = span_slice(body, stage.words[i + 1])
+                            if v.len >= 2 && v[0] == 0x2D {
+                                return make_unknown(CODE_OPTION_LIKE_VALUE, 0, (i + 1).to_u16())
+                            }
+                            let .Some(oa) = opt.arg else {
+                                return make_unknown(CODE_BAD_ARGUMENT, 0, (i + 1).to_u16())
+                            }
+                            if !arg_matches(body, v, oa, cur_node.flags) {
+                                return make_unknown(CODE_BAD_ARGUMENT, 0, (i + 1).to_u16())
+                            }
+                            opt_args.push(ArgRef {
+                                word_idx: (i + 1).to_u16(),
+                                offset: 0,
+                                node_idx: cur_idx,
+                                is_slot: false,
+                                idx: oi,
+                            })
+                            next_i = i + 2
+                            break
+                        }
+                    }
+                }
+                i = next_i
+            }
+        } else if cur_node.kind == NODE_GROUP {
+            let .Some(sub_idx) = find_sub_node(body, table, cur_idx, w) else {
+                return make_unknown(CODE_UNKNOWN_SUBCOMMAND, 0, i.to_u16())
+            }
+            cur_idx = sub_idx
+            used_lo = 0
+            used_hi = 0
+            chain.push(ChainItem { node_idx: sub_idx, word_idx: i.to_u16() })
+            i += 1
+        } else {
+            ops.push(i.to_u16())
+            i += 1
+        }
+    }
+
+    let leaf = table.nodes[cur_idx]
+    if leaf.kind == NODE_GROUP {
+        return make_unknown(CODE_MISSING_SUBCOMMAND, 0, WORD_NONE)
+    }
+
+    // 4.4 Operands
+    let fills_first = for uo in used_opts {
+        if has_flag(table.nodes[uo.node_idx].options[uo.opt_idx].flags, OF_FILLS_FIRST) {
+            break true
+        }
+    } else {
+        false
+    }
+    let s: u64 = if fills_first { 1 } else { 0 }
+    let k = ops.len()
+    if k + s < leaf.min.to_u64() {
+        return make_unknown(CODE_TOO_FEW_OPERANDS, 0, WORD_NONE)
+    }
+    if k + s > leaf.max.to_u64() {
+        let excess_idx = leaf.max.to_u64() - s
+        return make_unknown(CODE_TOO_MANY_OPERANDS, 0, ops[excess_idx])
+    }
+    let op_args: Vec<ArgRef> = Vec.with_capacity(k)
+    for x in 0..k {
+        let last_slot = leaf.slots.len() - 1
+        let slot_idx = if x + s < last_slot { x + s } else { last_slot }
+        let widx = ops[x]
+        let v = span_slice(body, stage.words[widx.to_u64()])
+        if !arg_matches(body, v, leaf.slots[slot_idx], leaf.flags) {
+            return make_unknown(CODE_BAD_ARGUMENT, 0, widx)
+        }
+        op_args.push(ArgRef {
+            word_idx: widx,
+            offset: 0,
+            node_idx: cur_idx,
+            is_slot: true,
+            idx: slot_idx,
+        })
+    }
+
+    // 4.5 Path candidates (arguments merged in word order)
+    let cands: Vec<Candidate> = []
+    let a_i: u64 = 0
+    let b_i: u64 = 0
+    while a_i < opt_args.len() || b_i < op_args.len() {
+        let pick_opt = if a_i >= opt_args.len() {
+            false
+        } else if b_i >= op_args.len() {
+            true
+        } else {
+            opt_args[a_i].word_idx < op_args[b_i].word_idx
+        }
+        let ar = if pick_opt {
+            let r = opt_args[a_i]
+            a_i += 1
+            r
+        } else {
+            let r = op_args[b_i]
+            b_i += 1
+            r
+        }
+        let ok = if ar.is_slot {
+            collect_arg_candidates(
+                body,
+                stage.words[ar.word_idx.to_u64()],
+                ar.word_idx,
+                ar.offset,
+                table.nodes[ar.node_idx].slots[ar.idx],
+                mut cands,
+            )
+        } else {
+            match table.nodes[ar.node_idx].options[ar.idx].arg {
+                .Some(oa) => collect_arg_candidates(
+                    body,
+                    stage.words[ar.word_idx.to_u64()],
+                    ar.word_idx,
+                    ar.offset,
+                    oa,
+                    mut cands,
+                ),
+                .None => true,
+            }
+        }
+        if !ok {
+            return make_unknown(CODE_CANDIDATE_LIMIT, 0, WORD_NONE)
+        }
+    }
+
+    // 5. Checks on a reading
+    // 5.1 Effect == 3
+    let forbidden_word: Option<u16> = .None
+    let max_effect: u8 = 0
+    let needs_selector = false
+    let has_selector = false
+    let sends = false
+    let recurses = false
+    let follows = false
+
+    for ci in chain {
+        let nd = table.nodes[ci.node_idx]
+        if nd.effect == CLASS_FORBIDDEN {
+            if forbidden_word is .Some(fw) {
+                if ci.word_idx < fw { forbidden_word = .Some(ci.word_idx) }
+            } else {
+                forbidden_word = .Some(ci.word_idx)
+            }
+        } else if nd.effect > max_effect {
+            max_effect = nd.effect
+        }
+        if has_flag(nd.flags, NF_NEEDS_SELECTOR) { needs_selector = true }
+        if has_flag(nd.flags, NF_SENDS) { sends = true }
+        if has_flag(nd.flags, NF_RECURSES) { recurses = true }
+    }
+    for uo in used_opts {
+        let op = table.nodes[uo.node_idx].options[uo.opt_idx]
+        if op.effect == CLASS_FORBIDDEN {
+            if forbidden_word is .Some(fw) {
+                if uo.word_idx < fw { forbidden_word = .Some(uo.word_idx) }
+            } else {
+                forbidden_word = .Some(uo.word_idx)
+            }
+        } else if op.effect > max_effect {
+            max_effect = op.effect
+        }
+        if has_flag(op.flags, OF_SELECTOR) { has_selector = true }
+        if has_flag(op.flags, OF_SENDS) { sends = true }
+        if has_flag(op.flags, OF_RECURSES) { recurses = true }
+        if has_flag(op.flags, OF_FOLLOWS) { follows = true }
+    }
+
+    if forbidden_word is .Some(fw) {
+        return make_forbidden(CODE_FORBIDDEN_EFFECT, fw)
+    }
+    // 5.2 Selector
+    if needs_selector && !has_selector {
+        return make_forbidden(CODE_SELECTOR_MISSING, WORD_NONE)
+    }
+    // 5.3 Sending
+    if pos > 0 && sends {
+        return make_forbidden(CODE_SENDS_AFTER_PIPE, WORD_NONE)
+    }
+    // 5.4 Walks
+    let has_target = for c in cands {
+        if c.is_target {
+            break true
+        }
+    } else {
+        false
+    }
+    if recurses {
+        if !has_target && has_flag(leaf.flags, NF_PIPE_STDIN) && pos > 0 {
+            // passes regardless of FOLLOWS
+        } else if follows {
+            return make_forbidden(CODE_FOLLOWS_LINKS, WORD_NONE)
+        } else if !has_target {
+            return make_forbidden(CODE_NO_TARGET, WORD_NONE)
+        }
+    }
+
+    let paths: Vec<PathOut> = Vec.with_capacity(cands.len())
+    for c in cands {
+        let pflags: u8 = if recurses && c.is_target { PF_RECURSIVE } else { 0 }
+        paths.push(PathOut { word: c.word_idx, offset: c.offset, flags: pflags })
+    }
+    StageEntry {
+        class: max_effect,
+        code: CODE_UNDERSTOOD,
+        detail: 0,
+        word: WORD_NONE,
+        paths,
+    }
+}

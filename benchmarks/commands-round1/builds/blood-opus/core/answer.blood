@@ -1,0 +1,93 @@
+/// The core: from one request body to one response body (sections 5 and 7).
+namespace core
+
+pub const OK: u8 = 0x00
+pub const MALFORMED: u8 = 0x01
+pub const UNKNOWN_OPCODE: u8 = 0x02
+pub const LIMIT_EXCEEDED: u8 = 0x03
+pub const BAD_TABLE: u8 = 0x04
+
+pub const FORBIDDEN: u8 = 3
+pub const UNKNOWN: u8 = 4
+
+/// The response body for a request body, which is never empty.
+pub fn answer(body: [u8]) -> std.bytes.Bytes requires body.len() > 0 {
+    let out = std.bytes.Bytes.new()
+    if body[0] != 0x01 {
+        out.push_byte(UNKNOWN_OPCODE)
+        return out
+    }
+    let .Some(request) = decode(body) else {
+        out.push_byte(MALFORMED)
+        return out
+    }
+    if exceeds_limits(request) {
+        out.push_byte(LIMIT_EXCEEDED)
+        return out
+    }
+    if is_bad(request.table) {
+        out.push_byte(BAD_TABLE)
+        return out
+    }
+    out.push_byte(OK)
+    out.push_u16_be(request.stages.len().to_u16())
+    for pos in 0..request.stages.len() {
+        encode_entry(mut out, judge(request.table, request.stages[pos], pos))
+    }
+    out
+}
+
+/// The entry of the stage with index `pos`. The contract is checked on every answer: rather no
+/// answer than one that breaks it.
+pub fn judge(table: Table, stage: Vec<Vec<u8>>, pos: u64) -> Entry ensures { entry => is_well_formed(entry, stage) } {
+    try {
+        let reading = read(table, stage)?
+        check(reading, pos)?
+        let walks = recurses(reading)
+        let paths = [Path { recursive: walks && path.recursive, ..path } for path in reading.paths]
+        Entry { class: reading.effect, code: 0, detail: 0, word: NO_WORD, paths }
+    } catch {
+        Stop { code, word, detail } => {
+            let class = if code >= FORBIDDEN_EFFECT { FORBIDDEN } else { UNKNOWN }
+            Entry { class, code, detail, word, paths: [] }
+        }
+    }
+}
+
+/// The class and the code belong together. The paths are ascending, inside their words and not
+/// empty, and a stage that is not possible has none.
+fn is_well_formed(entry: Entry, stage: Vec<Vec<u8>>) -> bool {
+    if entry.class >= FORBIDDEN {
+        return entry.paths.len() == 0 && entry.code != 0 && (entry.class == FORBIDDEN) == (entry.code >= FORBIDDEN_EFFECT)
+    }
+    for i in 0..entry.paths.len() {
+        let path = entry.paths[i]
+        if path.word >= stage.len() || path.offset >= stage[path.word].len() { return false }
+        if i > 0 && !path.follows(entry.paths[i - 1]) { return false }
+    }
+    entry.code == 0 && entry.word == NO_WORD && entry.paths.len() <= MAX_CANDIDATES
+}
+
+fn recurses(reading: Reading) -> bool {
+    has(reading.node_flags, NODE_RECURSES) || has(reading.option_flags, OPTION_RECURSES)
+}
+
+/// The checks of section 5, in order.
+fn check(reading: Reading, pos: u64) -> () fails { Stop } {
+    if reading.effect == FORBIDDEN { fail Stop { code: FORBIDDEN_EFFECT, word: reading.effect_word } }
+    if has(reading.node_flags, NEEDS_SELECTOR) && !has(reading.option_flags, SELECTOR) {
+        fail Stop { code: SELECTOR_MISSING, word: NO_WORD }
+    }
+    if pos > 0 && (has(reading.node_flags, NODE_SENDS) || has(reading.option_flags, OPTION_SENDS)) {
+        fail Stop { code: SENDS_AFTER_PIPE, word: NO_WORD }
+    }
+    if !recurses(reading) { return }
+    // A target is a `PATH`, so every target that is not `-` has a marked candidate.
+    let targeted = false
+    for path in reading.paths {
+        if path.recursive { targeted = true }
+    }
+    if !targeted && pos > 0 && has(reading.leaf_flags, PIPE_STDIN) { return }
+    if has(reading.option_flags, FOLLOWS) { fail Stop { code: FOLLOWS_LINKS, word: NO_WORD } }
+    if !targeted { fail Stop { code: NO_TARGET, word: NO_WORD } }
+}

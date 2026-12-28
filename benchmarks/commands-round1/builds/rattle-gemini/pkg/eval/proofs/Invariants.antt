@@ -1,0 +1,303 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, None, Some, [], bit_and, cond, drop, eqb, false, length, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.wire.types use Node, PathEntry, StageEntry
+from Rattle.wire.specs use PathsBounded, ValidStage, eq_bytes
+from Rattle.eval.types use ArgRef, Cand, ChainNode, UsedOpt
+from Rattle.eval.specs use
+    CandsInBounds, ContainsByte, IsTargetArg, LastSlashAt, NoSlash, PathsInBounds, SortedCands,
+    SortedPaths, StagePromises, StrictlyAscArgs, ValidArgRef, ValidChain, ValidUsedOpts,
+    WalkMatches, all_cands_spec, all_pred, any_bytes, arg_cands_spec, find_url_sep_from,
+    is_digit_b, is_host_b, is_single_dash_b, is_url_b, lower_ascii, lower_prefix, mark_paths_spec,
+    sep_cands_from
+from Rattle.eval.specs.P4 use
+    find_first_eq_from, find_last_slash_from, find_node_by_path, find_opt_by_name, has_target_spec,
+    merge_args_fuel, merge_args_spec, ops_check_spec, parse_cluster_from, rec_node_state,
+    rep_false, verb_dir_matches_b, walk_fuel
+from native.List use get_elem?
+from Rattle.eval.crate.given use
+    arg_fits-given, collect_arg_cands-given, contains_byte-given, eval_stage-given,
+    find_first_eq-given, find_last_slash-given, find_long_opt-given, find_short_opt-given,
+    find_sub_node-given, find_verb_node-given, merge_args-given, parse_cluster_option-given,
+    path_matches_sub-given, process_request-given, reset_used-given, scheme_eq_lower-given,
+    verb_dir_matches-given
+
+abbrev pub scheme_eq_lower {𝓁} : scheme_eq_lower-given {𝓁, _}
+scheme_eq_lower = record {
+  loop-i = λ now.
+    (now.i ≤ now.len)
+    × ((k : ℕ) (b1 b2 : ℕ) → k < now.i →
+        get_elem? now.v.now k ≡ Some b1 → get_elem? now.word.now k ≡ Some b2 →
+        lower_ascii b1 ≡ b2);
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub arg_fits {𝓁} : arg_fits-given {𝓁, _}
+arg_fits = record {
+  num_loop = λ now.
+    (now.start ≤ now.i)
+    × (now.i ≤ length now.v.now)
+    × (all_pred is_digit_b (drop now.i now.v.now) ≡ all_pred is_digit_b (drop now.start now.v.now));
+  num_loop-measure = λ now. length now.v - now.i;
+  word_loop = λ now.
+    (now.i ≤ length now.arg.now.words)
+    × (any_bytes now.v.now (drop now.i now.arg.now.words) ≡ any_bytes now.v.now now.arg.now.words);
+  word_loop-measure = λ now. length now.arg.words - now.i;
+  host_loop = λ now.
+    (now.i ≤ length now.v.now)
+    × (all_pred is_host_b (drop now.i now.v.now) ≡ all_pred is_host_b now.v.now);
+  host_loop-measure = λ now. length now.v - now.i;
+  url_bytes = λ now.
+    (now.i ≤ length now.v.now)
+    × (all_pred is_url_b (drop now.i now.v.now) ≡ all_pred is_url_b now.v.now);
+  url_bytes-measure = λ now. length now.v - now.i;
+  url_sep = λ now.
+    (now.j ≤ length now.v.now)
+    × (now.sep ≤ length now.v.now)
+    × (((now.sep ≡ length now.v.now)
+        × (find_url_sep_from (drop now.j now.v.now) now.j ≡ find_url_sep_from now.v.now 0))
+       ⊎ ((now.sep < length now.v.now) × (now.sep ≡ find_url_sep_from now.v.now 0)));
+  url_sep-measure = λ now. (length now.v - now.j) + cond (eqb now.sep (length now.v)) 1 0;
+  url_scheme = λ now.
+    (now.wi ≤ length now.arg.now.words)
+    × (any_bytes (lower_prefix now.v.now now.sep) (drop now.wi now.arg.now.words)
+       ≡ any_bytes (lower_prefix now.v.now now.sep) now.arg.now.words);
+  url_scheme-measure = λ now. length now.arg.words - now.wi;
+}
+
+abbrev pub find_last_slash {𝓁} : find_last_slash-given {𝓁, _}
+find_last_slash = record {
+  loop-i = λ now.
+    (now.i ≤ length now.w.now)
+    × (elim now.found [
+         | Some s ↦ (s < now.i) × (get_elem? now.w.now s ≡ Some 47)
+             × ((k : ℕ) → s < k → k < now.i → get_elem? now.w.now k ≢ Some 47)
+         | None ↦ (k : ℕ) → k < now.i → get_elem? now.w.now k ≢ Some 47
+       ])
+    × (find_last_slash_from (drop now.i now.w.now) now.i now.found ≡ find_last_slash_from now.w.now 0 None);
+  loop-i-measure = λ now. length now.w - now.i;
+}
+
+abbrev pub find_first_eq {𝓁} : find_first_eq-given {𝓁, _}
+find_first_eq = record {
+  loop-i = λ now.
+    (now.i ≤ length now.w.now)
+    × (find_first_eq_from (drop now.i now.w.now) now.i ≡ find_first_eq_from now.w.now 0);
+  loop-i-measure = λ now. length now.w - now.i;
+}
+
+abbrev pub verb_dir_matches {𝓁} : verb_dir_matches-given {𝓁, _}
+verb_dir_matches = record {
+  loop-i = λ now.
+    (now.i ≤ length now.verb_dirs.now)
+    × (verb_dir_matches_b now.w.now now.slash (drop now.i now.verb_dirs.now)
+       ≡ verb_dir_matches_b now.w.now now.slash now.verb_dirs.now);
+  loop-i-measure = λ now. length now.verb_dirs - now.i;
+}
+
+abbrev pub find_verb_node {𝓁} : find_verb_node-given {𝓁, _}
+find_verb_node = record {
+  loop-i = λ now.
+    (now.i ≤ length now.table.now.nodes)
+    × (find_node_by_path (drop now.i now.table.now.nodes) (now.name.now ∷ []) now.i
+       ≡ find_node_by_path now.table.now.nodes (now.name.now ∷ []) 0);
+  loop-i-measure = λ now. length now.table.nodes - now.i;
+}
+
+abbrev pub path_matches_sub {𝓁} : path_matches_sub-given {𝓁, _}
+path_matches_sub = record {
+  loop-i = λ now.
+    (now.i ≤ length now.parent.now)
+    × ((k : ℕ) → k < now.i → get_elem? now.candidate.now k ≡ get_elem? now.parent.now k);
+  loop-i-measure = λ now. length now.parent - now.i;
+}
+
+abbrev pub find_sub_node {𝓁} : find_sub_node-given {𝓁, _}
+find_sub_node = record {
+  loop-i = λ now.
+    (now.i ≤ length now.table.now.nodes)
+    × ((p : Node) → get_elem? now.table.now.nodes now.parent_idx ≡ Some p →
+        find_node_by_path (drop now.i now.table.now.nodes) (p.path ++ (now.sub.now ∷ [])) now.i
+        ≡ find_node_by_path now.table.now.nodes (p.path ++ (now.sub.now ∷ [])) 0);
+  loop-i-measure = λ now. length now.table.nodes - now.i;
+}
+
+abbrev pub find_long_opt {𝓁} : find_long_opt-given {𝓁, _}
+find_long_opt = record {
+  loop-i = λ now.
+    (now.i ≤ length now.opts.now)
+    × (find_opt_by_name (drop now.i now.opts.now) now.name.now now.i
+       ≡ find_opt_by_name now.opts.now now.name.now 0);
+  loop-i-measure = λ now. length now.opts - now.i;
+}
+
+abbrev pub find_short_opt {𝓁} : find_short_opt-given {𝓁, _}
+find_short_opt = record {
+  loop-i = λ now.
+    (now.i ≤ length now.opts.now)
+    × (find_opt_by_name (drop now.i now.opts.now) (45 ∷ now.ch ∷ []) now.i
+       ≡ find_opt_by_name now.opts.now (45 ∷ now.ch ∷ []) 0);
+  loop-i-measure = λ now. length now.opts - now.i;
+}
+
+abbrev pub reset_used {𝓁} : reset_used-given {𝓁, _}
+reset_used = record {
+  loop-i = λ now. (now.i ≤ now.count) × (length now.out ≡ now.i) × (now.out ≡ rep_false now.i);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub parse_cluster_option {𝓁} : parse_cluster_option-given {𝓁, _}
+parse_cluster_option = record {
+  cluster = λ now.
+    (1 ≤ now.j)
+    × (now.j ≤ length now.w.now)
+    × (length now.used.old ≡ length now.node.now.options)
+    × WalkMatches now.table.now now.st.old now.chain.now now.used_opts.old
+    × ValidUsedOpts now.table.now now.words.now now.used_opts.old
+    × (now.opt_args.old ≡ now.args.opt_args.old)
+    × ((k : ℕ) (uo : UsedOpt) → get_elem? now.args.used_opts.old k ≡ Some uo →
+        get_elem? now.used_opts.old k ≡ Some uo)
+    × (1 < now.j → (ui : ℕ) × (uo : UsedOpt) × (get_elem? now.used_opts.old ui ≡ Some uo)
+        × (uo.word_idx ≡ now.i));
+  cluster-measure = λ now. length now.w - now.j;
+}
+
+abbrev pub contains_byte {𝓁} : contains_byte-given {𝓁, _}
+contains_byte = record {
+  loop-i = λ now.
+    (now.i ≤ length now.seps.now)
+    × (ContainsByte (drop now.i now.seps.now) now.b ≡ ContainsByte now.seps.now now.b);
+  loop-i-measure = λ now. length now.seps - now.i;
+}
+
+abbrev pub collect_arg_cands {𝓁} : collect_arg_cands-given {𝓁, _}
+collect_arg_cands = record {
+  loop-i = λ now.
+    (now.i ≤ length now.v.now)
+    × (length now.cands.old ≤ 64)
+    × SortedCands now.cands.old
+    × CandsInBounds now.words.now now.cands.old
+    × ((k : ℕ) (c : Cand) → get_elem? now.cands.old k ≡ Some c →
+        (c.word < now.word_idx) ⊎ ((c.word ≡ now.word_idx) × (c.offset ≤ now.base_offset + now.i)))
+    × ((k : ℕ) (c : Cand) → get_elem? now.args.cands.old k ≡ Some c → get_elem? now.cands.old k ≡ Some c)
+    × ((bit_and now.arg.now.flags 1 ≢ 0) → (is_single_dash_b now.v.now ≡ false) →
+        (now.has_target.old ≡ true)
+        × (ci : ℕ) × (c : Cand) × (get_elem? now.cands.old ci ≡ Some c)
+        × (c.word ≡ now.word_idx) × (c.offset ≡ now.base_offset) × (c.is_target_first ≡ true))
+    × (now.args.has_target.old ≡ true → now.has_target.old ≡ true)
+    × (now.has_target.old ≡ true →
+        (now.args.has_target.old ≡ true)
+        ⊎ ((bit_and now.arg.now.flags 1 ≢ 0) × (is_single_dash_b now.v.now ≡ false)))
+    × (now.cands.old ++ sep_cands_from (drop now.i now.v.now) now.arg.now.seps now.word_idx now.base_offset now.i
+       ≡ now.args.cands.old ++ arg_cands_spec now.v.now now.arg.now now.word_idx now.base_offset);
+  loop-i-measure = λ now. length now.v - now.i;
+}
+
+abbrev pub merge_args {𝓁} : merge_args-given {𝓁, _}
+merge_args = record {
+  loop-a = λ now.
+    (now.a ≤ length now.opt_args.now)
+    × (now.b ≤ length now.op_args.now)
+    × StrictlyAscArgs now.out
+    × ((k : ℕ) (ar : ArgRef) → get_elem? now.out k ≡ Some ar →
+        (((i : ℕ) × (get_elem? now.opt_args.now i ≡ Some ar))
+         ⊎ ((j : ℕ) × (get_elem? now.op_args.now j ≡ Some ar)))
+        × ((ao : ArgRef) → get_elem? now.opt_args.now now.a ≡ Some ao → ar.word_idx < ao.word_idx)
+        × ((ap : ArgRef) → get_elem? now.op_args.now now.b ≡ Some ap → ar.word_idx < ap.word_idx))
+    × ((i : ℕ) (ar : ArgRef) → i < now.a → get_elem? now.opt_args.now i ≡ Some ar →
+        (k : ℕ) × (get_elem? now.out k ≡ Some ar))
+    × ((j : ℕ) (ar : ArgRef) → j < now.b → get_elem? now.op_args.now j ≡ Some ar →
+        (k : ℕ) × (get_elem? now.out k ≡ Some ar))
+    × (now.out ++ merge_args_fuel ((length now.opt_args.now - now.a) + (length now.op_args.now - now.b))
+         (drop now.a now.opt_args.now) (drop now.b now.op_args.now)
+       ≡ merge_args_spec now.opt_args.now now.op_args.now);
+  loop-a-measure = λ now. (length now.opt_args - now.a) + (length now.op_args - now.b);
+}
+
+abbrev pub eval_stage {𝓁} : eval_stage-given {𝓁, _}
+eval_stage = record {
+  walk = λ now.
+    (now.i ≤ now.n)
+    × (now.node_idx < length now.table.now.nodes)
+    × ((nd : Node) → get_elem? now.table.now.nodes now.node_idx ≡ Some nd → length now.used ≡ length nd.options)
+    × ValidChain now.table.now now.words.now now.chain
+    × ValidUsedOpts now.table.now now.words.now now.used_opts
+    × WalkMatches now.table.now now.st now.chain now.used_opts
+    × StrictlyAscArgs now.opt_args
+    × ((k : ℕ) (ar : ArgRef) → get_elem? now.opt_args k ≡ Some ar →
+        ValidArgRef now.table.now now.words.now ar × (ar.word_idx < now.i))
+    × ((p q : ℕ) (wp wq : ℕ) → p < q →
+        get_elem? now.ops p ≡ Some wp → get_elem? now.ops q ≡ Some wq → wp < wq)
+    × ((p : ℕ) (wp : ℕ) → get_elem? now.ops p ≡ Some wp → wp < now.i)
+    × ((k p : ℕ) (ar : ArgRef) (wp : ℕ) →
+        get_elem? now.opt_args k ≡ Some ar → get_elem? now.ops p ≡ Some wp → ar.word_idx ≢ wp)
+    × ((cn : ChainNode) → get_elem? now.chain (length now.chain - 1) ≡ Some cn → cn.node_idx ≡ now.node_idx)
+    × (now.ended ≡ true →
+        (now.dd_word < now.i)
+        × (get_elem? now.words.now now.dd_word ≡ Some (45 ∷ 45 ∷ []))
+        × ((nd : Node) → get_elem? now.table.now.nodes now.node_idx ≡ Some nd →
+            (nd.kind ≡ 0) × (bit_and nd.flags 1 ≢ 0)))
+    × ((wi : ℕ) → wi < now.i →
+        ((ci : ℕ) × (cn : ChainNode) × (get_elem? now.chain ci ≡ Some cn) × (cn.word_idx ≡ wi))
+        ⊎ ((ui : ℕ) × (uo : UsedOpt) × (get_elem? now.used_opts ui ≡ Some uo) × (uo.word_idx ≡ wi))
+        ⊎ ((ai : ℕ) × (ar : ArgRef) × (get_elem? now.opt_args ai ≡ Some ar) × (ar.word_idx ≡ wi))
+        ⊎ ((pi : ℕ) × (get_elem? now.ops pi ≡ Some wi))
+        ⊎ ((wi ≡ now.dd_word) × (now.ended ≡ true)));
+  walk-measure = λ now. now.n - now.i;
+  ops_check = λ now.
+    (now.x ≤ now.k)
+    × (length now.op_args ≡ now.x)
+    × StrictlyAscArgs now.op_args
+    × ((j : ℕ) (ar : ArgRef) → get_elem? now.op_args j ≡ Some ar →
+        ValidArgRef now.table.now now.words.now ar
+        × (get_elem? now.ops j ≡ Some ar.word_idx))
+    × ((j : ℕ) (wi : ℕ) → j < now.x → get_elem? now.ops j ≡ Some wi →
+        (ar : ArgRef) × (get_elem? now.op_args j ≡ Some ar) × (ar.word_idx ≡ wi));
+  ops_check-measure = λ now. now.k - now.x;
+  cands_loop = λ now.
+    (now.ai ≤ length now.all_args)
+    × (length now.cands ≤ 64)
+    × SortedCands now.cands
+    × CandsInBounds now.words.now now.cands
+    × ((k : ℕ) (c : Cand) → get_elem? now.cands k ≡ Some c →
+        (ar : ArgRef) → get_elem? now.all_args now.ai ≡ Some ar → c.word < ar.word_idx)
+    × ((j : ℕ) (ar : ArgRef) → j < now.ai →
+        get_elem? now.all_args j ≡ Some ar → IsTargetArg now.table.now now.words.now ar →
+        (now.has_target ≡ true)
+        × (ci : ℕ) × (c : Cand) × (get_elem? now.cands ci ≡ Some c)
+        × (c.word ≡ ar.word_idx) × (c.offset ≡ ar.offset) × (c.is_target_first ≡ true))
+    × (now.has_target ≡ true →
+        (j : ℕ) × (ar : ArgRef) × (j < now.ai) × (get_elem? now.all_args j ≡ Some ar)
+        × IsTargetArg now.table.now now.words.now ar)
+    × (now.cands ++ all_cands_spec now.table.now now.words.now (drop now.ai now.all_args)
+       ≡ all_cands_spec now.table.now now.words.now now.all_args);
+  cands_loop-measure = λ now. length now.all_args - now.ai;
+  paths_loop = λ now.
+    (now.ci ≤ length now.cands)
+    × (length now.paths ≡ now.ci)
+    × ((k : ℕ) (c : Cand) (p : PathEntry) → k < now.ci →
+        get_elem? now.cands k ≡ Some c → get_elem? now.paths k ≡ Some p →
+        (p.word ≡ c.word) × (p.offset ≡ c.offset)
+        × (p.flags ≡ cond (now.st.any_recurses) (cond c.is_target_first 1 0) 0))
+    × (now.paths ++ mark_paths_spec now.st.any_recurses (drop now.ci now.cands)
+       ≡ mark_paths_spec now.st.any_recurses now.cands);
+  paths_loop-measure = λ now. length now.cands - now.ci;
+}
+
+abbrev pub process_request {𝓁} : process_request-given {𝓁, _}
+process_request = record {
+  loop-pos = λ now.
+    (now.pos ≤ length now.req.stages)
+    × (length now.entries ≡ now.pos)
+    × PathsBounded now.entries
+    × ((p : ℕ) (st : List (List ℕ)) (e : StageEntry) →
+        p < now.pos →
+        get_elem? now.req.stages p ≡ Some st →
+        get_elem? now.entries p ≡ Some e →
+        ValidStage st × StagePromises now.req.table st p e);
+  loop-pos-measure = λ now. length now.req.stages - now.pos;
+}

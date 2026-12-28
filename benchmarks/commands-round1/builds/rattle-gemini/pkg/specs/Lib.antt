@@ -1,0 +1,107 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.eval.specs use CoreResponse
+from Rattle.std.specs.System.Io use Exchange, Own, all_calls, bytes_in, bytes_out, is_transfer
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], foldl, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub from Rattle.std.specs.System.Io use Own, all_calls
+
+abbrev pub gave_zero : Exchange → Bool
+gave_zero it = elim it.result [ pos count ↦ eqb count 0 | negsuc _ ↦ false ]
+
+-- Only read(0, ...) and write(1, ...) syscalls are ever made (Section 7.1).
+abbrev pub OnlyTransfers : List Exchange → Type 0
+OnlyTransfers calls = all (λ it. is_transfer "read" 0 it || is_transfer "write" 1 it) calls ≡ true
+
+-- No syscall returned an error.
+abbrev pub NoneFailed : List Exchange → Type 0
+NoneFailed calls = all (λ it. elim it.result [ pos _ ↦ true | negsuc _ ↦ false ]) calls ≡ true
+
+-- The most recent read on fd 0 returned 0 (EOF).
+abbrev pub ReadAll : List Exchange → Type 0
+ReadAll calls =
+    foldl (λ ended it. cond (is_transfer "read" 0 it) (gave_zero it) ended) false calls ≡ true
+
+-- All syscalls succeeded so far, only fd 0/1 were used, and exact bytes moved.
+pub record Moved (calls : List Exchange) (input output : List ℕ) : Type 0 where
+  pub only : OnlyTransfers calls
+  pub well : NoneFailed calls
+  pub read : bytes_in 0 calls ≡ input
+  pub wrote : bytes_out 1 calls ≡ output
+
+-- Big-endian 32-bit framing helpers (Section 7.1).
+abbrev pub be32 : ℕ → List ℕ
+be32 n =
+    (n / 16777216) ∷ ((n / 65536) % 256) ∷ ((n / 256) % 256) ∷ (n % 256) ∷ []
+
+abbrev pub decode_be32 : List ℕ → ℕ
+decode_be32 (b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) = b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+decode_be32 _ = 0
+
+-- Inductive relation of complete request/response frames (W1, W4, W5).
+pub data FramedStream : List ℕ → List ℕ → Type 0 where
+  empty-stream : FramedStream [] []
+  step-stream :
+    {in_prev out_prev : List ℕ} →
+    FramedStream in_prev out_prev →
+    (hdr body resp : List ℕ) →
+    (length hdr ≡ 4) →
+    (decode_be32 hdr ≡ length body) →
+    (1 ≤ length body) →
+    (length body ≤ 262144) →
+    CoreResponse body resp →
+    FramedStream (in_prev ++ hdr ++ body) (out_prev ++ be32 (length resp) ++ resp)
+
+-- What follows the last complete frame when exiting with status 2 (W3).
+abbrev pub BadFrameTail : List Exchange → List ℕ → Type 0
+BadFrameTail calls in_done =
+    -- (a) EOF inside the 4-byte length header (1..3 bytes read)
+    (ReadAll calls × (tail : List ℕ) × (1 ≤ length tail) × (length tail < 4)
+      × (bytes_in 0 calls ≡ in_done ++ tail))
+    -- (b) Invalid length (0 or > 262144)
+    ⊎ ((hdr : List ℕ) × (length hdr ≡ 4)
+        × ((decode_be32 hdr ≡ 0) ⊎ (262144 < decode_be32 hdr))
+        × (bytes_in 0 calls ≡ in_done ++ hdr))
+    -- (c) EOF inside the frame body (fewer than length bytes read)
+    ⊎ (ReadAll calls × (hdr tail : List ℕ) × (length hdr ≡ 4)
+        × (1 ≤ decode_be32 hdr) × (decode_be32 hdr ≤ 262144)
+        × (length tail < decode_be32 hdr)
+        × (bytes_in 0 calls ≡ in_done ++ hdr ++ tail))
+
+-- Safety invariant at every point in the syscall trace (W1, W4, W5):
+-- Only read(0) and write(1) are ever invoked, and every complete frame's response
+-- is fully written in order before reading the next frame.
+abbrev pub OnCourse : List Exchange → Type 0
+OnCourse calls =
+    OnlyTransfers calls
+    × (in_done out_done : List ℕ)
+    × FramedStream in_done out_done
+    × ( -- Reading next frame header/body: output is exactly out_done
+        ((bytes_out 1 calls ≡ out_done) × (extra : List ℕ) × (bytes_in 0 calls ≡ in_done ++ extra))
+        -- Writing current complete frame's response: input is in_done ++ hdr ++ body
+        ⊎ ((hdr body resp rest : List ℕ)
+            × (length hdr ≡ 4)
+            × (decode_be32 hdr ≡ length body)
+            × (1 ≤ length body) × (length body ≤ 262144)
+            × CoreResponse body resp
+            × (bytes_in 0 calls ≡ in_done ++ hdr ++ body)
+            × (bytes_out 1 calls ++ rest ≡ out_done ++ be32 (length resp) ++ resp)))
+
+-- End-of-process postcondition (W1, W2, W3, W4, W5):
+-- If no syscall failed:
+--   - exit 0 iff clean EOF between frames with all complete frames answered in order (W2, W4, W5);
+--   - exit 2 iff bad length or truncated frame at EOF, with no response for that frame (W3).
+-- If a syscall failed: exit 1.
+abbrev pub Exits : ℕ → List Exchange → Type 0
+Exits status calls =
+    (NoneFailed calls →
+      ((status ≡ 0) × ReadAll calls × FramedStream (bytes_in 0 calls) (bytes_out 1 calls))
+      ⊎ ((status ≡ 2) × (in_done : List ℕ) × FramedStream in_done (bytes_out 1 calls)
+          × BadFrameTail calls in_done))
+    × (¬ NoneFailed calls → status ≡ 1)

@@ -1,0 +1,374 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod Events
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+pub from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.commands.specs use
+    BadFrameTail, Exits, FramedStream, Moved, NoneFailed, OnCourse, OnlyTransfers, ReadAll, be32,
+    decode_be32, empty-stream, step-stream
+from Rattle.commands.crate.proofs.Events use
+    any_read, any_write, failed, found_end, read_more, take_more, wrote_more
+from Rattle.commands.crate.needs use
+    main-frames-init-goal, main-frames-preserved-goal, main-returns-in-BodyIoErr-goal,
+    main-returns-in-BodyTruncated-goal, main-returns-in-HdrEof-goal,
+    main-returns-in-HdrIoErr-goal, main-returns-in-HdrTruncated-goal,
+    main-returns-then-frame_len-gt262144-goal, main-returns-then-not-write_all_fd-goal,
+    read_body-body-init-goal, read_body-body-preserved-goal, read_body-read-count-always-goal,
+    read_body-returns-else-read-goal, read_body-returns-goal,
+    read_body-returns-then-count-eq0-goal, read_header-hdr-init-goal,
+    read_header-hdr-preserved-goal, read_header-read-count-always-goal,
+    read_header-returns-else-read-goal, read_header-returns-then-count-eq0-goal,
+    read_header-returns-then-filled-eq0-goal, write_all_fd-returns-else-write-goal,
+    write_all_fd-returns-goal, write_all_fd-wr-preserved-goal,
+    write_all_fd-write-written-always-goal
+from Rattle.std.specs.Lemmas.Claims use only_own
+from Rattle.std.specs.Lemmas.Io use
+    read_adds_input, read_adds_no_output, take-drop, take_front, write_adds_no_input,
+    write_adds_output
+from Rattle.std.specs.System.Io use bytes_in, bytes_out, bytes_read, count_of, decode
+from Rattle.std.types use io-Errno
+from RattleGenerated.Prelude use Err, List, Ok, Result, [], inl, inr, length, ◌++◌, ◌∷◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop, lengths, take
+from std.List use append-nil, append_assoc
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+abbrev as_result : ℤ → Result ℕ io-Errno
+as_result = decode Ok λ code. Err (record { field-0 = code })
+
+was_count : (answer : ℤ) (count : ℕ) → as_result answer ≡ Ok count → answer ≡ pos count
+was_count (pos _) _ is = cc
+was_count (negsuc _) _ is = absurd cc
+
+was_error :
+    (answer : ℤ) (it : io-Errno) → as_result answer ≡ Err it → (code : ℕ) × (answer ≡ negsuc code)
+was_error (pos _) _ is = absurd cc
+was_error (negsuc code) _ _ = (code, refl)
+
+take_full : {A : Type 0} (xs : List A) → take (length xs) xs ≡ xs
+take_full [] = refl
+take_full (_ ∷ xs) = rw (take_full xs) refl
+
+-- 1. read_header
+pub read_header-hdr-init {𝓁} : read_header-hdr-init-goal {𝓁}
+read_header-hdr-init known =
+    let m = known.requires.io.0 in
+    (omega, known.requires.plain,
+     record {
+       only = m.only;
+       well = m.well;
+       read = m.read ∙ sym (append-nil (bytes_in 0 known.io.old));
+       wrote = m.wrote;
+     })
+
+pub read_header-read-count-always {𝓁} : read_header-read-count-always-goal {𝓁}
+read_header-read-count-always known =
+    let was = known.hdr.invariant.2 in
+    own_steps λ _ it.
+      (any_read was it,
+       bytes_in 0 known.io.old, bytes_out 1 known.io.old,
+       known.requires.io.1,
+       inl (read_adds_no_output it 1 ∙ append-nil _ ∙ was.wrote,
+            take known.hdr.filled known.hdr.buf ++ bytes_read it.call,
+            read_adds_input it ∙ grind (was.read, append_assoc)))
+
+pub read_header-returns-else-read {𝓁} : read_header-returns-else-read-goal {𝓁}
+read_header-returns-else-read known =
+    let (it, _, is) = known.read-count.ensures.io in
+    record {
+      plain = grind;
+      io = failed it.call it.is_next (was_error it.call.result _ (sym is ∙ known.in-Err.is));
+    }
+
+pub read_header-returns-then-filled-eq0 {𝓁} : read_header-returns-then-filled-eq0-goal {𝓁}
+read_header-returns-then-filled-eq0 known =
+    let now = known.hdr in
+    let (it, starts, is) = known.read-count.ensures.io in
+    let none = was_count it.call.result 0 cc in
+    let m0 = read_more now.invariant.2 it 0 known.borrow.new none starts in
+    let hread : bytes_in 0 known.read-count.io ≡ bytes_in 0 known.io.old =
+      grind (m0.read, append-nil, now.invariant.0) in
+    record {
+      plain = grind;
+      io = (record { only = m0.only; well = m0.well; read = hread; wrote = m0.wrote },
+            found_end now.invariant.2 it none);
+    }
+
+pub read_header-returns-then-count-eq0 {𝓁} : read_header-returns-then-count-eq0-goal {𝓁}
+read_header-returns-then-count-eq0 known =
+    let now = known.hdr in
+    let (it, starts, is) = known.read-count.ensures.io in
+    let none = was_count it.call.result 0 cc in
+    let m0 = read_more now.invariant.2 it 0 known.borrow.new none starts in
+    let tail = take now.filled now.buf in
+    let hread : bytes_in 0 known.read-count.io ≡ bytes_in 0 known.io.old ++ tail =
+      m0.read ∙ append-nil _ in
+    record {
+      plain = grind;
+      io = (record { only = m0.only; well = m0.well; read = refl; wrote = m0.wrote },
+            found_end now.invariant.2 it none,
+            tail, grind (lengths, now.invariant.1), grind (lengths, now.invariant.1), hread);
+    }
+
+pub read_header-hdr-preserved {𝓁} : read_header-hdr-preserved-goal {𝓁}
+read_header-hdr-preserved known =
+    let now = known.hdr in
+    let count = known.in-Ok.field-0 in
+    let (it, starts, is) = known.read-count.ensures.io in
+    let m0 = read_more now.invariant.2 it count known.borrow.new (was_count it.call.result count cc) starts in
+    let more : take known.filled.result known.borrow-index.new
+        ≡ take now.filled now.buf ++ take count known.borrow.new =
+      grind (take_more (take now.filled now.buf) known.borrow.new count, lengths, take-drop) in
+    (grind lengths, grind lengths,
+     record {
+       only = m0.only;
+       well = m0.well;
+       read = grind (m0.read, more, append_assoc);
+       wrote = m0.wrote;
+     })
+
+-- 2. read_body
+pub read_body-body-init {𝓁} : read_body-body-init-goal {𝓁}
+read_body-body-init known =
+    let (_, _, mov, _, _, _) = known.requires.io in
+    (omega, grind,
+     record {
+       only = mov.only;
+       well = mov.well;
+       read = sym (append-nil (bytes_in 0 known.io.old));
+       wrote = refl;
+     })
+
+pub read_body-read-count-always {𝓁} : read_body-read-count-always-goal {𝓁}
+read_body-read-count-always known =
+    let (in_done, hdr, mov, fs, _, _) = known.requires.io in
+    let was = known.body.invariant.2 in
+    own_steps λ _ it.
+      (any_read was it,
+       in_done, bytes_out 1 known.io.old,
+       fs,
+       inl (read_adds_no_output it 1 ∙ append-nil _ ∙ was.wrote,
+            hdr ++ take known.body.filled known.body.buf ++ bytes_read it.call,
+            read_adds_input it ∙ grind (was.read, mov.read, append_assoc)))
+
+pub read_body-returns-else-read {𝓁} : read_body-returns-else-read-goal {𝓁}
+read_body-returns-else-read known =
+    let (it, _, is) = known.read-count.ensures.io in
+    record {
+      plain = grind;
+      io = failed it.call it.is_next (was_error it.call.result _ (sym is ∙ known.in-Err.is));
+    }
+
+pub read_body-returns-then-count-eq0 {𝓁} : read_body-returns-then-count-eq0-goal {𝓁}
+read_body-returns-then-count-eq0 known =
+    let now = known.body in
+    let (it, starts, is) = known.read-count.ensures.io in
+    let none = was_count it.call.result 0 cc in
+    let m0 = read_more now.invariant.2 it 0 known.borrow.new none starts in
+    let tail = take now.filled now.buf in
+    let hread : bytes_in 0 known.read-count.io ≡ bytes_in 0 known.io.old ++ tail =
+      m0.read ∙ append-nil _ in
+    record {
+      plain = grind;
+      io = (record { only = m0.only; well = m0.well; read = refl; wrote = m0.wrote },
+            found_end now.invariant.2 it none,
+            tail, grind (lengths, now.invariant.1), hread);
+    }
+
+pub read_body-body-preserved {𝓁} : read_body-body-preserved-goal {𝓁}
+read_body-body-preserved known =
+    let now = known.body in
+    let count = known.in-Ok.field-0 in
+    let (it, starts, is) = known.read-count.ensures.io in
+    let m0 = read_more now.invariant.2 it count known.borrow.new (was_count it.call.result count cc) starts in
+    let more : take known.filled.result known.borrow-index.new
+        ≡ take now.filled now.buf ++ take count known.borrow.new =
+      grind (take_more (take now.filled now.buf) known.borrow.new count, lengths, take-drop) in
+    (grind lengths, grind lengths,
+     record {
+       only = m0.only;
+       well = m0.well;
+       read = grind (m0.read, more, append_assoc);
+       wrote = m0.wrote;
+     })
+
+pub read_body-returns {𝓁} : read_body-returns-goal {𝓁}
+read_body-returns known =
+    let now = known.body in
+    let hfill : now.filled ≡ length now.buf = grind in
+    let hfull : take now.filled now.buf ≡ now.buf =
+      rw hfill (take_full now.buf) in
+    record {
+      plain = grind;
+      io = record {
+        only = now.invariant.2.only;
+        well = now.invariant.2.well;
+        read = grind (now.invariant.2.read, hfull);
+        wrote = now.invariant.2.wrote;
+      };
+    }
+
+-- 3. write_all_fd
+pub write_all_fd-write-written-always {𝓁} : write_all_fd-write-written-always-goal {𝓁}
+write_all_fd-write-written-always known =
+    let (in_done, out_done, hdr, body, resp, mov0, fs, hhdr, hdec, hlo, hhi, hresp, hbytes) = known.requires.io in
+    let (moved, all) = known.wr.invariant in
+    own_steps λ _ it.
+      (any_write moved it,
+       in_done, out_done,
+       fs,
+       inr (hdr, body, resp, drop (count_of it.call) known.wr.bytes.now,
+            hhdr, hdec, hlo, hhi, hresp,
+            write_adds_no_input it 0 ∙ append-nil _ ∙ moved.read ∙ mov0.read,
+            grind (write_adds_output it, append_assoc, take-drop, all, mov0.wrote, hbytes)))
+
+pub write_all_fd-returns-else-write {𝓁} : write_all_fd-returns-else-write-goal {𝓁}
+write_all_fd-returns-else-write known =
+    let (it, is) = known.write-written.ensures.io in
+    record {
+      plain = tt;
+      io = failed it.call it.is_next (was_error it.call.result _ (sym is ∙ known.in-Err.is));
+    }
+
+pub write_all_fd-wr-preserved {𝓁} : write_all_fd-wr-preserved-goal {𝓁}
+write_all_fd-wr-preserved known =
+    let (moved, all) = known.wr.invariant in
+    let (it, is) = known.write-written.ensures.io in
+    let count = known.in-Ok.field-0 in
+    let m1 = wrote_more moved it count (was_count it.call.result count cc) in
+    (record { only = m1.only; well = m1.well; read = m1.read; wrote = refl },
+     grind (m1.wrote, append_assoc, take-drop, all))
+
+pub write_all_fd-returns {𝓁} : write_all_fd-returns-goal {𝓁}
+write_all_fd-returns known =
+    let (moved, all) = known.wr.invariant in
+    record {
+      plain = tt;
+      io = record {
+        only = moved.only;
+        well = moved.well;
+        read = moved.read;
+        wrote = sym (append-nil _) ∙ grind all;
+      };
+    }
+
+-- 4. main
+pub main-frames-init {𝓁} : main-frames-init-goal {𝓁}
+main-frames-init known =
+    (grind lengths, grind lengths,
+     record { only = refl; well = refl; read = refl; wrote = refl },
+     empty-stream)
+
+pub main-returns-in-HdrEof {𝓁} : main-returns-in-HdrEof-goal {𝓁}
+main-returns-in-HdrEof known _ ends =
+    let (mov, rall) = rw known.in-HdrEof.is at known.read_header.ensures.io in
+    let hfs : FramedStream (bytes_in 0 known.read_header.io) (bytes_out 1 known.read_header.io) =
+      rw (mov.read, mov.wrote) known.frames.invariant.3 in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ _. inl (refl, rall, hfs),
+         λ hnf. absurd (hnf mov.well));
+    }
+
+pub main-returns-in-HdrTruncated {𝓁} : main-returns-in-HdrTruncated-goal {𝓁}
+main-returns-in-HdrTruncated known _ ends =
+    let (mov, rall, tail, hlo, hhi, hread) = rw known.in-HdrTruncated.is at known.read_header.ensures.io in
+    let in_done = bytes_in 0 known.frames.io in
+    let hfs : FramedStream in_done (bytes_out 1 known.read_header.io) =
+      rw mov.wrote known.frames.invariant.3 in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ _. inr (refl, in_done, hfs, inl (rall, tail, hlo, hhi, hread)),
+         λ hnf. absurd (hnf mov.well));
+    }
+
+pub main-returns-in-HdrIoErr {𝓁} : main-returns-in-HdrIoErr-goal {𝓁}
+main-returns-in-HdrIoErr known _ ends =
+    let hfail = rw known.in-HdrIoErr.is at known.read_header.ensures.io in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ hok. absurd (hfail hok),
+         λ _. refl);
+    }
+
+pub main-returns-then-frame_len-gt262144 {𝓁} : main-returns-then-frame_len-gt262144-goal {𝓁}
+main-returns-then-frame_len-gt262144 known _ ends =
+    let mov = rw known.in-HdrFull.is at known.read_header.ensures.io in
+    let in_done = bytes_in 0 known.frames.io in
+    let hfs : FramedStream in_done (bytes_out 1 known.read_header.io) =
+      rw mov.wrote known.frames.invariant.3 in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ _. inr (refl, in_done, hfs,
+                   inr (inl (known.borrow-read_header.new, known.read_header.ensures.plain.value,
+                             grind, mov.read))),
+         λ hnf. absurd (hnf mov.well));
+    }
+
+pub main-returns-in-BodyTruncated {𝓁} : main-returns-in-BodyTruncated-goal {𝓁}
+main-returns-in-BodyTruncated known _ ends =
+    let mov_h = rw known.in-HdrFull.is at known.read_header.ensures.io in
+    let (mov_b, rall, tail, hlt, hread) = rw known.in-BodyTruncated.is at known.read_body.ensures.io in
+    let in_done = bytes_in 0 known.frames.io in
+    let hfs : FramedStream in_done (bytes_out 1 known.read_body.io) =
+      rw (mov_b.wrote ∙ mov_h.wrote) known.frames.invariant.3 in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ _. inr (refl, in_done, hfs,
+                   inr (inr (rall, known.borrow-read_header.new, tail,
+                             known.read_header.ensures.plain.value, grind, grind, grind (hlt, lengths),
+                             grind (hread, mov_h.read, append_assoc)))),
+         λ hnf. absurd (hnf mov_b.well));
+    }
+
+pub main-returns-in-BodyIoErr {𝓁} : main-returns-in-BodyIoErr-goal {𝓁}
+main-returns-in-BodyIoErr known _ ends =
+    let hfail = rw known.in-BodyIoErr.is at known.read_body.ensures.io in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ hok. absurd (hfail hok),
+         λ _. refl);
+    }
+
+pub main-returns-then-not-write_all_fd {𝓁} : main-returns-then-not-write_all_fd-goal {𝓁}
+main-returns-then-not-write_all_fd known _ ends =
+    let hfail = rw known.if-not-write_all_fd.is at known.write_all_fd.ensures.io in
+    record {
+      plain = tt;
+      io = rw (only_own ends)
+        (λ hok. absurd (hfail hok),
+         λ _. refl);
+    }
+
+pub main-frames-preserved {𝓁} : main-frames-preserved-goal {𝓁}
+main-frames-preserved known =
+    let mov_h = rw known.in-HdrFull.is at known.read_header.ensures.io in
+    let mov_b = rw known.in-BodyFull.is at known.read_body.ensures.io in
+    let mov_w = rw known.if-not-write_all_fd.is at known.write_all_fd.ensures.io in
+    let in_done = bytes_in 0 known.frames.io in
+    let out_done = bytes_out 1 known.frames.io in
+    let hdr = known.borrow-read_header.new in
+    let body = known.borrow.new in
+    let resp = known.process_request-resp.result in
+    let fs_next : FramedStream (in_done ++ hdr ++ body) (out_done ++ be32 (length resp) ++ resp) =
+      step-stream known.frames.invariant.3 hdr body resp
+        known.read_header.ensures.plain.value (grind lengths) (grind lengths) (grind lengths) known.process_request-resp.ensures.value in
+    let hin : bytes_in 0 known.write_all_fd.io ≡ in_done ++ hdr ++ body =
+      grind (mov_w.read, mov_b.read, mov_h.read, append_assoc) in
+    let hout : bytes_out 1 known.write_all_fd.io ≡ out_done ++ be32 (length resp) ++ resp =
+      grind (mov_w.wrote, mov_b.wrote, mov_h.wrote, known.frame_response-framed.ensures.value, append_assoc) in
+    (known.read_header.ensures.plain.value,
+     grind lengths,
+     record { only = mov_w.only; well = mov_w.well; read = refl; wrote = refl },
+     rw (hin, hout) fs_next)

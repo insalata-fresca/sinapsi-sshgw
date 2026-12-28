@@ -1,0 +1,228 @@
+namespace core;
+
+pub const OP_ANALYZE: u8 = 0x01
+
+pub const STATUS_OK: u8 = 0x00
+pub const STATUS_MALFORMED: u8 = 0x01
+pub const STATUS_UNKNOWN_OPCODE: u8 = 0x02
+pub const STATUS_LIMIT_EXCEEDED: u8 = 0x03
+pub const STATUS_BAD_TABLE: u8 = 0x04
+
+pub const CLASS_READ: u8 = 0
+pub const CLASS_REVERSIBLE: u8 = 1
+pub const CLASS_IRREVERSIBLE: u8 = 2
+pub const CLASS_FORBIDDEN: u8 = 3
+pub const CLASS_UNKNOWN: u8 = 4
+
+pub const CODE_UNDERSTOOD: u8 = 0x00
+pub const CODE_UNKNOWN_VERB: u8 = 0x01
+pub const CODE_VERB_DIRECTORY: u8 = 0x02
+pub const CODE_UNKNOWN_SUBCOMMAND: u8 = 0x03
+pub const CODE_MISSING_SUBCOMMAND: u8 = 0x04
+pub const CODE_UNKNOWN_OPTION: u8 = 0x05
+pub const CODE_UNEXPECTED_VALUE: u8 = 0x06
+pub const CODE_MISSING_VALUE: u8 = 0x07
+pub const CODE_VALUE_FORM: u8 = 0x08
+pub const CODE_OPTION_LIKE_VALUE: u8 = 0x09
+pub const CODE_REPEATED_OPTION: u8 = 0x0A
+pub const CODE_DASHDASH_REFUSED: u8 = 0x0B
+pub const CODE_OPTION_AFTER_OPERAND: u8 = 0x0C
+pub const CODE_BAD_ARGUMENT: u8 = 0x0D
+pub const CODE_TOO_FEW_OPERANDS: u8 = 0x0E
+pub const CODE_TOO_MANY_OPERANDS: u8 = 0x0F
+pub const CODE_CANDIDATE_LIMIT: u8 = 0x10
+pub const CODE_FORBIDDEN_EFFECT: u8 = 0x11
+pub const CODE_SELECTOR_MISSING: u8 = 0x12
+pub const CODE_SENDS_AFTER_PIPE: u8 = 0x13
+pub const CODE_FOLLOWS_LINKS: u8 = 0x14
+pub const CODE_NO_TARGET: u8 = 0x15
+
+pub const WORD_NONE: u16 = 0xFFFF
+
+pub const NODE_LEAF: u8 = 0
+pub const NODE_GROUP: u8 = 1
+
+pub const NF_DASHDASH: u8 = 0x01
+pub const NF_INTERLEAVE: u8 = 0x02
+pub const NF_WORD_STYLE: u8 = 0x04
+pub const NF_STDIN: u8 = 0x08
+pub const NF_SENDS: u8 = 0x10
+pub const NF_RECURSES: u8 = 0x20
+pub const NF_NEEDS_SELECTOR: u8 = 0x40
+pub const NF_PIPE_STDIN: u8 = 0x80
+
+pub const MODE_NONE: u8 = 0
+pub const MODE_ATTACHED: u8 = 1
+pub const MODE_SEPARATE: u8 = 2
+pub const MODE_EITHER: u8 = 3
+pub const MODE_OPTIONAL: u8 = 4
+
+pub const OF_REPEATABLE: u8 = 0x01
+pub const OF_SENDS: u8 = 0x02
+pub const OF_RECURSES: u8 = 0x04
+pub const OF_FOLLOWS: u8 = 0x08
+pub const OF_SELECTOR: u8 = 0x10
+pub const OF_FILLS_FIRST: u8 = 0x20
+pub const OF_RESERVED_MASK: u8 = 0xC0
+
+pub const ARG_PATH: u8 = 1
+pub const ARG_NUMBER: u8 = 2
+pub const ARG_WORD: u8 = 3
+pub const ARG_HOST: u8 = 4
+pub const ARG_URL: u8 = 5
+pub const ARG_TEXT: u8 = 6
+
+pub const AF_TARGET: u8 = 0x01
+pub const AF_RESERVED_MASK: u8 = 0xFE
+
+pub const PF_RECURSIVE: u8 = 0x01
+
+pub const MAX_FRAME_LEN: u64 = 262144
+pub const MAX_VERB_DIRS: u64 = 8
+pub const MAX_VERB_DIR_LEN: u64 = 256
+pub const MAX_NODES: u64 = 512
+pub const MAX_PATH_WORDS: u64 = 4
+pub const MAX_NODE_OPTIONS: u64 = 128
+pub const MAX_TABLE_OPTIONS: u64 = 4096
+pub const MAX_IDENT_LEN: u64 = 64
+pub const MAX_SLOTS: u64 = 4
+pub const MAX_SEPS: u64 = 4
+pub const MAX_ARG_WORDS: u64 = 64
+pub const MAX_TABLE_WORDS: u64 = 2048
+pub const MAX_STAGES: u64 = 16
+pub const MAX_STAGE_WORDS: u64 = 512
+pub const MAX_WORD_LEN: u64 = 4096
+pub const MAX_STAGE_BYTES: u64 = 24576
+pub const MAX_CANDIDATES: u64 = 64
+pub const MAX_OPERANDS: u16 = 512
+
+@derive(Copy, std.Eq)
+pub struct Span {
+    pub start: u64,
+    pub len: u64,
+}
+
+pub struct Arg {
+    pub kind: u8,
+    pub flags: u8,
+    pub seps: Span,
+    pub words: Vec<Span>,
+}
+
+pub struct OptionDef {
+    pub name: Span,
+    pub mode: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub arg: Option<Arg>,
+}
+
+pub struct Node {
+    pub path: Vec<Span>,
+    pub kind: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub min: u16,
+    pub max: u16,
+    pub slots: Vec<Arg>,
+    pub options: Vec<OptionDef>,
+}
+
+pub struct Table {
+    pub verb_dirs: Vec<Span>,
+    pub nodes: Vec<Node>,
+}
+
+pub struct Stage {
+    pub words: Vec<Span>,
+}
+
+pub struct Request {
+    pub table: Table,
+    pub stages: Vec<Stage>,
+}
+
+@derive(Copy, std.Eq)
+pub struct PathOut {
+    pub word: u16,
+    pub offset: u16,
+    pub flags: u8,
+}
+
+pub struct StageEntry {
+    pub class: u8,
+    pub code: u8,
+    pub detail: u8,
+    pub word: u16,
+    pub paths: Vec<PathOut>,
+}
+
+priv fn span_slice(body: [u8], sp: Span) -> [u8] from { body } {
+    body[sp.start..sp.start + sp.len]
+}
+
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn bytes_cmp(a: [u8], b: [u8]) -> Ordering {
+    let n: u64 = if a.len < b.len { a.len } else { b.len }
+    for i in 0..n {
+        if a[i] < b[i] { return .Less }
+        if a[i] > b[i] { return .Greater }
+    }
+    if a.len < b.len { .Less } else if a.len > b.len { .Greater } else { .Equal }
+}
+
+priv fn span_eq(body: [u8], a: Span, b: Span) -> bool {
+    bytes_eq(span_slice(body, a), span_slice(body, b))
+}
+
+priv fn path_eq(body: [u8], a: Vec<Span>, b: Vec<Span>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !span_eq(body, a[i], b[i]) { return false }
+    }
+    true
+}
+
+priv fn path_cmp(body: [u8], a: Vec<Span>, b: Vec<Span>) -> Ordering {
+    let n: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        let c = bytes_cmp(span_slice(body, a[i]), span_slice(body, b[i]))
+        if !(c is .Equal) { return c }
+    }
+    if a.len() < b.len() { .Less } else if a.len() > b.len() { .Greater } else { .Equal }
+}
+
+priv fn has_flag(flags: u8, mask: u8) -> bool {
+    (flags & mask) != 0
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 0x30 && b <= 0x39
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b)
+}
+
+priv fn is_vchar(b: u8) -> bool {
+    b >= 0x21 && b <= 0x7E
+}
+
+priv fn make_unknown(code: u8, detail: u8, word: u16) -> StageEntry {
+    StageEntry { class: CLASS_UNKNOWN, code, detail, word, paths: [] }
+}
+
+priv fn make_forbidden(code: u8, word: u16) -> StageEntry {
+    StageEntry { class: CLASS_FORBIDDEN, code, detail: 0, word, paths: [] }
+}
