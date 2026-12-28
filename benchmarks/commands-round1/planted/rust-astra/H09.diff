@@ -1,0 +1,11 @@
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -101,7 +101,7 @@
+     match name {
+         [b'-', b'-', tail @ ..] => (1..=62).contains(&tail.len())
+             && tail[0] != b'-' && tail.iter().copied().all(name_byte),
+-        [b'-', first, rest @ ..] => first.is_ascii_alphanumeric()
++        [b'-', first, rest @ ..] => (first.is_ascii_alphanumeric() || word_style && name_byte(*first))
+             && (rest.is_empty() || word_style && rest.len() < 62)
+             && rest.iter().copied().all(name_byte),
+         _ => false,

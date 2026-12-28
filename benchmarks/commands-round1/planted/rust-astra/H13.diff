@@ -1,0 +1,11 @@
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -79,7 +79,7 @@
+             }
+             WORD => self.words.contains(&v),
+             HOST => (1..=253).contains(&v.len())
+-                && (v[0].is_ascii_alphanumeric() || v[0] == b':')
++                && v[0].is_ascii_alphanumeric()
+                 && v.iter().all(|&b| name_byte(b) || b == b':'),
+             URL => v.windows(3).position(|w| w == b"://").is_some_and(|i| {
+                 i + 3 < v.len() && i <= 64

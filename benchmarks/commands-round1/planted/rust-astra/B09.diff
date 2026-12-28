@@ -1,0 +1,43 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -48,7 +48,7 @@
+     node_flags: u8,
+     opt_flags: u8,
+     seen: u128, // option indices on this node, 0..128
+-    args: Vec<Option<(usize, &'a Arg<'a>)>>, // indexed by word, in candidate order
++    args: Vec<Option<(usize, &'a Arg<'a>, bool)>>, // indexed by word, in candidate order
+ }
+ 
+ impl<'a> Reading<'a> {
+@@ -106,7 +106,7 @@
+                 }
+             };
+             if !arg.fits(&t[word][offset..], node) { return Err(BadArgument.at(word)); }
+-            self.args[word] = Some((offset, arg));
++            self.args[word] = Some((offset, arg, false));
+             return Ok(word + 1);
+         }
+         Ok(i + 1)
+@@ -121,7 +121,7 @@
+         for (x, &i) in ops.iter().enumerate() {
+             let slot = &leaf.slots[(x + shift).min(leaf.slots.len() - 1)];
+             if !slot.fits(t[i], leaf) { return Err(BadArgument.at(i)); }
+-            self.args[i] = Some((0, slot));
++            self.args[i] = Some((0, slot, true));
+         }
+         Ok(())
+     }
+@@ -136,11 +136,11 @@
+             Ok(())
+         };
+         for (i, arg) in self.args.into_iter().enumerate() {
+-            let Some((b, arg)) = arg else { continue };
++            let Some((b, arg, operand)) = arg else { continue };
+             let v = &t[i][b..];
+             if arg.kind == PATH && v != b"-" {
+                 target |= arg.target;
+-                candidate(i, b, recurses && arg.target)?;
++                candidate(i, b, recurses && arg.target && operand)?;
+             }
+             if arg.seps.is_empty() { continue; }
+             for (j, c) in v.iter().enumerate() {

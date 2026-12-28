@@ -1,0 +1,23 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -402,7 +402,7 @@
+     ensures overflow { length paths.new > 64 → length (paths.old ++ specs.suffixes i b seps.now bytes.now) > 64 }
+ {
+     for &x in bytes {
+-        if paths.len() > 64 { break; }
++        if paths.len() > 65 { break; }
+         b = b.saturating_add(1);
+         if member(x, seps) {
+             paths.push((i, b, false));
+@@ -473,9 +473,9 @@
+                 a
+             }
+         };
+-        if paths.len() <= 64 { candidates(&mut paths, arg, s, i, b); }
++        if paths.len() <= 65 { candidates(&mut paths, arg, s, i, b); }
+     }
+-    if paths.len() > 64 { return Err(reject(16, NONE)); }
++    if paths.len() > 65 { return Err(reject(16, NONE)); }
+     resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0)
+ }
+ 

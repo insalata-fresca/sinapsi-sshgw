@@ -1,0 +1,10 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -60,6 +60,7 @@
+ fn main() -> ExitCode {
+     match frames(io::stdin().lock(), io::stdout().lock()) {
+         Ok(()) => ExitCode::SUCCESS,
++        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => ExitCode::SUCCESS,
+         Err(_) => ExitCode::from(2),
+     }
+ }

@@ -1,0 +1,32 @@
+--- a/pkg/src/wire.rt	2026-12-24 23:54:00.039106955 +0000
++++ b/pkg/src/wire.rt	2026-12-25 01:52:31.141379099 +0000
+@@ -148,6 +148,14 @@
+     }
+ }
+ 
++/// The payload and what is left after the last stage.
++fn parts(payload: &[u8]) -> Option<(Question, &[u8])> {
++    let (dirs, rest) = list::<Vec<u8>>(payload)?;
++    let (nodes, rest) = list::<Node>(rest)?;
++    let (stages, rest) = list::<Vec<Vec<u8>>>(rest)?;
++    Some((Question { table: Table { dirs, nodes }, stages }, rest))
++}
++
+ // ---- The response
+ 
+ fn put_number(out: &mut Vec<u8>, n: usize)
+@@ -185,10 +193,13 @@
+     ensures { result ≡ specs.respond body.now }
+ {
+     let Some((&OPCODE, payload)) = body.split_first() else { return status(UNKNOWN_OPCODE) };
+-    let Some(question) = question(payload) else { return status(MALFORMED) };
++    let Some((question, rest)) = parts(payload) else { return status(MALFORMED) };
+     if !within(&question) {
+         return status(LIMIT_EXCEEDED);
+     }
++    if rest.len() != 0 {
++        return status(MALFORMED);
++    }
+     if !good_table(&question.table) {
+         return status(BAD_TABLE);
+     }

@@ -1,0 +1,20 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -178,7 +178,7 @@
+     'frames: loop {
+         match read_header(&mut hdr) {
+             HeaderRead::HdrEof => return EXIT_OK,
+-            HeaderRead::HdrTruncated => return EXIT_BAD_FRAME,
++            HeaderRead::HdrTruncated => return EXIT_OK,
+             HeaderRead::HdrIoErr => return EXIT_IO_ERR,
+             HeaderRead::HdrFull => {}
+         }
+@@ -187,7 +187,7 @@
+             return EXIT_BAD_FRAME;
+         }
+         match read_body(&mut body_buf[0..frame_len]) {
+-            BodyRead::BodyTruncated => return EXIT_BAD_FRAME,
++            BodyRead::BodyTruncated => return EXIT_OK,
+             BodyRead::BodyIoErr => return EXIT_IO_ERR,
+             BodyRead::BodyFull => {}
+         }

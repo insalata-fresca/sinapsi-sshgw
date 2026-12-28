@@ -1,0 +1,11 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -119,7 +119,7 @@
+         // FILLS_FIRST implies slots, thus max >= 1.
+         if count > leaf.max { return Err(TooManyOperands.at(ops[leaf.max - shift])); }
+         for (x, &i) in ops.iter().enumerate() {
+-            let slot = &leaf.slots[(x + shift).min(leaf.slots.len() - 1)];
++            let slot = &leaf.slots[x.min(leaf.slots.len() - 1)];
+             if !slot.fits(t[i], leaf) { return Err(BadArgument.at(i)); }
+             self.args[i] = Some((0, slot));
+         }

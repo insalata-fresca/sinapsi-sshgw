@@ -1,0 +1,40 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -458,6 +458,7 @@
+     // wins over an excess of candidates discovered in an earlier word.
+     let mut slot = shift;
+     let mut paths = Vec::new();
++    let mut target = false;
+     for &(i, b, option) in args {
+         let s = tail(token(stage, i), b);
+         let arg = match option {
+@@ -473,13 +474,18 @@
+                 a
+             }
+         };
+-        if paths.len() <= 64 { candidates(&mut paths, arg, s, i, b); }
++        let first = paths.len();
++        if first <= 64 { candidates(&mut paths, arg, s, i, b); }
++        if arg.target && s != b"-" {
++            target = true;
++            if option.is_some() && first < paths.len() { paths[first].2 = false; }
++        }
+     }
+     if paths.len() > 64 { return Err(reject(16, NONE)); }
+-    resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0)
++    resolve(out, (effect, forbidden, n, o), &paths, target, piped, leaf.flags & 128 != 0)
+ }
+ 
+-fn resolve(out: &mut Vec<u8>, summary: Event, paths: &[Path], piped: bool, pipe_stdin: bool)
++fn resolve(out: &mut Vec<u8>, summary: Event, paths: &[Path], target: bool, piped: bool, pipe_stdin: bool)
+     -> Result<(), Failure>
+     ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+     ensures size { result ≡ Ok tt → length out.new ≡ length out.old + 7 + 5 * length paths.now }
+@@ -498,7 +504,6 @@
+     }
+ {
+     let (effect, forbidden, n, o) = summary;
+-    let target = has_target(paths);
+     let recurses = n & 32 != 0 || o & 4 != 0;
+     let code = check(effect, n & 64 != 0, o & 16 != 0, piped, n & 16 != 0 || o & 2 != 0,
+                      recurses, target, pipe_stdin, o & 8 != 0);

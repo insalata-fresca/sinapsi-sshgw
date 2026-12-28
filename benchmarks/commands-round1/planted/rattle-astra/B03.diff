@@ -1,0 +1,69 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -436,7 +436,7 @@
+ }
+ 
+ fn finish(out: &mut Vec<u8>, stage: &[&[u8]], leaf: &Node<'_>, events: &[Event],
+-          operands: &[usize], args: &[Argument<'_, '_>], piped: bool) -> Result<(), Failure>
++          operands: &[usize], args: &[Argument<'_, '_>], piped: bool, later: bool) -> Result<(), Failure>
+     ensures peak { result ≡ Ok tt → item_at out.new (length out.old) ≡ Some (specs.peak 0 events.now) }
+     ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+     ensures size { result ≡ Ok tt → (length out.old + 7 ≤ length out.new) × (length out.new ≤ length out.old + 327) }
+@@ -476,10 +476,10 @@
+         if paths.len() <= 64 { candidates(&mut paths, arg, s, i, b); }
+     }
+     if paths.len() > 64 { return Err(reject(16, NONE)); }
+-    resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0)
++    resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0, later)
+ }
+ 
+-fn resolve(out: &mut Vec<u8>, summary: Event, paths: &[Path], piped: bool, pipe_stdin: bool)
++fn resolve(out: &mut Vec<u8>, summary: Event, paths: &[Path], piped: bool, pipe_stdin: bool, later: bool)
+     -> Result<(), Failure>
+     ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+     ensures size { result ≡ Ok tt → length out.new ≡ length out.old + 7 + 5 * length paths.now }
+@@ -500,7 +500,7 @@
+     let (effect, forbidden, n, o) = summary;
+     let target = has_target(paths);
+     let recurses = n & 32 != 0 || o & 4 != 0;
+-    let code = check(effect, n & 64 != 0, o & 16 != 0, piped, n & 16 != 0 || o & 2 != 0,
++    let code = check(effect, n & 64 != 0, o & 16 != 0, piped, later && (n & 16 != 0 || o & 2 != 0),
+                      recurses, target, pipe_stdin, o & 8 != 0);
+     if code != 0 {
+         return Err(reject(code, if code == 17 { forbidden } else { NONE }));
+@@ -604,7 +604,7 @@
+ }
+ 
+ fn walk(out: &mut Vec<u8>, dirs: &[&[u8]], nodes: &[Node<'_>],
+-        stage: &[&[u8]], piped: bool) -> Result<(), Failure>
++        stage: &[&[u8]], piped: bool, later: bool) -> Result<(), Failure>
+     ensures keep { (j : ℕ) → j ≤ length out.old → take j out.new ≡ take j out.old }
+     ensures size { result ≡ Ok tt → (length out.old + 7 ≤ length out.new) × (length out.new ≤ length out.old + 327) }
+     ensures failure { (e : ℕ × ℕ × ℕ) → result ≡ Err e → out.new ≡ out.old }
+@@ -649,7 +649,7 @@
+             args.push((i, 0, None));
+         }
+     }
+-    finish(out, stage, node, &events, &operands, &args, piped)
++    finish(out, stage, node, &events, &operands, &args, piped, later)
+ }
+ 
+ fn core(body: &[u8]) -> Vec<u8>
+@@ -688,14 +688,16 @@
+     let mut out = vec![0];
+     put(&mut out, stages.len());
+     let mut piped = false;
++    let mut later = false;
+     for stage in stages {
+-        if let Err((code, detail, word)) = walk(&mut out, dirs, nodes, stage, piped) {
++        if let Err((code, detail, word)) = walk(&mut out, dirs, nodes, stage, piped, later) {
+             out.push(if code < 17 { 4 } else { 3 });
+             out.push(code);
+             out.push(detail);
+             put(&mut out, word);
+             put(&mut out, 0);
+         }
++        later = piped;
+         piped = true;
+     }
+     out

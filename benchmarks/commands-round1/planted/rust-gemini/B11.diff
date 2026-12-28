@@ -1,0 +1,17 @@
+--- a/src/eval.rs
++++ b/src/eval.rs
+@@ -232,11 +232,12 @@
+         return StageEntry::unknown(CODE_UNKNOWN_VERB, 0, 0);
+     };
+     let verb_name = if let Some(slash) = w0.iter().rposition(|&b| b == b'/') {
++        let dir = w0[..slash].strip_suffix(b"/").unwrap_or(&w0[..slash]);
+         let dir_ok = req.verb_dirs.iter().any(|&d| {
+             if d == b"/" {
+-                slash == 0
++                dir.is_empty()
+             } else {
+-                slash == d.len() && &w0[..slash] == d
++                dir == d
+             }
+         });
+         if !dir_ok {

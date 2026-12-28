@@ -1,0 +1,11 @@
+--- a/pkg/eval/src/lib.rt
++++ b/pkg/eval/src/lib.rt
+@@ -1138,7 +1138,7 @@
+     if st.any_recurses {
+         let pipe_ok = !has_target && ((leaf.flags & NF_PIPE_STDIN) != 0) && pos > 0;
+         if !pipe_ok {
+-            if st.any_follows {
++            if st.any_follows && (leaf.flags & NF_RECURSES) == 0 {
+                 return forbidden_entry(CODE_FOLLOWS_LINKS, WORD_NONE);
+             }
+             if !has_target {

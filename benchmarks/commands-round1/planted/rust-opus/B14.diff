@@ -1,0 +1,12 @@
+--- a/src/wire.rs
++++ b/src/wire.rs
+@@ -25,7 +25,8 @@
+         let verb_dirs = self.list(Self::bytes)?;
+         let nodes = self.list(Self::node)?;
+         let stages = self.list(Self::words)?;
+-        self.0.is_empty().then_some(Request { table: Table { verb_dirs, nodes }, stages })
++        let request = Request { table: Table { verb_dirs, nodes }, stages };
++        (request.exceeds_limits() || self.0.is_empty()).then_some(request)
+     }
+ 
+     fn node(&mut self) -> Option<Node<'a>> {

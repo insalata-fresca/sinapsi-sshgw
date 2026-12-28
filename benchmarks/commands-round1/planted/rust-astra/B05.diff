@@ -1,0 +1,19 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -66,6 +66,7 @@
+     fn option(&mut self, node: &'a Node, t: &[Bytes], i: usize) -> Result<usize, Stop> {
+         let w = t[i];
+         let long = w.starts_with(b"--") || node.flags & WORD_STYLE != 0;
++        let before = self.seen;
+         for j in 1..w.len() {
+             let short = [b'-', w[j]];
+             let (name, attached) = if long {
+@@ -78,7 +79,7 @@
+                 .map_err(|_| Stop { detail: if long { 0 } else { w[j] }, ..UnknownOption.at(i) })?;
+             let o = &node.options[index];
+             let bit = 1u128 << index;
+-            if self.seen & bit != 0 && o.flags & REPEATABLE == 0 {
++            if before & bit != 0 && o.flags & REPEATABLE == 0 {
+                 return Err(RepeatedOption.at(i));
+             }
+             self.seen |= bit;

@@ -1,0 +1,11 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -117,7 +117,7 @@
+         let count = ops.len() + shift;
+         if count < leaf.min { return Err(TooFewOperands.global()); }
+         // FILLS_FIRST implies slots, thus max >= 1.
+-        if count > leaf.max { return Err(TooManyOperands.at(ops[leaf.max - shift])); }
++        if ops.len() > leaf.max { return Err(TooManyOperands.at(ops[leaf.max - shift])); }
+         for (x, &i) in ops.iter().enumerate() {
+             let slot = &leaf.slots[(x + shift).min(leaf.slots.len() - 1)];
+             if !slot.fits(t[i], leaf) { return Err(BadArgument.at(i)); }

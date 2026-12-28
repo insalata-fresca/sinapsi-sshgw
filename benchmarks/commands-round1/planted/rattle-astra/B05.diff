@@ -1,0 +1,38 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -545,13 +545,15 @@
+ }
+ 
+ fn use_name<'n, 'a>(node: &'n Node<'a>, seen: &mut Vec<&'a [u8]>, name: &[u8],
+-                    detail: u8, i: usize) -> Result<&'n Opt<'a>, Failure>
++                    detail: u8, i: usize, before: usize) -> Result<&'n Opt<'a>, Failure>
+     ensures { (v : _) → result ≡ Ok v → v.now.name.now ≡ name.now }
+ {
+     for o in &node.options {
+         if o.name == name {
+             if o.flags & 1 == 0 {
+-                if seen.contains(&o.name) { return Err(reject(10, i)); }
++                for k in 0..before {
++                    if k < seen.len() && seen[k] == o.name { return Err(reject(10, i)); }
++                }
+                 seen.push(o.name);
+             }
+             return Ok(o);
+@@ -566,14 +568,15 @@
+                    -> Result<bool, Failure> {
+     let w = token(stage, i);
+     let whole = at(w, 1) == b'-' || node.flags & 4 != 0;
++    let before = seen.len();
+     for j in 1..w.len() {
+         let letter = at(w, j);
+         let short = [b'-', letter];
+         let cut = if whole { equal_sign(w) } else { j.saturating_add(1) };
+         let o = if whole {
+-            use_name(node, seen, prefix(w, cut), 0, i)?
++            use_name(node, seen, prefix(w, cut), 0, i, before)?
+         } else {
+-            use_name(node, seen, &short, letter, i)?
++            use_name(node, seen, &short, letter, i, before)?
+         };
+         events.push((o.effect, i, 0, o.flags));
+         let attached = cut < w.len();

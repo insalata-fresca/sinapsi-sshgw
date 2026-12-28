@@ -1,0 +1,13 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -473,7 +473,9 @@
+                 a
+             }
+         };
+-        if paths.len() <= 64 { candidates(&mut paths, arg, s, i, b); }
++        let first = paths.len();
++        if first <= 64 { candidates(&mut paths, arg, s, i, b); }
++        if option.is_some() && first < paths.len() { paths[first].2 = false; }
+     }
+     if paths.len() > 64 { return Err(reject(16, NONE)); }
+     resolve(out, (effect, forbidden, n, o), &paths, piped, leaf.flags & 128 != 0)

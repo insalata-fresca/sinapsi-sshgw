@@ -1,0 +1,14 @@
+--- a/src/eval.rs
++++ b/src/eval.rs
+@@ -343,7 +343,10 @@
+                         return StageEntry::unknown(CODE_UNKNOWN_OPTION, ch, wi);
+                     };
+                     let opt = &node.options[opt_idx];
+-                    if used_on_node[opt_idx] && (opt.flags & OF_REPEATABLE) == 0 {
++                    if used_on_node[opt_idx]
++                        && (opt.flags & OF_REPEATABLE) == 0
++                        && !w[1..j].contains(&ch)
++                    {
+                         return StageEntry::unknown(CODE_REPEATED_OPTION, 0, wi);
+                     }
+                     used_on_node[opt_idx] = true;

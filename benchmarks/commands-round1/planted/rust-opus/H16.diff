@@ -1,0 +1,13 @@
+--- a/src/reading.rs
++++ b/src/reading.rs
+@@ -206,8 +206,8 @@
+             return Err(Code::TooFewOperands.nowhere());
+         }
+         // An option that fills the first slot needs two slots, so `max` is at least 1 then.
+-        if let Some((word, _)) = operands.get(leaf.max - shift) {
+-            return Err(Code::TooManyOperands.at(*word));
++        if operands.len() > leaf.max {
++            return Err(Code::TooManyOperands.at(operands[leaf.max - shift].0));
+         }
+         for (x, &(word, value)) in operands.iter().enumerate() {
+             let slot = &leaf.slots[(x + shift).min(leaf.slots.len() - 1)];
