@@ -1,0 +1,259 @@
+namespace core;
+
+@derive(Copy)
+priv struct WireMalformed {}
+
+@derive(Copy)
+priv struct Reader {
+    pos: u64,
+}
+
+priv fn read_u8(body: [u8], mut r: Reader) -> u8 fails { WireMalformed } {
+    if r.pos >= body.len { fail WireMalformed {} }
+    let v = body[r.pos]
+    r.pos += 1
+    v
+}
+
+priv fn read_u16(body: [u8], mut r: Reader) -> u16 fails { WireMalformed } {
+    if body.len - r.pos < 2 { fail WireMalformed {} }
+    let hi: u16 = body[r.pos].to_u16()
+    let lo: u16 = body[r.pos + 1].to_u16()
+    r.pos += 2
+    (hi << 8) | lo
+}
+
+priv fn read_span(body: [u8], mut r: Reader) -> Span fails { WireMalformed } {
+    let n = read_u16(body, mut r)?.to_u64()
+    if body.len - r.pos < n { fail WireMalformed {} }
+    let sp = Span { start: r.pos, len: n }
+    r.pos += n
+    sp
+}
+
+@derive(Copy)
+priv struct ScanState {
+    limit_exceeded: bool,
+    total_options: u64,
+    total_words: u64,
+    total_stage_words: u64,
+    total_stage_bytes: u64,
+}
+
+priv fn scan_arg(body: [u8], mut r: Reader, mut st: ScanState) fails { WireMalformed } {
+    let kind = read_u8(body, mut r)?
+    if kind < ARG_PATH || kind > ARG_TEXT { fail WireMalformed {} }
+    let flags = read_u8(body, mut r)?
+    if (flags & AF_RESERVED_MASK) != 0 { fail WireMalformed {} }
+    let seps = read_span(body, mut r)?
+    if seps.len > MAX_SEPS { st.limit_exceeded = true }
+    let wc = read_u16(body, mut r)?.to_u64()
+    if wc > MAX_ARG_WORDS { st.limit_exceeded = true }
+    st.total_words += wc
+    if st.total_words > MAX_TABLE_WORDS { st.limit_exceeded = true }
+    for _ in 0..wc {
+        let w = read_span(body, mut r)?
+        if w.len > MAX_IDENT_LEN { st.limit_exceeded = true }
+    }
+}
+
+@derive(Copy)
+priv enum ScanResult {
+    UnknownOpcode,
+    Malformed,
+    LimitExceeded,
+    Ok,
+}
+
+priv fn scan_payload(body: [u8]) -> ScanResult {
+    if body.len == 0 { return .Malformed }
+    if body[0] != OP_ANALYZE { return .UnknownOpcode }
+    let r = Reader { pos: 1 }
+    let st = ScanState {
+        limit_exceeded: false,
+        total_options: 0,
+        total_words: 0,
+        total_stage_words: 0,
+        total_stage_bytes: 0,
+    }
+    try {
+        // verbDirs: list(bytes)
+        let vd_count = read_u16(body, mut r)?.to_u64()
+        if vd_count > MAX_VERB_DIRS { st.limit_exceeded = true }
+        for _ in 0..vd_count {
+            let d = read_span(body, mut r)?
+            if d.len > MAX_VERB_DIR_LEN { st.limit_exceeded = true }
+        }
+        // nodes: list(node)
+        let node_count = read_u16(body, mut r)?.to_u64()
+        if node_count > MAX_NODES { st.limit_exceeded = true }
+        for _ in 0..node_count {
+            let path_len = read_u16(body, mut r)?.to_u64()
+            if path_len == 0 { fail WireMalformed {} }
+            if path_len > MAX_PATH_WORDS { st.limit_exceeded = true }
+            for _ in 0..path_len {
+                let pw = read_span(body, mut r)?
+                if pw.len > MAX_IDENT_LEN { st.limit_exceeded = true }
+            }
+            let kind = read_u8(body, mut r)?
+            if kind > NODE_GROUP { fail WireMalformed {} }
+            let effect = read_u8(body, mut r)?
+            if effect > CLASS_FORBIDDEN { fail WireMalformed {} }
+            let _flags = read_u8(body, mut r)?
+            let _min = read_u16(body, mut r)?
+            let _max = read_u16(body, mut r)?
+            let slot_count = read_u16(body, mut r)?.to_u64()
+            if slot_count > MAX_SLOTS { st.limit_exceeded = true }
+            for _ in 0..slot_count {
+                scan_arg(body, mut r, mut st)?
+            }
+            let opt_count = read_u16(body, mut r)?.to_u64()
+            if opt_count > MAX_NODE_OPTIONS { st.limit_exceeded = true }
+            st.total_options += opt_count
+            if st.total_options > MAX_TABLE_OPTIONS { st.limit_exceeded = true }
+            for _ in 0..opt_count {
+                let name = read_span(body, mut r)?
+                if name.len > MAX_IDENT_LEN { st.limit_exceeded = true }
+                let mode = read_u8(body, mut r)?
+                if mode > MODE_OPTIONAL { fail WireMalformed {} }
+                let oeff = read_u8(body, mut r)?
+                if oeff > CLASS_FORBIDDEN { fail WireMalformed {} }
+                let oflags = read_u8(body, mut r)?
+                if (oflags & OF_RESERVED_MASK) != 0 { fail WireMalformed {} }
+                if mode != MODE_NONE {
+                    scan_arg(body, mut r, mut st)?
+                }
+            }
+        }
+        // stages: list(list(bytes))
+        let stage_count = read_u16(body, mut r)?.to_u64()
+        if stage_count > MAX_STAGES { st.limit_exceeded = true }
+        for _ in 0..stage_count {
+            let word_count = read_u16(body, mut r)?.to_u64()
+            if word_count == 0 { fail WireMalformed {} }
+            st.total_stage_words += word_count
+            if st.total_stage_words > MAX_STAGE_WORDS { st.limit_exceeded = true }
+            for _ in 0..word_count {
+                let w = read_span(body, mut r)?
+                if w.len > MAX_WORD_LEN { st.limit_exceeded = true }
+                st.total_stage_bytes += w.len
+                if st.total_stage_bytes > MAX_STAGE_BYTES { st.limit_exceeded = true }
+            }
+        }
+        if r.pos != body.len { fail WireMalformed {} }
+        if st.limit_exceeded { .LimitExceeded } else { .Ok }
+    } catch {
+        WireMalformed {} => .Malformed,
+    }
+}
+
+priv fn parse_arg(body: [u8], mut r: Reader) -> Arg fails { WireMalformed } {
+    let kind = read_u8(body, mut r)?
+    let flags = read_u8(body, mut r)?
+    let seps = read_span(body, mut r)?
+    let wc = read_u16(body, mut r)?.to_u64()
+    let words: Vec<Span> = Vec.with_capacity(wc)
+    for _ in 0..wc {
+        words.push(read_span(body, mut r)?)
+    }
+    Arg { kind, flags, seps, words }
+}
+
+priv fn parse_payload(body: [u8]) -> Request fails { WireMalformed } {
+    let r = Reader { pos: 1 }
+    let vd_count = read_u16(body, mut r)?.to_u64()
+    let verb_dirs: Vec<Span> = Vec.with_capacity(vd_count)
+    for _ in 0..vd_count {
+        verb_dirs.push(read_span(body, mut r)?)
+    }
+    let node_count = read_u16(body, mut r)?.to_u64()
+    let nodes: Vec<Node> = Vec.with_capacity(node_count)
+    for _ in 0..node_count {
+        let path_len = read_u16(body, mut r)?.to_u64()
+        let path: Vec<Span> = Vec.with_capacity(path_len)
+        for _ in 0..path_len {
+            path.push(read_span(body, mut r)?)
+        }
+        let kind = read_u8(body, mut r)?
+        let effect = read_u8(body, mut r)?
+        let flags = read_u8(body, mut r)?
+        let min = read_u16(body, mut r)?
+        let max = read_u16(body, mut r)?
+        let slot_count = read_u16(body, mut r)?.to_u64()
+        let slots: Vec<Arg> = Vec.with_capacity(slot_count)
+        for _ in 0..slot_count {
+            slots.push(parse_arg(body, mut r)?)
+        }
+        let opt_count = read_u16(body, mut r)?.to_u64()
+        let options: Vec<OptionDef> = Vec.with_capacity(opt_count)
+        for _ in 0..opt_count {
+            let name = read_span(body, mut r)?
+            let mode = read_u8(body, mut r)?
+            let oeff = read_u8(body, mut r)?
+            let oflags = read_u8(body, mut r)?
+            let arg: Option<Arg> = if mode != MODE_NONE {
+                .Some(parse_arg(body, mut r)?)
+            } else {
+                .None
+            }
+            options.push(OptionDef { name, mode, effect: oeff, flags: oflags, arg })
+        }
+        nodes.push(Node { path, kind, effect, flags, min, max, slots, options })
+    }
+    let stage_count = read_u16(body, mut r)?.to_u64()
+    let stages: Vec<Stage> = Vec.with_capacity(stage_count)
+    for _ in 0..stage_count {
+        let word_count = read_u16(body, mut r)?.to_u64()
+        let words: Vec<Span> = Vec.with_capacity(word_count)
+        for _ in 0..word_count {
+            words.push(read_span(body, mut r)?)
+        }
+        stages.push(Stage { words })
+    }
+    Request { table: Table { verb_dirs, nodes }, stages }
+}
+
+priv enum DecodeResult {
+    UnknownOpcode,
+    Malformed,
+    LimitExceeded,
+    Ok(Request),
+}
+
+priv fn decode_request(body: [u8]) -> DecodeResult {
+    match scan_payload(body) {
+        .UnknownOpcode => .UnknownOpcode,
+        .Malformed => .Malformed,
+        .LimitExceeded => .LimitExceeded,
+        .Ok => try {
+            .Ok(parse_payload(body)?)
+        } catch {
+            WireMalformed {} => .Malformed,
+        },
+    }
+}
+
+priv fn encode_error(status: u8) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(1)
+    out.push_byte(status)
+    out
+}
+
+priv fn encode_ok(entries: Vec<StageEntry>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(3 + entries.len() * 8)
+    out.push_byte(STATUS_OK)
+    out.push_u16_be(entries.len().to_u16())
+    for e in entries {
+        out.push_byte(e.class)
+        out.push_byte(e.code)
+        out.push_byte(e.detail)
+        out.push_u16_be(e.word)
+        out.push_u16_be(e.paths.len().to_u16())
+        for p in e.paths {
+            out.push_u16_be(p.word)
+            out.push_u16_be(p.offset)
+            out.push_byte(p.flags)
+        }
+    }
+    out
+}

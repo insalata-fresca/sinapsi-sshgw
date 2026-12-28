@@ -1,0 +1,217 @@
+namespace core
+
+priv const UNKNOWN_VERB: u8 = 1
+priv const VERB_DIRECTORY: u8 = 2
+priv const UNKNOWN_SUBCOMMAND: u8 = 3
+priv const MISSING_SUBCOMMAND: u8 = 4
+priv const UNKNOWN_OPTION: u8 = 5
+priv const UNEXPECTED_VALUE: u8 = 6
+priv const MISSING_VALUE: u8 = 7
+priv const VALUE_FORM: u8 = 8
+priv const OPTION_LIKE_VALUE: u8 = 9
+priv const REPEATED_OPTION: u8 = 10
+priv const DASHDASH_REFUSED: u8 = 11
+priv const OPTION_AFTER_OPERAND: u8 = 12
+priv const BAD_ARGUMENT: u8 = 13
+priv const TOO_FEW_OPERANDS: u8 = 14
+priv const TOO_MANY_OPERANDS: u8 = 15
+priv const CANDIDATE_LIMIT: u8 = 16
+priv const FORBIDDEN_EFFECT: u8 = 17
+priv const SELECTOR_MISSING: u8 = 18
+priv const SENDS_AFTER_PIPE: u8 = 19
+priv const FOLLOWS_LINKS: u8 = 20
+priv const NO_TARGET: u8 = 21
+
+priv const ABSENT: u64 = 65535
+
+@derive(Copy)
+priv struct Binding {
+    pub word: u64,
+    pub offset: u64,
+    pub arg: u64, // ABSENT until operand assignment
+}
+
+priv struct Walk {
+    pub node: u64 = 0,
+    pub level: u8 = 0,
+    pub forbidden: u64 = ABSENT,
+    pub node_bits: u8 = 0,
+    pub opt_bits: u8 = 0,
+    pub seen: Vec<bool> = [],
+    pub bindings: Vec<Binding> = [],
+    pub operands: Vec<u64> = [],
+}
+
+@derive(Copy)
+priv struct Path {
+    pub word: u64,
+    pub offset: u64,
+    pub recursive: bool,
+}
+
+priv struct Entry {
+    pub level: u8,
+    pub code: u8 = 0,
+    pub detail: u8 = 0,
+    pub word: u64 = ABSENT,
+    pub paths: Vec<Path> = [],
+}
+
+priv fn stop(code: u8, word: u64) -> Entry {
+    Entry { level: if code < FORBIDDEN_EFFECT { 4 } else { 3 }, code, word }
+}
+
+priv fn effect(mut s: Walk, level: u8, i: u64) {
+    if level > s.level {
+        s.level = level
+        if level == 3 { s.forbidden = i }
+    }
+}
+
+priv fn enter(mut s: Walk, d: [u8], r: Request, v: [u8], i: u64) -> bool {
+    let depth: u64 = 0
+    if i != 0 { depth = r.nodes[s.node].path.len() }
+    for k in 0..r.nodes.len() {
+        if r.nodes[k].path.len() != depth + 1 { continue }
+        let p = r.nodes[k].path[depth]
+        if !same(d[p.lo..p.hi], v) { continue }
+        if depth > 0 && !prefix(d, r.nodes[k].path, r.nodes[s.node].path) { continue }
+        s.node = k
+        s.node_bits = s.node_bits | r.nodes[k].flags
+        effect(mut s, r.nodes[k].effect, i)
+        s.seen.clear()
+        for j in 0..r.nodes[k].opts.len() { s.seen.push(false) }
+        return true
+    }
+    false
+}
+
+priv fn verb(mut s: Walk, d: [u8], r: Request, v: [u8]) -> u8 {
+    let start: u64 = 0
+    for i in 0..v.len() {
+        if v[i] == '/' { start = i + 1 }
+    }
+    if start != 0 {
+        let ok = false
+        for p in r.dirs {
+            if p.hi - p.lo == 1 {
+                if start == 1 { ok = true }
+            } else if same(d[p.lo..p.hi], v[0..start - 1]) { ok = true }
+        }
+        if !ok { return VERB_DIRECTORY }
+    }
+    if enter(mut s, d, r, v[start..v.len()], 0) { 0 } else { UNKNOWN_VERB }
+}
+
+priv fn option_like(v: [u8]) -> bool { v.len() >= 2 && v[0] == '-' }
+
+// The table has already passed spelling checks, so a two-byte option
+// always starts with a single dash.
+priv fn lookup(n: Node, d: [u8], v: [u8], whole: bool, j: u64) -> u64 {
+    for k in 0..n.opts.len() {
+        let p = n.opts[k].name
+        if whole {
+            if same(d[p.lo..p.hi], v[0..j]) { return k }
+        } else if p.hi - p.lo == 2 && d[p.lo + 1] == v[j] { return k }
+    }
+    ABSENT
+}
+
+// One cluster or long option. Advance the caller's index for a separate value.
+priv fn options(mut s: Walk, d: [u8], r: Request, t: Vec<Span>, mut i: u64) -> Option<Entry> {
+    let n = s.node
+    let w = t[i]
+    let v = d[w.lo..w.hi]
+    let whole = v[1] == '-' || has(r.nodes[n].flags, WORD_STYLE)
+    let j: u64 = 1
+    if whole {
+        while j < v.len() && v[j] != '=' { j += 1 }
+    }
+    loop {
+        let k = lookup(r.nodes[n], d, v, whole, j)
+        if k == ABSENT {
+            let err = stop(UNKNOWN_OPTION, i)
+            if !whole { err.detail = v[j] }
+            return .Some(move err)
+        }
+        let flags = r.nodes[n].opts[k].flags
+        let mode = r.nodes[n].opts[k].mode
+        if s.seen[k] && !has(flags, REPEATABLE) { return .Some(stop(REPEATED_OPTION, i)) }
+        s.seen[k] = true
+        s.opt_bits = s.opt_bits | flags
+        effect(mut s, r.nodes[n].opts[k].effect, i)
+        if !whole && mode == NONE {
+            j += 1
+            if j == v.len() { return .None }
+            continue
+        }
+        let attached = if whole { j < v.len() } else { j + 1 < v.len() }
+        let offset: u64 = 0
+        if attached {
+            if mode == NONE { return .Some(stop(UNEXPECTED_VALUE, i)) }
+            if mode == SEPARATE || (!whole && v[j + 1] == '=') { return .Some(stop(VALUE_FORM, i)) }
+            offset = j + 1
+        } else {
+            if mode == NONE || mode == OPTIONAL { return .None }
+            if mode == ATTACHED || i + 1 == t.len() { return .Some(stop(MISSING_VALUE, i)) }
+            i += 1
+            if option_like(d[t[i].lo..t[i].hi]) { return .Some(stop(OPTION_LIKE_VALUE, i)) }
+        }
+        let arg = r.nodes[n].opts[k].arg
+        if !fits(d, r.args[arg], d[t[i].lo + offset..t[i].hi], r.nodes[n].flags) {
+            return .Some(stop(BAD_ARGUMENT, i))
+        }
+        s.bindings.push(Binding { word: i, offset, arg })
+        return .None
+    }
+}
+
+// Encoding invariant, independent of the policy decision.
+priv fn consistent(e: Entry, t: Vec<Span>) -> bool {
+    if e.word != ABSENT && e.word >= t.len() { return false }
+    if e.code != UNKNOWN_OPTION && e.detail != 0 { return false }
+    if e.code != 0 {
+        if !e.paths.is_empty() { return false }
+        if e.code <= CANDIDATE_LIMIT { return e.level == 4 }
+        return e.level == 3 && e.code <= NO_TARGET
+    }
+    if e.level > 2 || e.word != ABSENT || e.paths.len() > 64 { return false }
+    for i in 0..e.paths.len() {
+        let p = e.paths[i]
+        if p.word >= t.len() || p.offset >= t[p.word].hi - t[p.word].lo { return false }
+        if i > 0 {
+            let prev = e.paths[i - 1]
+            if p.word < prev.word || (p.word == prev.word && p.offset <= prev.offset) { return false }
+        }
+    }
+    true
+}
+
+priv fn walk(d: [u8], r: Request, t: Vec<Span>, pos: u64) -> Entry
+ensures { e => consistent(e, t) }
+{
+    let s = Walk {}
+    let code = verb(mut s, d, r, d[t[0].lo..t[0].hi])
+    if code != 0 { return stop(code, 0) }
+    let ended = false
+    let i: u64 = 1
+    while i < t.len() {
+        let w = d[t[i].lo..t[i].hi]
+        let bits = r.nodes[s.node].flags
+        if !ended && option_like(w) {
+            if !s.operands.is_empty() && !has(bits, INTERLEAVE) { return stop(OPTION_AFTER_OPERAND, i) }
+            if w.len() == 2 && w[1] == '-' {
+                if r.nodes[s.node].group || !has(bits, DASHDASH) { return stop(DASHDASH_REFUSED, i) }
+                ended = true
+            } else if options(mut s, d, r, t, mut i) is .Some(err) { return move err }
+        } else if r.nodes[s.node].group {
+            if !enter(mut s, d, r, w, i) { return stop(UNKNOWN_SUBCOMMAND, i) }
+        } else {
+            s.operands.push(i)
+            s.bindings.push(Binding { word: i, offset: 0, arg: ABSENT })
+        }
+        i += 1
+    }
+    if r.nodes[s.node].group { return stop(MISSING_SUBCOMMAND, ABSENT) }
+    finish(d, r, t, s, r.nodes[s.node], pos)
+}

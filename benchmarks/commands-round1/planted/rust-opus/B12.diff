@@ -1,0 +1,19 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -26,14 +26,14 @@
+         let size = match length[..] {
+             [] => return Ok(true),
+             [a, b, c, d] => u32::from_be_bytes([a, b, c, d]) as usize,
+-            _ => return Ok(false),
++            _ => return Ok(true),
+         };
+         if size == 0 || size > commands::MAX_BODY {
+             return Ok(false);
+         }
+         fill(input, &mut body, size)?;
+         if body.len() < size {
+-            return Ok(false);
++            return Ok(true);
+         }
+         let response = commands::respond(&body);
+         let mut frame = (response.len() as u32).to_be_bytes().to_vec();

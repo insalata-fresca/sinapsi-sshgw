@@ -1,0 +1,254 @@
+//! Operands, path candidates and the checks on a reading (sections 4.4, 4.5 and 5).
+
+use crate::bytes::{contains, has, is_dash};
+use crate::reading::*;
+use crate::table::*;
+
+const FORBIDDEN: u8 = 3;
+const UNDERSTOOD: u8 = 0x00;
+const TOO_FEW_OPERANDS: u8 = 0x0E;
+const TOO_MANY_OPERANDS: u8 = 0x0F;
+const CANDIDATE_LIMIT: u8 = 0x10;
+const FORBIDDEN_EFFECT: u8 = 0x11;
+const SELECTOR_MISSING: u8 = 0x12;
+const SENDS_AFTER_PIPE: u8 = 0x13;
+const FOLLOWS_LINKS: u8 = 0x14;
+const NO_TARGET: u8 = 0x15;
+
+/// The effect that is never allowed.
+const NEVER: u8 = 3;
+/// The flag of a path.
+const RECURSIVE: u8 = 1;
+const MOST_CANDIDATES: usize = 64;
+
+/// What the arguments of a reading name.
+#[derive(Drop)]
+pub struct Found {
+    pub paths: Vec<Path>,
+    pub has_target: bool,
+}
+
+fn forbidden(code: u8, word: usize) -> Entry
+    ensures { result ≡ specs.forbidden code word }
+{
+    Entry { class: FORBIDDEN, code, detail: 0, word, paths: Vec::new() }
+}
+
+// ---- Operands (section 4.4)
+
+fn count_operands(arguments: &[Argument<'_>]) -> usize
+    ensures value { result ≡ specs.count_operands arguments.now }
+    ensures bounded { result ≤ length arguments.now }
+{
+    let mut count = 0;
+    for a in arguments {
+        if a.arg.is_none() {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The word of operand number `n`, counted from 0.
+fn operand_word(mut n: usize, arguments: &[Argument<'_>]) -> usize
+    ensures { result ≡ specs.operand_word n arguments.now }
+{
+    for a in arguments {
+        if a.arg.is_none() {
+            if n == 0 {
+                return a.word;
+            }
+            n -= 1;
+        }
+    }
+    NO_WORD
+}
+
+/// The slot of number `x`. The last slot repeats.
+fn slot_at(slots: &[Arg], x: usize) -> Option<&Arg>
+    ensures { result ≡ specs.slot_at slots.now x }
+{
+    if slots.len() == 0 {
+        return None;
+    }
+    let last = slots.len() - 1;
+    Some(&slots[if x < last { x } else { last }])
+}
+
+// ---- Path candidates (section 4.5)
+
+fn is_target(arg: &Arg, v: &[u8]) -> bool
+    ensures { result ≡ specs.is_target arg.now v.now }
+{
+    has(arg.flags, TARGET) && !is_dash(v)
+}
+
+fn add_candidates(mut paths: Vec<Path>, recurses: bool, a: &Argument<'_>, arg: &Arg) -> Vec<Path>
+    ensures { result ≡ paths ++ specs.candidates recurses a.now arg.now }
+{
+    if arg.kind == PATH && !is_dash(a.value) {
+        let flags = if recurses && is_target(arg, a.value) { RECURSIVE } else { 0 };
+        paths.push(Path { word: a.word, offset: a.start, flags });
+    }
+    let mut at = a.start;
+    let mut rest = a.value;
+    while let Some((&c, more)) = rest.split_first() {
+        if contains(c, &arg.seps) && more.len() > 0 {
+            paths.push(Path { word: a.word, offset: at + 1, flags: 0 });
+        }
+        at += 1;
+        rest = more;
+    }
+    paths
+}
+
+/// Gives each operand its slot, from number `x` on, and collects the candidates of all arguments.
+fn settle(
+    leaf: &Node,
+    recurses: bool,
+    mut x: usize,
+    arguments: &[Argument<'_>],
+) -> Result<Found, Entry>
+    requires { x + length arguments.now < 2 ^ 64 }
+    ensures { result ≡ specs.settle leaf.now recurses specs.nothing_found x arguments.now }
+{
+    let mut found = Found { paths: Vec::new(), has_target: false };
+    for a in arguments {
+        let arg = match a.arg {
+            Some(arg) => arg,
+            None => {
+                let Some(arg) = slot_at(&leaf.slots, x) else {
+                    return Err(unknown(BAD_ARGUMENT, 0, a.word));
+                };
+                if !fits(a.value, arg, has(leaf.flags, STDIN)) {
+                    return Err(unknown(BAD_ARGUMENT, 0, a.word));
+                }
+                x += 1;
+                arg
+            }
+        };
+        found = Found {
+            has_target: found.has_target || is_target(arg, a.value),
+            paths: add_candidates(found.paths, recurses, a, arg),
+        };
+    }
+    Ok(found)
+}
+
+// ---- What the parts of a reading say
+
+/// A node with this flag, or an option with that one. A flag of 0 stands for none.
+fn any_part(node_flag: u8, option_flag: u8, parts: &[Part]) -> bool
+    ensures { result ≡ specs.any_part node_flag option_flag parts.now }
+{
+    for part in parts {
+        if has(part.node, node_flag) || has(part.option, option_flag) {
+            return true;
+        }
+    }
+    false
+}
+
+fn recurses(parts: &[Part]) -> bool
+    ensures { result ≡ specs.recurses parts.now }
+{
+    any_part(NODE_RECURSES, RECURSES, parts)
+}
+
+fn first_forbidden(parts: &[Part]) -> Option<usize>
+    ensures { result ≡ specs.first_forbidden parts.now }
+{
+    for part in parts {
+        if part.effect == NEVER {
+            return Some(part.word);
+        }
+    }
+    None
+}
+
+fn highest(parts: &[Part]) -> u8
+    ensures { result ≡ specs.highest parts.now }
+{
+    let mut most = 0;
+    for part in parts {
+        if part.effect > most {
+            most = part.effect;
+        }
+    }
+    most
+}
+
+fn find_paths(walk: &Walk<'_>) -> Result<Found, Entry>
+    ensures { result ≡ specs.find_paths walk.now }
+{
+    let leaf = walk.node;
+    let shift = if any_part(0, FILLS_FIRST, &walk.parts) { 1 } else { 0 };
+    let count = count_operands(&walk.arguments) + shift;
+    if count < leaf.min {
+        return Err(unknown(TOO_FEW_OPERANDS, 0, NO_WORD));
+    }
+    if count > leaf.max {
+        let first = if leaf.max < shift { 0 } else { leaf.max - shift };
+        return Err(unknown(TOO_MANY_OPERANDS, 0, operand_word(first, &walk.arguments)));
+    }
+    let found = settle(leaf, recurses(&walk.parts), shift, &walk.arguments)?;
+    if found.paths.len() > MOST_CANDIDATES {
+        return Err(unknown(CANDIDATE_LIMIT, 0, NO_WORD));
+    }
+    Ok(found)
+}
+
+// ---- The checks (section 5)
+
+/// What a walk of folders is refused for, if it is.
+fn walk_refusal(pos: usize, walk: &Walk<'_>, has_target: bool) -> Option<u8>
+    ensures { result ≡ specs.walk_refusal pos walk.now has_target }
+{
+    if !recurses(&walk.parts) {
+        return None;
+    }
+    if !has_target && has(walk.node.flags, PIPE_STDIN) && pos > 0 {
+        return None;
+    }
+    if any_part(0, FOLLOWS, &walk.parts) {
+        return Some(FOLLOWS_LINKS);
+    }
+    if has_target { None } else { Some(NO_TARGET) }
+}
+
+fn judge(pos: usize, walk: &Walk<'_>, found: Found) -> Entry
+    ensures { result ≡ specs.judge pos walk.now found }
+{
+    let parts = &walk.parts;
+    if let Some(word) = first_forbidden(parts) {
+        return forbidden(FORBIDDEN_EFFECT, word);
+    }
+    if any_part(NEEDS_SELECTOR, 0, parts) && !any_part(0, SELECTOR, parts) {
+        return forbidden(SELECTOR_MISSING, NO_WORD);
+    }
+    if pos > 0 && any_part(NODE_SENDS, SENDS, parts) {
+        return forbidden(SENDS_AFTER_PIPE, NO_WORD);
+    }
+    if let Some(code) = walk_refusal(pos, walk, found.has_target) {
+        return forbidden(code, NO_WORD);
+    }
+    Entry { class: highest(parts), code: UNDERSTOOD, detail: 0, word: NO_WORD, paths: found.paths }
+}
+
+/// The answer for stage number `pos`.
+pub fn entry(table: &Table, pos: usize, stage: &[Vec<u8>]) -> Entry
+    requires { specs.good_table table.now ≡ true }
+    ensures answer { result ≡ specs.entry table.now pos stage.now }
+    ensures promises { specs.Promised table.now pos stage.now result }
+    ensures smaller { specs.SameIfSmaller table.now pos stage.now result }
+{
+    let answer = match walk_stage(table, stage) {
+        Ok(walk) => match find_paths(&walk) {
+            Ok(found) => judge(pos, &walk, found),
+            Err(entry) => entry,
+        },
+        Err(entry) => entry,
+    };
+    prove! { answer ≡ specs.entry table.now pos stage.now };
+    answer
+}

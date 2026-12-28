@@ -1,0 +1,14 @@
+--- a/src/reading.rs
++++ b/src/reading.rs
+@@ -78,9 +78,8 @@
+ fn verb_name<'a>(table: &Table, word: Bytes<'a>) -> Option<Bytes<'a>> {
+     let Some(slash) = word.iter().rposition(|&b| b == b'/') else { return Some(word) };
+     let known = match &word[..slash] {
+-        b"" => table.verb_dirs.contains(&b"/".as_slice()),
+-        b"/" => false, // "//verb": the entry "/" stands for "/verb" only
+-        dir => table.verb_dirs.contains(&dir),
++        b"" | b"/" => table.verb_dirs.contains(&b"/".as_slice()),
++        dir => table.verb_dirs.contains(&dir.strip_suffix(b"/").unwrap_or(dir)),
+     };
+     known.then_some(&word[slash + 1..])
+ }

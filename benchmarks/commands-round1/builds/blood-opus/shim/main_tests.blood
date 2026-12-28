@@ -1,0 +1,31 @@
+/// W1 to W4 on captured streams. tests/blackbox.py checks the same on the built program.
+namespace shim
+
+/// No directories, no nodes, no stages: the answer has no entries.
+priv fn question() -> Vec<u8> { b"\x00\x00\x00\x07\x01\x00\x00\x00\x00\x00\x00" }
+priv fn reply() -> Vec<u8> { b"\x00\x00\x00\x03\x00\x00\x00" }
+
+priv fn check_run(input: [u8], code: u8, answers: u64) needs { std.test.Asserts } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed(input)
+        assert (serve() ?? 9) == code
+        let want: Vec<u8> = []
+        for _ in 0..answers { want.append_copy(reply()) }
+        assert std.sys.Stdio.Capture.stdout_bytes() == want
+    }
+}
+
+test "the input ends at every place of two frames" {
+    let two: Vec<u8> = []
+    two.append_copy(question())
+    two.append_copy(question())
+    for cut in 0..=two.len() {
+        check_run(two.view_of()[..cut], if cut % question().len() == 0 { 0 } else { 2 }, cut / question().len())
+    }
+}
+
+test "a wrong length ends the program without an answer" {
+    check_run(b"\x00\x00\x00\x00", 2, 0)
+    check_run(b"\x00\x04\x00\x01\x01", 2, 0)
+    check_run(b"\xFF\xFF\xFF\xFF\x01", 2, 0)
+}

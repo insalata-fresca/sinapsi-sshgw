@@ -1,0 +1,31 @@
+--- a/core/walk.blood
++++ b/core/walk.blood
+@@ -37,7 +37,7 @@
+     pub forbidden: u64 = ABSENT,
+     pub node_bits: u8 = 0,
+     pub opt_bits: u8 = 0,
+-    pub seen: Vec<bool> = [],
++    pub seen: Vec<u64> = [],
+     pub bindings: Vec<Binding> = [],
+     pub operands: Vec<u64> = [],
+ }
+@@ -80,7 +80,7 @@
+         s.node_bits = s.node_bits | r.nodes[k].flags
+         effect(mut s, r.nodes[k].effect, i)
+         s.seen.clear()
+-        for j in 0..r.nodes[k].opts.len() { s.seen.push(false) }
++        for j in 0..r.nodes[k].opts.len() { s.seen.push(0) }
+         return true
+     }
+     false
+@@ -136,8 +136,8 @@
+         }
+         let flags = r.nodes[n].opts[k].flags
+         let mode = r.nodes[n].opts[k].mode
+-        if s.seen[k] && !has(flags, REPEATABLE) { return .Some(stop(REPEATED_OPTION, i)) }
+-        s.seen[k] = true
++        if s.seen[k] != 0 && s.seen[k] != i && !has(flags, REPEATABLE) { return .Some(stop(REPEATED_OPTION, i)) }
++        s.seen[k] = i
+         s.opt_bits = s.opt_bits | flags
+         effect(mut s, r.nodes[n].opts[k].effect, i)
+         if !whole && mode == NONE {

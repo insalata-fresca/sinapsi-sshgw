@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_or, cond, eqb, max, ℕ, ◌∷◌, ◌≡◌
+
+from RattleGenerated.Prelude use ◌/◌, ◌%◌, ◌++◌, ◌&&◌, length, ◌||◌, not, ltb, min, ◌+◌, ◌-◌, ◌^◌, false, take, ◌≤◌
+
+-- Effect, word, node flags, option flags. Only one flag field is active.
+abbrev pub Event : Type 0
+Event = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub peak : ℕ → List Event → ℕ
+peak e [] = e
+peak e (x ∷ xs) = peak (max e x.0) xs
+
+abbrev pub nodes : ℕ → List Event → ℕ
+nodes n [] = n
+nodes n (x ∷ xs) = nodes (bit_or n x.2) xs
+
+abbrev pub options : ℕ → List Event → ℕ
+options n [] = n
+options n (x ∷ xs) = options (bit_or n x.3) xs
+
+abbrev pub first : ℕ → List Event → ℕ
+first w [] = w
+first w (x ∷ xs) = first (cond (eqb w 65535) (cond (eqb x.0 3) x.1 w) w) xs
+
+abbrev pub be : ℕ → List ℕ
+be n = (n / 256 % 256) ∷ (n % 256) ∷ []
+
+abbrev pub paths : Bool → List (ℕ × ℕ × Bool) → List ℕ
+paths r [] = []
+paths r (p ∷ ps) = be p.0 ++ be p.1 ++ [ cond (r && p.2) 1 0 ] ++ paths r ps
+
+abbrev pub has_target : Bool → List (ℕ × ℕ × Bool) → Bool
+has_target b [] = b
+has_target b (p ∷ ps) = has_target (b || p.2) ps
+
+abbrev pub verdict : ℕ → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → ℕ
+verdict e needs sel pipe send walk target stdin follow =
+  cond (ltb e 3)
+    (cond (needs && not sel) 18
+      (cond (pipe && send) 19
+        (cond (walk && not (not target && stdin && pipe))
+          (cond follow 20 (cond target 0 21)) 0))) 17
+
+abbrev pub contains : ℕ → List ℕ → Bool
+contains c [] = false
+contains c (x ∷ xs) = eqb c x || contains c xs
+
+abbrev pub next : ℕ → ℕ
+next b = min (b + 1) (2 ^ 64 - 1)
+
+-- Scan all bytes except the final one. Repeated separators in the table
+-- correspond to a single membership test at each position.
+abbrev pub suffixes : ℕ → ℕ → List ℕ → List ℕ → List (ℕ × ℕ × Bool)
+suffixes i b seps [] = []
+suffixes i b seps (x ∷ xs) =
+  cond (contains x seps) [ (i, next b, false) ] [] ++ suffixes i (next b) seps xs

@@ -1,0 +1,91 @@
+namespace core
+
+// Saturate at 65. A later bad operand still takes priority over this limit.
+priv fn collect(mut paths: Vec<Path>, d: [u8], a: Arg, v: [u8], b: Binding, recurse: bool) -> bool {
+    let target = a.target && !dash(v)
+    if a.kind == PATH && !dash(v) && paths.len() < 65 {
+        paths.push(Path { word: b.word, offset: b.offset, recursive: recurse && target })
+    }
+    if a.seps.lo != a.seps.hi {
+        for i in 1..v.len() {
+            if paths.len() >= 65 { break }
+            for j in a.seps.lo..a.seps.hi {
+                if d[j] == v[i - 1] {
+                    paths.push(Path { word: b.word, offset: b.offset + i, recursive: false })
+                    break
+                }
+            }
+        }
+    }
+    target
+}
+
+// A valid FILLS_FIRST requires two slots, hence high >= 1. After
+// the count checks, any remaining operand implies a nonempty slot list.
+priv fn finish(d: [u8], r: Request, t: Vec<Span>, s: Walk, leaf: Node, pos: u64) -> Entry {
+    let slot: u64 = if has(s.opt_bits, FILLS_FIRST) { 1 } else { 0 }
+    let total = s.operands.len() + slot
+    if total < leaf.low { return stop(TOO_FEW_OPERANDS, ABSENT) }
+    if total > leaf.high { return stop(TOO_MANY_OPERANDS, s.operands[leaf.high - slot]) }
+    let recurse = has(s.node_bits, RECURSES) || has(s.opt_bits, OPT_RECURSES)
+    let target = false
+    let paths: Vec<Path> = []
+    for b in s.bindings {
+        let w = t[b.word]
+        let v = d[w.lo + b.offset..w.hi]
+        let index = b.arg
+        if index == ABSENT {
+            index = leaf.slots[std.num.min(slot, leaf.slots.len() - 1)]
+            slot += 1
+            if !fits(d, r.args[index], v, leaf.flags) { return stop(BAD_ARGUMENT, b.word) }
+        }
+        if collect(mut paths, d, r.args[index], v, b, recurse) { target = true }
+    }
+    if paths.len() > 64 { return stop(CANDIDATE_LIMIT, ABSENT) }
+    if s.level == 3 { return stop(FORBIDDEN_EFFECT, s.forbidden) }
+    if has(s.node_bits, NEEDS_SELECTOR) && !has(s.opt_bits, SELECTOR) { return stop(SELECTOR_MISSING, ABSENT) }
+    if pos > 0 && (has(s.node_bits, SENDS) || has(s.opt_bits, OPT_SENDS)) { return stop(SENDS_AFTER_PIPE, ABSENT) }
+    let pipe_only = !target && has(leaf.flags, PIPE_STDIN) && pos > 0
+    if recurse && !pipe_only {
+        if has(s.opt_bits, FOLLOWS) { return stop(FOLLOWS_LINKS, ABSENT) }
+        if !target { return stop(NO_TARGET, ABSENT) }
+    }
+    Entry { level: s.level, paths: move paths }
+}
+
+priv fn encode(mut out: std.bytes.Bytes, e: Entry) {
+    out.push_byte(e.level)
+    out.push_byte(e.code)
+    out.push_byte(e.detail)
+    out.push_u16_be(e.word.to_u16())
+    out.push_u16_be(e.paths.len().to_u16())
+    for p in e.paths {
+        out.push_u16_be(p.word.to_u16())
+        out.push_u16_be(p.offset.to_u16())
+        out.push_byte(if p.recursive { 1 } else { 0 })
+    }
+}
+
+priv fn status(code: u8) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(code)
+    out
+}
+
+/// Pure request body to response body. At most 16 entries of 7 + 64*5 bytes.
+pub fn answer(d: [u8]) -> std.bytes.Bytes
+ensures { result => result.len() >= 1 && result.len() <= 5235 }
+{
+    if d.len() == 0 { return status(1) }
+    if d[0] != 1 { return status(2) }
+    let c = Cursor {}
+    let r = decode(d, mut c) catch { std.Malformed { .. } => return status(1) }
+    if c.over { return status(3) }
+    if !valid_table(d, r) { return status(4) }
+    let out = status(0)
+    out.push_u16_be(r.stages.len().to_u16())
+    for i in 0..r.stages.len() {
+        encode(mut out, walk(d, r, r.stages[i], i))
+    }
+    out
+}

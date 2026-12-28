@@ -1,0 +1,1749 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod Lemmas
+mod P4
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Some, [], bit_and, cond, drop, false, inl, inr, length, true, ℕ, ◌++◌, ◌+◌, ◌-◌,
+    ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.wire.types use Arg, Node, Opt, PathEntry, StageEntry, Table
+from Rattle.wire.specs use ValidArg, eq_bytes, eq_path
+from Rattle.eval.types use ArgRef, Cand, ChainNode, UsedOpt, WalkState
+from Rattle.eval.specs use
+    CandLt, CandsInBounds, ContainsByte, CoreResponse, IsTargetArg, LastSlashAt, NoSlash,
+    PathsInBounds, SortedCands, SortedPaths, StagePromises, StrictlyAscArgs, ValidArgRef,
+    ValidChain, ValidUsedOpts, VerbDirMatches, WalkMatches, WordAccounted, all_cands_spec,
+    all_pred, any_bytes, arg_cands_spec, arg_fits_spec, find_url_sep_from, is_digit_b, is_host_b,
+    is_single_dash_b, is_url_b, lower_ascii, lower_prefix, mark_paths_spec, sep_cands_from
+from Rattle.eval.specs.P4 use
+    check_reading_spec, eval_non_unknown, find_first_eq_from, find_last_slash_from,
+    find_node_by_path, find_opt_by_name, get_bool, has_target_spec, merge_args_spec, ops_check_spec,
+    parse_cluster_from, parse_long_spec, rec_node_state, rec_opt_state, rep_false, set_true,
+    take_sep_spec, verb_dir_matches_b, walk_fuel
+from Rattle.eval.crate.proofs.P4 use get_elem_ge_none, walk_fuel_extra
+from Rattle.eval.crate.proofs.Lemmas use
+    bool_cases, drop_all, drop_len, drop_step, eq_bytes_false, eq_bytes_refl, eq_bytes_sound,
+    eq_path_false_l, eq_path_refl_l, eq_set_true, find_url_sep_hit, find_url_sep_miss,
+    find_url_sep_tail, finish_last_slash, get_elem_append_last, get_elem_append_left,
+    get_elem_exists, get_elem_lt, get_elem_nil, get_elem_singleton, get_elem_snoc_cases,
+    get_elem_take, init_walk_matches, lift_opt_step, list_ext, lower_prefix_at, lower_prefix_len,
+    mk_valid_arg_ref_opt, mk_valid_arg_ref_slot, nat_trichotomy, non_empty_cons,
+    paths_in_bounds_from_cands, paths_sorted_from_cands, push_paths_bounded, push_sorted_cands,
+    push_strictly_asc, push_valid_chain, push_valid_used_opts, rep_false_snoc, sep_cands_step,
+    sep_cands_tail, valid_arg_ref_opt_bound, valid_arg_ref_slot_bound, valid_opt_arg,
+    walk_push_node, walk_push_opt
+from Rattle.eval.crate.needs use
+    arg_fits-host_loop-preserved-goal, arg_fits-num_loop-preserved-goal,
+    arg_fits-returns-then-bytes_eq-goal, arg_fits-returns-then-k-eq2-goal,
+    arg_fits-returns-then-k-eq4-goal, arg_fits-returns-then-k-eq5-goal,
+    arg_fits-returns-then-not-is_host_byte-goal, arg_fits-returns-then-not-is_url_byte-goal,
+    arg_fits-returns-then-scheme_eq_lower-goal, arg_fits-returns-then-sep-len-goal,
+    arg_fits-returns-then-v-gt57-goal, arg_fits-url_bytes-preserved-goal,
+    arg_fits-url_scheme-preserved-goal, arg_fits-url_sep-preserved-goal,
+    arg_fits-word_loop-preserved-goal, collect_arg_cands-loop-i-init-goal,
+    collect_arg_cands-loop-i-preserved-goal, collect_arg_cands-overflow_add-base_offset-goal,
+    collect_arg_cands-overflow_add-base_offset-then-contains_byte-goal,
+    collect_arg_cands-returns-goal, collect_arg_cands-returns-then-len-ge64-2-goal,
+    contains_byte-loop-i-preserved-goal, contains_byte-returns-then-seps-b-goal,
+    eval_stage-cands_loop-preserved-goal, eval_stage-collect_arg_cands-requires-goal,
+    eval_stage-in_bounds-value-15-goal, eval_stage-in_bounds-value-16-goal,
+    eval_stage-ops_check-preserved-goal, eval_stage-paths_loop-preserved-goal,
+    eval_stage-record_node_state-then-kind-eq1-requires-goal, eval_stage-returns-2-goal,
+    eval_stage-walk-init-goal, eval_stage-walk-preserved-goal,
+    find_first_eq-loop-i-preserved-goal, find_first_eq-returns-then-w-eq61-goal,
+    find_last_slash-loop-i-preserved-goal, find_last_slash-returns-goal,
+    find_long_opt-loop-i-preserved-goal, find_long_opt-returns-then-bytes_eq-goal,
+    find_short_opt-loop-i-preserved-goal, find_short_opt-returns-then-deref-ch-goal,
+    find_sub_node-loop-i-preserved-goal, find_sub_node-returns-then-path_matches_sub-goal,
+    find_verb_node-loop-i-preserved-goal, find_verb_node-returns-then-bytes_eq-goal,
+    merge_args-loop-a-preserved-goal, merge_args-returns-goal,
+    parse_cluster_option-cluster-preserved-goal, parse_cluster_option-returns-else-mode-eq1-goal,
+    parse_cluster_option-returns-then-len-gt0-goal, parse_cluster_option-returns-then-mode-eq4-goal,
+    parse_long_option-returns-goal, path_matches_sub-returns-goal,
+    path_matches_sub-returns-then-not-bytes_eq-goal, process_request-loop-pos-preserved-goal,
+    process_request-returns-goal, reset_used-loop-i-preserved-goal, scheme_eq_lower-returns-goal,
+    scheme_eq_lower-returns-then-b-word-goal, scheme_eq_lower-returns-then-len-len-goal,
+    take_separate_value-returns-goal, verb_dir_matches-loop-i-preserved-goal,
+    verb_dir_matches-returns-then-bytes_eq-goal, verb_dir_matches-returns-then-slash-eq0-goal
+from native.List use get_elem?, lengths, take
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- 0. Small helper proofs
+pub scheme_eq_lower-returns-then-len-len {𝓁} : scheme_eq_lower-returns-then-len-len-goal {𝓁}
+scheme_eq_lower-returns-then-len-len known =
+    let hlen = lower_prefix_len known.args.v.now known.args.len known.requires in
+    sym (eq_bytes_false (lower_prefix known.args.v.now known.args.len) known.args.word.now
+      (λ heq. absurd (grind (hlen, heq))))
+
+pub scheme_eq_lower-returns-then-b-word {𝓁} : scheme_eq_lower-returns-then-b-word-goal {𝓁}
+scheme_eq_lower-returns-then-b-word known =
+    let i = known.loop-i.i in
+    let (raw, hraw) = get_elem_exists known.args.v.now i grind in
+    let hlp = lower_prefix_at known.args.v.now known.args.len i raw grind hraw in
+    sym (eq_bytes_false (lower_prefix known.args.v.now known.args.len) known.args.word.now
+      (λ heq.
+        let hsame : get_elem? (lower_prefix known.args.v.now known.args.len) i ≡ get_elem? known.args.word.now i =
+          ap (λ xs. get_elem? xs i) heq in
+        absurd (grind (hraw, hlp, hsame))))
+
+pub scheme_eq_lower-returns {𝓁} : scheme_eq_lower-returns-goal {𝓁}
+scheme_eq_lower-returns known =
+    let hlen = lower_prefix_len known.args.v.now known.args.len known.requires in
+    let heq : lower_prefix known.args.v.now known.args.len ≡ known.args.word.now =
+      list_ext (lower_prefix known.args.v.now known.args.len) known.args.word.now
+        (grind hlen)
+        (λ k hk.
+          let hk_lt : k < known.args.len = grind (hlen, hk) in
+          let (b1, hb1) = get_elem_exists known.args.v.now k (omega (hk_lt, known.requires)) in
+          let (b2, hb2) = get_elem_exists known.args.word.now k (grind hk_lt) in
+          let hlp = lower_prefix_at known.args.v.now known.args.len k b1 hk_lt hb1 in
+          let hlow = known.loop-i.invariant.1 k b1 b2 (grind hk_lt) hb1 hb2 in
+          hlp ∙ ap Some hlow ∙ sym hb2) in
+    sym (rw heq (eq_bytes_refl known.args.word.now))
+
+pub arg_fits-num_loop-preserved {𝓁} : arg_fits-num_loop-preserved-goal {𝓁}
+arg_fits-num_loop-preserved known =
+    let (b, hb) = get_elem_exists known.args.v.now known.num_loop.i grind in
+    let hdrop = drop_step known.args.v.now known.num_loop.i b hb in
+    (grind, grind, grind (hb, hdrop, known.num_loop.invariant.2))
+
+pub arg_fits-returns-then-v-gt57 {𝓁} : arg_fits-returns-then-v-gt57-goal {𝓁}
+arg_fits-returns-then-v-gt57 known =
+    let (c, rest, hv) = non_empty_cons known.args.v.now grind in
+    let (b, hb) = get_elem_exists known.args.v.now known.num_loop.i grind in
+    let hdrop = drop_step known.args.v.now known.num_loop.i b hb in
+    (grind (hv, hb, hdrop, known.num_loop.invariant.2), λ h. absurd cc)
+
+pub arg_fits-returns-then-k-eq2 {𝓁} : arg_fits-returns-then-k-eq2-goal {𝓁}
+arg_fits-returns-then-k-eq2 known =
+    let (c, rest, hv) = non_empty_cons known.args.v.now grind in
+    let hdrop = drop_all known.args.v.now known.num_loop.i grind in
+    (grind (hv, hdrop, known.num_loop.invariant.2, drop_len known.after-if-v-eq43.start known.args.v.now),
+     λ _ h. absurd (grind h))
+
+pub arg_fits-word_loop-preserved {𝓁} : arg_fits-word_loop-preserved-goal {𝓁}
+arg_fits-word_loop-preserved known =
+    let (w, hw) = get_elem_exists known.args.arg.now.words known.word_loop.i grind in
+    let hdrop = drop_step known.args.arg.now.words known.word_loop.i w hw in
+    let hne : known.args.v.now ≢ w = grind hw in
+    let hf = eq_bytes_false known.args.v.now w hne in
+    (grind, grind (hw, hdrop, hf, known.word_loop.invariant.1))
+
+pub arg_fits-returns-then-bytes_eq {𝓁} : arg_fits-returns-then-bytes_eq-goal {𝓁}
+arg_fits-returns-then-bytes_eq known =
+    let (w, hw) = get_elem_exists known.args.arg.now.words known.word_loop.i grind in
+    let hdrop = drop_step known.args.arg.now.words known.word_loop.i w hw in
+    let heq : known.args.v.now ≡ w = grind hw in
+    let ht : eq_bytes known.args.v.now w ≡ true = rw heq (eq_bytes_refl w) in
+    (grind (hw, hdrop, ht, known.word_loop.invariant.1), λ _ h. absurd (grind h))
+
+pub arg_fits-host_loop-preserved {𝓁} : arg_fits-host_loop-preserved-goal {𝓁}
+arg_fits-host_loop-preserved known =
+    let (b, hb) = get_elem_exists known.args.v.now known.host_loop.i grind in
+    let hdrop = drop_step known.args.v.now known.host_loop.i b hb in
+    (grind, grind (hb, hdrop, known.host_loop.invariant.1))
+
+pub arg_fits-returns-then-not-is_host_byte {𝓁} : arg_fits-returns-then-not-is_host_byte-goal {𝓁}
+arg_fits-returns-then-not-is_host_byte known =
+    let (c, rest, hv) = non_empty_cons known.args.v.now grind in
+    let (b, hb) = get_elem_exists known.args.v.now known.host_loop.i grind in
+    let hdrop = drop_step known.args.v.now known.host_loop.i b hb in
+    (grind (hv, hb, hdrop, known.host_loop.invariant.1), λ h. absurd cc)
+
+pub arg_fits-returns-then-k-eq4 {𝓁} : arg_fits-returns-then-k-eq4-goal {𝓁}
+arg_fits-returns-then-k-eq4 known =
+    let (c, rest, hv) = non_empty_cons known.args.v.now grind in
+    let hdrop = drop_all known.args.v.now known.host_loop.i grind in
+    (grind (hv, hdrop, known.host_loop.invariant.1), λ _ h. absurd (grind h))
+
+pub arg_fits-url_bytes-preserved {𝓁} : arg_fits-url_bytes-preserved-goal {𝓁}
+arg_fits-url_bytes-preserved known =
+    let (b, hb) = get_elem_exists known.args.v.now known.url_bytes.i grind in
+    let hdrop = drop_step known.args.v.now known.url_bytes.i b hb in
+    (grind, grind (hb, hdrop, known.url_bytes.invariant.1))
+
+pub arg_fits-returns-then-not-is_url_byte {𝓁} : arg_fits-returns-then-not-is_url_byte-goal {𝓁}
+arg_fits-returns-then-not-is_url_byte known =
+    let (b, hb) = get_elem_exists known.args.v.now known.url_bytes.i grind in
+    let hdrop = drop_step known.args.v.now known.url_bytes.i b hb in
+    (grind (hb, hdrop, known.url_bytes.invariant.1), λ h. absurd cc)
+
+pub arg_fits-url_sep-preserved {𝓁} : arg_fits-url_sep-preserved-goal {𝓁}
+arg_fits-url_sep-preserved known =
+    let v = known.args.v.now in
+    let j = known.url_sep.j in
+    let inv = known.url_sep.invariant in
+    let hfrom : find_url_sep_from (drop j v) j ≡ find_url_sep_from v 0 =
+      elim inv.2 [ | inl (_, h) ↦ h | inr (hlt, _) ↦ absurd (grind hlt) ] in
+    let (a, ha) = get_elem_exists v j grind in
+    let (b, hb) = get_elem_exists v (suc j) grind in
+    let (c, hc) = get_elem_exists v (suc (suc j)) grind in
+    elim known.after-if-v-eq58.branch [
+      | inl way ↦
+          let hhit = find_url_sep_hit v j (grind (way, ha)) (grind (way, hb)) (grind (way, hc)) in
+          (grind way, grind way, inr (grind way, grind (way, hhit, hfrom)))
+      | inr way ↦
+          let hmiss = find_url_sep_miss v j a b c ha hb hc (grind (way, ha, hb, hc)) in
+          (grind way, grind way, inl (grind way, grind (way, hmiss, hfrom)))
+    ]
+
+pub arg_fits-returns-then-sep-len {𝓁} : arg_fits-returns-then-sep-len-goal {𝓁}
+arg_fits-returns-then-sep-len known =
+    let v = known.args.v.now in
+    let hsep : known.url_sep.sep ≡ find_url_sep_from v 0 =
+      elim known.url_sep.invariant.2 [
+        | inl (heq, hfrom) ↦
+            let htail = find_url_sep_tail (drop known.url_sep.j v) known.url_sep.j
+              (grind (heq, drop_len known.url_sep.j v)) in
+            grind (heq, hfrom, htail, drop_len known.url_sep.j v)
+        | inr (_, h) ↦ h
+      ] in
+    (grind hsep, λ h. absurd cc)
+
+pub arg_fits-url_scheme-preserved {𝓁} : arg_fits-url_scheme-preserved-goal {𝓁}
+arg_fits-url_scheme-preserved known =
+    let (w, hw) = get_elem_exists known.args.arg.now.words known.url_scheme.wi grind in
+    let hdrop = drop_step known.args.arg.now.words known.url_scheme.wi w hw in
+    (grind, grind (hw, hdrop, known.url_scheme.invariant.1))
+
+pub arg_fits-returns-then-scheme_eq_lower {𝓁} : arg_fits-returns-then-scheme_eq_lower-goal {𝓁}
+arg_fits-returns-then-scheme_eq_lower known =
+    let v = known.args.v.now in
+    let hsep : known.url_sep.sep ≡ find_url_sep_from v 0 =
+      elim known.url_sep.invariant.2 [
+        | inl (heq, hfrom) ↦
+            let htail = find_url_sep_tail (drop known.url_sep.j v) known.url_sep.j
+              (grind (heq, drop_len known.url_sep.j v)) in
+            grind (heq, hfrom, htail, drop_len known.url_sep.j v)
+        | inr (_, h) ↦ h
+      ] in
+    let hurl = drop_all v known.url_bytes.i grind in
+    let (w, hw) = get_elem_exists known.args.arg.now.words known.url_scheme.wi grind in
+    let hdrop = drop_step known.args.arg.now.words known.url_scheme.wi w hw in
+    (grind (hsep, hurl, known.url_bytes.invariant.1, hw, hdrop, known.url_scheme.invariant.1),
+     λ _ h. absurd (grind h))
+
+pub arg_fits-returns-then-k-eq5 {𝓁} : arg_fits-returns-then-k-eq5-goal {𝓁}
+arg_fits-returns-then-k-eq5 known =
+    let v = known.args.v.now in
+    let hsep : known.url_sep.sep ≡ find_url_sep_from v 0 =
+      elim known.url_sep.invariant.2 [
+        | inl (heq, hfrom) ↦
+            let htail = find_url_sep_tail (drop known.url_sep.j v) known.url_sep.j
+              (grind (heq, drop_len known.url_sep.j v)) in
+            grind (heq, hfrom, htail, drop_len known.url_sep.j v)
+        | inr (_, h) ↦ h
+      ] in
+    let hdrop = drop_all known.args.arg.now.words known.url_scheme.wi grind in
+    (grind (hsep, hdrop, known.url_scheme.invariant.1), λ h. absurd cc)
+
+pub find_last_slash-loop-i-preserved {𝓁} : find_last_slash-loop-i-preserved-goal {𝓁}
+find_last_slash-loop-i-preserved known =
+    let (b, hb) = get_elem_exists known.args.w.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.w.now known.loop-i.i b hb in
+    (grind, grind, grind (hb, hdrop, known.loop-i.invariant.2))
+
+pub find_last_slash-returns {𝓁} : find_last_slash-returns-goal {𝓁}
+find_last_slash-returns known =
+    let hi : known.loop-i.i ≡ length known.args.w.now = grind in
+    let hdrop = drop_all known.args.w.now known.loop-i.i grind in
+    (finish_last_slash known.args.w.now known.loop-i.found (rw (sym hi) known.loop-i.invariant.1),
+     grind (hdrop, known.loop-i.invariant.2))
+
+pub find_first_eq-loop-i-preserved {𝓁} : find_first_eq-loop-i-preserved-goal {𝓁}
+find_first_eq-loop-i-preserved known =
+    let (b, hb) = get_elem_exists known.args.w.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.w.now known.loop-i.i b hb in
+    (grind, grind (hb, hdrop, known.loop-i.invariant.1))
+
+pub find_first_eq-returns-then-w-eq61 {𝓁} : find_first_eq-returns-then-w-eq61-goal {𝓁}
+find_first_eq-returns-then-w-eq61 known =
+    let (b, hb) = get_elem_exists known.args.w.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.w.now known.loop-i.i b hb in
+    (grind, grind (hb, hdrop, known.loop-i.invariant.1))
+
+pub verb_dir_matches-returns-then-slash-eq0 {𝓁} : verb_dir_matches-returns-then-slash-eq0-goal {𝓁}
+verb_dir_matches-returns-then-slash-eq0 known =
+    let i = known.loop-i.i in
+    let (d, hd) = get_elem_exists known.args.verb_dirs.now i grind in
+    let hdrop = drop_step known.args.verb_dirs.now i d hd in
+    let hd47 : d ≡ 47 ∷ [] =
+      list_ext d (47 ∷ []) (grind hd) (λ k hk. grind (hd, hk)) in
+    (λ _. (i, d, hd, inl (hd47, grind)),
+     grind (hd, hdrop, hd47, known.loop-i.invariant.1))
+
+pub find_verb_node-returns-then-bytes_eq {𝓁} : find_verb_node-returns-then-bytes_eq-goal {𝓁}
+find_verb_node-returns-then-bytes_eq known =
+    let (nd, hnd) = get_elem_exists known.args.table.now.nodes known.loop-i.i grind in
+    let hdrop = drop_step known.args.table.now.nodes known.loop-i.i nd hnd in
+    let hp : nd.path ≡ known.args.name.now ∷ [] =
+      list_ext nd.path (known.args.name.now ∷ []) (grind hnd) (λ k hk. grind (hnd, hk)) in
+    let heq : eq_path nd.path (known.args.name.now ∷ []) ≡ true =
+      rw hp (eq_path_refl_l (known.args.name.now ∷ [])) in
+    ((grind, λ nd' hnd'. grind (hnd', hnd, hp)),
+     grind (hnd, hdrop, heq, known.loop-i.invariant.1))
+
+pub find_sub_node-returns-then-path_matches_sub {𝓁} : find_sub_node-returns-then-path_matches_sub-goal {𝓁}
+find_sub_node-returns-then-path_matches_sub known =
+    let (nd, hnd) = get_elem_exists known.args.table.now.nodes known.loop-i.i grind in
+    let hdrop = drop_step known.args.table.now.nodes known.loop-i.i nd hnd in
+    ((grind, λ p nd' hp hnd'. grind (hnd, hnd', hp)),
+     λ p hp.
+       let hpeq : nd.path ≡ p.path ++ (known.args.sub.now ∷ []) = grind (hnd, hp) in
+       let heq : eq_path nd.path (p.path ++ (known.args.sub.now ∷ [])) ≡ true =
+         rw hpeq (eq_path_refl_l (p.path ++ (known.args.sub.now ∷ []))) in
+       grind (hnd, hp, hdrop, heq, known.loop-i.invariant.1 p hp))
+
+pub find_long_opt-returns-then-bytes_eq {𝓁} : find_long_opt-returns-then-bytes_eq-goal {𝓁}
+find_long_opt-returns-then-bytes_eq known =
+    let (o, ho) = get_elem_exists known.args.opts.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.opts.now known.loop-i.i o ho in
+    let hne : o.name ≡ known.args.name.now = grind ho in
+    let heq : eq_bytes o.name known.args.name.now ≡ true = rw hne (eq_bytes_refl known.args.name.now) in
+    (grind, grind (ho, hdrop, heq, known.loop-i.invariant.1))
+
+pub find_short_opt-returns-then-deref-ch {𝓁} : find_short_opt-returns-then-deref-ch-goal {𝓁}
+find_short_opt-returns-then-deref-ch known =
+    let (o, ho) = get_elem_exists known.args.opts.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.opts.now known.loop-i.i o ho in
+    let hnm : o.name ≡ 45 ∷ known.args.ch ∷ [] =
+      list_ext o.name (45 ∷ known.args.ch ∷ []) (grind ho) (λ k hk. grind (ho, hk)) in
+    let heq : eq_bytes o.name (45 ∷ known.args.ch ∷ []) ≡ true =
+      rw hnm (eq_bytes_refl (45 ∷ known.args.ch ∷ [])) in
+    (grind, grind (ho, hdrop, heq, known.loop-i.invariant.1))
+
+pub verb_dir_matches-loop-i-preserved {𝓁} : verb_dir_matches-loop-i-preserved-goal {𝓁}
+verb_dir_matches-loop-i-preserved known =
+    let (d, hd) = get_elem_exists known.args.verb_dirs.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.verb_dirs.now known.loop-i.i d hd in
+    (grind,
+     elim (bool_cases (eq_bytes d (47 ∷ []))) [
+       | inl ht ↦
+           let hd47 = eq_bytes_sound d (47 ∷ []) ht in
+           grind (hd, hdrop, ht, hd47, known.loop-i.invariant.1)
+       | inr hf ↦ elim (nat_trichotomy (length d) known.args.slash) [
+           | inl hlen ↦
+               let htk_f = eq_bytes_false (take known.args.slash known.args.w.now) d
+                 (λ heq. absurd (grind (hd, hlen, heq))) in
+               grind (hd, hdrop, hf, htk_f, known.loop-i.invariant.1)
+           | inr hne_or ↦
+               let hne : length d ≢ known.args.slash = elim hne_or [ | inl l ↦ omega l | inr g ↦ omega g ] in
+               grind (hd, hdrop, hf, hne, known.loop-i.invariant.1)
+         ]
+     ])
+
+pub find_verb_node-loop-i-preserved {𝓁} : find_verb_node-loop-i-preserved-goal {𝓁}
+find_verb_node-loop-i-preserved known =
+    let (nd, hnd) = get_elem_exists known.args.table.now.nodes known.loop-i.i grind in
+    let hdrop = drop_step known.args.table.now.nodes known.loop-i.i nd hnd in
+    let hne = eq_path_false_l nd.path (known.args.name.now ∷ []) (λ heq. absurd (grind (hnd, heq))) in
+    (grind, grind (hnd, hdrop, hne, known.loop-i.invariant.1))
+
+pub path_matches_sub-returns-then-not-bytes_eq {𝓁} : path_matches_sub-returns-then-not-bytes_eq-goal {𝓁}
+path_matches_sub-returns-then-not-bytes_eq known =
+    (λ h. absurd cc,
+     λ heq.
+       let hget = get_elem_append_left known.args.parent.now (known.args.sub.now ∷ []) known.loop-i.i grind in
+       absurd (grind (heq, hget)))
+
+pub find_sub_node-loop-i-preserved {𝓁} : find_sub_node-loop-i-preserved-goal {𝓁}
+find_sub_node-loop-i-preserved known =
+    let (nd, hnd) = get_elem_exists known.args.table.now.nodes known.loop-i.i grind in
+    let hdrop = drop_step known.args.table.now.nodes known.loop-i.i nd hnd in
+    (grind,
+     λ p hp.
+       let hne = eq_path_false_l nd.path (p.path ++ (known.args.sub.now ∷ [])) (λ heq. absurd (grind (hnd, hp, heq))) in
+       grind (hnd, hp, hdrop, hne, known.loop-i.invariant.1 p hp))
+
+pub find_long_opt-loop-i-preserved {𝓁} : find_long_opt-loop-i-preserved-goal {𝓁}
+find_long_opt-loop-i-preserved known =
+    let (o, ho) = get_elem_exists known.args.opts.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.opts.now known.loop-i.i o ho in
+    let hne = eq_bytes_false o.name known.args.name.now (λ heq. absurd (grind (ho, heq))) in
+    (grind, grind (ho, hdrop, hne, known.loop-i.invariant.1))
+
+pub find_short_opt-loop-i-preserved {𝓁} : find_short_opt-loop-i-preserved-goal {𝓁}
+find_short_opt-loop-i-preserved known =
+    let (o, ho) = get_elem_exists known.args.opts.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.opts.now known.loop-i.i o ho in
+    let hne = eq_bytes_false o.name (45 ∷ known.args.ch ∷ []) (λ heq. absurd (grind (ho, heq))) in
+    (grind, grind (ho, hdrop, hne, known.loop-i.invariant.1))
+
+pub reset_used-loop-i-preserved {𝓁} : reset_used-loop-i-preserved-goal {𝓁}
+reset_used-loop-i-preserved known =
+    (grind, grind lengths, grind (known.loop-i.invariant.2, rep_false_snoc known.loop-i.i))
+
+pub verb_dir_matches-returns-then-bytes_eq {𝓁} : verb_dir_matches-returns-then-bytes_eq-goal {𝓁}
+verb_dir_matches-returns-then-bytes_eq known =
+    let i = known.loop-i.i in
+    let (d, hd) = get_elem_exists known.args.verb_dirs.now i grind in
+    let htake_eq : known.index.result.now ≡ d = grind hd in
+    let hdrop = drop_step known.args.verb_dirs.now i d hd in
+    let hne47 : eq_bytes d (47 ∷ []) ≡ false = eq_bytes_false d (47 ∷ []) (λ h47. absurd (grind (hd, h47))) in
+    let htk_b : eq_bytes (take known.args.slash known.args.w.now) d ≡ true =
+      let heq : take known.args.slash known.args.w.now ≡ d = grind htake_eq in
+      rw heq (eq_bytes_refl d) in
+    (λ _. (i, d, hd,
+           inr (λ h47. absurd (grind (hd, h47)),
+                grind hd,
+                λ k hk.
+                  let htk = get_elem_take known.args.slash k known.args.w.now hk in
+                  sym htk ∙ ap (λ xs. get_elem? xs k) (grind htake_eq))),
+     grind (hd, hdrop, hne47, htk_b, known.loop-i.invariant.1))
+
+pub path_matches_sub-returns {𝓁} : path_matches_sub-returns-goal {𝓁}
+path_matches_sub-returns known =
+    let cand = known.args.candidate.now in
+    let par = known.args.parent.now in
+    let sub = known.args.sub.now in
+    (λ hres.
+       let hsub_eq : get_elem? cand (length par) ≡ Some sub = grind hres in
+       list_ext cand (par ++ (sub ∷ []))
+         (grind lengths)
+         (λ k hk. elim (nat_trichotomy k (length par)) [
+           | inl heq ↦ rw heq (hsub_eq ∙ sym (get_elem_append_last par sub))
+           | inr (inl hlt) ↦ known.loop-i.invariant.1 k (grind hlt) ∙ sym (get_elem_append_left par (sub ∷ []) k hlt)
+           | inr (inr hgt) ↦ absurd (grind (hk, hgt))
+         ]),
+     λ heq.
+       let hlast : get_elem? cand (length par) ≡ Some sub = rw heq (get_elem_append_last par sub) in
+       grind hlast)
+
+pub contains_byte-returns-then-seps-b {𝓁} : contains_byte-returns-then-seps-b-goal {𝓁}
+contains_byte-returns-then-seps-b known =
+    let (x, hx) = get_elem_exists known.args.seps.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.seps.now known.loop-i.i x hx in
+    grind (hx, hdrop, known.loop-i.invariant.1)
+
+pub contains_byte-loop-i-preserved {𝓁} : contains_byte-loop-i-preserved-goal {𝓁}
+contains_byte-loop-i-preserved known =
+    let (x, hx) = get_elem_exists known.args.seps.now known.loop-i.i grind in
+    let hdrop = drop_step known.args.seps.now known.loop-i.i x hx in
+    (grind, grind (hx, hdrop, known.loop-i.invariant.1))
+
+pub collect_arg_cands-returns-then-len-ge64-2 {𝓁} : collect_arg_cands-returns-then-len-ge64-2-goal {𝓁}
+collect_arg_cands-returns-then-len-ge64-2 known =
+    let (bv, hbv) = get_elem_exists known.args.v.now known.loop-i.i grind in
+    let hsep = sep_cands_step known.args.v.now known.args.arg.now.seps
+      known.args.word_idx known.args.base_offset known.loop-i.i bv grind hbv in
+    (λ ht. absurd cc,
+     λ _. grind (hbv, hsep, known.loop-i.invariant.9, lengths))
+
+pub collect_arg_cands-returns {𝓁} : collect_arg_cands-returns-goal {𝓁}
+collect_arg_cands-returns known =
+    let inv = known.loop-i.invariant in
+    let htail : sep_cands_from (drop known.loop-i.i known.args.v.now) known.args.arg.now.seps
+        known.args.word_idx known.args.base_offset known.loop-i.i ≡ [] =
+      sep_cands_tail (drop known.loop-i.i known.args.v.now) known.args.arg.now.seps
+        known.args.word_idx known.args.base_offset known.loop-i.i
+        (grind (drop_len known.loop-i.i known.args.v.now)) in
+    (λ _. (grind inv.1, grind inv.2, grind inv.3,
+           λ k c hc. elim (inv.4 k c (grind hc)) [ | inl hlt ↦ omega hlt | inr (heq, _) ↦ omega heq ],
+           λ k c hc. grind (inv.5 k c hc),
+           λ hbit hnd. grind (inv.6 hbit hnd),
+           λ ht. grind (inv.7 ht),
+           λ ht. inv.8 (grind ht),
+           grind (htail, inv.9, append-nil)),
+     λ hf. absurd cc)
+
+pub merge_args-returns {𝓁} : merge_args-returns-goal {𝓁}
+merge_args-returns known =
+    let inv = known.loop-a.invariant in
+    let h0 : (length known.args.opt_args.now - known.loop-a.a) + (length known.args.op_args.now - known.loop-a.b) ≡ 0 = grind in
+    (inv.2,
+     λ k ar har. (inv.3 k ar har).0,
+     λ i ar har. inv.4 i ar (grind (get_elem_lt known.args.opt_args.now i ar har)) har,
+     λ j ar har. inv.5 j ar (grind (get_elem_lt known.args.op_args.now j ar har)) har,
+     grind (h0, inv.6, append-nil))
+
+-- 1. process_request
+pub process_request-returns {𝓁} : process_request-returns-goal {𝓁}
+process_request-returns known =
+    elim known.match-decode_request.branch [
+      | inl way ↦
+          let hdec = rw way.in-Error.is at known.decode_request.ensures.value in
+          (grind (way, lengths),
+           inl (way.in-Error.field-0, hdec.0, hdec.1, grind way))
+      | inr way ↦
+          let hdec = rw way.in-Parsed.is at known.decode_request.ensures.value in
+          let req = way.in-Parsed.field-0 in
+          (grind way,
+           inr (req.table, req.stages, way.loop-pos.entries,
+                hdec.0, hdec.1, grind way,
+                λ pos st e hst he.
+                  way.loop-pos.invariant.3 pos st e
+                    (grind (way, get_elem_lt req.stages pos st hst)) hst he,
+                grind way))
+    ]
+pub process_request-loop-pos-preserved {𝓁} : process_request-loop-pos-preserved-goal {𝓁}
+process_request-loop-pos-preserved known =
+    let inv = known.loop-pos.invariant in
+    let hreq = rw known.in-Parsed.is at known.decode_request.ensures.value in
+    (grind, grind lengths,
+     rw known.push.ensures.value
+       (push_paths_bounded known.loop-pos.entries known.eval_stage-entry.result
+         inv.2 known.eval_stage-entry.ensures.value.0),
+     λ p st e hp hst he.
+       elim (get_elem_snoc_cases known.loop-pos.entries known.eval_stage-entry.result p e
+         (rw (sym known.push.ensures.value) he)) [
+         | inl (hlt, he') ↦ inv.3 p st e (omega (inv.1, hlt)) hst he'
+         | inr (hpe, hee) ↦
+             let hp_eq : p ≡ known.loop-pos.pos = omega (inv.1, hpe) in
+             let hst_valid = hreq.2 p st hst in
+             let hsp = known.eval_stage-entry.ensures.value in
+             (hst_valid, grind (hp_eq, hee, hst, hsp))
+       ])
+
+-- 2. merge_args
+pub merge_args-loop-a-preserved {𝓁} : merge_args-loop-a-preserved-goal {𝓁}
+merge_args-loop-a-preserved known =
+    let inv = known.loop-a.invariant in
+    let oa = known.args.opt_args.now in
+    let op = known.args.op_args.now in
+    let hasc_oa = known.requires.0 in
+    let hasc_op = known.requires.1 in
+    let hdisj = known.requires.2 in
+    let out_new = known.after-if-a-len-then-b-len.out in
+    elim known.after-if-a-len-then-b-len.branch [
+      | inl way ↦
+          let (x, hx_at) = get_elem_exists oa known.loop-a.a (grind way) in
+          let heq_out : out_new ≡ known.loop-a.out ++ (x ∷ []) = grind (way, hx_at) in
+          (grind way, grind way,
+           rw heq_out (push_strictly_asc known.loop-a.out x inv.2
+             (λ k c hc. (inv.3 k c hc).1 x hx_at)),
+           λ k ar har. elim (get_elem_snoc_cases known.loop-a.out x k ar (rw (sym heq_out) har)) [
+             | inl (_, har') ↦
+                 let hprev = inv.3 k ar har' in
+                 (hprev.0,
+                  λ ao hao. omega (hprev.1 x hx_at, hasc_oa known.loop-a.a (known.loop-a.a + 1) x ao omega hx_at (grind (way, hao))),
+                  λ ap hap. hprev.2 ap (grind (way, hap)))
+             | inr (_, hax) ↦
+                 (inl (known.loop-a.a, rw hax hx_at),
+                  λ ao hao. rw hax (hasc_oa known.loop-a.a (known.loop-a.a + 1) x ao omega hx_at (grind (way, hao))),
+                  λ ap hap.
+                    let hap' : get_elem? op known.loop-a.b ≡ Some ap = grind (way, hap) in
+                    let hne : x.word_idx ≢ ap.word_idx = hdisj known.loop-a.a known.loop-a.b x ap hx_at hap' in
+                    rw hax (grind (way, hne, hx_at, hap', get_elem_lt op known.loop-a.b ap hap')))
+           ],
+           λ i ar hi har. elim (nat_trichotomy i known.loop-a.a) [
+             | inl heqi ↦
+                 let hax : ar ≡ x = grind (heqi, har, hx_at) in
+                 (length known.loop-a.out,
+                  rw (heq_out, hax) (get_elem_append_last known.loop-a.out x))
+             | inr (inl hlt) ↦
+                 let (k, hk) = inv.4 i ar hlt har in
+                 let hl = get_elem_append_left known.loop-a.out (x ∷ []) k (get_elem_lt known.loop-a.out k ar hk) in
+                 (k, rw heq_out (hl ∙ hk))
+             | inr (inr hgt) ↦ absurd (grind (way, hi, hgt))
+           ],
+           λ j ar hj har.
+             let (k, hk) = inv.5 j ar (grind (way, hj)) har in
+             let hl = get_elem_append_left known.loop-a.out (x ∷ []) k (get_elem_lt known.loop-a.out k ar hk) in
+             (k, rw heq_out (hl ∙ hk)),
+           let hda = drop_step oa known.loop-a.a x hx_at in
+           let hfuel : (length oa - known.loop-a.a) + (length op - known.loop-a.b)
+               ≡ suc ((length oa - (known.loop-a.a + 1)) + (length op - known.loop-a.b)) = grind way in
+           elim (nat_trichotomy known.loop-a.b (length op)) [
+             | inl hbeq ↦
+                 let hdb = drop_all op known.loop-a.b (omega hbeq) in
+                 grind (way, heq_out, hfuel, hda, hdb, inv.6, append_assoc)
+             | inr (inl hblt) ↦
+                 let (y, hy) = get_elem_exists op known.loop-a.b hblt in
+                 let hdb = drop_step op known.loop-a.b y hy in
+                 grind (way, heq_out, hfuel, hx_at, hy, hda, hdb, inv.6, append_assoc)
+             | inr (inr hbgt) ↦ absurd (omega (inv.1, hbgt))
+           ])
+      | inr way ↦
+          elim way.if-b-len-else-a-len.branch [
+            | inl way2 ↦
+                let (x, hx_at) = get_elem_exists op known.loop-a.b (grind (way, way2)) in
+                let heq_out : out_new ≡ known.loop-a.out ++ (x ∷ []) = grind (way, way2, hx_at) in
+                (grind (way, way2), grind (way, way2),
+                 rw heq_out (push_strictly_asc known.loop-a.out x inv.2
+                   (λ k c hc. (inv.3 k c hc).2 x hx_at)),
+                 λ k ar har. elim (get_elem_snoc_cases known.loop-a.out x k ar (rw (sym heq_out) har)) [
+                   | inl (_, har') ↦
+                       let hprev = inv.3 k ar har' in
+                       (hprev.0,
+                        λ ao hao. hprev.1 ao (grind (way, way2, hao)),
+                        λ ap hap. omega (hprev.2 x hx_at, hasc_op known.loop-a.b (known.loop-a.b + 1) x ap omega hx_at (grind (way, way2, hap))))
+                   | inr (_, hax) ↦
+                       (inr (known.loop-a.b, rw hax hx_at),
+                        λ ao hao.
+                          let hao' : get_elem? oa known.loop-a.a ≡ Some ao = grind (way, way2, hao) in
+                          let hne : ao.word_idx ≢ x.word_idx = hdisj known.loop-a.a known.loop-a.b ao x hao' hx_at in
+                          rw hax (grind (way, way2, hne, hao', hx_at, get_elem_lt oa known.loop-a.a ao hao')),
+                        λ ap hap. rw hax (hasc_op known.loop-a.b (known.loop-a.b + 1) x ap omega hx_at (grind (way, way2, hap))))
+                 ],
+                 λ i ar hi har.
+                   let (k, hk) = inv.4 i ar (grind (way, way2, hi)) har in
+                   let hl = get_elem_append_left known.loop-a.out (x ∷ []) k (get_elem_lt known.loop-a.out k ar hk) in
+                   (k, rw heq_out (hl ∙ hk)),
+                 λ j ar hj har. elim (nat_trichotomy j known.loop-a.b) [
+                   | inl heqj ↦
+                       let hax : ar ≡ x = grind (heqj, har, hx_at) in
+                       (length known.loop-a.out,
+                        rw (heq_out, hax) (get_elem_append_last known.loop-a.out x))
+                   | inr (inl hlt) ↦
+                       let (k, hk) = inv.5 j ar hlt har in
+                       let hl = get_elem_append_left known.loop-a.out (x ∷ []) k (get_elem_lt known.loop-a.out k ar hk) in
+                       (k, rw heq_out (hl ∙ hk))
+                   | inr (inr hgt) ↦ absurd (grind (way, way2, hj, hgt))
+                 ],
+                 let hdb = drop_step op known.loop-a.b x hx_at in
+                 let hfuel : (length oa - known.loop-a.a) + (length op - known.loop-a.b)
+                     ≡ suc ((length oa - known.loop-a.a) + (length op - (known.loop-a.b + 1))) = grind (way, way2) in
+                 elim (nat_trichotomy known.loop-a.a (length oa)) [
+                   | inl haeq ↦
+                       let hda = drop_all oa known.loop-a.a (omega haeq) in
+                       grind (way, way2, heq_out, hfuel, hda, hdb, inv.6, append_assoc)
+                   | inr (inl halt) ↦
+                       let (y, hy) = get_elem_exists oa known.loop-a.a halt in
+                       let hda = drop_step oa known.loop-a.a y hy in
+                       grind (way, way2, heq_out, hfuel, hx_at, hy, hda, hdb, inv.6, append_assoc)
+                   | inr (inr hagt) ↦ absurd (omega (inv.0, hagt))
+                 ])
+            | inr way2 ↦ absurd (grind (way, way2))
+          ]
+    ]
+
+-- 3. collect_arg_cands
+pub collect_arg_cands-overflow_add-base_offset {𝓁} : collect_arg_cands-overflow_add-base_offset-goal {𝓁}
+collect_arg_cands-overflow_add-base_offset known =
+    let (w, hw) = get_elem_exists known.args.words.now known.args.word_idx known.requires.2 in
+    let hlen = known.requires.0.2 known.args.word_idx w hw in
+    let hbo = known.requires.3 w hw in
+    grind (hlen, hbo)
+
+pub collect_arg_cands-overflow_add-base_offset-then-contains_byte {𝓁} :
+    collect_arg_cands-overflow_add-base_offset-then-contains_byte-goal {𝓁}
+collect_arg_cands-overflow_add-base_offset-then-contains_byte known =
+    let (w, hw) = get_elem_exists known.args.words.now known.args.word_idx known.requires.2 in
+    let hlen = known.requires.0.2 known.args.word_idx w hw in
+    let hbo = known.requires.3 w hw in
+    grind (hlen, hbo)
+
+pub collect_arg_cands-loop-i-init {𝓁} : collect_arg_cands-loop-i-init-goal {𝓁}
+collect_arg_cands-loop-i-init known =
+    let (w, hw) = get_elem_exists known.args.words.now known.args.word_idx known.requires.2 in
+    let hbo = known.requires.3 w hw in
+    let hlen = known.requires.0.2 known.args.word_idx w hw in
+    elim known.after-if-kind-eq1.branch [
+      | inl way ↦
+          let cnew : Cand = record {
+            word = known.args.word_idx;
+            offset = known.args.base_offset;
+            is_target_first = known.after-if-flags-ne0.is_target;
+          } in
+          let heq_c : known.after-if-kind-eq1.cands ≡ known.args.cands.old ++ (cnew ∷ []) =
+            grind (way, hlen, hbo) in
+          (omega, grind (way, lengths),
+           rw heq_c (push_sorted_cands known.args.cands.old cnew known.requires.6
+             (λ k c hc. inl (known.requires.8 k c hc))),
+           λ k c hc. elim (get_elem_snoc_cases known.args.cands.old cnew k c (rw (sym heq_c) hc)) [
+             | inl (_, hc') ↦ known.requires.7 k c hc'
+             | inr (_, hce) ↦
+                 let hcw : c.word ≡ known.args.word_idx = grind hce in
+                 (w, rw hcw hw, grind (hce, hbo, way, known.requires.4))
+           ],
+           λ k c hc. elim (get_elem_snoc_cases known.args.cands.old cnew k c (rw (sym heq_c) hc)) [
+             | inl (_, hc') ↦ inl (known.requires.8 k c hc')
+             | inr (_, hce) ↦ inr (grind hce, grind hce)
+           ],
+           λ k c hc.
+             let hl = get_elem_append_left known.args.cands.old (cnew ∷ []) k (get_elem_lt known.args.cands.old k c hc) in
+             rw heq_c (hl ∙ hc),
+           λ hbit hnd.
+             (grind (hbit, hnd), length known.args.cands.old, cnew,
+              rw heq_c (get_elem_append_last known.args.cands.old cnew),
+              refl, refl, grind (hbit, hnd)),
+           λ ht. grind ht,
+           λ ht. grind ht,
+           grind (heq_c, way, append_assoc))
+      | inr way ↦
+          (omega, grind (way, lengths),
+           grind (way, known.requires.6),
+           grind (way, known.requires.7),
+           λ k c hc. inl (known.requires.8 k c (grind (way, hc))),
+           λ k c hc. grind (way, hc),
+           λ hbit hnd.
+             let hkind : known.args.arg.now.kind ≡ 1 = known.requires.1.3 hbit in
+             absurd (grind (way, hkind, hnd)),
+           λ ht. grind ht,
+           λ ht. grind ht,
+           grind (way, append_assoc))
+    ]
+
+pub collect_arg_cands-loop-i-preserved {𝓁} : collect_arg_cands-loop-i-preserved-goal {𝓁}
+collect_arg_cands-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let (w, hw) = get_elem_exists known.args.words.now known.args.word_idx known.requires.2 in
+    let hbo = known.requires.3 w hw in
+    let hlen = known.requires.0.2 known.args.word_idx w hw in
+    let (bv, hbv) = get_elem_exists known.args.v.now known.loop-i.i grind in
+    let hsep = sep_cands_step known.args.v.now known.args.arg.now.seps
+      known.args.word_idx known.args.base_offset known.loop-i.i bv grind hbv in
+    elim known.if-contains_byte.branch [
+      | inl way ↦
+          let cnew : Cand = record {
+            word = known.args.word_idx;
+            offset = known.args.base_offset + known.loop-i.i + 1;
+            is_target_first = false;
+          } in
+          let heq_c : known.if-contains_byte.cands ≡ known.loop-i.cands ++ (cnew ∷ []) =
+            grind (way, hlen, hbo) in
+          (grind, grind (way, lengths),
+           rw heq_c (push_sorted_cands known.loop-i.cands cnew inv.2
+             (λ k c hc. elim (inv.4 k c hc) [
+               | inl hlt ↦ inl hlt
+               | inr (hw', ho') ↦ inr (hw', omega ho')
+             ])),
+           λ k c hc. elim (get_elem_snoc_cases known.loop-i.cands cnew k c (rw (sym heq_c) hc)) [
+             | inl (_, hc') ↦ inv.3 k c hc'
+             | inr (_, hce) ↦
+                 let hcw : c.word ≡ known.args.word_idx = grind hce in
+                 (w, rw hcw hw, grind (hce, hbo, way))
+           ],
+           λ k c hc. elim (get_elem_snoc_cases known.loop-i.cands cnew k c (rw (sym heq_c) hc)) [
+             | inl (_, hc') ↦ elim (inv.4 k c hc') [
+                 | inl hlt ↦ inl hlt
+                 | inr (hw', ho') ↦ inr (hw', omega ho')
+               ]
+             | inr (_, hce) ↦ inr (grind hce, grind hce)
+           ],
+           λ k c hc.
+             let hprev = inv.5 k c hc in
+             let hl = get_elem_append_left known.loop-i.cands (cnew ∷ []) k (get_elem_lt known.loop-i.cands k c hprev) in
+             rw heq_c (hl ∙ hprev),
+           λ hbit hnd.
+             let (ht, ci, c, hci, hcw, hco, htf) = inv.6 hbit hnd in
+             let hl = get_elem_append_left known.loop-i.cands (cnew ∷ []) ci (get_elem_lt known.loop-i.cands ci c hci) in
+             (ht, ci, c, rw heq_c (hl ∙ hci), hcw, hco, htf),
+           inv.7,
+           inv.8,
+           grind (heq_c, hbv, hsep, way, inv.9, append_assoc))
+      | inr way ↦
+          (grind, grind (way, inv.1),
+           grind (way, inv.2),
+           grind (way, inv.3),
+           λ k c hc. elim (inv.4 k c (grind (way, hc))) [
+             | inl hlt ↦ inl hlt
+             | inr (hw', ho') ↦ inr (hw', omega ho')
+           ],
+           λ k c hc. grind (way, inv.5 k c hc),
+           λ hbit hnd. grind (way, inv.6 hbit hnd),
+           inv.7,
+           inv.8,
+           grind (hbv, hsep, way, inv.9))
+    ]
+
+-- 4. take_separate_value
+pub take_separate_value-returns {𝓁} : take_separate_value-returns-goal {𝓁}
+take_separate_value-returns known =
+    let ar_new : ArgRef = record {
+      word_idx = known.args.i + 1;
+      offset = 0;
+      node_idx = known.args.node_idx;
+      is_opt = true;
+      idx = known.args.oi;
+    } in
+    let nd = known.element-value.value in
+    let opt = known.element-value-2.value in
+    let arg = known.in-Some.field-0 in
+    let hnd : get_elem? known.args.table.now.nodes known.args.node_idx ≡ Some nd = grind in
+    let hopt : get_elem? nd.options known.args.oi ≡ Some opt = grind in
+    let hvar_new : ValidArgRef known.args.table.now known.args.words.now ar_new =
+      mk_valid_arg_ref_opt known.args.table.now known.args.words.now
+        (known.args.i + 1) 0 known.args.node_idx known.args.oi nd opt arg
+        known.requires.0 grind known.requires.3 hnd hopt known.in-Some.is
+        (λ w hw. (omega, grind (hw, known.arg_fits.ensures.value.0), λ hk1. grind (hw, hk1, known.arg_fits.ensures.value.1))) in
+    (refl, grind,
+     rw known.push.ensures.value
+       (push_strictly_asc known.args.opt_args.old ar_new known.requires.5
+         (λ k ar har. omega (known.requires.6 k ar har).1)),
+     λ k ar har. elim (get_elem_snoc_cases known.args.opt_args.old ar_new k ar (rw (sym known.push.ensures.value) har)) [
+       | inl (_, har') ↦
+           let (hv, hlt) = known.requires.6 k ar har' in
+           (hv, omega hlt, inl hlt)
+       | inr (_, heq) ↦
+           (rw heq hvar_new, grind heq, inr (grind heq))
+     ],
+     λ k ar har hlt. elim (get_elem_snoc_cases known.args.opt_args.old ar_new k ar (rw (sym known.push.ensures.value) har)) [
+       | inl (_, har') ↦ (k, har')
+       | inr (_, heq) ↦ absurd (grind (heq, hlt))
+     ],
+     λ k ar har.
+       let hl = get_elem_append_left known.args.opt_args.old (ar_new ∷ []) k (get_elem_lt known.args.opt_args.old k ar har) in
+       rw known.push.ensures.value (hl ∙ har),
+     (length known.args.opt_args.old, ar_new,
+      rw known.push.ensures.value (get_elem_append_last known.args.opt_args.old ar_new),
+      refl))
+
+-- 5. parse_long_option
+pub parse_long_option-returns {𝓁} : parse_long_option-returns-goal {𝓁}
+parse_long_option-returns known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let ni = known.args.node_idx in
+    let oi = known.in-Some-find_long_opt.field-0 in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.requires.3 in
+    let (opt, hopt) = get_elem_exists nd.options oi (grind hnd) in
+    let uo : UsedOpt = record { node_idx = ni; opt_idx = oi; word_idx = i } in
+    let hwm : WalkMatches t known.args.st.new known.args.chain.now known.args.used_opts.new =
+      rw known.push.ensures.value
+        (walk_push_opt t known.args.st.old known.args.st.new
+          known.args.chain.now known.args.used_opts.old uo nd opt hnd hopt known.requires.5
+          (grind (hnd, hopt, known.record_opt_state.ensures.value.0))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.1 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.2 hs))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.3 hr))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.4 hr))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.5 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.6 hs))
+          known.record_opt_state.ensures.value.7) in
+    let hvu : ValidUsedOpts t words known.args.used_opts.new =
+      rw known.push.ensures.value
+        (push_valid_used_opts t words known.args.used_opts.old uo known.requires.6
+          known.requires.3 known.requires.2
+          (λ nd' hnd'. grind (hnd, hnd', hopt, get_elem_lt nd.options oi opt hopt))) in
+    let huo_pre : (k : ℕ) (uo' : UsedOpt) → get_elem? known.args.used_opts.old k ≡ Some uo' →
+        get_elem? known.args.used_opts.new k ≡ Some uo' =
+      λ k uo' huo'.
+        let hl = get_elem_append_left known.args.used_opts.old (uo ∷ []) k (get_elem_lt known.args.used_opts.old k uo' huo') in
+        rw known.push.ensures.value (hl ∙ huo') in
+    let huo_i : (ui : ℕ) × (uo' : UsedOpt) × (get_elem? known.args.used_opts.new ui ≡ Some uo') × (uo'.word_idx ≡ i) =
+      (length known.args.used_opts.old, uo,
+       rw known.push.ensures.value (get_elem_append_last known.args.used_opts.old uo),
+       refl) in
+    (λ nd' hnd'. grind (hnd, hnd', lengths, known.requires.4 nd hnd),
+     elim known.match-eq-2.branch [
+       | inl way ↦
+           let eq_pos = way.in-Some-eq.field-0 in
+           let arg = way.in-Some-arg.field-0 in
+           let ar_new : ArgRef = record {
+             word_idx = i;
+             offset = eq_pos + 1;
+             node_idx = ni;
+             is_opt = true;
+             idx = oi;
+           } in
+           let hvar_new : ValidArgRef t words ar_new =
+             mk_valid_arg_ref_opt t words i (eq_pos + 1) ni oi nd opt arg
+               known.requires.0 known.requires.2 known.requires.3 hnd hopt (grind (hnd, hopt, way))
+               (λ w hw. (grind (way, hw), grind (hnd, way, hw), λ hk1. grind (way, hw, hk1, drop_len (eq_pos + 1) w))) in
+           let hoa_eq : known.args.opt_args.new ≡ known.args.opt_args.old ++ (ar_new ∷ []) =
+             grind way in
+           rw way.value-is
+             (omega, omega, grind, hwm, hvu,
+              rw hoa_eq
+                (push_strictly_asc known.args.opt_args.old ar_new known.requires.7
+                  (λ k ar har. (known.requires.8 k ar har).1)),
+              λ k ar har.
+                elim (get_elem_snoc_cases known.args.opt_args.old ar_new k ar (rw (sym hoa_eq) har)) [
+                  | inl (_, har') ↦
+                      let (hv, hlt) = known.requires.8 k ar har' in
+                      (hv, omega hlt, λ _. (k, har'))
+                  | inr (_, heq) ↦
+                      (rw heq hvar_new, grind heq, λ hlt. absurd (grind (heq, hlt)))
+                ],
+              huo_pre,
+              λ k ar har.
+                let hl = get_elem_append_left known.args.opt_args.old (ar_new ∷ []) k (get_elem_lt known.args.opt_args.old k ar har) in
+                rw hoa_eq (hl ∙ har),
+              huo_i,
+              λ h2. absurd (omega h2))
+       | inr way ↦
+           elim way.after-if-mode-eq0.branch [
+             | inl way2 ↦
+                 rw (way.value-is ∙ way2.value-is)
+                   (omega, omega, grind, hwm, hvu,
+                    rw way2.end-opt_args known.requires.7,
+                    λ k ar har.
+                      let har' : get_elem? known.args.opt_args.old k ≡ Some ar = rw (sym way2.end-opt_args) har in
+                      let (hv, hlt) = known.requires.8 k ar har' in
+                      (hv, omega hlt, λ _. (k, har')),
+                    huo_pre,
+                    λ k ar har. rw way2.end-opt_args har,
+                    huo_i,
+                    λ h2. absurd (omega h2))
+             | inr way2 ↦
+                 elim way2.if-mode-eq1.branch [
+                   | inl w1 ↦ rw (way.value-is ∙ way2.value-is ∙ w1.value-is) (grind w1)
+                   | inr w2 ↦
+                       rw (way.value-is ∙ way2.value-is ∙ w2.value-is)
+                         (lift_opt_step t words i known.args.st.new known.args.chain.now
+                           known.args.used_opts.old known.args.used_opts.new
+                           known.args.opt_args.old known.args.opt_args.new
+                           w2.take_separate_value.result hwm hvu huo_pre huo_i
+                           w2.take_separate_value.ensures.value)
+                 ]
+           ]
+     ])
+
+-- 6. parse_cluster_option
+pub parse_cluster_option-cluster-preserved {𝓁} : parse_cluster_option-cluster-preserved-goal {𝓁}
+parse_cluster_option-cluster-preserved known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let ni = known.args.node_idx in
+    let oi = known.in-Some.field-0 in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.requires.4 in
+    let (opt, hopt) = get_elem_exists nd.options oi (grind hnd) in
+    let uo : UsedOpt = record { node_idx = ni; opt_idx = oi; word_idx = i } in
+    let inv = known.cluster.invariant in
+    (omega,
+     grind,
+     grind lengths,
+     rw known.push.ensures.value
+       (walk_push_opt t known.cluster.st known.borrow-record_opt_state.new
+         known.args.chain.now known.cluster.used_opts uo nd opt hnd hopt inv.3
+         (grind (hnd, hopt, known.record_opt_state.ensures.value.0))
+         (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.1 hf))
+         (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.2 hs))
+         (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.3 hr))
+         (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.4 hr))
+         (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.5 hf))
+         (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.6 hs))
+         known.record_opt_state.ensures.value.7),
+     rw known.push.ensures.value
+       (push_valid_used_opts t words known.cluster.used_opts uo inv.4
+         known.requires.4 known.requires.2
+         (λ nd' hnd'. grind (hnd, hnd', hopt, get_elem_lt nd.options oi opt hopt))),
+     inv.5,
+     λ k uo' huo'.
+       let hprev = inv.6 k uo' huo' in
+       let hl = get_elem_append_left known.cluster.used_opts (uo ∷ []) k (get_elem_lt known.cluster.used_opts k uo' hprev) in
+       rw known.push.ensures.value (hl ∙ hprev),
+     λ _. (length known.cluster.used_opts, uo,
+           rw known.push.ensures.value (get_elem_append_last known.cluster.used_opts uo),
+           refl))
+
+pub parse_cluster_option-returns-then-len-gt0 {𝓁} : parse_cluster_option-returns-then-len-gt0-goal {𝓁}
+parse_cluster_option-returns-then-len-gt0 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let ni = known.args.node_idx in
+    let oi = known.in-Some.field-0 in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.requires.4 in
+    let (opt, hopt) = get_elem_exists nd.options oi (grind hnd) in
+    let arg = known.in-Some-arg.field-0 in
+    let uo : UsedOpt = record { node_idx = ni; opt_idx = oi; word_idx = i } in
+    let inv = known.cluster.invariant in
+    let hst_eq : known.args.st.new ≡ known.borrow-record_opt_state.new = grind in
+    let huo_eq : known.args.used_opts.new ≡ known.cluster.used_opts ++ (uo ∷ []) = grind in
+    let hwm : WalkMatches t known.args.st.new known.args.chain.now known.args.used_opts.new =
+      rw (hst_eq, huo_eq)
+        (walk_push_opt t known.cluster.st known.borrow-record_opt_state.new
+          known.args.chain.now known.cluster.used_opts uo nd opt hnd hopt inv.3
+          (grind (hnd, hopt, known.record_opt_state.ensures.value.0))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.1 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.2 hs))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.3 hr))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.4 hr))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.5 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.6 hs))
+          known.record_opt_state.ensures.value.7) in
+    let hvu : ValidUsedOpts t words known.args.used_opts.new =
+      rw huo_eq
+        (push_valid_used_opts t words known.cluster.used_opts uo inv.4
+          known.requires.4 known.requires.2
+          (λ nd' hnd'. grind (hnd, hnd', hopt, get_elem_lt nd.options oi opt hopt))) in
+    let ar_new : ArgRef = record {
+      word_idx = i;
+      offset = known.cluster.j + 1;
+      node_idx = ni;
+      is_opt = true;
+      idx = oi;
+    } in
+    let hvar_new : ValidArgRef t words ar_new =
+      mk_valid_arg_ref_opt t words i (known.cluster.j + 1) ni oi nd opt arg
+        known.requires.0 known.requires.2 known.requires.4 hnd hopt (grind (hnd, hopt, known.in-Some-arg.is))
+        (λ w hw. (grind hw, grind (hnd, hw), λ hk1. grind (hw, hk1, drop_len (known.cluster.j + 1) w))) in
+    let hoa_eq : known.args.opt_args.new ≡ known.args.opt_args.old ++ (ar_new ∷ []) =
+      grind inv.5 in
+    (λ nd' hnd'. grind (hnd, hnd', lengths, inv.2),
+     (omega, omega, grind, hwm, hvu,
+      rw hoa_eq
+        (push_strictly_asc known.args.opt_args.old ar_new known.requires.8
+          (λ k ar har. (known.requires.9 k ar har).1)),
+      λ k ar har.
+        elim (get_elem_snoc_cases known.args.opt_args.old ar_new k ar (rw (sym hoa_eq) har)) [
+          | inl (_, har') ↦
+              let (hv, hlt) = known.requires.9 k ar har' in
+              (hv, omega hlt, λ _. (k, har'))
+          | inr (_, heq) ↦
+              (rw heq hvar_new, grind heq, λ hlt. absurd (grind (heq, hlt)))
+        ],
+      λ k uo' huo'.
+        let hprev = inv.6 k uo' huo' in
+        let hl = get_elem_append_left known.cluster.used_opts (uo ∷ []) k (get_elem_lt known.cluster.used_opts k uo' hprev) in
+        rw huo_eq (hl ∙ hprev),
+      λ k ar har.
+        let hl = get_elem_append_left known.args.opt_args.old (ar_new ∷ []) k (get_elem_lt known.args.opt_args.old k ar har) in
+        rw hoa_eq (hl ∙ har),
+      (length known.cluster.used_opts, uo, rw huo_eq (get_elem_append_last known.cluster.used_opts uo), refl),
+      λ h2. absurd (omega h2)))
+
+pub parse_cluster_option-returns-then-mode-eq4 {𝓁} : parse_cluster_option-returns-then-mode-eq4-goal {𝓁}
+parse_cluster_option-returns-then-mode-eq4 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let ni = known.args.node_idx in
+    let oi = known.in-Some.field-0 in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.requires.4 in
+    let (opt, hopt) = get_elem_exists nd.options oi (grind hnd) in
+    let uo : UsedOpt = record { node_idx = ni; opt_idx = oi; word_idx = i } in
+    let inv = known.cluster.invariant in
+    let hst_eq : known.args.st.new ≡ known.borrow-record_opt_state.new = grind in
+    let huo_eq : known.args.used_opts.new ≡ known.cluster.used_opts ++ (uo ∷ []) = grind in
+    let hwm : WalkMatches t known.args.st.new known.args.chain.now known.args.used_opts.new =
+      rw (hst_eq, huo_eq)
+        (walk_push_opt t known.cluster.st known.borrow-record_opt_state.new
+          known.args.chain.now known.cluster.used_opts uo nd opt hnd hopt inv.3
+          (grind (hnd, hopt, known.record_opt_state.ensures.value.0))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.1 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.2 hs))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.3 hr))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.4 hr))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.5 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.6 hs))
+          known.record_opt_state.ensures.value.7) in
+    let hvu : ValidUsedOpts t words known.args.used_opts.new =
+      rw huo_eq
+        (push_valid_used_opts t words known.cluster.used_opts uo inv.4
+          known.requires.4 known.requires.2
+          (λ nd' hnd'. grind (hnd, hnd', hopt, get_elem_lt nd.options oi opt hopt))) in
+    let hoa_eq : known.args.opt_args.new ≡ known.args.opt_args.old = grind inv.5 in
+    (λ nd' hnd'. grind (hnd, hnd', lengths, inv.2),
+     (omega, omega, grind, hwm, hvu,
+      rw hoa_eq known.requires.8,
+      λ k ar har.
+        let har' : get_elem? known.args.opt_args.old k ≡ Some ar = rw (sym hoa_eq) har in
+        let (hv, hlt) = known.requires.9 k ar har' in
+        (hv, omega hlt, λ _. (k, har')),
+      λ k uo' huo'.
+        let hprev = inv.6 k uo' huo' in
+        let hl = get_elem_append_left known.cluster.used_opts (uo ∷ []) k (get_elem_lt known.cluster.used_opts k uo' hprev) in
+        rw huo_eq (hl ∙ hprev),
+      λ k ar har. rw hoa_eq har,
+      (length known.cluster.used_opts, uo, rw huo_eq (get_elem_append_last known.cluster.used_opts uo), refl),
+      λ h2. absurd (omega h2)))
+
+pub parse_cluster_option-returns-else-mode-eq1 {𝓁} : parse_cluster_option-returns-else-mode-eq1-goal {𝓁}
+parse_cluster_option-returns-else-mode-eq1 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let ni = known.args.node_idx in
+    let oi = known.in-Some.field-0 in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.requires.4 in
+    let (opt, hopt) = get_elem_exists nd.options oi (grind hnd) in
+    let uo : UsedOpt = record { node_idx = ni; opt_idx = oi; word_idx = i } in
+    let inv = known.cluster.invariant in
+    let hst_eq : known.args.st.new ≡ known.borrow-record_opt_state.new = grind in
+    let huo_eq : known.args.used_opts.new ≡ known.cluster.used_opts ++ (uo ∷ []) = grind in
+    let hwm : WalkMatches t known.args.st.new known.args.chain.now known.args.used_opts.new =
+      rw (hst_eq, huo_eq)
+        (walk_push_opt t known.cluster.st known.borrow-record_opt_state.new
+          known.args.chain.now known.cluster.used_opts uo nd opt hnd hopt inv.3
+          (grind (hnd, hopt, known.record_opt_state.ensures.value.0))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.1 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.2 hs))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.3 hr))
+          (λ hr. grind (hnd, hopt, known.record_opt_state.ensures.value.4 hr))
+          (λ hf. grind (hnd, hopt, known.record_opt_state.ensures.value.5 hf))
+          (λ hs. grind (hnd, hopt, known.record_opt_state.ensures.value.6 hs))
+          known.record_opt_state.ensures.value.7) in
+    let hvu : ValidUsedOpts t words known.args.used_opts.new =
+      rw huo_eq
+        (push_valid_used_opts t words known.cluster.used_opts uo inv.4
+          known.requires.4 known.requires.2
+          (λ nd' hnd'. grind (hnd, hnd', hopt, get_elem_lt nd.options oi opt hopt))) in
+    let huo_pre : (k : ℕ) (uo' : UsedOpt) → get_elem? known.args.used_opts.old k ≡ Some uo' →
+        get_elem? known.args.used_opts.new k ≡ Some uo' =
+      λ k uo' huo'.
+        let hprev = inv.6 k uo' huo' in
+        let hl = get_elem_append_left known.cluster.used_opts (uo ∷ []) k (get_elem_lt known.cluster.used_opts k uo' hprev) in
+        rw huo_eq (hl ∙ hprev) in
+    let huo_i : (ui : ℕ) × (uo' : UsedOpt) × (get_elem? known.args.used_opts.new ui ≡ Some uo') × (uo'.word_idx ≡ i) =
+      (length known.cluster.used_opts, uo, rw huo_eq (get_elem_append_last known.cluster.used_opts uo), refl) in
+    (λ nd' hnd'. grind (hnd, hnd', lengths, inv.2),
+     lift_opt_step t words i known.args.st.new known.args.chain.now
+       known.args.used_opts.old known.args.used_opts.new
+       known.args.opt_args.old known.args.opt_args.new
+       known.take_separate_value.result hwm hvu huo_pre huo_i
+       (rw (sym inv.5) known.take_separate_value.ensures.value))
+
+
+-- 7. eval_stage
+pub eval_stage-walk-init {𝓁} : eval_stage-walk-init-goal {𝓁}
+eval_stage-walk-init known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let ni = known.match-find_last_slash.first_node_idx in
+    let hni : ni < length t.nodes = elim known.match-find_last_slash.branch [
+      | inl w1 ↦ grind w1
+      | inr w2 ↦ grind w2
+    ] in
+    let (nd, hnd) = get_elem_exists t.nodes ni hni in
+    let cn0 : ChainNode = record { node_idx = ni; word_idx = 0 } in
+    let hch : known.borrow-push.new ≡ cn0 ∷ [] = grind in
+    let hvc : ValidChain t words known.borrow-push.new =
+      rw hch
+        (omega,
+         λ ci cn' hci.
+           let (_, heq) = get_elem_singleton cn0 cn' ci hci in
+           rw heq (hni, known.requires.1.0),
+         λ cn' nd' w0 hc0 hnd' hw0.
+           let (_, heq) = get_elem_singleton cn0 cn' 0 hc0 in
+           let hnd_eq : nd' ≡ nd = grind (hnd', hnd, heq) in
+           (grind heq,
+            elim known.match-find_last_slash.branch [
+              | inl w1 ↦
+                  let slash = w1.in-Some.field-0 in
+                  let hsl = rw w1.in-Some.is at known.find_last_slash.ensures.value.0 in
+                  let hvd = w1.verb_dir_matches.ensures.value.0 grind in
+                  let hfn = rw w1.in-Some-find_verb_node.is at w1.find_verb_node.ensures.value.0 in
+                  let hpath : nd.path ≡ drop (slash + 1) w0 ∷ [] =
+                    grind (w1, hw0, hfn.1 nd (grind (w1, hnd))) in
+                  inr (slash, grind (hw0, hsl.1), grind (hw0, hvd), rw hnd_eq hpath)
+              | inr w2 ↦
+                  let hns = rw w2.in-None-find_last_slash.is at known.find_last_slash.ensures.value.0 in
+                  let hfn = rw w2.in-Some-find_verb_node-2.is at w2.find_verb_node-in-None.ensures.value.0 in
+                  let hpath : nd.path ≡ w0 ∷ [] =
+                    grind (w2, hw0, hfn.1 nd (grind (w2, hnd))) in
+                  inl (grind (hw0, hns), rw hnd_eq hpath)
+            ]),
+         λ ci _ c2 _ _ _ _ hc2 _ _ _.
+           let (h0, _) = get_elem_singleton cn0 c2 (suc ci) hc2 in
+           absurd (omega h0)) in
+    let hwm : WalkMatches t known.borrow-record_node_state.new known.borrow-push.new known.new-used_opts.result =
+      rw (hch, known.new-used_opts.ensures.value)
+        (init_walk_matches t known.borrow-record_node_state.new cn0 nd hnd
+          (grind (hnd, known.record_node_state.ensures.value.0))
+          (λ hf. grind (hnd, known.record_node_state.ensures.value.1 hf))
+          (λ hs. grind (hnd, known.record_node_state.ensures.value.2 hs))
+          (λ hr. grind (hnd, known.record_node_state.ensures.value.3 hr))
+          (λ hr. grind (hnd, known.record_node_state.ensures.value.4 hr))
+          (λ hn. grind (hnd, known.record_node_state.ensures.value.7 hn))
+          known.record_node_state.ensures.value.6) in
+    (grind known.requires.1.0,
+     hni,
+     λ nd' hnd'. grind (hnd, hnd'),
+     hvc,
+     λ ui uo hui. absurd (get_elem_nil uo ui (grind hui)),
+     hwm,
+     λ i _ a _ _ ha _. absurd (get_elem_nil a i (grind ha)),
+     λ k ar har. absurd (get_elem_nil ar k (grind har)),
+     λ p _ wp _ _ hp _. absurd (get_elem_nil wp p (grind hp)),
+     λ p wp hp. absurd (get_elem_nil wp p (grind hp)),
+     λ k _ ar _ har _. absurd (get_elem_nil ar k (grind har)),
+     λ cn hcn.
+       let (_, heq) = get_elem_singleton cn0 cn 0 (grind (hch, hcn)) in
+       grind heq,
+     λ hf. absurd cc,
+     λ wi hwi. inl (0, cn0, rw hch refl, omega hwi))
+
+pub eval_stage-record_node_state-then-kind-eq1-requires {𝓁} :
+    eval_stage-record_node_state-then-kind-eq1-requires-goal {𝓁}
+eval_stage-record_node_state-then-kind-eq1-requires known =
+    let ni = known.in-Some-find_sub_node.field-0 in
+    let (nd, hnd) = get_elem_exists known.args.table.now.nodes ni grind in
+    let hvn = known.requires.0.0 ni nd hnd in
+    (grind (hnd, hvn.3), grind known.requires.1.1)
+
+pub eval_stage-walk-preserved {𝓁} : eval_stage-walk-preserved-goal {𝓁}
+eval_stage-walk-preserved known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let inv = known.walk.invariant in
+    let a = known.after-if-not-ended in
+    elim a.branch [
+      | inl way ↦
+          let (nd_cur, hnd_cur) = get_elem_exists t.nodes known.walk.node_idx inv.1 in
+          let hvn_cur = known.requires.0.0 known.walk.node_idx nd_cur hnd_cur in
+          (grind way, grind (way, inv.1),
+           λ nd hnd. grind (way, inv.2 nd (grind (way, hnd))),
+           grind (way, inv.3),
+           grind (way, inv.4),
+           grind (way, inv.5),
+           grind (way, inv.6),
+           λ k ar har.
+             let (hv, hlt) = inv.7 k ar (grind (way, har)) in
+             (hv, grind (way, hlt)),
+           grind (way, inv.8),
+           λ p wp hp. grind (way, inv.9 p wp (grind (way, hp))),
+           λ k p ar wp har hp. inv.10 k p ar wp (grind (way, har)) (grind (way, hp)),
+           λ cn hcn. grind (way, inv.11 cn (grind (way, hcn))),
+           λ _.
+             (grind way,
+              grind way,
+              λ nd hnd. grind (way, hnd_cur, hnd, hvn_cur.2)),
+           λ wi hwi. elim (nat_trichotomy wi known.walk.i) [
+             | inl heqw ↦ inr (inr (inr (inr (grind (way, heqw), grind way))))
+             | inr (inl hlt) ↦ elim (inv.13 wi hlt) [
+                 | inl c ↦ inl (grind (way, c))
+                 | inr (inl u) ↦ inr (inl (grind (way, u)))
+                 | inr (inr (inl oa)) ↦ inr (inr (inl (grind (way, oa))))
+                 | inr (inr (inr (inl op))) ↦ inr (inr (inr (inl (grind (way, op)))))
+                 | inr (inr (inr (inr (_, hend)))) ↦ absurd (grind (way, hend))
+               ]
+             | inr (inr hgt) ↦ absurd (grind (way, hwi, hgt))
+           ])
+      | inr way ↦
+          elim way.after-if-not-ended-else-not-ended.branch [
+            | inl way2 ↦
+                let st_if : WalkState = record {
+                  max_effect = way2.if-is_long.st-max_effect;
+                  first_forbidden_word = way2.if-is_long.st-first_forbidden_word;
+                  any_sends = way2.if-is_long.st-any_sends;
+                  any_recurses = way2.if-is_long.st-any_recurses;
+                  any_follows = way2.if-is_long.st-any_follows;
+                  any_selector = way2.if-is_long.st-any_selector;
+                  any_needs_selector = way2.if-is_long.st-any_needs_selector;
+                  has_fills_first = way2.if-is_long.st-has_fills_first;
+                } in
+                let hstep : (1 ≤ way2.in-Advance.field-0)
+                    × (way2.in-Advance.field-0 ≤ 2)
+                    × (known.walk.i + way2.in-Advance.field-0 ≤ length words)
+                    × WalkMatches t st_if known.walk.chain way2.if-is_long.used_opts
+                    × ValidUsedOpts t words way2.if-is_long.used_opts
+                    × StrictlyAscArgs way2.if-is_long.opt_args
+                    × ((k : ℕ) (ar : ArgRef) → get_elem? way2.if-is_long.opt_args k ≡ Some ar →
+                        ValidArgRef t words ar
+                        × (ar.word_idx < known.walk.i + way2.in-Advance.field-0)
+                        × (ar.word_idx < known.walk.i → (k0 : ℕ) × (get_elem? known.walk.opt_args k0 ≡ Some ar)))
+                    × ((k : ℕ) (uo : UsedOpt) → get_elem? known.walk.used_opts k ≡ Some uo →
+                        get_elem? way2.if-is_long.used_opts k ≡ Some uo)
+                    × ((k : ℕ) (ar : ArgRef) → get_elem? known.walk.opt_args k ≡ Some ar →
+                        get_elem? way2.if-is_long.opt_args k ≡ Some ar)
+                    × ((ui : ℕ) × (uo : UsedOpt) × (get_elem? way2.if-is_long.used_opts ui ≡ Some uo)
+                        × (uo.word_idx ≡ known.walk.i))
+                    × (way2.in-Advance.field-0 ≡ 2 → (k : ℕ) × (ar : ArgRef)
+                        × (get_elem? way2.if-is_long.opt_args k ≡ Some ar)
+                        × (ar.word_idx ≡ known.walk.i + 1)) =
+                  elim way2.if-is_long.branch [
+                    | inl wlong ↦ grind (way2, wlong)
+                    | inr wcl ↦ grind (way2, wcl)
+                  ] in
+                let hused : (nd : Node) → get_elem? t.nodes known.walk.node_idx ≡ Some nd →
+                    length way2.if-is_long.used ≡ length nd.options =
+                  elim way2.if-is_long.branch [
+                    | inl wlong ↦ λ nd hnd. grind (wlong, wlong.parse_long_option-step.ensures.value.0 nd hnd)
+                    | inr wcl ↦ λ nd hnd. grind (wcl, wcl.parse_cluster_option-step.ensures.value.0 nd hnd)
+                  ] in
+                (grind (way, way2, hstep.2),
+                 grind (way, way2, inv.1),
+                 λ nd hnd. grind (way, way2, hused nd (grind (way, way2, hnd))),
+                 grind (way, way2, inv.3),
+                 grind (way, way2, hstep.4),
+                 grind (way, way2, hstep.3),
+                 grind (way, way2, hstep.5),
+                 λ k ar har.
+                   let (hv, hlt, _) = hstep.6 k ar (grind (way, way2, har)) in
+                   (hv, grind (way, way2, hlt)),
+                 grind (way, way2, inv.8),
+                 λ p wp hp.
+                   let hlt = inv.9 p wp (grind (way, way2, hp)) in
+                   grind (way, way2, hstep.0, hlt),
+                 λ k p ar wp har hp.
+                   let (_, _, hold) = hstep.6 k ar (grind (way, way2, har)) in
+                   let hp' : get_elem? known.walk.ops p ≡ Some wp = grind (way, way2, hp) in
+                   let hwp_lt : wp < known.walk.i = inv.9 p wp hp' in
+                   elim (nat_trichotomy ar.word_idx known.walk.i) [
+                     | inl heq ↦ omega (heq, hwp_lt)
+                     | inr (inl hlt) ↦
+                         let (k0, hk0) = hold hlt in
+                         inv.10 k0 p ar wp hk0 hp'
+                     | inr (inr hgt) ↦ omega (hgt, hwp_lt)
+                   ],
+                 λ cn hcn. grind (way, way2, inv.11 cn (grind (way, way2, hcn))),
+                 λ hend. absurd (grind (way, way2, hend)),
+                 λ wi hwi. elim (nat_trichotomy wi known.walk.i) [
+                   | inl heqw ↦
+                       let (ui, uo, hui, huow) = hstep.9 in
+                       inr (inl (ui, uo, grind (way, way2, hui), huow ∙ sym heqw))
+                   | inr (inl hlt) ↦ elim (inv.13 wi hlt) [
+                       | inl c ↦ inl (grind (way, way2, c))
+                       | inr (inl (ui, uo, hui, huow)) ↦
+                           inr (inl (ui, uo, grind (way, way2, hstep.7 ui uo hui), huow))
+                       | inr (inr (inl (ai, ar, hai, harw))) ↦
+                           inr (inr (inl (ai, ar, grind (way, way2, hstep.8 ai ar hai), harw)))
+                       | inr (inr (inr (inl op))) ↦ inr (inr (inr (inl (grind (way, way2, op)))))
+                       | inr (inr (inr (inr (_, hend)))) ↦ absurd (grind (way, way2, hend))
+                     ]
+                   | inr (inr hgt) ↦
+                       let h2 : way2.in-Advance.field-0 ≡ 2 = grind (way, way2, hstep.1, hwi, hgt) in
+                       let (ai, ar, hai, harw) = hstep.10 h2 in
+                       inr (inr (inl (ai, ar, grind (way, way2, hai), grind (way, way2, h2, hwi, hgt, harw))))
+                 ])
+            | inr way2 ↦
+                elim way2.if-kind-eq1-else-not-ended.branch [
+                  | inl wsub ↦
+                      let ni' = wsub.in-Some-find_sub_node.field-0 in
+                      let hni' : ni' < length t.nodes = grind wsub in
+                      let (nd', hnd') = get_elem_exists t.nodes ni' hni' in
+                      let cn_new : ChainNode = record { node_idx = ni'; word_idx = known.walk.i } in
+                      let hch_eq : a.chain ≡ known.walk.chain ++ (cn_new ∷ []) = grind (way, way2, wsub) in
+                      let hsub_post = rw wsub.in-Some-find_sub_node.is at wsub.find_sub_node-next_idx.ensures.value.0 in
+                      let st_a : WalkState = record {
+                        max_effect = a.st-max_effect;
+                        first_forbidden_word = a.st-first_forbidden_word;
+                        any_sends = a.st-any_sends;
+                        any_recurses = a.st-any_recurses;
+                        any_follows = a.st-any_follows;
+                        any_selector = a.st-any_selector;
+                        any_needs_selector = a.st-any_needs_selector;
+                        has_fills_first = a.st-has_fills_first;
+                      } in
+                      let hwm_sub : WalkMatches t st_a a.chain a.used_opts =
+                        rw hch_eq
+                          (walk_push_node t known.walk.st st_a known.walk.chain a.used_opts
+                            cn_new nd' hnd' (grind (way, way2, wsub, inv.5))
+                            (grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.0))
+                            (λ hf. grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.1 (grind (way, way2, wsub, hf))))
+                            (λ hs. grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.2 (grind (way, way2, wsub, hs))))
+                            (λ hr. grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.3 (grind (way, way2, wsub, hr))))
+                            (λ hr. grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.4 (grind (way, way2, wsub, hr))))
+                            (grind (way, way2, wsub, wsub.record_node_state-then-kind-eq1.ensures.value.5))
+                            (grind (way, way2, wsub, wsub.record_node_state-then-kind-eq1.ensures.value.6))
+                            (λ hn. grind (way, way2, wsub, hnd', wsub.record_node_state-then-kind-eq1.ensures.value.7 (grind (way, way2, wsub, hn))))) in
+                      (grind (way, way2, wsub),
+                       grind (way, way2, wsub, hni'),
+                       λ nd hnd. grind (way, way2, wsub, hnd', hnd),
+                       rw hch_eq (push_valid_chain t words known.walk.chain cn_new known.walk.node_idx
+                         inv.3 inv.11 hni' grind
+                         (λ p nd w hp hnd hw. grind (hw, hsub_post.1 p nd hp hnd))),
+                       grind (way, way2, wsub, inv.4),
+                       hwm_sub,
+                       grind (way, way2, wsub, inv.6),
+                       λ k ar har.
+                         let (hv, hlt) = inv.7 k ar (grind (way, way2, wsub, har)) in
+                         (hv, grind (way, way2, wsub, hlt)),
+                       grind (way, way2, wsub, inv.8),
+                       λ p wp hp. grind (way, way2, wsub, inv.9 p wp (grind (way, way2, wsub, hp))),
+                       λ k p ar wp har hp. inv.10 k p ar wp (grind (way, way2, wsub, har)) (grind (way, way2, wsub, hp)),
+                       λ cn hcn.
+                         let hlast_idx : length a.chain - 1 ≡ length known.walk.chain = grind (hch_eq, lengths) in
+                         let hcn' : get_elem? (known.walk.chain ++ (cn_new ∷ [])) (length known.walk.chain) ≡ Some cn =
+                           rw (sym hch_eq, sym hlast_idx) hcn in
+                         let hcn_eq : cn ≡ cn_new = cc (sym hcn' ∙ get_elem_append_last known.walk.chain cn_new) in
+                         grind (way, way2, wsub, hcn_eq),
+                       λ hend.
+                         let (_, _, hnd_leaf) = inv.12 (grind (way, way2, wsub, hend)) in
+                         let (nd_cur, hnd_cur) = get_elem_exists t.nodes known.walk.node_idx inv.1 in
+                         absurd (grind (way, way2, wsub, hnd_cur, (hnd_leaf nd_cur hnd_cur).0)),
+                       λ wi hwi. elim (nat_trichotomy wi known.walk.i) [
+                         | inl heqw ↦
+                             inl (length known.walk.chain, cn_new,
+                                  rw hch_eq (get_elem_append_last known.walk.chain cn_new),
+                                  sym heqw)
+                         | inr (inl hlt) ↦ elim (inv.13 wi hlt) [
+                             | inl (ci, cn, hci, hcw) ↦
+                                 let hl = get_elem_append_left known.walk.chain (cn_new ∷ []) ci (get_elem_lt known.walk.chain ci cn hci) in
+                                 inl (ci, cn, rw hch_eq (hl ∙ hci), hcw)
+                             | inr (inl u) ↦ inr (inl (grind (way, way2, wsub, u)))
+                             | inr (inr (inl oa)) ↦ inr (inr (inl (grind (way, way2, wsub, oa))))
+                             | inr (inr (inr (inl op))) ↦ inr (inr (inr (inl (grind (way, way2, wsub, op)))))
+                             | inr (inr (inr (inr dd))) ↦ inr (inr (inr (inr (grind (way, way2, wsub, dd)))))
+                           ]
+                         | inr (inr hgt) ↦ absurd (grind (way, way2, wsub, hwi, hgt))
+                       ])
+                  | inr wop ↦
+                      let hops_eq : a.ops ≡ known.walk.ops ++ (known.walk.i ∷ []) = grind (way, way2, wop) in
+                      (grind (way, way2, wop),
+                       grind (way, way2, wop, inv.1),
+                       λ nd hnd. grind (way, way2, wop, inv.2 nd (grind (way, way2, wop, hnd))),
+                       grind (way, way2, wop, inv.3),
+                       grind (way, way2, wop, inv.4),
+                       grind (way, way2, wop, inv.5),
+                       grind (way, way2, wop, inv.6),
+                       λ k ar har.
+                         let (hv, hlt) = inv.7 k ar (grind (way, way2, wop, har)) in
+                         (hv, grind (way, way2, wop, hlt)),
+                       λ p q wp wq hpq hp hq.
+                         elim (get_elem_snoc_cases known.walk.ops known.walk.i p wp (rw (sym hops_eq) hp)) [
+                           | inl (_, hp') ↦
+                               elim (get_elem_snoc_cases known.walk.ops known.walk.i q wq (rw (sym hops_eq) hq)) [
+                                 | inl (_, hq') ↦ inv.8 p q wp wq hpq hp' hq'
+                                 | inr (_, hqe) ↦ rw hqe (inv.9 p wp hp')
+                               ]
+                           | inr (hpe, _) ↦
+                               let hltq = get_elem_lt (known.walk.ops ++ (known.walk.i ∷ [])) q wq (rw (sym hops_eq) hq) in
+                               absurd (grind (lengths, hpe, hpq, hltq))
+                         ],
+                       λ p wp hp.
+                         elim (get_elem_snoc_cases known.walk.ops known.walk.i p wp (rw (sym hops_eq) hp)) [
+                           | inl (_, hp') ↦ grind (way, way2, wop, inv.9 p wp hp')
+                           | inr (_, hwe) ↦ grind (way, way2, wop, hwe)
+                         ],
+                       λ k p ar wp har hp.
+                         let (_, har_lt) = inv.7 k ar (grind (way, way2, wop, har)) in
+                         elim (get_elem_snoc_cases known.walk.ops known.walk.i p wp (rw (sym hops_eq) hp)) [
+                           | inl (_, hp') ↦ inv.10 k p ar wp (grind (way, way2, wop, har)) hp'
+                           | inr (_, hwe) ↦ omega (har_lt, hwe)
+                         ],
+                       λ cn hcn. grind (way, way2, wop, inv.11 cn (grind (way, way2, wop, hcn))),
+                       λ hend.
+                         let (hdd_lt, hdd_w, hdd_nd) = inv.12 (grind (way, way2, wop, hend)) in
+                         (grind (way, way2, wop, hdd_lt),
+                          grind (way, way2, wop, hdd_w),
+                          λ nd hnd. hdd_nd nd (grind (way, way2, wop, hnd))),
+                       λ wi hwi. elim (nat_trichotomy wi known.walk.i) [
+                         | inl heqw ↦
+                             inr (inr (inr (inl (length known.walk.ops,
+                               rw (hops_eq, heqw) (get_elem_append_last known.walk.ops known.walk.i)))))
+                         | inr (inl hlt) ↦ elim (inv.13 wi hlt) [
+                             | inl c ↦ inl (grind (way, way2, wop, c))
+                             | inr (inl u) ↦ inr (inl (grind (way, way2, wop, u)))
+                             | inr (inr (inl oa)) ↦ inr (inr (inl (grind (way, way2, wop, oa))))
+                             | inr (inr (inr (inl (pi, hpi)))) ↦
+                                 let hl = get_elem_append_left known.walk.ops (known.walk.i ∷ []) pi (get_elem_lt known.walk.ops pi wi hpi) in
+                                 inr (inr (inr (inl (pi, rw hops_eq (hl ∙ hpi)))))
+                             | inr (inr (inr (inr dd))) ↦ inr (inr (inr (inr (grind (way, way2, wop, dd)))))
+                           ]
+                         | inr (inr hgt) ↦ absurd (grind (way, way2, wop, hwi, hgt))
+                       ])
+                ]
+          ]
+    ]
+
+pub eval_stage-ops_check-preserved {𝓁} : eval_stage-ops_check-preserved-goal {𝓁}
+eval_stage-ops_check-preserved known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let inv = known.ops_check.invariant in
+    let (wi, hwi) = get_elem_exists known.walk.ops known.ops_check.x grind in
+    let ni = known.walk.node_idx in
+    let si = known.if-xs-num_slots.slot_idx in
+    let (nd, hnd) = get_elem_exists t.nodes ni known.walk.invariant.1 in
+    let (sl, hsl) = get_elem_exists nd.slots si (grind hnd) in
+    let ar_new : ArgRef = record {
+      word_idx = wi;
+      offset = 0;
+      node_idx = ni;
+      is_opt = false;
+      idx = si;
+    } in
+    let hvar_new : ValidArgRef t words ar_new =
+      mk_valid_arg_ref_slot t words wi ni si nd sl known.requires.0 (grind hwi) known.walk.invariant.1
+        hnd hsl (λ w hw. (grind (hnd, hsl, hwi, hw, known.arg_fits.ensures.value.0), λ hk1. grind (hnd, hsl, hwi, hw, hk1, known.arg_fits.ensures.value.1))) in
+    let heq : known.borrow-push-2.new ≡ known.ops_check.op_args ++ (ar_new ∷ []) = grind hwi in
+    (grind,
+     grind lengths,
+     rw heq (push_strictly_asc known.ops_check.op_args ar_new inv.2
+       (λ j ar har.
+         let (_, hgj) = inv.3 j ar har in
+         let hj_lt : j < known.ops_check.x = omega (inv.1, get_elem_lt known.ops_check.op_args j ar har) in
+         known.walk.invariant.8 j known.ops_check.x ar.word_idx wi hj_lt hgj hwi)),
+     λ j ar har. elim (get_elem_snoc_cases known.ops_check.op_args ar_new j ar (rw (sym heq) har)) [
+       | inl (_, har') ↦ inv.3 j ar har'
+       | inr (hje, hae) ↦ (rw hae hvar_new, grind (hje, hae, inv.1, hwi))
+     ],
+     λ j wi' hj hgj. elim (nat_trichotomy j known.ops_check.x) [
+       | inl heqj ↦
+           let hwi_eq : wi' ≡ wi = grind (heqj, hgj, hwi) in
+           (ar_new,
+            rw (heqj, sym inv.1, heq) (get_elem_append_last known.ops_check.op_args ar_new),
+            sym hwi_eq)
+       | inr (inl hlt) ↦
+           let (ar', har', harw) = inv.4 j wi' hlt hgj in
+           let hl = get_elem_append_left known.ops_check.op_args (ar_new ∷ []) j (omega (inv.1, hlt)) in
+           (ar', rw heq (hl ∙ har'), harw)
+       | inr (inr hgt) ↦ absurd (grind (hj, hgt))
+     ])
+
+pub eval_stage-in_bounds-value-15 {𝓁} : eval_stage-in_bounds-value-15-goal {𝓁}
+eval_stage-in_bounds-value-15 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let ar = known.element-value-5.value in
+    let har_in : get_elem? known.merge_args-all_args.result known.cands_loop.ai ≡ Some ar = grind in
+    let hvar : ValidArgRef t words ar =
+      elim (known.merge_args-all_args.ensures.value.1 known.cands_loop.ai ar har_in) [
+        | inl (k, hk) ↦ (known.walk.invariant.7 k ar (grind hk)).0
+        | inr (j, hj) ↦ (known.ops_check.invariant.3 j ar (grind hj)).0
+      ] in
+    let (nd, hnd) = get_elem_exists t.nodes ar.node_idx hvar.1 in
+    let hlt = valid_arg_ref_opt_bound t words ar nd hvar hnd grind in
+    grind (hnd, hlt)
+
+pub eval_stage-in_bounds-value-16 {𝓁} : eval_stage-in_bounds-value-16-goal {𝓁}
+eval_stage-in_bounds-value-16 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let ar = known.element-value-5.value in
+    let har_in : get_elem? known.merge_args-all_args.result known.cands_loop.ai ≡ Some ar = grind in
+    let hvar : ValidArgRef t words ar =
+      elim (known.merge_args-all_args.ensures.value.1 known.cands_loop.ai ar har_in) [
+        | inl (k, hk) ↦ (known.walk.invariant.7 k ar (grind hk)).0
+        | inr (j, hj) ↦ (known.ops_check.invariant.3 j ar (grind hj)).0
+      ] in
+    let (nd, hnd) = get_elem_exists t.nodes ar.node_idx hvar.1 in
+    let hlt = valid_arg_ref_slot_bound t words ar nd hvar hnd grind in
+    grind (hnd, hlt)
+
+pub eval_stage-collect_arg_cands-requires {𝓁} : eval_stage-collect_arg_cands-requires-goal {𝓁}
+eval_stage-collect_arg_cands-requires known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let ar = known.element-value-5.value in
+    let har_in : get_elem? known.merge_args-all_args.result known.cands_loop.ai ≡ Some ar = grind in
+    let hvar : ValidArgRef t words ar =
+      elim (known.merge_args-all_args.ensures.value.1 known.cands_loop.ai ar har_in) [
+        | inl (k, hk) ↦ (known.walk.invariant.7 k ar (grind hk)).0
+        | inr (j, hj) ↦ (known.ops_check.invariant.3 j ar (grind hj)).0
+      ] in
+    let (w, hw) = get_elem_exists words ar.word_idx hvar.0 in
+    let (hle, arg, hara, hva, hfit) = hvar.2 w hw in
+    let (nd, hnd, (hopt, _)) = hara in
+    let (o, ho, hoa) = hopt grind in
+    let harg_eq : known.in-Some-arg.field-0 ≡ arg = grind (hnd, ho, hoa) in
+    (known.requires.1,
+     rw harg_eq hva,
+     hvar.0,
+     λ w' hw'.
+       let hw_eq : w' ≡ w = cc (sym hw' ∙ hw) in
+       (grind (hw_eq, hle, drop_len ar.offset w), grind hw_eq),
+     λ hk1.
+       let hlt = (hfit nd hnd).1 (grind (harg_eq, hk1)) in
+       grind (hlt, drop_len ar.offset w),
+     known.cands_loop.invariant.1,
+     known.cands_loop.invariant.2,
+     known.cands_loop.invariant.3,
+     λ k c hc. known.cands_loop.invariant.4 k c hc ar har_in)
+
+pub eval_stage-cands_loop-preserved {𝓁} : eval_stage-cands_loop-preserved-goal {𝓁}
+eval_stage-cands_loop-preserved known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let inv = known.cands_loop.invariant in
+    let ar = known.element-value-5.value in
+    let all = known.merge_args-all_args.result in
+    let har_in : get_elem? all known.cands_loop.ai ≡ Some ar = grind in
+    let hvar : ValidArgRef t words ar =
+      elim (known.merge_args-all_args.ensures.value.1 known.cands_loop.ai ar har_in) [
+        | inl (k, hk) ↦ (known.walk.invariant.7 k ar (grind hk)).0
+        | inr (j, hj) ↦ (known.ops_check.invariant.3 j ar (grind hj)).0
+      ] in
+    let (w, hw) = get_elem_exists words ar.word_idx hvar.0 in
+    let (_, arg, hara, _, _) = hvar.2 w hw in
+    let hasc = known.merge_args-all_args.ensures.value.0 in
+    let hdrop = drop_step all known.cands_loop.ai ar har_in in
+    elim known.if-is_opt.branch [
+      | inl way ↦
+          elim way.after-match-arg.branch [
+            | inl way2 ↦
+                let he = way2.collect_arg_cands.ensures.value.0 grind in
+                (grind,
+                 grind (way, way2, he.0),
+                 grind (way, way2, he.1),
+                 grind (way, way2, he.2),
+                 λ k c hc ar_next hnext.
+                   let hle : c.word ≤ ar.word_idx = he.3 k c (grind (way, way2, hc)) in
+                   let hlt : ar.word_idx < ar_next.word_idx =
+                     hasc known.cands_loop.ai (known.cands_loop.ai + 1) ar ar_next omega har_in (grind hnext) in
+                   omega (hle, hlt),
+                 λ j ar' hj har' htar.
+                   elim (nat_trichotomy j known.cands_loop.ai) [
+                     | inl heqj ↦
+                         let ha_eq : ar' ≡ ar = grind (har', har_in, heqj) in
+                         let (w', arg', hw', hara', hbit', hnd') = htar in
+                         let hw_eq : w' ≡ w = grind (hw', hw, ha_eq) in
+                         let harg_eq : arg' ≡ way2.in-Some-arg.field-0 = grind (ha_eq, hara', way, way2) in
+                         let hres = he.5 (rw (sym harg_eq) hbit') (grind (way, way2, ha_eq, hw_eq, hnd')) in
+                         (grind (way, way2, hres.0), hres.1, hres.2, grind (way, way2, hres.3),
+                          grind (ha_eq, hres.4), grind (ha_eq, hres.5), hres.6)
+                     | inr (inl hlt) ↦
+                         let (ht, ci, c, hci, hcw, hco, htf) = inv.5 j ar' hlt har' htar in
+                         let hci' = he.4 ci c hci in
+                         (grind (way, way2, he.6 ht), ci, c, grind (way, way2, hci'), hcw, hco, htf)
+                     | inr (inr hgt) ↦ absurd (omega (hj, hgt))
+                   ],
+                 λ ht. elim (he.7 (grind (way, way2, ht))) [
+                   | inl ht0 ↦
+                       let (j, ar', hj, har', htar) = inv.6 ht0 in
+                       (j, ar', omega hj, har', htar)
+                   | inr (hbit, hnd) ↦
+                       (known.cands_loop.ai, ar, omega, har_in,
+                        (w, arg, hw, hara, grind (hara, way, way2, hbit), grind (way, way2, hw, hnd)))
+                 ],
+                 grind (way, way2, he.8, hdrop, hw, hara, inv.7, append_assoc))
+            | inr way2 ↦
+                let (nd, hnd, (hopt, _)) = hara in
+                let (o, ho, hoa) = hopt (grind way) in
+                absurd (grind (hnd, ho, hoa, way, way2))
+          ]
+      | inr way ↦
+          let he = way.collect_arg_cands-else-is_opt.ensures.value.0 grind in
+          (grind,
+           grind (way, he.0),
+           grind (way, he.1),
+           grind (way, he.2),
+           λ k c hc ar_next hnext.
+             let hle : c.word ≤ ar.word_idx = he.3 k c (grind (way, hc)) in
+             let hlt : ar.word_idx < ar_next.word_idx =
+               hasc known.cands_loop.ai (known.cands_loop.ai + 1) ar ar_next omega har_in (grind hnext) in
+             omega (hle, hlt),
+           λ j ar' hj har' htar.
+             elim (nat_trichotomy j known.cands_loop.ai) [
+               | inl heqj ↦
+                   let ha_eq : ar' ≡ ar = grind (har', har_in, heqj) in
+                   let (w', arg', hw', hara', hbit', hnd') = htar in
+                   let hw_eq : w' ≡ w = grind (hw', hw, ha_eq) in
+                   let harg_eq : arg' ≡ way.element-value-7.value = grind (ha_eq, hara', way) in
+                   let hres = he.5 (rw (sym harg_eq) hbit') (grind (way, ha_eq, hw_eq, hnd')) in
+                   (grind (way, hres.0), hres.1, hres.2, grind (way, hres.3),
+                    grind (ha_eq, hres.4), grind (ha_eq, hres.5), hres.6)
+               | inr (inl hlt) ↦
+                   let (ht, ci, c, hci, hcw, hco, htf) = inv.5 j ar' hlt har' htar in
+                   let hci' = he.4 ci c hci in
+                   (grind (way, he.6 ht), ci, c, grind (way, hci'), hcw, hco, htf)
+               | inr (inr hgt) ↦ absurd (omega (hj, hgt))
+             ],
+           λ ht. elim (he.7 (grind (way, ht))) [
+             | inl ht0 ↦
+                 let (j, ar', hj, har', htar) = inv.6 ht0 in
+                 (j, ar', omega hj, har', htar)
+             | inr (hbit, hnd) ↦
+                 (known.cands_loop.ai, ar, omega, har_in,
+                  (w, arg, hw, hara, grind (hara, way, hbit), grind (way, hw, hnd)))
+           ],
+           grind (way, he.8, hdrop, hw, hara, inv.7, append_assoc))
+    ]
+
+pub eval_stage-paths_loop-preserved {𝓁} : eval_stage-paths_loop-preserved-goal {𝓁}
+eval_stage-paths_loop-preserved known =
+    let inv = known.paths_loop.invariant in
+    let (c, hc) = get_elem_exists known.cands_loop.cands known.paths_loop.ci grind in
+    let hdrop = drop_step known.cands_loop.cands known.paths_loop.ci c hc in
+    let p_new : PathEntry = record {
+      word = c.word;
+      offset = c.offset;
+      flags = known.after-if-any_recurses.pflags;
+    } in
+    let heq : known.borrow-push-3.new ≡ known.paths_loop.paths ++ (p_new ∷ []) = grind hc in
+    (grind,
+     grind lengths,
+     λ k ck pk hk hck hpk.
+       elim (get_elem_snoc_cases known.paths_loop.paths p_new k pk (rw (sym heq) hpk)) [
+         | inl (hlt, hpk') ↦ inv.2 k ck pk (omega (inv.1, hlt)) hck hpk'
+         | inr (hke, hpe) ↦
+             let hck_eq : ck ≡ c = grind (hke, inv.1, hck, hc) in
+             (grind (hpe, hck_eq), grind (hpe, hck_eq), grind (hpe, hck_eq))
+       ],
+     grind (heq, hdrop, inv.3, append_assoc))
+
+pub eval_stage-returns-2 {𝓁} : eval_stage-returns-2-goal {𝓁}
+eval_stage-returns-2 known =
+    let t = known.args.table.now in
+    let words = known.args.words.now in
+    let pos = known.args.pos in
+    let wm = known.walk.invariant.5 in
+    let cinv = known.cands_loop.invariant in
+    let pinv = known.paths_loop.invariant in
+    let all = known.merge_args-all_args.result in
+    let leaf_idx = known.walk.node_idx in
+    let (leaf, hleaf) = get_elem_exists t.nodes leaf_idx known.walk.invariant.1 in
+    let hleaf_kind : leaf.kind ≡ 0 =
+      let hvn = known.requires.0.0 leaf_idx leaf hleaf in
+      grind (hleaf, hvn.2) in
+    let hforb : known.walk.st.first_forbidden_word ≡ 65535 = grind in
+    let hmax_lt3 : known.walk.st.max_effect < 3 =
+      elim wm.2 [
+        | inl (ci, cn, nd, hci, hnd, heff) ↦ rw (sym heff) ((wm.3 hforb).0 ci cn nd hci hnd)
+        | inr (ui, uo, nd, o, hui, hnd, ho, heff) ↦ rw (sym heff) ((wm.3 hforb).1 ui uo nd o hui hnd ho)
+      ] in
+    let hplen : length known.paths_loop.paths ≡ length known.cands_loop.cands = grind in
+    let hall_valid : (ai : ℕ) (ar : ArgRef) → get_elem? all ai ≡ Some ar → ValidArgRef t words ar =
+      λ ai ar har. elim (known.merge_args-all_args.ensures.value.1 ai ar har) [
+        | inl (k, hk) ↦ (known.walk.invariant.7 k ar (grind hk)).0
+        | inr (j, hj) ↦ (known.ops_check.invariant.3 j ar (grind hj)).0
+      ] in
+    let hdrop_all_args : drop known.cands_loop.ai all ≡ [] = drop_all all known.cands_loop.ai grind in
+    let hcands_exact : known.cands_loop.cands ≡ all_cands_spec t words all =
+      grind (hdrop_all_args, cinv.7, append-nil) in
+    let hdrop_cands : drop known.paths_loop.ci known.cands_loop.cands ≡ [] =
+      drop_all known.cands_loop.cands known.paths_loop.ci grind in
+    let hpaths_exact : known.paths_loop.paths ≡ mark_paths_spec known.walk.st.any_recurses (all_cands_spec t words all) =
+      grind (hdrop_cands, pinv.3, hcands_exact, append-nil) in
+    (grind (hplen, cinv.1),
+     omega hmax_lt3,
+     λ hge. absurd (omega (hmax_lt3, hge)),
+     λ _.
+       (refl, refl, refl, grind (hplen, cinv.1),
+        known.walk.chain, known.walk.used_opts, all, leaf_idx, leaf, known.walk.dd_word, known.walk.st.any_recurses,
+        hleaf, hleaf_kind,
+        known.walk.invariant.3,
+        known.walk.invariant.4,
+        hall_valid,
+        λ wi hwi. elim (known.walk.invariant.13 wi (grind hwi)) [
+          | inl c ↦ inl c
+          | inr (inl u) ↦ inr (inl u)
+          | inr (inr (inl (ai, ar, hai, harw))) ↦
+              let (ak, hak) = known.merge_args-all_args.ensures.value.2 ai ar (grind hai) in
+              inr (inr (inl (ak, ar, hak, harw)))
+          | inr (inr (inr (inl (pi, hpi)))) ↦
+              let hpi_lt : pi < known.ops_check.x = grind (get_elem_lt known.walk.ops pi wi hpi) in
+              let (ar, har, harw) = known.ops_check.invariant.4 pi wi hpi_lt hpi in
+              let (ak, hak) = known.merge_args-all_args.ensures.value.3 pi ar (grind har) in
+              inr (inr (inl (ak, ar, hak, harw)))
+          | inr (inr (inr (inr (heqw, hend)))) ↦
+              let (_, hdd_w, hdd_nd) = known.walk.invariant.12 hend in
+              inr (inr (inr (heqw, (hdd_nd leaf hleaf).1, rw heqw hdd_w)))
+        ],
+        wm.0, wm.1, wm.2,
+        hpaths_exact,
+        paths_sorted_from_cands known.cands_loop.cands known.paths_loop.paths known.walk.st.any_recurses
+          cinv.2 hplen (λ k c p hk hc hp. pinv.2 k c p (grind hk) hc hp),
+        paths_in_bounds_from_cands words known.cands_loop.cands known.paths_loop.paths known.walk.st.any_recurses
+          cinv.3 hplen (λ k c p hk hc hp. pinv.2 k c p (grind hk) hc hp),
+        λ hpos. wm.4 (grind hpos),
+        wm.5, wm.6,
+        λ hrec.
+          let hrec_true : known.walk.st.any_recurses ≡ true =
+            elim (bool_cases known.walk.st.any_recurses) [
+              | inl ht ↦ ht
+              | inr hf ↦ elim hrec [
+                  | inl (ci, cn, nd, hci, hnd, hb) ↦ absurd (hb ((wm.5 hf).0 ci cn nd hci hnd))
+                  | inr (ui, uo, nd, o, hui, hnd, ho, hb) ↦ absurd (hb ((wm.5 hf).1 ui uo nd o hui hnd ho))
+                ]
+            ] in
+          elim known.if-any_recurses.branch [
+            | inl wrec ↦
+                elim wrec.if-not-pipe_ok.branch [
+                  | inl wnotpipe ↦
+                      let hfol0 : known.walk.st.any_follows ≡ false = grind wnotpipe in
+                      let hht : known.cands_loop.has_target ≡ true = grind wnotpipe in
+                      let (tj, tar, _, htar_in, htar_is) = cinv.6 hht in
+                      inr (wm.7 hfol0,
+                           (tj, tar, htar_in, htar_is),
+                           λ i ar har htar.
+                             let hi_lt : i < known.cands_loop.ai = grind (get_elem_lt all i ar har) in
+                             let (_, ci, c, hci, hcw, hco, htf) = cinv.5 i ar hi_lt har htar in
+                             let hci_lt : ci < length known.paths_loop.paths =
+                               rw hplen (get_elem_lt known.cands_loop.cands ci c hci) in
+                             let (p, hp) = get_elem_exists known.paths_loop.paths ci hci_lt in
+                             let (hpw, hpo, hpf) = pinv.2 ci c p (grind hci_lt) hci hp in
+                             (ci, p, hp, hpw ∙ hcw, hpo ∙ hco, grind (hpf, hrec_true, htf)))
+                  | inr wpipe ↦
+                      let hht0 : known.cands_loop.has_target ≡ false = grind wpipe in
+                      inl (grind (hleaf, wpipe),
+                           grind wpipe,
+                           λ (j, ar, har, htar).
+                             let hj_lt : j < known.cands_loop.ai = grind (get_elem_lt all j ar har) in
+                             let (ht, _, _, _, _, _, _) = cinv.5 j ar hj_lt har htar in
+                             absurd (grind (hht0, ht)))
+                ]
+            | inr wnotrec ↦ absurd (grind (hrec_true, wnotrec))
+          ]))

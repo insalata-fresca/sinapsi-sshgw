@@ -1,0 +1,30 @@
+--- a/eval.go
++++ b/eval.go
+@@ -21,7 +21,8 @@
+ 	word   uint16
+ 	offset uint16
+ 	val    string
+-	arg    *Arg
++	arg     *Arg
++	operand bool
+ }
+ 
+ func unknownResult(code uint8, detail uint8, word uint16) StageResult {
+@@ -154,7 +155,7 @@
+ 			if !matchArg(op.val, slot, leaf) {
+ 				return unknownResult(CodeBadArgument, 0, op.word)
+ 			}
+-			opArgs[x] = boundArg{word: op.word, offset: 0, val: op.val, arg: slot}
++			opArgs[x] = boundArg{word: op.word, offset: 0, val: op.val, arg: slot, operand: true}
+ 		}
+ 	}
+ 
+@@ -174,7 +175,7 @@
+ 			if len(candidates) >= maxCandidates {
+ 				return unknownResult(CodeCandidateLimit, 0, WordNone)
+ 			}
+-			if isTarget {
++			if isTarget && ba.operand {
+ 				targetFirstIdx = append(targetFirstIdx, len(candidates))
+ 			}
+ 			candidates = append(candidates, PathEntry{

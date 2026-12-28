@@ -1,0 +1,977 @@
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.wire.types use Error, Parsed };
+ghost { from native.List use get_elem? };
+
+pub const OP_ANALYZE: u8 = 0x01;
+
+pub const STATUS_OK: u8 = 0x00;
+pub const STATUS_MALFORMED: u8 = 0x01;
+pub const STATUS_UNKNOWN_OPCODE: u8 = 0x02;
+pub const STATUS_LIMIT_EXCEEDED: u8 = 0x03;
+pub const STATUS_BAD_TABLE: u8 = 0x04;
+
+pub const CLASS_READ: u8 = 0;
+pub const CLASS_REVERSIBLE: u8 = 1;
+pub const CLASS_IRREVERSIBLE: u8 = 2;
+pub const CLASS_FORBIDDEN: u8 = 3;
+pub const CLASS_UNKNOWN: u8 = 4;
+
+pub const KIND_LEAF: u8 = 0;
+pub const KIND_GROUP: u8 = 1;
+
+pub const NF_DASHDASH: u8 = 1;
+pub const NF_INTERLEAVE: u8 = 2;
+pub const NF_WORD_STYLE: u8 = 4;
+pub const NF_STDIN: u8 = 8;
+pub const NF_SENDS: u8 = 16;
+pub const NF_RECURSES: u8 = 32;
+pub const NF_NEEDS_SELECTOR: u8 = 64;
+pub const NF_PIPE_STDIN: u8 = 128;
+
+pub const MODE_NONE: u8 = 0;
+pub const MODE_ATTACHED: u8 = 1;
+pub const MODE_SEPARATE: u8 = 2;
+pub const MODE_EITHER: u8 = 3;
+pub const MODE_OPTIONAL: u8 = 4;
+
+pub const OF_REPEATABLE: u8 = 1;
+pub const OF_SENDS: u8 = 2;
+pub const OF_RECURSES: u8 = 4;
+pub const OF_FOLLOWS: u8 = 8;
+pub const OF_SELECTOR: u8 = 16;
+pub const OF_FILLS_FIRST: u8 = 32;
+
+pub const ARG_PATH: u8 = 1;
+pub const ARG_NUMBER: u8 = 2;
+pub const ARG_WORD: u8 = 3;
+pub const ARG_HOST: u8 = 4;
+pub const ARG_URL: u8 = 5;
+pub const ARG_TEXT: u8 = 6;
+
+pub const AF_TARGET: u8 = 1;
+
+pub const PF_RECURSIVE: u8 = 1;
+
+pub const WORD_NONE: u16 = 0xFFFF;
+
+pub const MAX_VERB_DIRS: usize = 8;
+pub const MAX_VERB_DIR_BYTES: usize = 256;
+pub const MAX_NODES: usize = 512;
+pub const MAX_NODE_PATH_WORDS: usize = 4;
+pub const MAX_NODE_OPTIONS: usize = 128;
+pub const MAX_TOTAL_OPTIONS: usize = 4096;
+pub const MAX_TABLE_STR_BYTES: usize = 64;
+pub const MAX_NODE_SLOTS: usize = 4;
+pub const MAX_SEPS_BYTES: usize = 4;
+pub const MAX_WORDS_LIST: usize = 64;
+pub const MAX_TOTAL_WORDS: usize = 2048;
+pub const MAX_STAGES: usize = 16;
+pub const MAX_TOTAL_STAGE_WORDS: usize = 512;
+pub const MAX_STAGE_WORD_BYTES: usize = 4096;
+pub const MAX_TOTAL_STAGE_BYTES: usize = 24576;
+pub const MAX_CANDIDATES: usize = 64;
+pub const MAX_LEAF_OPERANDS: u16 = 512;
+
+#[derive(Drop)]
+pub struct Arg {
+    pub kind: u8,
+    pub flags: u8,
+    pub seps: Vec<u8>,
+    pub words: Vec<Vec<u8>>,
+}
+
+#[derive(Drop)]
+pub struct Opt {
+    pub name: Vec<u8>,
+    pub mode: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub arg: Option<Arg>,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub path: Vec<Vec<u8>>,
+    pub kind: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub min: u16,
+    pub max: u16,
+    pub slots: Vec<Arg>,
+    pub options: Vec<Opt>,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    pub verb_dirs: Vec<Vec<u8>>,
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Drop)]
+pub struct Request {
+    pub table: Table,
+    pub stages: Vec<Vec<Vec<u8>>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PathEntry {
+    pub word: u16,
+    pub offset: u16,
+    pub flags: u8,
+}
+
+#[derive(Drop)]
+pub struct StageEntry {
+    pub class: u8,
+    pub code: u8,
+    pub detail: u8,
+    pub word: u16,
+    pub paths: Vec<PathEntry>,
+}
+
+#[derive(Drop)]
+pub enum DecodeOutcome {
+    Parsed(Request),
+    Error(u8),
+}
+
+pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true ↔ a.now ≡ b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn path_eq(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool
+    ensures { result ≡ true ↔ a.now ≡ b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if !bytes_eq(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn read_u8(body: &[u8], pos: &mut usize) -> Option<u8>
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    if *pos >= body.len() {
+        return None;
+    }
+    let b = body[*pos];
+    *pos += 1;
+    Some(b)
+}
+
+fn read_u16(body: &[u8], pos: &mut usize) -> Option<u16>
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    if body.len() - *pos < 2 {
+        return None;
+    }
+    let hi = body[*pos] as u16;
+    let lo = body[*pos + 1] as u16;
+    *pos += 2;
+    Some(hi * 256 + lo)
+}
+
+fn skip_bytes(body: &[u8], pos: &mut usize) -> Option<usize>
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    let Some(n) = read_u16(body, pos) else {
+        return None;
+    };
+    let len = n as usize;
+    if body.len() - *pos < len {
+        return None;
+    }
+    *pos += len;
+    Some(len)
+}
+
+fn read_bytes(body: &[u8], pos: &mut usize) -> Option<Vec<u8>>
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    let Some(n) = read_u16(body, pos) else {
+        return None;
+    };
+    let len = n as usize;
+    if body.len() - *pos < len {
+        return None;
+    }
+    let start = *pos;
+    *pos += len;
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < len {
+        out.push(body[start + i]);
+        i += 1;
+    }
+    Some(out)
+}
+
+fn scan_arg(body: &[u8], pos: &mut usize, total_words: &mut usize, limit: &mut bool) -> bool
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    let Some(kind) = read_u8(body, pos) else {
+        return false;
+    };
+    let Some(flags) = read_u8(body, pos) else {
+        return false;
+    };
+    if kind < ARG_PATH || kind > ARG_TEXT {
+        return false;
+    }
+    if (flags & 0xFE) != 0 {
+        return false;
+    }
+    let Some(seps_len) = skip_bytes(body, pos) else {
+        return false;
+    };
+    if seps_len > MAX_SEPS_BYTES {
+        *limit = true;
+    }
+    let Some(words_count) = read_u16(body, pos) else {
+        return false;
+    };
+    let wc = words_count as usize;
+    if wc > MAX_WORDS_LIST {
+        *limit = true;
+    }
+    *total_words = (*total_words).saturating_add(wc);
+    if *total_words > MAX_TOTAL_WORDS {
+        *limit = true;
+    }
+    let mut wi: usize = 0;
+    while wi < wc {
+        let Some(wlen) = skip_bytes(body, pos) else {
+            return false;
+        };
+        if wlen > MAX_TABLE_STR_BYTES {
+            *limit = true;
+        }
+        wi += 1;
+    }
+    true
+}
+
+pub fn scan_payload(body: &[u8]) -> u8
+    ensures { result ≤ 4 }
+{
+    let mut pos: usize = 0;
+    let Some(op) = read_u8(body, &mut pos) else {
+        return STATUS_MALFORMED;
+    };
+    if op != OP_ANALYZE {
+        return STATUS_UNKNOWN_OPCODE;
+    }
+    let mut limit: bool = false;
+    let mut total_options: usize = 0;
+    let mut total_words: usize = 0;
+    let mut total_stage_words: usize = 0;
+    let mut total_stage_bytes: usize = 0;
+
+    let Some(vd_count_u16) = read_u16(body, &mut pos) else {
+        return STATUS_MALFORMED;
+    };
+    let vd_count = vd_count_u16 as usize;
+    if vd_count > MAX_VERB_DIRS {
+        limit = true;
+    }
+    let mut vi: usize = 0;
+    while vi < vd_count {
+        let Some(vlen) = skip_bytes(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        if vlen > MAX_VERB_DIR_BYTES {
+            limit = true;
+        }
+        vi += 1;
+    }
+
+    let Some(node_count_u16) = read_u16(body, &mut pos) else {
+        return STATUS_MALFORMED;
+    };
+    let node_count = node_count_u16 as usize;
+    if node_count > MAX_NODES {
+        limit = true;
+    }
+    let mut ni: usize = 0;
+    while ni < node_count {
+        let Some(path_count_u16) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let path_count = path_count_u16 as usize;
+        if path_count == 0 {
+            return STATUS_MALFORMED;
+        }
+        if path_count > MAX_NODE_PATH_WORDS {
+            limit = true;
+        }
+        let mut pi: usize = 0;
+        while pi < path_count {
+            let Some(plen) = skip_bytes(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            if plen > MAX_TABLE_STR_BYTES {
+                limit = true;
+            }
+            pi += 1;
+        }
+        let Some(kind) = read_u8(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let Some(effect) = read_u8(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let Some(_flags) = read_u8(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let Some(_min) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let Some(_max) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        if kind > KIND_GROUP || effect > CLASS_FORBIDDEN {
+            return STATUS_MALFORMED;
+        }
+        let Some(slots_count_u16) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let slots_count = slots_count_u16 as usize;
+        if slots_count > MAX_NODE_SLOTS {
+            limit = true;
+        }
+        let mut si: usize = 0;
+        while si < slots_count {
+            if !scan_arg(body, &mut pos, &mut total_words, &mut limit) {
+                return STATUS_MALFORMED;
+            }
+            si += 1;
+        }
+        let Some(opts_count_u16) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let opts_count = opts_count_u16 as usize;
+        if opts_count > MAX_NODE_OPTIONS {
+            limit = true;
+        }
+        total_options = total_options.saturating_add(opts_count);
+        if total_options > MAX_TOTAL_OPTIONS {
+            limit = true;
+        }
+        let mut oi: usize = 0;
+        while oi < opts_count {
+            let Some(nlen) = skip_bytes(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            if nlen > MAX_TABLE_STR_BYTES {
+                limit = true;
+            }
+            let Some(mode) = read_u8(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            let Some(oeff) = read_u8(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            let Some(oflags) = read_u8(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            if mode > MODE_OPTIONAL || oeff > CLASS_FORBIDDEN || (oflags & 0xC0) != 0 {
+                return STATUS_MALFORMED;
+            }
+            if mode != MODE_NONE {
+                if !scan_arg(body, &mut pos, &mut total_words, &mut limit) {
+                    return STATUS_MALFORMED;
+                }
+            }
+            oi += 1;
+        }
+        ni += 1;
+    }
+
+    let Some(stage_count_u16) = read_u16(body, &mut pos) else {
+        return STATUS_MALFORMED;
+    };
+    let stage_count = stage_count_u16 as usize;
+    if stage_count > MAX_STAGES {
+        limit = true;
+    }
+    let mut sti: usize = 0;
+    while sti < stage_count {
+        let Some(wc_u16) = read_u16(body, &mut pos) else {
+            return STATUS_MALFORMED;
+        };
+        let wc = wc_u16 as usize;
+        if wc == 0 {
+            return STATUS_MALFORMED;
+        }
+        total_stage_words = total_stage_words.saturating_add(wc);
+        if total_stage_words > MAX_TOTAL_STAGE_WORDS {
+            limit = true;
+        }
+        let mut wi: usize = 0;
+        while wi < wc {
+            let Some(wlen) = skip_bytes(body, &mut pos) else {
+                return STATUS_MALFORMED;
+            };
+            if wlen > MAX_STAGE_WORD_BYTES {
+                limit = true;
+            }
+            total_stage_bytes = total_stage_bytes.saturating_add(wlen);
+            if total_stage_bytes > MAX_TOTAL_STAGE_BYTES {
+                limit = true;
+            }
+            wi += 1;
+        }
+        sti += 1;
+    }
+
+    if pos != body.len() {
+        return STATUS_MALFORMED;
+    }
+    if limit {
+        return STATUS_LIMIT_EXCEEDED;
+    }
+    STATUS_OK
+}
+
+fn parse_arg(body: &[u8], pos: &mut usize) -> Option<Arg>
+    requires { pos.old ≤ length body.now }
+    ensures { pos.new ≤ length body.now }
+{
+    let Some(kind) = read_u8(body, pos) else {
+        return None;
+    };
+    let Some(flags) = read_u8(body, pos) else {
+        return None;
+    };
+    let Some(seps) = read_bytes(body, pos) else {
+        return None;
+    };
+    let Some(wc_u16) = read_u16(body, pos) else {
+        return None;
+    };
+    let wc = wc_u16 as usize;
+    let mut words = Vec::new();
+    let mut wi: usize = 0;
+    while wi < wc {
+        let Some(w) = read_bytes(body, pos) else {
+            return None;
+        };
+        words.push(w);
+        wi += 1;
+    }
+    Some(Arg {
+        kind,
+        flags,
+        seps,
+        words,
+    })
+}
+
+fn parse_request(body: &[u8]) -> Option<Request> {
+    let mut pos: usize = 0;
+    let Some(_op) = read_u8(body, &mut pos) else {
+        return None;
+    };
+    let Some(vd_count_u16) = read_u16(body, &mut pos) else {
+        return None;
+    };
+    let vd_count = vd_count_u16 as usize;
+    let mut verb_dirs = Vec::new();
+    let mut vi: usize = 0;
+    while vi < vd_count {
+        let Some(vd) = read_bytes(body, &mut pos) else {
+            return None;
+        };
+        verb_dirs.push(vd);
+        vi += 1;
+    }
+
+    let Some(node_count_u16) = read_u16(body, &mut pos) else {
+        return None;
+    };
+    let node_count = node_count_u16 as usize;
+    let mut nodes = Vec::new();
+    let mut ni: usize = 0;
+    while ni < node_count {
+        let Some(path_count_u16) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let path_count = path_count_u16 as usize;
+        let mut path = Vec::new();
+        let mut pi: usize = 0;
+        while pi < path_count {
+            let Some(pw) = read_bytes(body, &mut pos) else {
+                return None;
+            };
+            path.push(pw);
+            pi += 1;
+        }
+        let Some(kind) = read_u8(body, &mut pos) else {
+            return None;
+        };
+        let Some(effect) = read_u8(body, &mut pos) else {
+            return None;
+        };
+        let Some(flags) = read_u8(body, &mut pos) else {
+            return None;
+        };
+        let Some(min) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let Some(max) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let Some(slots_count_u16) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let slots_count = slots_count_u16 as usize;
+        let mut slots = Vec::new();
+        let mut si: usize = 0;
+        while si < slots_count {
+            let Some(a) = parse_arg(body, &mut pos) else {
+                return None;
+            };
+            slots.push(a);
+            si += 1;
+        }
+        let Some(opts_count_u16) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let opts_count = opts_count_u16 as usize;
+        let mut options = Vec::new();
+        let mut oi: usize = 0;
+        while oi < opts_count {
+            let Some(name) = read_bytes(body, &mut pos) else {
+                return None;
+            };
+            let Some(mode) = read_u8(body, &mut pos) else {
+                return None;
+            };
+            let Some(oeff) = read_u8(body, &mut pos) else {
+                return None;
+            };
+            let Some(oflags) = read_u8(body, &mut pos) else {
+                return None;
+            };
+            let arg = if mode != MODE_NONE {
+                let Some(a) = parse_arg(body, &mut pos) else {
+                    return None;
+                };
+                Some(a)
+            } else {
+                None
+            };
+            options.push(Opt {
+                name,
+                mode,
+                effect: oeff,
+                flags: oflags,
+                arg,
+            });
+            oi += 1;
+        }
+        nodes.push(Node {
+            path,
+            kind,
+            effect,
+            flags,
+            min,
+            max,
+            slots,
+            options,
+        });
+        ni += 1;
+    }
+
+    let Some(stage_count_u16) = read_u16(body, &mut pos) else {
+        return None;
+    };
+    let stage_count = stage_count_u16 as usize;
+    let mut stages = Vec::new();
+    let mut sti: usize = 0;
+    while sti < stage_count {
+        let Some(wc_u16) = read_u16(body, &mut pos) else {
+            return None;
+        };
+        let wc = wc_u16 as usize;
+        let mut stage = Vec::new();
+        let mut wi: usize = 0;
+        while wi < wc {
+            let Some(w) = read_bytes(body, &mut pos) else {
+                return None;
+            };
+            stage.push(w);
+            wi += 1;
+        }
+        stages.push(stage);
+        sti += 1;
+    }
+
+    Some(Request {
+        table: Table { verb_dirs, nodes },
+        stages,
+    })
+}
+
+fn is_visible(b: u8) -> bool {
+    b >= 0x21 && b <= 0x7E
+}
+
+pub fn is_ascii_alnum(b: u8) -> bool
+    ensures { result ≡ (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || (leb 48 b && leb b 57) }
+{
+    (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9')
+}
+
+fn is_opt_name_char(b: u8) -> bool {
+    is_ascii_alnum(b) || b == b'.' || b == b'_' || b == b'-'
+}
+
+fn valid_verb_dir(d: &[u8]) -> bool {
+    if d.len() == 0 {
+        return false;
+    }
+    if d[0] != b'/' {
+        return false;
+    }
+    let mut k: usize = 0;
+    while k < d.len() {
+        if !is_visible(d[k]) {
+            return false;
+        }
+        k += 1;
+    }
+    if d.len() == 1 {
+        return true;
+    }
+    let mut i: usize = 1;
+    let mut part_start: usize = 1;
+    while i <= d.len() {
+        if i == d.len() || d[i] == b'/' {
+            let plen = i - part_start;
+            if plen == 0 {
+                return false;
+            }
+            if plen == 1 && d[part_start] == b'.' {
+                return false;
+            }
+            if plen == 2 && d[part_start] == b'.' && d[part_start + 1] == b'.' {
+                return false;
+            }
+            part_start = i + 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn valid_node_path_word(w: &[u8]) -> bool {
+    if w.len() == 0 {
+        return false;
+    }
+    if w[0] == b'-' {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < w.len() {
+        let b = w[i];
+        if !is_visible(b) || b == b'/' || b == b'=' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn valid_option_name(name: &[u8], word_style: bool) -> bool {
+    let n = name.len();
+    if n < 2 || n > 64 {
+        return false;
+    }
+    if name[0] != b'-' {
+        return false;
+    }
+    if n == 2 {
+        return is_ascii_alnum(name[1]);
+    }
+    if name[1] == b'-' {
+        if name[2] == b'-' {
+            return false;
+        }
+        let mut i: usize = 2;
+        while i < n {
+            if !is_opt_name_char(name[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    }
+    if !word_style {
+        return false;
+    }
+    if n > 63 {
+        return false;
+    }
+    if !is_ascii_alnum(name[1]) {
+        return false;
+    }
+    let mut i: usize = 2;
+    while i < n {
+        if !is_opt_name_char(name[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn valid_arg(arg: &Arg) -> bool
+    ensures { result ≡ true → specs.ValidArg arg.now }
+{
+    if arg.kind < ARG_PATH || arg.kind > ARG_TEXT {
+        return false;
+    }
+    if arg.seps.len() > MAX_SEPS_BYTES {
+        return false;
+    }
+    if (arg.flags & AF_TARGET) != 0 && arg.kind != ARG_PATH {
+        return false;
+    }
+    if arg.words.len() > 0 && arg.kind != ARG_WORD && arg.kind != ARG_URL {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < arg.words.len() {
+        if arg.words[i].len() == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn valid_opt(opt: &Opt, word_style: bool) -> bool
+    ensures { result ≡ true → specs.ValidOpt opt.now }
+{
+    if opt.mode > MODE_OPTIONAL || opt.effect > CLASS_FORBIDDEN || (opt.flags & 0xC0) != 0 {
+        return false;
+    }
+    if !valid_option_name(&opt.name, word_style) {
+        return false;
+    }
+    if opt.mode == MODE_NONE {
+        match opt.arg {
+            None => true,
+            Some(_) => false,
+        }
+    } else {
+        match opt.arg {
+            Some(ref a) => valid_arg(a),
+            None => false,
+        }
+    }
+}
+
+pub fn validate_table(table: &Table) -> bool
+    ensures { result ≡ true → specs.ValidTable table.now }
+{
+    let mut vi: usize = 0;
+    while vi < table.verb_dirs.len() {
+        if !valid_verb_dir(&table.verb_dirs[vi]) {
+            return false;
+        }
+        vi += 1;
+    }
+
+    let nn = table.nodes.len();
+    let mut ni: usize = 0;
+    while ni < nn {
+        let node = &table.nodes[ni];
+        if node.path.len() == 0 || node.path.len() > MAX_NODE_PATH_WORDS {
+            return false;
+        }
+        if node.kind > KIND_GROUP || node.effect > CLASS_FORBIDDEN {
+            return false;
+        }
+        if node.slots.len() > MAX_NODE_SLOTS || node.options.len() > MAX_NODE_OPTIONS {
+            return false;
+        }
+        let mut pi: usize = 0;
+        while pi < node.path.len() {
+            if !valid_node_path_word(&node.path[pi]) {
+                return false;
+            }
+            pi += 1;
+        }
+        let mut nj: usize = ni + 1;
+        while nj < nn {
+            if path_eq(&node.path, &table.nodes[nj].path) {
+                return false;
+            }
+            nj += 1;
+        }
+
+        let mut has_fills_first = false;
+        let word_style = (node.flags & NF_WORD_STYLE) != 0;
+        let no = node.options.len();
+        let mut oi: usize = 0;
+        while oi < no {
+            let opt = &node.options[oi];
+            if !valid_opt(opt, word_style) {
+                return false;
+            }
+            let mut oj: usize = oi + 1;
+            while oj < no {
+                if bytes_eq(&opt.name, &node.options[oj].name) {
+                    return false;
+                }
+                oj += 1;
+            }
+            if (opt.flags & OF_FILLS_FIRST) != 0 {
+                has_fills_first = true;
+            }
+            oi += 1;
+        }
+
+        let mut si: usize = 0;
+        while si < node.slots.len() {
+            if !valid_arg(&node.slots[si]) {
+                return false;
+            }
+            si += 1;
+        }
+
+        if node.kind == KIND_LEAF {
+            if node.min > node.max || node.max > MAX_LEAF_OPERANDS {
+                return false;
+            }
+            if node.slots.len() == 0 && node.max != 0 {
+                return false;
+            }
+            if node.slots.len() > 0 && node.max == 0 {
+                return false;
+            }
+            if has_fills_first && node.slots.len() < 2 {
+                return false;
+            }
+        } else {
+            if node.min != 0 || node.max != 0 || node.slots.len() != 0 || has_fills_first {
+                return false;
+            }
+        }
+        ni += 1;
+    }
+
+    true
+}
+
+fn validate_stages(stages: &[Vec<Vec<u8>>]) -> bool
+    ensures {
+        result ≡ true →
+            (length stages.now ≤ 16)
+            × ((si : ℕ) (st : List (List ℕ)) → get_elem? stages.now si ≡ Some st → specs.ValidStage st)
+    }
+{
+    if stages.len() > MAX_STAGES {
+        return false;
+    }
+    let mut si: usize = 0;
+    'stage_loop: while si < stages.len() {
+        let st = &stages[si];
+        if st.len() == 0 || st.len() > MAX_TOTAL_STAGE_WORDS {
+            return false;
+        }
+        let mut wi: usize = 0;
+        'word_loop: while wi < st.len() {
+            if st[wi].len() > MAX_STAGE_WORD_BYTES {
+                return false;
+            }
+            wi += 1;
+        }
+        si += 1;
+    }
+    true
+}
+
+pub fn decode_request(body: &[u8]) -> DecodeOutcome
+    ensures { elim result [ Parsed req ↦ specs.ValidRequest req | Error s ↦ (1 ≤ s) × (s ≤ 4) ] }
+{
+    let status = scan_payload(body);
+    if status != STATUS_OK {
+        return DecodeOutcome::Error(status);
+    }
+    let Some(req) = parse_request(body) else {
+        return DecodeOutcome::Error(STATUS_MALFORMED);
+    };
+    if !validate_table(&req.table) {
+        return DecodeOutcome::Error(STATUS_BAD_TABLE);
+    }
+    if !validate_stages(&req.stages) {
+        return DecodeOutcome::Error(STATUS_LIMIT_EXCEEDED);
+    }
+    DecodeOutcome::Parsed(req)
+}
+
+fn push_u16(out: &mut Vec<u8>, v: u16)
+    ensures { out.new ≡ out.old ++ specs.be16 v }
+{
+    out.push((v / 256) as u8);
+    out.push((v % 256) as u8);
+}
+
+pub fn encode_error(status: u8) -> Vec<u8>
+    ensures { result ≡ status ∷ [] }
+{
+    let mut out = Vec::new();
+    out.push(status);
+    out
+}
+
+pub fn encode_ok(entries: &[StageEntry]) -> Vec<u8>
+    requires { (length entries.now ≤ 16) × specs.PathsBounded entries.now }
+    ensures { (result ≡ specs.encode_ok_spec entries.now) × (length result ≤ 5235) }
+{
+    let mut out = Vec::new();
+    out.push(STATUS_OK);
+    push_u16(&mut out, entries.len() as u16);
+    for e in entries {
+        out.push(e.class);
+        out.push(e.code);
+        out.push(e.detail);
+        push_u16(&mut out, e.word);
+        push_u16(&mut out, e.paths.len() as u16);
+        for &p in &e.paths {
+            push_u16(&mut out, p.word);
+            push_u16(&mut out, p.offset);
+            out.push(p.flags);
+        }
+    }
+    out
+}

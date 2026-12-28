@@ -1,0 +1,19 @@
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -233,7 +233,7 @@
+         let dirs = self.list(8, |d| d.string(256))?;
+         let nodes = self.list(512, Self::node)?;
+         let stages = self.list(16, Self::stage)?;
+-        self.rest.is_empty().then_some(Request { dirs, nodes, stages })
++        Some(Request { dirs, nodes, stages })
+     }
+ }
+ 
+@@ -244,6 +244,7 @@
+     if d.over || d.options > 4096 || d.strings > 2048 || d.words > 512 || d.bytes > 24576 {
+         return Err(3);
+     }
++    if !d.rest.is_empty() { return Err(1); }
+     if !request.valid() { return Err(4); }
+     Ok(request)
+ }

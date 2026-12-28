@@ -1,0 +1,20 @@
+--- a/main.go
++++ b/main.go
+@@ -31,7 +31,7 @@
+ 	input := bufio.NewReader(in)
+ 	for {
+ 		var header [4]byte
+-		if _, err := io.ReadFull(input, header[:]); err == io.EOF {
++		if _, err := io.ReadFull(input, header[:]); err == io.EOF || err == io.ErrUnexpectedEOF {
+ 			return exitClean
+ 		} else if err != nil {
+ 			return exitFrame
+@@ -42,7 +42,7 @@
+ 		}
+ 		body := make([]byte, length)
+ 		if _, err := io.ReadFull(input, body); err != nil {
+-			return exitFrame
++			return exitClean
+ 		}
+ 		response := core.Answer(body)
+ 		frame := binary.BigEndian.AppendUint32(nil, uint32(len(response)))

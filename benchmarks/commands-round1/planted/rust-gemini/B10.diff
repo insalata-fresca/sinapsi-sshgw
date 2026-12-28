@@ -1,0 +1,14 @@
+--- a/src/eval.rs
++++ b/src/eval.rs
+@@ -554,7 +554,10 @@
+             let follows = used_opts
+                 .iter()
+                 .any(|u| (req.nodes[u.node_idx].options[u.opt_idx].flags & OF_FOLLOWS) != 0);
+-            if follows {
++            let by_option = used_opts
++                .iter()
++                .any(|u| (req.nodes[u.node_idx].options[u.opt_idx].flags & OF_RECURSES) != 0);
++            if follows && by_option {
+                 return StageEntry::forbidden(CODE_FOLLOWS_LINKS, WORD_NONE);
+             }
+             if !has_target {

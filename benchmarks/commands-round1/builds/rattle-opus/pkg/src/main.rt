@@ -1,0 +1,121 @@
+//! What does this command do? See `commands-spec.md`. This is the wrapper: the loop over the frames.
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod checks;
+mod reading;
+mod table;
+mod wire;
+
+use std::io::{self, Errno};
+use wire::respond;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+const LONGEST: usize = 262144;
+
+const DONE: u8 = 0;
+const FAILED: u8 = 1;
+const BROKEN: u8 = 2;
+
+/// Reads until the buffer is full or the input ends, and returns how many bytes that was.
+#[partial]
+#[never_panics]
+fn fill(buffer: &mut [u8]) -> Result<usize, Errno>
+    ensures { elim result [ Ok n ↦ n ≤ length buffer.new | Err _ ↦ ⊤ ] }
+    requires io { specs.AllAnswered io.old }
+    always io { specs.Own specs.Serving io.log }
+    ensures io {
+        elim result [
+        | Ok n ↦ specs.Took (take n buffer.new) io.old io.new × (n < length buffer.new → specs.AtEnd io.new)
+        | Err _ ↦ specs.HasFailed io.new
+        ]
+    }
+{
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let count = io::read(INPUT, &mut buffer[filled..])?;
+        if count == 0 {
+            return Ok(filled);
+        }
+        filled += count;
+    }
+    Ok(filled)
+}
+
+/// A write may take only some of the bytes.
+#[partial]
+#[never_panics]
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno>
+    requires io { specs.State [] bytes.now io.old }
+    always io { specs.Own specs.Serving io.log }
+    ensures io { elim result [ Ok _ ↦ specs.State [] [] io.new | Err _ ↦ specs.HasFailed io.new ] }
+{
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+fn number_of(head: &[u8; 4]) -> usize
+    ensures { result ≡ specs.number_of head.now }
+{
+    let [a, b, c, d] = *head;
+    a as usize * 16777216 + b as usize * 65536 + c as usize * 256 + d as usize
+}
+
+fn frame(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.frame body.now }
+{
+    let n = body.len();
+    let mut out = Vec::new();
+    out.push((n / 16777216 % 256) as u8);
+    out.push((n / 65536 % 256) as u8);
+    out.push((n / 256 % 256) as u8);
+    out.push((n % 256) as u8);
+    out.extend_from_slice(body);
+    out
+}
+
+/// Answers each frame, and returns the exit code.
+#[partial]
+#[never_panics]
+fn serve() -> Result<u8, Errno>
+    requires io { specs.State [] [] io.old }
+    always io { specs.Own specs.Serving io.log }
+    ensures io { elim result [ Ok status ↦ specs.Exits status io.new | Err _ ↦ specs.HasFailed io.new ] }
+{
+    'frames: loop {
+        let mut head = [0; 4];
+        let got = fill(&mut head)?;
+        if got == 0 {
+            return Ok(DONE);
+        }
+        if got < 4 {
+            return Ok(BROKEN);
+        }
+        let length = number_of(&head);
+        if length == 0 || length > LONGEST {
+            return Ok(BROKEN);
+        }
+        let mut body = vec![0; length];
+        if fill(&mut body)? < length {
+            return Ok(BROKEN);
+        }
+        write_all(&frame(&respond(&body)))?;
+    }
+}
+
+#[partial]
+#[never_panics]
+fn main() -> u8
+    always io { specs.Own specs.Serving io.log }
+    ensures io { specs.Exits result (specs.all_calls io.log) }
+{
+    match serve() {
+        Ok(status) => status,
+        Err(_) => FAILED,
+    }
+}

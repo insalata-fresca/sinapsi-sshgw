@@ -1,0 +1,11 @@
+--- a/pkg/src/checks.rt	2026-12-24 23:51:53.726481392 +0000
++++ b/pkg/src/checks.rt	2026-12-25 01:42:23.100934181 +0000
+@@ -87,7 +87,7 @@
+     ensures { result ≡ paths ++ specs.candidates recurses a.now arg.now }
+ {
+     if arg.kind == PATH && !is_dash(a.value) {
+-        let flags = if recurses && is_target(arg, a.value) { RECURSIVE } else { 0 };
++        let flags = if recurses && a.arg.is_none() && is_target(arg, a.value) { RECURSIVE } else { 0 };
+         paths.push(Path { word: a.word, offset: a.start, flags });
+     }
+     let mut at = a.start;

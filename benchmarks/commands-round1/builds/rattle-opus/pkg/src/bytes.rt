@@ -1,0 +1,151 @@
+//! Byte strings, and the classes of bytes that the document names.
+
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    a == b
+}
+
+/// `w` is one of the strings.
+pub fn listed(w: &[u8], words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.listed w.now words.now }
+{
+    for x in words {
+        if same(x, w) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn contains(c: u8, bytes: &[u8]) -> bool
+    ensures { result ≡ specs.contains c bytes.now }
+{
+    for &x in bytes {
+        if x == c {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_dash(v: &[u8]) -> bool
+    ensures { result ≡ specs.is_dash v.now }
+{
+    v.len() == 1 && v[0] == b'-'
+}
+
+/// Bit `bit` (1, 2, 4, ..) is set in `flags`.
+pub fn has(flags: u8, bit: u8) -> bool
+    ensures { result ≡ specs.has flags bit }
+{
+    flags & bit != 0
+}
+
+fn between(low: u8, c: u8, high: u8) -> bool
+    ensures { result ≡ specs.between low c high }
+{
+    low <= c && c <= high
+}
+
+pub fn is_digit(c: u8) -> bool
+    ensures { result ≡ specs.is_digit c }
+{
+    between(b'0', c, b'9')
+}
+
+pub fn is_upper(c: u8) -> bool
+    ensures { result ≡ specs.is_upper c }
+{
+    between(b'A', c, b'Z')
+}
+
+pub fn is_alnum(c: u8) -> bool
+    ensures { result ≡ specs.is_alnum c }
+{
+    is_digit(c) || is_upper(c) || between(b'a', c, b'z')
+}
+
+pub fn is_visible(c: u8) -> bool
+    ensures { result ≡ specs.is_visible c }
+{
+    between(0x21, c, 0x7E)
+}
+
+/// `A-Z a-z 0-9 . _ -`
+pub fn is_name_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_name_byte c }
+{
+    is_alnum(c) || c == b'.' || c == b'_' || c == b'-'
+}
+
+fn is_host_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_host_byte c }
+{
+    is_name_byte(c) || c == b':'
+}
+
+fn is_url_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_url_byte c }
+{
+    is_visible(c) && !(c == b'{' || c == b'}' || c == b'[' || c == b']' || c == b'\\')
+}
+
+fn is_path_word_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_path_word_byte c }
+{
+    is_visible(c) && !(c == b'/' || c == b'=')
+}
+
+macro_rules! all_bytes {
+    ($all:ident, $test:ident, $class:path) => {
+        pub fn $all(bytes: &[u8]) -> bool
+            ensures { result ≡ specs.all_of $class bytes.now }
+        {
+            for &c in bytes {
+                if !$test(c) {
+                    return false;
+                }
+            }
+            true
+        }
+    };
+}
+
+all_bytes!(all_digits, is_digit, specs::is_digit);
+all_bytes!(all_visible, is_visible, specs::is_visible);
+all_bytes!(all_name_bytes, is_name_byte, specs::is_name_byte);
+all_bytes!(all_host_bytes, is_host_byte, specs::is_host_byte);
+all_bytes!(all_url_bytes, is_url_byte, specs::is_url_byte);
+all_bytes!(all_path_word_bytes, is_path_word_byte, specs::is_path_word_byte);
+
+/// The index of the first `c`, or the length if there is none.
+pub fn first_index(c: u8, bytes: &[u8]) -> usize
+    ensures value { result ≡ specs.first_index c bytes.now 0 }
+    ensures inside { result ≤ length bytes.now }
+{
+    let mut at = 0;
+    for &x in bytes {
+        if x == c {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+/// The index of the last `/`.
+pub fn last_slash(bytes: &[u8]) -> Option<usize>
+    ensures value { result ≡ specs.last_slash bytes.now 0 None }
+    ensures inside { specs.is_below result (length bytes.now) }
+{
+    let mut found = None;
+    let mut at = 0;
+    for &x in bytes {
+        if x == b'/' {
+            found = Some(at);
+        }
+        at += 1;
+    }
+    found
+}

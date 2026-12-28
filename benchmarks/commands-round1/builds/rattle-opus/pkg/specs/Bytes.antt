@@ -1,0 +1,81 @@
+-- Byte strings, and the classes of bytes that the document names.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌||◌, ◌∷◌, bit_and, ⊤, ◌<◌
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+-- `w` is one of the strings.
+abbrev pub listed : List ℕ → List (List ℕ) → Bool
+listed _ [] = false
+listed w (x ∷ rest) = same x w || listed w rest
+
+abbrev pub contains : ℕ → List ℕ → Bool
+contains _ [] = false
+contains c (x ∷ rest) = eqb x c || contains c rest
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub is_dash : List ℕ → Bool
+is_dash v = same v [ 45 ]
+
+-- Bit `bit` (1, 2, 4, ..) is set in `flags`.
+abbrev pub has : ℕ → ℕ → Bool
+has flags bit = not (eqb (bit_and flags bit) 0)
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low c high = leb low c && leb c high
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = between 48 c 57
+
+abbrev pub is_upper : ℕ → Bool
+is_upper c = between 65 c 90
+
+abbrev pub is_alnum : ℕ → Bool
+is_alnum c = is_digit c || (is_upper c || between 97 c 122)
+
+abbrev pub is_visible : ℕ → Bool
+is_visible c = between 33 c 126
+
+-- `A-Z a-z 0-9 . _ -`
+abbrev pub is_name_byte : ℕ → Bool
+is_name_byte c = is_alnum c || (eqb c 46 || (eqb c 95 || eqb c 45))
+
+abbrev pub is_host_byte : ℕ → Bool
+is_host_byte c = is_name_byte c || eqb c 58
+
+-- Visible, and none of `{ } [ ] \`
+abbrev pub is_url_byte : ℕ → Bool
+is_url_byte c =
+    is_visible c && not (eqb c 123 || (eqb c 125 || (eqb c 91 || (eqb c 93 || eqb c 92))))
+
+-- Visible, and neither `/` nor `=`
+abbrev pub is_path_word_byte : ℕ → Bool
+is_path_word_byte c = is_visible c && not (eqb c 47 || eqb c 61)
+
+-- Every byte is in the class.
+abbrev pub all_of : (ℕ → Bool) → List ℕ → Bool
+all_of _ [] = true
+all_of is_in (c ∷ rest) = is_in c && all_of is_in rest
+
+-- The index of the first `c`, or the length if there is none. The first byte is number `at`.
+abbrev pub first_index : ℕ → List ℕ → ℕ → ℕ
+first_index _ [] at = at
+first_index c (x ∷ rest) at = cond (eqb x c) at (first_index c rest (at + 1))
+
+-- An index is below this, if there is one.
+abbrev pub is_below : Option ℕ → ℕ → Type 0
+is_below None _ = ⊤
+is_below (Some at) limit = at < limit
+
+-- The index of the last `/`. The first byte is number `at`, and `found` is the last one before it.
+abbrev pub last_slash : List ℕ → ℕ → Option ℕ → Option ℕ
+last_slash [] _ found = found
+last_slash (x ∷ rest) at found = last_slash rest (at + 1) (cond (eqb x 47) (Some at) found)

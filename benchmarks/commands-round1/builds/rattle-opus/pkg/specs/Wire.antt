@@ -1,0 +1,89 @@
+-- What the bytes of a request mean, and the bytes of a response (section 7.2).
+-- A reader takes the bytes that are left, and gives a value and what is left after it, or nothing.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, leb, length, take, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌/◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.types use table-Arg, table-Node, table-Opt, wire-Question
+
+-- The bytes that are left, as the code holds them.
+abbrev pub Rest : Type 0
+Rest = RefValue (List ℕ)
+
+abbrev pub Reader : Type 0 → Type 0
+Reader A = Rest → Option (A × Rest)
+
+abbrev pub then : {A B : Type 0} → Option (A × Rest) → (A → Reader B) → Option (B × Rest)
+then None _ = None
+then (Some (value, rest)) next = next value rest
+
+abbrev pub byte : Reader ℕ
+byte rest = elim rest.now [ [] ↦ None | x ∷ more ↦ Some (x, record { now = more }) ]
+
+abbrev pub small : ℕ → Reader ℕ
+small high rest = then (byte rest) λ value rest. cond (leb value high) (Some (value, rest)) None
+
+abbrev pub number : Reader ℕ
+number rest = then (byte rest) λ high rest. then (byte rest) λ low rest. Some (high * 256 + low, rest)
+
+abbrev pub string : Reader (List ℕ)
+string rest = then (number rest) λ size rest.
+    cond (leb size (length rest.now))
+      (Some (take size rest.now, record { now = drop size rest.now }))
+      None
+
+-- `count` more items after those in `items`.
+abbrev pub items_from : {A : Type 0} → Reader A → List A → ℕ → Reader (List A)
+items_from _ items zero rest = Some (items, rest)
+items_from item items (suc count) rest =
+    then (item rest) λ value rest. items_from item (items ++ [ value ]) count rest
+
+abbrev pub list : {A : Type 0} → Reader A → Reader (List A)
+list item rest = then (number rest) (items_from item [])
+
+-- A stage or the path of a node, which isn't empty.
+abbrev pub words : Reader (List (List ℕ))
+words rest = then (list string rest) λ words rest.
+    elim words [ [] ↦ None | first ∷ more ↦ Some (first ∷ more, rest) ]
+
+unfoldable pub arg : Reader table-Arg
+arg rest =
+    then (small 6 rest) λ kind rest. then (small 1 rest) λ flags rest.
+    then (string rest) λ seps rest. then (list string rest) λ words rest.
+    cond (eqb kind 0) None
+      (Some (record { kind = kind; flags = flags; seps = seps; words = words }, rest))
+
+-- What stands in the place of an `Arg` when the mode is `NONE`.
+abbrev pub no_arg : table-Arg
+no_arg = record { kind = 0; flags = 0; seps = []; words = [] }
+
+unfoldable pub option : Reader table-Opt
+option rest =
+    then (string rest) λ name rest. then (small 4 rest) λ mode rest.
+    then (small 3 rest) λ effect rest. then (small 63 rest) λ flags rest.
+    then (cond (eqb mode 0) (Some (no_arg, rest)) (arg rest)) λ arg rest.
+    Some (record { name = name; mode = mode; effect = effect; flags = flags; arg = arg }, rest)
+
+unfoldable pub node : Reader table-Node
+node rest =
+    then (words rest) λ path rest. then (small 1 rest) λ kind rest.
+    then (small 3 rest) λ effect rest. then (byte rest) λ flags rest.
+    then (number rest) λ min rest. then (number rest) λ max rest.
+    then (list arg rest) λ slots rest. then (list option rest) λ options rest.
+    Some
+      (record {
+          path = path; kind = kind; effect = effect; flags = flags; min = min; max = max;
+          slots = slots; options = options;
+        },
+        rest)
+
+-- The payload of a request, which ends with the last stage.
+unfoldable pub question : Rest → Option wire-Question
+question payload =
+    elim
+      (then (list string payload) λ dirs rest. then (list node rest) λ nodes rest.
+        then (list words rest) λ stages rest.
+        Some (record { table = record { dirs = dirs; nodes = nodes }; stages = stages }, rest)) [
+    | None ↦ None
+    | Some (asked, rest) ↦ elim rest.now [ [] ↦ Some asked | _ ∷ _ ↦ None ]
+    ]

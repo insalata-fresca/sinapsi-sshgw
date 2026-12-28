@@ -1,0 +1,387 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, leb, length,
+    ltb, max, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.wire.types use Arg, Node, Opt, PathEntry, StageEntry, Table
+from Rattle.wire.specs use ValidArg, ValidNode, ValidOpt, ValidStage, ValidTable, eq_bytes, eq_path
+from Rattle.eval.types use ArgRef, Cand, WalkState
+from Rattle.eval.specs use
+    all_cands_spec, arg_fits_spec, is_single_dash_b, lookup_arg, mark_paths_spec
+from native.List use get_elem?, take
+
+-- 1. SubTable relation (Section 8, P4: removing nodes, options, words strings, verbDirs entries)
+
+abbrev pub SubArg : Arg → Arg → Type 0
+SubArg a' a =
+    (a'.kind ≡ a.kind)
+    × (a'.flags ≡ a.flags)
+    × (a'.seps ≡ a.seps)
+    × ((i : ℕ) (w : List ℕ) → get_elem? a'.words i ≡ Some w →
+        (j : ℕ) × (get_elem? a.words j ≡ Some w))
+
+abbrev pub SubOpt : Opt → Opt → Type 0
+SubOpt o' o =
+    (o'.name ≡ o.name)
+    × (o'.mode ≡ o.mode)
+    × (o'.effect ≡ o.effect)
+    × (o'.flags ≡ o.flags)
+    × (((o'.arg ≡ None) × (o.arg ≡ None))
+       ⊎ ((a' a : Arg) × (o'.arg ≡ Some a') × (o.arg ≡ Some a) × SubArg a' a))
+
+abbrev pub SubNode : Node → Node → Type 0
+SubNode n' n =
+    (n'.path ≡ n.path)
+    × (n'.kind ≡ n.kind)
+    × (n'.effect ≡ n.effect)
+    × (n'.flags ≡ n.flags)
+    × (n'.min ≡ n.min)
+    × (n'.max ≡ n.max)
+    × (length n'.slots ≡ length n.slots)
+    × ((si : ℕ) (a' a : Arg) →
+        get_elem? n'.slots si ≡ Some a' → get_elem? n.slots si ≡ Some a → SubArg a' a)
+    × ((oi' : ℕ) (o' : Opt) → get_elem? n'.options oi' ≡ Some o' →
+        (oi : ℕ) × (o : Opt) × (get_elem? n.options oi ≡ Some o) × SubOpt o' o)
+
+abbrev pub SubTable : Table → Table → Type 0
+SubTable t' t =
+    ((vi' : ℕ) (d : List ℕ) → get_elem? t'.verb_dirs vi' ≡ Some d →
+        (vi : ℕ) × (get_elem? t.verb_dirs vi ≡ Some d))
+    × ((ni' : ℕ) (n' : Node) → get_elem? t'.nodes ni' ≡ Some n' →
+        (ni : ℕ) × (n : Node) × (get_elem? t.nodes ni ≡ Some n) × SubNode n' n)
+
+-- 2. Pure functional specification of all non-UNKNOWN outcomes of eval_stage
+
+abbrev pub is_double_dash_b : List ℕ → Bool
+is_double_dash_b (a ∷ b ∷ []) = eqb a 45 && eqb b 45
+is_double_dash_b _ = false
+
+abbrev pub is_opt_like_b : List ℕ → Bool
+is_opt_like_b (a ∷ _ ∷ _) = eqb a 45
+is_opt_like_b _ = false
+
+abbrev pub find_last_slash_from : List ℕ → ℕ → Option ℕ → Option ℕ
+find_last_slash_from [] _ acc = acc
+find_last_slash_from (b ∷ bs) i acc =
+    find_last_slash_from bs (suc i) (cond (eqb b 47) (Some i) acc)
+
+abbrev pub find_first_eq_from : List ℕ → ℕ → Option ℕ
+find_first_eq_from [] _ = None
+find_first_eq_from (b ∷ bs) i = cond (eqb b 61) (Some i) (find_first_eq_from bs (suc i))
+
+abbrev pub verb_dir_matches_b : List ℕ → ℕ → List (List ℕ) → Bool
+verb_dir_matches_b _ _ [] = false
+verb_dir_matches_b w slash (d ∷ ds) =
+    cond (eq_bytes d (47 ∷ []))
+      (eqb slash 0 || verb_dir_matches_b w slash ds)
+      (cond (eqb (length d) slash && eq_bytes (take slash w) d)
+         true
+         (verb_dir_matches_b w slash ds))
+
+abbrev pub find_node_by_path : List Node → List (List ℕ) → ℕ → Option ℕ
+find_node_by_path [] _ _ = None
+find_node_by_path (nd ∷ ns) p i =
+    cond (eq_path nd.path p) (Some i) (find_node_by_path ns p (suc i))
+
+abbrev pub find_opt_by_name : List Opt → List ℕ → ℕ → Option ℕ
+find_opt_by_name [] _ _ = None
+find_opt_by_name (o ∷ os) nm i =
+    cond (eq_bytes o.name nm) (Some i) (find_opt_by_name os nm (suc i))
+
+abbrev pub rep_false : ℕ → List Bool
+rep_false zero = []
+rep_false (suc n) = false ∷ rep_false n
+
+abbrev pub set_true : List Bool → ℕ → List Bool
+set_true [] _ = []
+set_true (_ ∷ xs) zero = true ∷ xs
+set_true (x ∷ xs) (suc i) = x ∷ set_true xs i
+
+abbrev pub get_bool : List Bool → ℕ → Bool
+get_bool xs i = elim (get_elem? xs i) [ | Some b ↦ b | None ↦ false ]
+
+abbrev pub to_u16_sat_spec : ℕ → ℕ
+to_u16_sat_spec x = cond (leb x 65535) x 65535
+
+abbrev pub rec_node_state : WalkState → ℕ → ℕ → ℕ → WalkState
+rec_node_state st eff fl wi = record {
+  max_effect = max st.max_effect eff;
+  first_forbidden_word =
+    cond (eqb eff 3 && eqb st.first_forbidden_word 65535) (to_u16_sat_spec wi) st.first_forbidden_word;
+  any_sends = st.any_sends || not (eqb (bit_and fl 16) 0);
+  any_recurses = st.any_recurses || not (eqb (bit_and fl 32) 0);
+  any_follows = st.any_follows;
+  any_selector = st.any_selector;
+  any_needs_selector = st.any_needs_selector || not (eqb (bit_and fl 64) 0);
+  has_fills_first = st.has_fills_first;
+}
+
+abbrev pub rec_opt_state : WalkState → Opt → ℕ → WalkState
+rec_opt_state st o wi = record {
+  max_effect = max st.max_effect o.effect;
+  first_forbidden_word =
+    cond (eqb o.effect 3 && eqb st.first_forbidden_word 65535) (to_u16_sat_spec wi) st.first_forbidden_word;
+  any_sends = st.any_sends || not (eqb (bit_and o.flags 2) 0);
+  any_recurses = st.any_recurses || not (eqb (bit_and o.flags 4) 0);
+  any_follows = st.any_follows || not (eqb (bit_and o.flags 8) 0);
+  any_selector = st.any_selector || not (eqb (bit_and o.flags 16) 0);
+  any_needs_selector = st.any_needs_selector;
+  has_fills_first = st.has_fills_first || not (eqb (bit_and o.flags 32) 0);
+}
+
+abbrev pub take_sep_spec :
+    Table → ℕ → ℕ → List (List ℕ) → ℕ → List ArgRef → Option (List ArgRef)
+take_sep_spec t ni oi words i opt_args =
+    elim (get_elem? t.nodes ni) [
+      | None ↦ None
+      | Some nd ↦ elim (get_elem? nd.options oi) [
+          | None ↦ None
+          | Some o ↦ elim (get_elem? words (i + 1)) [
+              | None ↦ None
+              | Some v ↦ cond (is_opt_like_b v) None
+                  (elim o.arg [
+                    | None ↦ None
+                    | Some arg ↦ cond (arg_fits_spec v arg nd.flags)
+                        (Some (opt_args ++ (record { word_idx = i + 1; offset = 0; node_idx = ni; is_opt = true; idx = oi } ∷ [])))
+                        None
+                  ])
+            ]
+        ]
+    ]
+
+abbrev pub parse_long_spec :
+    Table → ℕ → List (List ℕ) → ℕ → List Bool → WalkState → List ArgRef →
+    Option (ℕ × List Bool × WalkState × List ArgRef)
+parse_long_spec t ni words i used st opt_args =
+    elim (get_elem? t.nodes ni) [
+      | None ↦ None
+      | Some nd ↦ elim (get_elem? words i) [
+          | None ↦ None
+          | Some w ↦
+              let eq = find_first_eq_from w 0 in
+              let nm : List ℕ = elim eq [ | Some ep ↦ take ep w | None ↦ w ] in
+              elim (find_opt_by_name nd.options nm 0) [
+                | None ↦ None
+                | Some oi ↦ elim (get_elem? nd.options oi) [
+                    | None ↦ None
+                    | Some o ↦
+                        cond (get_bool used oi && eqb (bit_and o.flags 1) 0) None
+                          (let used1 = set_true used oi in
+                           let st1 = rec_opt_state st o i in
+                           elim eq [
+                             | Some ep ↦
+                                 cond (eqb o.mode 0 || eqb o.mode 2) None
+                                   (elim o.arg [
+                                     | None ↦ None
+                                     | Some arg ↦
+                                         cond (arg_fits_spec (drop (ep + 1) w) arg nd.flags)
+                                           (Some (1, used1, st1,
+                                             opt_args ++ (record { word_idx = i; offset = ep + 1; node_idx = ni; is_opt = true; idx = oi } ∷ [])))
+                                           None
+                                   ])
+                             | None ↦
+                                 cond (eqb o.mode 0 || eqb o.mode 4)
+                                   (Some (1, used1, st1, opt_args))
+                                   (cond (eqb o.mode 1) None
+                                     (elim (take_sep_spec t ni oi words i opt_args) [
+                                       | None ↦ None
+                                       | Some oa1 ↦ Some (2, used1, st1, oa1)
+                                     ]))
+                           ])
+                  ]
+              ]
+        ]
+    ]
+
+abbrev pub parse_cluster_from :
+    Table → ℕ → List (List ℕ) → ℕ → ℕ → List ℕ → List Bool → WalkState → List ArgRef →
+    Option (ℕ × List Bool × WalkState × List ArgRef)
+parse_cluster_from _ _ _ _ _ [] used st opt_args = Some (1, used, st, opt_args)
+parse_cluster_from t ni words i j (ch ∷ rest) used st opt_args =
+    elim (get_elem? t.nodes ni) [
+      | None ↦ None
+      | Some nd ↦ elim (find_opt_by_name nd.options (45 ∷ ch ∷ []) 0) [
+          | None ↦ None
+          | Some oi ↦ elim (get_elem? nd.options oi) [
+              | None ↦ None
+              | Some o ↦
+                  cond (get_bool used oi && eqb (bit_and o.flags 1) 0) None
+                    (let used1 = set_true used oi in
+                     let st1 = rec_opt_state st o i in
+                     cond (eqb o.mode 0)
+                       (parse_cluster_from t ni words i (suc j) rest used1 st1 opt_args)
+                       (elim rest [
+                         | [] ↦
+                             cond (eqb o.mode 4) (Some (1, used1, st1, opt_args))
+                               (cond (eqb o.mode 1) None
+                                 (elim (take_sep_spec t ni oi words i opt_args) [
+                                   | None ↦ None
+                                   | Some oa1 ↦ Some (2, used1, st1, oa1)
+                                 ]))
+                         | r0 ∷ rtail ↦
+                             cond (eqb o.mode 2 || eqb r0 61) None
+                               (elim o.arg [
+                                 | None ↦ None
+                                 | Some arg ↦
+                                     cond (arg_fits_spec (r0 ∷ rtail) arg nd.flags)
+                                       (Some (1, used1, st1,
+                                         opt_args ++ (record { word_idx = i; offset = j + 1; node_idx = ni; is_opt = true; idx = oi } ∷ [])))
+                                       None
+                               ])
+                       ]))
+            ]
+        ]
+    ]
+
+abbrev pub walk_fuel :
+    ℕ → Table → List (List ℕ) → ℕ → ℕ → List Bool → WalkState → Bool → List ℕ → List ArgRef →
+    Option (ℕ × WalkState × List ℕ × List ArgRef)
+walk_fuel zero _ _ _ ni _ st _ ops oa = Some (ni, st, ops, oa)
+walk_fuel (suc f) t words i ni used st ended ops oa =
+    cond (leb (length words) i)
+      (Some (ni, st, ops, oa))
+      (elim (get_elem? words i) [
+      | None ↦ None
+      | Some w ↦ elim (get_elem? t.nodes ni) [
+          | None ↦ None
+          | Some nd ↦
+              cond (not ended && is_double_dash_b w)
+                (cond (ltb 0 (length ops) && eqb (bit_and nd.flags 2) 0) None
+                  (cond (eqb nd.kind 1 || eqb (bit_and nd.flags 1) 0) None
+                    (walk_fuel f t words (suc i) ni used st true ops oa)))
+                (cond (not ended && is_opt_like_b w)
+                  (cond (ltb 0 (length ops) && eqb (bit_and nd.flags 2) 0) None
+                    (let is_long : Bool =
+                       elim (get_elem? w 1) [
+                         | Some b1 ↦ eqb b1 45 || not (eqb (bit_and nd.flags 4) 0)
+                         | None ↦ false
+                       ] in
+                     let step : Option (ℕ × List Bool × WalkState × List ArgRef) =
+                       cond is_long
+                         (parse_long_spec t ni words i used st oa)
+                         (parse_cluster_from t ni words i 1 (drop 1 w) used st oa) in
+                     elim step [
+                       | None ↦ None
+                       | Some (delta, used1, st1, oa1) ↦
+                           walk_fuel f t words (i + delta) ni used1 st1 ended ops oa1
+                     ]))
+                  (cond (eqb nd.kind 1)
+                    (elim (find_node_by_path t.nodes (nd.path ++ (w ∷ [])) 0) [
+                      | None ↦ None
+                      | Some ni' ↦ elim (get_elem? t.nodes ni') [
+                          | None ↦ None
+                          | Some nd' ↦
+                              walk_fuel f t words (suc i) ni'
+                                (rep_false (length nd'.options))
+                                (rec_node_state st nd'.effect nd'.flags i)
+                                ended ops oa
+                        ]
+                    ])
+                    (walk_fuel f t words (suc i) ni used st ended (ops ++ (i ∷ [])) oa)))
+        ]
+    ])
+
+abbrev pub ops_check_spec :
+    Node → ℕ → List (List ℕ) → ℕ → ℕ → List ℕ → List ArgRef → Option (List ArgRef)
+ops_check_spec _ _ _ _ _ [] acc = Some acc
+ops_check_spec leaf ni words s x (wi ∷ rest) acc =
+    let ns = length leaf.slots in
+    cond (eqb ns 0) None
+      (let si = cond (ltb (x + s) ns) (x + s) (ns - 1) in
+       elim (get_elem? words wi) [
+         | None ↦ None
+         | Some w ↦ elim (get_elem? leaf.slots si) [
+             | None ↦ None
+             | Some sl ↦ cond (arg_fits_spec w sl leaf.flags)
+                 (ops_check_spec leaf ni words s (suc x) rest
+                   (acc ++ (record { word_idx = wi; offset = 0; node_idx = ni; is_opt = false; idx = si } ∷ [])))
+                 None
+           ]
+       ])
+
+abbrev pub merge_args_fuel : ℕ → List ArgRef → List ArgRef → List ArgRef
+merge_args_fuel zero _ _ = []
+merge_args_fuel (suc f) [] [] = []
+merge_args_fuel (suc f) (a ∷ xs) [] = a ∷ merge_args_fuel f xs []
+merge_args_fuel (suc f) [] (b ∷ ys) = b ∷ merge_args_fuel f [] ys
+merge_args_fuel (suc f) (a ∷ xs) (b ∷ ys) =
+    cond (leb a.word_idx b.word_idx)
+      (a ∷ merge_args_fuel f xs (b ∷ ys))
+      (b ∷ merge_args_fuel f (a ∷ xs) ys)
+
+abbrev pub merge_args_spec : List ArgRef → List ArgRef → List ArgRef
+merge_args_spec oa op = merge_args_fuel (length oa + length op) oa op
+
+abbrev pub has_target_spec : Table → List (List ℕ) → List ArgRef → Bool
+has_target_spec _ _ [] = false
+has_target_spec t words (ar ∷ rest) =
+    let here : Bool = elim (get_elem? words ar.word_idx) [
+      | None ↦ false
+      | Some w ↦ elim (lookup_arg t ar) [
+          | None ↦ false
+          | Some arg ↦ not (eqb (bit_and arg.flags 1) 0) && not (is_single_dash_b (drop ar.offset w))
+        ]
+    ] in
+    here || has_target_spec t words rest
+
+abbrev pub check_reading_spec : Table → List (List ℕ) → ℕ → Node → WalkState → List ArgRef → Option StageEntry
+check_reading_spec t words pos leaf st all_args =
+    let cs = all_cands_spec t words all_args in
+    let ht = has_target_spec t words all_args in
+    cond (ltb 64 (length cs)) None
+      (cond (not (eqb st.first_forbidden_word 65535))
+         (Some (record { class = 3; code = 17; detail = 0; word = st.first_forbidden_word; paths = [] }))
+         (cond (st.any_needs_selector && not st.any_selector)
+            (Some (record { class = 3; code = 18; detail = 0; word = 65535; paths = [] }))
+            (cond (ltb 0 pos && st.any_sends)
+               (Some (record { class = 3; code = 19; detail = 0; word = 65535; paths = [] }))
+               (cond (st.any_recurses && not (not ht && not (eqb (bit_and leaf.flags 128) 0) && ltb 0 pos))
+                  (cond st.any_follows
+                     (Some (record { class = 3; code = 20; detail = 0; word = 65535; paths = [] }))
+                     (cond (not ht)
+                        (Some (record { class = 3; code = 21; detail = 0; word = 65535; paths = [] }))
+                        (Some (record { class = st.max_effect; code = 0; detail = 0; word = 65535;
+                                        paths = mark_paths_spec st.any_recurses cs }))))
+                  (Some (record { class = st.max_effect; code = 0; detail = 0; word = 65535;
+                                  paths = mark_paths_spec st.any_recurses cs }))))))
+
+abbrev pub eval_non_unknown : Table → List (List ℕ) → ℕ → Option StageEntry
+eval_non_unknown t words pos =
+    elim (get_elem? words 0) [
+      | None ↦ None
+      | Some w0 ↦
+          let first : Option ℕ = elim (find_last_slash_from w0 0 None) [
+            | Some slash ↦
+                cond (verb_dir_matches_b w0 slash t.verb_dirs)
+                  (find_node_by_path t.nodes (drop (slash + 1) w0 ∷ []) 0)
+                  None
+            | None ↦ find_node_by_path t.nodes (w0 ∷ []) 0
+          ] in
+          elim first [
+            | None ↦ None
+            | Some ni0 ↦ elim (get_elem? t.nodes ni0) [
+                | None ↦ None
+                | Some nd0 ↦
+                    let st0 : WalkState = rec_node_state
+                      (record { max_effect = 0; first_forbidden_word = 65535;
+                                any_sends = false; any_recurses = false; any_follows = false;
+                                any_selector = false; any_needs_selector = false; has_fills_first = false })
+                      nd0.effect nd0.flags 0 in
+                    elim (walk_fuel (length words - 1) t words 1 ni0 (rep_false (length nd0.options)) st0 false [] []) [
+                      | None ↦ None
+                      | Some (leaf_idx, st, ops, opt_args) ↦ elim (get_elem? t.nodes leaf_idx) [
+                          | None ↦ None
+                          | Some leaf ↦
+                              cond (eqb leaf.kind 1) None
+                                (let s = cond st.has_fills_first 1 0 in
+                                 let total = length ops + s in
+                                 cond (ltb total leaf.min || ltb leaf.max total) None
+                                   (elim (ops_check_spec leaf leaf_idx words s 0 ops []) [
+                                     | None ↦ None
+                                     | Some op_args ↦
+                                         check_reading_spec t words pos leaf st (merge_args_spec opt_args op_args)
+                                   ]))
+                        ]
+                    ]
+              ]
+          ]
+    ]

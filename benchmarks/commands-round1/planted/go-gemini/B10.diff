@@ -1,0 +1,27 @@
+--- a/eval.go
++++ b/eval.go
+@@ -206,6 +206,7 @@
+ 	needsSelector := false
+ 	sends := false
+ 	recurses := false
++	optRecurses := false
+ 
+ 	for idx := 0; idx < chainLen; idx++ {
+ 		ce := chain[idx]
+@@ -247,6 +248,7 @@
+ 		}
+ 		if (uo.opt.Flags & OptRecurses) != 0 {
+ 			recurses = true
++			optRecurses = true
+ 		}
+ 		if (uo.opt.Flags & OptFollows) != 0 {
+ 			follows = true
+@@ -268,7 +270,7 @@
+ 	if recurses {
+ 		if !hasTarget && (leaf.Flags&NodePipeStdin) != 0 && pos > 0 {
+ 			// Check passes, nothing walked.
+-		} else if follows {
++		} else if follows && optRecurses {
+ 			return forbiddenResult(CodeFollowsLinks, WordNone)
+ 		} else if !hasTarget {
+ 			return forbiddenResult(CodeNoTarget, WordNone)

@@ -1,0 +1,146 @@
+namespace core;
+
+priv fn valid_verb_dir(d: [u8]) -> bool {
+    if d.len == 0 || d[0] != 0x2F { return false }
+    if d.len == 1 { return true }
+    if d[d.len - 1] == 0x2F { return false }
+    let part_start: u64 = 1
+    for i in 1..d.len {
+        let b = d[i]
+        if !is_vchar(b) { return false }
+        if b == 0x2F {
+            let part_len = i - part_start
+            if part_len == 0 { return false }
+            if part_len == 1 && d[part_start] == 0x2E { return false }
+            if part_len == 2 && d[part_start] == 0x2E && d[part_start + 1] == 0x2E { return false }
+            part_start = i + 1
+        }
+    }
+    let last_len = d.len - part_start
+    if last_len == 0 { return false }
+    if last_len == 1 && d[part_start] == 0x2E { return false }
+    if last_len == 2 && d[part_start] == 0x2E && d[part_start + 1] == 0x2E { return false }
+    true
+}
+
+priv fn valid_path_word(w: [u8]) -> bool {
+    if w.len == 0 { return false }
+    if w[0] == 0x2D { return false }
+    for i in 0..w.len {
+        let b = w[i]
+        if !is_vchar(b) { return false }
+        if b == 0x2F || b == 0x3D { return false }
+    }
+    true
+}
+
+priv fn is_opt_name_char(b: u8) -> bool {
+    is_ascii_alnum(b) || b == 0x2E || b == 0x5F || b == 0x2D
+}
+
+priv fn valid_option_name(name: [u8], word_style: bool) -> bool {
+    if name.len < 2 || name[0] != 0x2D { return false }
+    // Long name: "--" followed by 1..=62 bytes of [A-Za-z0-9._-], first not '-'
+    if name[1] == 0x2D {
+        if name.len < 3 || name.len > 64 { return false }
+        if name[2] == 0x2D { return false }
+        for i in 2..name.len {
+            if !is_opt_name_char(name[i]) { return false }
+        }
+        return true
+    }
+    // Short name: "-" + 1 ASCII letter or digit
+    if name.len == 2 {
+        return is_ascii_alnum(name[1])
+    }
+    // WORD_STYLE single-dash name: "-" + 1..=62 bytes of [A-Za-z0-9._-], starting with letter or digit
+    if !word_style { return false }
+    if name.len > 63 { return false }
+    if !is_ascii_alnum(name[1]) { return false }
+    for i in 2..name.len {
+        if !is_opt_name_char(name[i]) { return false }
+    }
+    true
+}
+
+priv fn valid_arg(body: [u8], arg: Arg) -> bool {
+    if has_flag(arg.flags, AF_TARGET) && arg.kind != ARG_PATH { return false }
+    if arg.words.len() > 0 && arg.kind != ARG_WORD && arg.kind != ARG_URL { return false }
+    for w in arg.words {
+        if w.len == 0 { return false }
+    }
+    let _ = body
+    true
+}
+
+priv fn has_duplicate_node_paths(body: [u8], nodes: Vec<Node>) -> bool {
+    let n = nodes.len()
+    if n < 2 { return false }
+    let idx: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { idx.push(i) }
+    idx.sort_by { a, b => path_cmp(body, nodes[a].path, nodes[b].path) }
+    for i in 1..n {
+        if path_eq(body, nodes[idx[i - 1]].path, nodes[idx[i]].path) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_duplicate_options(body: [u8], opts: Vec<OptionDef>) -> bool {
+    let n = opts.len()
+    if n < 2 { return false }
+    let idx: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { idx.push(i) }
+    idx.sort_by { a, b => bytes_cmp(span_slice(body, opts[a].name), span_slice(body, opts[b].name)) }
+    for i in 1..n {
+        if span_eq(body, opts[idx[i - 1]].name, opts[idx[i]].name) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn validate_table(body: [u8], table: Table) -> bool {
+    // Rule 1: verbDirs
+    for vd in table.verb_dirs {
+        if !valid_verb_dir(span_slice(body, vd)) { return false }
+    }
+    // Rule 3 (part 1): duplicate node paths
+    if has_duplicate_node_paths(body, table.nodes) { return false }
+    for node in table.nodes {
+        // Rule 2: node path words
+        for pw in node.path {
+            if !valid_path_word(span_slice(body, pw)) { return false }
+        }
+        // Rule 3 (part 2): duplicate option names on this node
+        if has_duplicate_options(body, node.options) { return false }
+        // Rule 4 & Rule 7 (option args) & FILLS_FIRST check
+        let word_style = has_flag(node.flags, NF_WORD_STYLE)
+        let has_fills_first = false
+        for opt in node.options {
+            if !valid_option_name(span_slice(body, opt.name), word_style) { return false }
+            if has_flag(opt.flags, OF_FILLS_FIRST) { has_fills_first = true }
+            if opt.arg is .Some(a) {
+                if !valid_arg(body, a) { return false }
+            }
+        }
+        // Rule 7 (slot args)
+        for slot in node.slots {
+            if !valid_arg(body, slot) { return false }
+        }
+        // Rule 5 & Rule 6: LEAF vs GROUP
+        if node.kind == NODE_LEAF {
+            if node.min > node.max { return false }
+            if node.max > MAX_OPERANDS { return false }
+            if node.slots.len() == 0 && node.max != 0 { return false }
+            if node.slots.len() > 0 && node.max == 0 { return false }
+            if has_fills_first && node.slots.len() < 2 { return false }
+        } else {
+            if node.min != 0 || node.max != 0 { return false }
+            if node.slots.len() != 0 { return false }
+            if has_fills_first { return false }
+        }
+    }
+    true
+}

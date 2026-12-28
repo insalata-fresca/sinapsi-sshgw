@@ -1,0 +1,168 @@
+namespace core
+
+priv const DASHDASH: u8 = 1
+priv const INTERLEAVE: u8 = 2
+priv const WORD_STYLE: u8 = 4
+priv const STDIN: u8 = 8
+priv const SENDS: u8 = 16
+priv const RECURSES: u8 = 32
+priv const NEEDS_SELECTOR: u8 = 64
+priv const PIPE_STDIN: u8 = 128
+
+priv const REPEATABLE: u8 = 1
+priv const OPT_SENDS: u8 = 2
+priv const OPT_RECURSES: u8 = 4
+priv const FOLLOWS: u8 = 8
+priv const SELECTOR: u8 = 16
+priv const FILLS_FIRST: u8 = 32
+
+priv const PATH: u8 = 1
+priv const NUMBER: u8 = 2
+priv const WORD: u8 = 3
+priv const URL: u8 = 5
+priv const TEXT: u8 = 6
+
+priv const NONE: u8 = 0
+priv const ATTACHED: u8 = 1
+priv const SEPARATE: u8 = 2
+priv const OPTIONAL: u8 = 4
+
+priv fn has(bits: u8, mask: u8) -> bool { (bits & mask) != 0 }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn alnum(b: u8) -> bool {
+    digit(b) || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+priv fn name_byte(b: u8) -> bool { alnum(b) || b == '.' || b == '_' || b == '-' }
+priv fn dash(v: [u8]) -> bool { v.len() == 1 && v[0] == '-' }
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn prefix(d: [u8], path: Vec<Span>, base: Vec<Span>) -> bool {
+    if path.len() < base.len() { return false }
+    for i in 0..base.len() {
+        let a = path[i]
+        let b = base[i]
+        if !same(d[a.lo..a.hi], d[b.lo..b.hi]) { return false }
+    }
+    true
+}
+
+priv fn directory(v: [u8]) -> bool {
+    if v.len() == 0 || v[0] != '/' { return false }
+    if v.len() == 1 { return true }
+    let start: u64 = 1
+    for i in 1..=v.len() {
+        if i == v.len() || v[i] == '/' {
+            if i == start { return false }
+            if v[start] == '.' && (i == start + 1 || (i == start + 2 && v[start + 1] == '.')) { return false }
+            start = i + 1
+        } else if v[i] < '!' || v[i] > '~' { return false }
+    }
+    true
+}
+
+priv fn spelling(v: [u8], whole: bool) -> bool {
+    if v.len() < 2 || v[0] != '-' { return false }
+    if v[1] == '-' {
+        if v.len() < 3 || v[2] == '-' { return false }
+    } else if !alnum(v[1]) || v.len() > 63 || (!whole && v.len() != 2) { return false }
+    for b in v {
+        if !name_byte(b) { return false }
+    }
+    true
+}
+
+priv fn valid_node(d: [u8], n: Node) -> bool {
+    for p in n.path {
+        if p.lo == p.hi || d[p.lo] == 45 { return false }
+        for b in d[p.lo..p.hi] {
+            if b < '!' || b > '~' || b == '/' || b == '=' { return false }
+        }
+    }
+    if n.low > n.high || n.high > 512 || n.slots.is_empty() != (n.high == 0) { return false }
+    if n.group && n.high != 0 { return false }
+    for i in 0..n.opts.len() {
+        let p = n.opts[i].name
+        if !spelling(d[p.lo..p.hi], has(n.flags, WORD_STYLE)) { return false }
+        if has(n.opts[i].flags, FILLS_FIRST) && n.slots.len() < 2 { return false }
+        for j in 0..i {
+            let q = n.opts[j].name
+            if same(d[p.lo..p.hi], d[q.lo..q.hi]) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_table(d: [u8], r: Request) -> bool {
+    for p in r.dirs {
+        if !directory(d[p.lo..p.hi]) { return false }
+    }
+    for a in r.args {
+        if a.target && a.kind != PATH { return false }
+        if !a.words.is_empty() && a.kind != WORD && a.kind != URL { return false }
+        for w in a.words {
+            if w.lo == w.hi { return false }
+        }
+    }
+    for i in 0..r.nodes.len() {
+        if !valid_node(d, r.nodes[i]) { return false }
+        for j in 0..i {
+            if r.nodes[i].path.len() == r.nodes[j].path.len() && prefix(d, r.nodes[i].path, r.nodes[j].path) { return false }
+        }
+    }
+    true
+}
+
+priv fn listed(d: [u8], choices: Vec<Span>, v: [u8], fold: bool) -> bool {
+    for p in choices {
+        if p.hi - p.lo != v.len() { continue }
+        let i: u64 = 0
+        while i < v.len() {
+            let b = v[i]
+            if fold && b >= 'A' && b <= 'Z' { b += 'a' - 'A' }
+            if b != d[p.lo + i] { break }
+            i += 1
+        }
+        if i == v.len() { return true }
+    }
+    false
+}
+
+priv fn url(d: [u8], a: Arg, v: [u8]) -> bool {
+    let split = v.len()
+    for i in 0..v.len() {
+        let b = v[i]
+        if b < '!' || b > '~' || (b >= '[' && b <= ']') || b == '{' || b == '}' { return false }
+        if split == v.len() && b == ':' && i + 2 < v.len() && v[i + 1] == '/' && v[i + 2] == '/' {
+            split = i
+        }
+    }
+    split + 3 < v.len() && listed(d, a.words, v[0..split], true)
+}
+
+// HOST is the remaining case once the other five tags are handled.
+priv fn fits(d: [u8], a: Arg, v: [u8], flags: u8) -> bool {
+    if a.kind == TEXT { return true }
+    if v.len() == 0 { return false }
+    if a.kind == PATH { return !dash(v) || has(flags, STDIN) }
+    if a.kind == NUMBER {
+        let start: u64 = if v[0] == '+' || v[0] == '-' { 1 } else { 0 }
+        if v.len() == start || v.len() > start + 18 { return false }
+        for i in start..v.len() {
+            if !digit(v[i]) { return false }
+        }
+        return true
+    }
+    if a.kind == WORD { return listed(d, a.words, v, false) }
+    if a.kind == URL { return url(d, a, v) }
+    if v.len() > 253 || (!alnum(v[0]) && v[0] != ':') { return false }
+    for b in v {
+        if !name_byte(b) && b != ':' { return false }
+    }
+    true
+}

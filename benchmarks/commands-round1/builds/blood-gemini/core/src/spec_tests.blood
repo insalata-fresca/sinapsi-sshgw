@@ -1,0 +1,290 @@
+namespace core;
+
+test "spec 9.2 verb resolution" {
+    check_spec(0, ["demo"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["/demo/bin/demo"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["/demo/bin//demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+    check_spec(0, ["/demo/other/demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+    check_spec(0, ["./demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+    check_spec(0, ["/demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+    check_spec(0, ["/demo/bin/"], 4, CODE_UNKNOWN_VERB, 0, 0, [])
+    check_spec(0, ["Demo"], 4, CODE_UNKNOWN_VERB, 0, 0, [])
+    check_spec(0, ["dem"], 4, CODE_UNKNOWN_VERB, 0, 0, [])
+    check_spec(0, [""], 4, CODE_UNKNOWN_VERB, 0, 0, [])
+    check_spec(0, ["tool/show"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+}
+
+test "spec 9.2 clusters" {
+    check_spec(0, ["demo", "-ab"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-bb", "-b"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-abq"], 4, CODE_UNKNOWN_OPTION, 0x71, 1, [])
+    check_spec(0, ["demo", "-aa"], 4, CODE_REPEATED_OPTION, 0, 1, [])
+    check_spec(0, ["demo", "-a", "-a"], 4, CODE_REPEATED_OPTION, 0, 2, [])
+    check_spec(0, ["demo", "-n5"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-an5"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-an", "5"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-n=5"], 4, CODE_VALUE_FORM, 0, 1, [])
+    check_spec(0, ["demo", "-na"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["demo", "-n", "x"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_spec(0, ["demo", "-n"], 4, CODE_MISSING_VALUE, 0, 1, [])
+    check_spec(0, ["demo", "-n", "-a"], 4, CODE_OPTION_LIKE_VALUE, 0, 2, [])
+    check_spec(0, ["demo", "-n", "-5"], 4, CODE_OPTION_LIKE_VALUE, 0, 2, [])
+    check_spec(0, ["demo", "-n-5"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-n", "-"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_spec(0, ["demo", "-a=1"], 4, CODE_UNKNOWN_OPTION, 0x3D, 1, [])
+    check_spec(0, ["demo", "-x", "v"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-x", ""], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-xv"], 4, CODE_VALUE_FORM, 0, 1, [])
+}
+
+test "spec 9.2 long options" {
+    check_spec(0, ["demo", "--alpha"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--alph"], 4, CODE_UNKNOWN_OPTION, 0, 1, [])
+    check_spec(0, ["demo", "--alpha-t"], 4, CODE_UNKNOWN_OPTION, 0, 1, [])
+    check_spec(0, ["demo", "--ALPHA"], 4, CODE_UNKNOWN_OPTION, 0, 1, [])
+    check_spec(0, ["demo", "--alpha=1"], 4, CODE_UNEXPECTED_VALUE, 0, 1, [])
+    check_spec(0, ["demo", "--mode=fast"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--mode", "fast"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--mode=Fast"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["demo", "--mode="], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["demo", "--mode"], 4, CODE_MISSING_VALUE, 0, 1, [])
+    check_spec(0, ["demo", "--color"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--color=never"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--color", "never"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["demo", "--from", "/demo/a"], 4, CODE_MISSING_VALUE, 0, 1, [])
+    check_spec(0, ["demo", "--save=/demo/a"], 4, CODE_VALUE_FORM, 0, 1, [])
+}
+
+test "spec 9.2 operands dashdash stdin" {
+    check_spec(0, ["demo", "/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0)])
+    check_spec(0, ["demo", "a", "b", "c"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0), po(2, 0), po(3, 0)])
+    check_spec(0, ["demo", "a", "b", "c", "d"], 4, CODE_TOO_MANY_OPERANDS, 0, 4, [])
+    check_spec(0, ["demo", "a", "-b", "c"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0), po(3, 0)])
+    check_spec(0, ["demo", "--", "-a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["demo", "--", "--"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["demo", "a", "--", "b"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0), po(3, 0)])
+    check_spec(0, ["demo", "-"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "-", "a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["demo", ""], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["get", "--", "https://h.invalid/a"], 4, CODE_DASHDASH_REFUSED, 0, 1, [])
+}
+
+test "spec 9.2 paths inside words" {
+    check_spec(0, ["demo", "--from=/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 7)])
+    check_spec(0, ["demo", "--from=-"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--head=/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--head=@/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 8)])
+    check_spec(0, ["demo", "--head", "k=@/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 2), po(2, 3)])
+    check_spec(0, ["demo", "--head=a@"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    let at64 = "--head=${repeat_byte_str(0x40, 64)?}x"
+    let exp64: Vec<PathOut> = []
+    for off in 8..=71 {
+        exp64.push(po(1, off.to_u16()))
+    }
+    check_spec(0, ["demo", at64], 0, CODE_UNDERSTOOD, 0, WORD_NONE, exp64)
+    let at65 = "--head=${repeat_byte_str(0x40, 65)?}x"
+    check_spec(0, ["demo", at65], 4, CODE_CANDIDATE_LIMIT, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "b", "--head", "@a", "c"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0), po(3, 1), po(4, 0)])
+}
+
+test "spec 9.2 effects" {
+    check_spec(0, ["demo", "--save", "/demo/a"], 1, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["demo", "--wipe"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--wipe", "--save", "x", "-a"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [po(3, 0)])
+    check_spec(0, ["demo", "--unsafe"], 3, CODE_FORBIDDEN_EFFECT, 0, 1, [])
+    check_spec(0, ["demo", "--wipe", "--unsafe"], 3, CODE_FORBIDDEN_EFFECT, 0, 2, [])
+    check_spec(0, ["demo", "--unsafe", "--nope"], 4, CODE_UNKNOWN_OPTION, 0, 2, [])
+    check_spec(0, ["demo", "--", "--wipe"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["tool", "set", "on"], 1, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "set", "off", "/demo/a"], 1, CODE_UNDERSTOOD, 0, WORD_NONE, [po(3, 0)])
+    check_spec(0, ["tool", "set", "up"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_spec(0, ["tool", "drop"], 3, CODE_FORBIDDEN_EFFECT, 0, 1, [])
+    check_spec(0, ["tool", "drop", "x"], 4, CODE_TOO_MANY_OPERANDS, 0, 2, [])
+    check_spec(0, ["walk", "/demo/log", "-purge"], 2, CODE_UNDERSTOOD, 0, WORD_NONE, [por(1, 0)])
+}
+
+test "spec 9.2 groups and selectors" {
+    check_spec(0, ["tool"], 4, CODE_MISSING_SUBCOMMAND, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "--quiet"], 4, CODE_MISSING_SUBCOMMAND, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "nope"], 4, CODE_UNKNOWN_SUBCOMMAND, 0, 1, [])
+    check_spec(0, ["tool", "-", "show"], 4, CODE_UNKNOWN_SUBCOMMAND, 0, 1, [])
+    check_spec(0, ["tool", "--", "show"], 4, CODE_DASHDASH_REFUSED, 0, 1, [])
+    check_spec(0, ["tool", "-C", "/demo/a", "show", "--brief"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["tool", "-C", "-", "show", "--brief"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_spec(0, ["tool", "show", "--brief", "-C", "/demo/a"], 4, CODE_UNKNOWN_OPTION, 0x43, 3, [])
+    check_spec(0, ["tool", "show"], 3, CODE_SELECTOR_MISSING, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "show", "--long"], 3, CODE_SELECTOR_MISSING, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "show", "x", "--brief"], 4, CODE_OPTION_AFTER_OPERAND, 0, 3, [])
+    check_spec(0, ["tool", "show", "x", "--"], 4, CODE_OPTION_AFTER_OPERAND, 0, 3, [])
+}
+
+test "spec 9.2 sending" {
+    check_spec(0, ["tool", "send", "h.invalid"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(1, ["tool", "send", "h.invalid"], 3, CODE_SENDS_AFTER_PIPE, 0, WORD_NONE, [])
+    check_spec(0, ["demo", "--push"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(1, ["demo", "--push"], 3, CODE_SENDS_AFTER_PIPE, 0, WORD_NONE, [])
+    check_spec(1, ["demo", "--push", "--unsafe"], 3, CODE_FORBIDDEN_EFFECT, 0, 2, [])
+    check_spec(1, ["demo"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["tool", "send", "h/1"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+    check_spec(0, ["tool", "send", "-h"], 4, CODE_UNKNOWN_OPTION, 0x68, 2, [])
+    check_spec(0, ["tool", "send", ".h"], 4, CODE_BAD_ARGUMENT, 0, 2, [])
+}
+
+test "spec 9.2 walks and fills_first" {
+    check_spec(0, ["scan", "pat", "/demo/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(2, 0)])
+    check_spec(0, ["scan", "-r", "pat", "/demo/log"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [por(3, 0)])
+    check_spec(0, ["scan", "-r", "pat", "a", "b"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [por(3, 0), por(4, 0)])
+    check_spec(0, ["scan", "-r", "pat"], 3, CODE_NO_TARGET, 0, WORD_NONE, [])
+    check_spec(1, ["scan", "-r", "pat"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(1, ["scan", "-R", "pat"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["scan", "-R", "pat"], 3, CODE_FOLLOWS_LINKS, 0, WORD_NONE, [])
+    check_spec(1, ["scan", "-R", "pat", "a"], 3, CODE_FOLLOWS_LINKS, 0, WORD_NONE, [])
+    check_spec(0, ["scan", "-r", "pat", "-"], 3, CODE_NO_TARGET, 0, WORD_NONE, [])
+    check_spec(0, ["scan", "-e", "pat", "a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(3, 0)])
+    check_spec(0, ["scan", "-epat", "-e", "q", "a", "-r"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [por(4, 0)])
+    check_spec(0, ["scan", "a", "-e", "pat"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [po(1, 0)])
+    check_spec(0, ["scan", "-e", "pat"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["scan"], 4, CODE_TOO_FEW_OPERANDS, 0, WORD_NONE, [])
+}
+
+test "spec 9.2 word_style and urls" {
+    check_spec(0, ["walk", "a", "-name", "x"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [por(1, 0)])
+    check_spec(0, ["walk", "a", "-name", "x", "-name", "y", "-a", "-b"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [por(1, 0)])
+    check_spec(0, ["walk", "a", "-nam", "x"], 4, CODE_UNKNOWN_OPTION, 0, 2, [])
+    check_spec(0, ["walk", "a", "-ab"], 4, CODE_UNKNOWN_OPTION, 0, 2, [])
+    check_spec(0, ["walk", "a", "-name=x"], 4, CODE_VALUE_FORM, 0, 2, [])
+    check_spec(0, ["walk", "a", "-follow"], 3, CODE_FOLLOWS_LINKS, 0, WORD_NONE, [])
+    check_spec(0, ["walk"], 3, CODE_NO_TARGET, 0, WORD_NONE, [])
+    check_spec(0, ["get", "https://h.invalid/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["get", "HTTPS://h.invalid/a"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_spec(0, ["get", "https://"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["get", "h.invalid"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["get", "other://h.invalid/"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["get", "https://h.invalid/{a}"], 4, CODE_BAD_ARGUMENT, 0, 1, [])
+    check_spec(0, ["get", "https://a.invalid", "https://b.invalid"], 4, CODE_TOO_MANY_OPERANDS, 0, 2, [])
+}
+
+test "spec 9.3 changed tables" {
+    let t1 = spec_table()
+    t1.verb_dirs = strs_bytes(["/"])
+    check_stage_tbl(t1, 0, ["/demo"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(t1, 0, ["//demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+    check_stage_tbl(t1, 0, ["demo"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+    check_stage_tbl(t1, 0, ["/demo/bin/demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+
+    let t2 = spec_table()
+    t2.verb_dirs = []
+    check_stage_tbl(t2, 0, ["/demo/bin/demo"], 4, CODE_VERB_DIRECTORY, 0, 0, [])
+
+    // remove demo --alpha-two
+    let t3 = spec_table()
+    let nodes3: Vec<NodeDef> = []
+    for nd in move t3.nodes {
+        let cur = nd
+        if cur.path.len() == 1 && bytes_eq(cur.path[0].view_of(), str_bytes("demo").view_of()) {
+            let kept: Vec<OptDef> = []
+            for o in move cur.options {
+                if !bytes_eq(o.name.view_of(), str_bytes("--alpha-two").view_of()) {
+                    kept.push(move o)
+                }
+            }
+            cur.options = kept
+        }
+        nodes3.push(move cur)
+    }
+    t3.nodes = nodes3
+    check_stage_tbl(t3, 0, ["demo", "--alpha-t"], 4, CODE_UNKNOWN_OPTION, 0, 1, [])
+    check_stage_tbl(t3, 0, ["demo", "--alpha"], 0, CODE_UNDERSTOOD, 0, WORD_NONE, [])
+
+    // remove demo -n
+    let t4 = spec_table()
+    let nodes4: Vec<NodeDef> = []
+    for nd in move t4.nodes {
+        let cur = nd
+        if cur.path.len() == 1 && bytes_eq(cur.path[0].view_of(), str_bytes("demo").view_of()) {
+            let kept: Vec<OptDef> = []
+            for o in move cur.options {
+                if !bytes_eq(o.name.view_of(), str_bytes("-n").view_of()) {
+                    kept.push(move o)
+                }
+            }
+            cur.options = kept
+        }
+        nodes4.push(move cur)
+    }
+    t4.nodes = nodes4
+    check_stage_tbl(t4, 0, ["demo", "-an5"], 4, CODE_UNKNOWN_OPTION, 0x6E, 1, [])
+
+    // remove tool/show
+    let t5 = spec_table()
+    t5.nodes.retain { nd =>
+        !(nd.path.len() == 2
+            && bytes_eq(nd.path[0].view_of(), str_bytes("tool").view_of())
+            && bytes_eq(nd.path[1].view_of(), str_bytes("show").view_of()))
+    }
+    check_stage_tbl(t5, 0, ["tool", "show", "--brief"], 4, CODE_UNKNOWN_SUBCOMMAND, 0, 1, [])
+
+    // remove tool
+    let t6 = spec_table()
+    t6.nodes.retain { nd =>
+        !(nd.path.len() == 1
+            && bytes_eq(nd.path[0].view_of(), str_bytes("tool").view_of()))
+    }
+    check_stage_tbl(t6, 0, ["tool", "show", "--brief"], 4, CODE_UNKNOWN_VERB, 0, 0, [])
+}
+
+test "spec 9.4 one frame and statuses" {
+    let base = hex_bytes("01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0001 0004 64656d6f")
+    // none
+    assert bytes_eq(handle(base.view_of()).view_of(), hex_bytes("00 0001 00 00 00 FFFF 0000").view_of())
+
+    // no stage
+    let no_stage = hex_bytes("01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0000")
+    assert bytes_eq(handle(no_stage.view_of()).view_of(), hex_bytes("00 0000").view_of())
+
+    // op 02
+    let op2 = hex_bytes("02 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0001 0004 64656d6f")
+    assert bytes_eq(handle(op2.view_of()).view_of(), hex_bytes("02").view_of())
+
+    // one more byte at the end
+    let extra = hex_bytes("01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0001 0004 64656d6f 00")
+    assert bytes_eq(handle(extra.view_of()).view_of(), hex_bytes("01").view_of())
+
+    // a stage without a word
+    let empty_stage = hex_bytes("01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0000")
+    assert bytes_eq(handle(empty_stage.view_of()).view_of(), hex_bytes("01").view_of())
+
+    // node effect 04
+    let bad_eff = hex_bytes("01 0000 0001 0001 0004 64656d6f 00 04 00 0000 0000 0000 0000 0001 0001 0004 64656d6f")
+    assert bytes_eq(handle(bad_eff.view_of()).view_of(), hex_bytes("01").view_of())
+
+    // 17 stages
+    let s17 = std.bytes.Bytes.new()
+    s17.push_bytes(hex_bytes("01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0011").view_of())
+    for _ in 0..17 { s17.push_bytes(hex_bytes("0001 0004 64656d6f").view_of()) }
+    assert bytes_eq(handle(s17.view_of()).view_of(), hex_bytes("03").view_of())
+
+    // 17 stages and one more byte at the end -> 01 (MALFORMED beats LIMIT_EXCEEDED)
+    s17.push_byte(0x00)
+    assert bytes_eq(handle(s17.view_of()).view_of(), hex_bytes("01").view_of())
+
+    // the node twice -> 04
+    let dup_node = hex_bytes(
+        "01 0000 0002 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0001 0004 64656d6f"
+    )
+    assert bytes_eq(handle(dup_node.view_of()).view_of(), hex_bytes("04").view_of())
+
+    // the node gets the option -ab, mode none -> 04
+    let bad_opt = hex_bytes(
+        "01 0000 0001 0001 0004 64656d6f 00 00 00 0000 0000 0000 0001 0003 2d6162 00 00 00 0001 0001 0004 64656d6f"
+    )
+    assert bytes_eq(handle(bad_opt.view_of()).view_of(), hex_bytes("04").view_of())
+
+    // 17 stages and the node twice -> 03 (LIMIT_EXCEEDED beats BAD_TABLE)
+    let s17_dup = std.bytes.Bytes.new()
+    s17_dup.push_bytes(hex_bytes(
+        "01 0000 0002 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0001 0004 64656d6f 00 00 00 0000 0000 0000 0000 0011"
+    ).view_of())
+    for _ in 0..17 { s17_dup.push_bytes(hex_bytes("0001 0004 64656d6f").view_of()) }
+    assert bytes_eq(handle(s17_dup.view_of()).view_of(), hex_bytes("03").view_of())
+}

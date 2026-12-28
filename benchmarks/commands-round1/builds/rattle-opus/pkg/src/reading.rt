@@ -1,0 +1,417 @@
+//! Reading a stage: the verb, the walk over the words, and the options (section 4, up to 4.3).
+
+use crate::bytes::{
+    all_digits, all_host_bytes, all_url_bytes, first_index, has, is_alnum, is_dash, is_upper,
+    last_slash, listed, same,
+};
+use crate::table::*;
+
+pub const NO_WORD: usize = 0xFFFF;
+
+const UNKNOWN: u8 = 4;
+
+pub const UNKNOWN_VERB: u8 = 0x01;
+pub const VERB_DIRECTORY: u8 = 0x02;
+pub const UNKNOWN_SUBCOMMAND: u8 = 0x03;
+pub const MISSING_SUBCOMMAND: u8 = 0x04;
+pub const UNKNOWN_OPTION: u8 = 0x05;
+pub const UNEXPECTED_VALUE: u8 = 0x06;
+pub const MISSING_VALUE: u8 = 0x07;
+pub const VALUE_FORM: u8 = 0x08;
+pub const OPTION_LIKE_VALUE: u8 = 0x09;
+pub const REPEATED_OPTION: u8 = 0x0A;
+pub const DASHDASH_REFUSED: u8 = 0x0B;
+pub const OPTION_AFTER_OPERAND: u8 = 0x0C;
+pub const BAD_ARGUMENT: u8 = 0x0D;
+
+/// A path candidate: the bytes of a word from `offset` on.
+#[derive(Drop)]
+pub struct Path {
+    pub word: usize,
+    pub offset: usize,
+    pub flags: u8,
+}
+
+/// The answer for one stage.
+#[derive(Drop)]
+pub struct Entry {
+    pub class: u8,
+    pub code: u8,
+    pub detail: u8,
+    pub word: usize,
+    pub paths: Vec<Path>,
+}
+
+/// A node of the chain or a used option, with the word that spells it.
+/// `node` has the flags of a node, and `option` those of an option. The other one is 0.
+#[derive(Drop)]
+pub struct Part {
+    pub word: usize,
+    pub effect: u8,
+    pub node: u8,
+    pub option: u8,
+}
+
+/// The end of a word, from byte `start` on. An operand has no `arg` until all options are known.
+#[derive(Drop)]
+pub struct Argument<'a> {
+    pub word: usize,
+    pub start: usize,
+    pub value: &'a [u8],
+    pub arg: Option<&'a Arg>,
+    ghost inside: { start + length value.now ≤ 2 ^ 63 },
+}
+
+/// A stage that is read up to some word.
+#[derive(Drop)]
+pub struct Walk<'a> {
+    /// The last node of the chain.
+    pub node: &'a Node,
+    /// `--` was read.
+    pub ended: bool,
+    pub operand_seen: bool,
+    /// The names of the options that were used on this node.
+    pub seen: Vec<&'a [u8]>,
+    /// The next word is a value for this.
+    pub pending: Option<&'a Arg>,
+    pub parts: Vec<Part>,
+    pub arguments: Vec<Argument<'a>>,
+}
+
+pub fn unknown(code: u8, detail: u8, word: usize) -> Entry
+    ensures { result ≡ specs.unknown code detail word }
+{
+    Entry { class: UNKNOWN, code, detail, word, paths: Vec::new() }
+}
+
+// ---- Kinds of arguments (section 3.1)
+
+fn is_number(v: &[u8]) -> bool
+    ensures { result ≡ specs.is_number v.now }
+{
+    let digits = if starts_with(b'+', v) || starts_with(b'-', v) { after_first(v) } else { v };
+    1 <= digits.len() && digits.len() <= 18 && all_digits(digits)
+}
+
+fn is_host(v: &[u8]) -> bool
+    ensures { result ≡ specs.is_host v.now }
+{
+    v.len() > 0 && v.len() <= 253 && (is_alnum(v[0]) || v[0] == b':') && all_host_bytes(v)
+}
+
+fn lower(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower bytes.now }
+{
+    let mut lowered = Vec::new();
+    for &c in bytes {
+        lowered.push(if is_upper(c) { c + 32 } else { c });
+    }
+    lowered
+}
+
+/// The index of the first `://`.
+fn scheme_end(v: &[u8]) -> Option<usize>
+    ensures value { result ≡ specs.scheme_end v.now 0 }
+    ensures inside { specs.is_below result (length v.now) }
+{
+    let mut at = 0;
+    let mut rest = v;
+    while let Some((&c, more)) = rest.split_first() {
+        if c == b':' && starts_with(b'/', more) && starts_with(b'/', after_first(more)) {
+            return Some(at);
+        }
+        at += 1;
+        rest = more;
+    }
+    None
+}
+
+fn is_url(v: &[u8], schemes: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_url v.now schemes.now }
+{
+    if !all_url_bytes(v) {
+        return false;
+    }
+    match scheme_end(v) {
+        None => false,
+        Some(at) => listed(&lower(&v[..at]), schemes) && at + 3 < v.len(),
+    }
+}
+
+/// `IN(v, arg, node)`, where `stdin` says whether the node has `STDIN`.
+pub fn fits(v: &[u8], arg: &Arg, stdin: bool) -> bool
+    ensures { result ≡ specs.fits v.now arg.now stdin }
+{
+    match arg.kind {
+        PATH => v.len() > 0 && (!is_dash(v) || stdin),
+        NUMBER => is_number(v),
+        WORD => listed(v, &arg.words),
+        HOST => is_host(v),
+        URL => is_url(v, &arg.words),
+        kind => kind == TEXT,
+    }
+}
+
+// ---- The verb (section 4.1)
+
+fn dir_listed(dirs: &[Vec<u8>], dir: &[u8]) -> bool
+    ensures { result ≡ specs.dir_listed dirs.now dir.now }
+{
+    if dir.len() == 0 { listed(&[b'/'], dirs) } else { !same(dir, &[b'/']) && listed(dir, dirs) }
+}
+
+fn verb<'a>(dirs: &[Vec<u8>], w: &'a [u8]) -> Option<&'a [u8]>
+    ensures { result ≡ specs.verb dirs.now w }
+{
+    match last_slash(w) {
+        None => Some(w),
+        Some(at) => if dir_listed(dirs, &w[..at]) { Some(&w[at + 1..]) } else { None },
+    }
+}
+
+// ---- What a walk collects
+
+fn node_part(word: usize, node: &Node) -> Part
+    ensures { result ≡ specs.node_part word node.now }
+{
+    Part { word, effect: node.effect, node: node.flags, option: 0 }
+}
+
+/// `node` becomes the last node of the chain. None of its options has been used.
+fn enter<'a>(mut walk: Walk<'a>, word: usize, node: &'a Node) -> Walk<'a>
+    ensures { result ≡ specs.enter walk word node }
+{
+    walk.node = node;
+    walk.seen = Vec::new();
+    walk.parts.push(node_part(word, node));
+    walk
+}
+
+fn start(node: &Node) -> Walk<'_>
+    ensures { result ≡ specs.start node }
+{
+    let mut parts = Vec::new();
+    parts.push(node_part(0, node));
+    Walk {
+        node,
+        ended: false,
+        operand_seen: false,
+        seen: Vec::new(),
+        pending: None,
+        parts,
+        arguments: Vec::new(),
+    }
+}
+
+fn was_seen(name: &[u8], seen: &[&[u8]]) -> bool
+    ensures { result ≡ specs.was_seen name.now seen.now }
+{
+    for x in seen {
+        if same(x, name) {
+            return true;
+        }
+    }
+    false
+}
+
+// ---- Options (section 4.3)
+
+fn use_option<'a>(mut walk: Walk<'a>, i: usize, o: &'a Opt) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.use_option walk i o }
+{
+    if !has(o.flags, REPEATABLE) && was_seen(&o.name, &walk.seen) {
+        return Err(unknown(REPEATED_OPTION, 0, i));
+    }
+    walk.seen.push(&o.name);
+    walk.parts.push(Part { word: i, effect: o.effect, node: 0, option: o.flags });
+    Ok(walk)
+}
+
+/// The value `v` is the end of word `i`, from byte `start` on.
+fn take_value<'a>(
+    mut walk: Walk<'a>,
+    arg: &'a Arg,
+    i: usize,
+    start: usize,
+    v: &'a [u8],
+) -> Result<Walk<'a>, Entry>
+    requires { start + length v.now ≤ 2 ^ 63 }
+    ensures { result ≡ specs.take_value walk arg i start v }
+{
+    if !fits(v, arg, has(walk.node.flags, STDIN)) {
+        return Err(unknown(BAD_ARGUMENT, 0, i));
+    }
+    walk.pending = None;
+    walk.arguments.push(Argument { word: i, start, value: v, arg: Some(arg) });
+    Ok(walk)
+}
+
+/// The word ends after the option. A separate value is the next word, so the walk waits for it.
+fn without_value<'a>(mut walk: Walk<'a>, i: usize, o: &'a Opt) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.without_value walk i o }
+{
+    if o.mode == NONE || o.mode == OPTIONAL {
+        return Ok(walk);
+    }
+    if o.mode == ATTACHED {
+        return Err(unknown(MISSING_VALUE, 0, i));
+    }
+    walk.pending = Some(&o.arg);
+    Ok(walk)
+}
+
+fn long_option<'a>(walk: Walk<'a>, i: usize, w: &'a [u8]) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.long_option walk i w }
+{
+    let at = first_index(b'=', w);
+    let Some(o) = find_option(&walk.node.options, &w[..at]) else {
+        return Err(unknown(UNKNOWN_OPTION, 0, i));
+    };
+    let walk = use_option(walk, i, o)?;
+    if at == w.len() {
+        return without_value(walk, i, o);
+    }
+    if o.mode == NONE {
+        return Err(unknown(UNEXPECTED_VALUE, 0, i));
+    }
+    if o.mode == SEPARATE {
+        return Err(unknown(VALUE_FORM, 0, i));
+    }
+    take_value(walk, &o.arg, i, at + 1, &w[at + 1..])
+}
+
+/// The letters of word `i`, which start at its byte 1.
+fn cluster<'a>(mut walk: Walk<'a>, i: usize, letters: &'a [u8]) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.cluster walk i 1 letters.now }
+{
+    let mut at = 1;
+    let mut left = letters;
+    while let Some((&c, rest)) = left.split_first() {
+        let Some(o) = find_option(&walk.node.options, &[b'-', c]) else {
+            return Err(unknown(UNKNOWN_OPTION, c, i));
+        };
+        walk = use_option(walk, i, o)?;
+        if o.mode != NONE {
+            if rest.len() == 0 {
+                return without_value(walk, i, o);
+            }
+            if o.mode == SEPARATE || starts_with(b'=', rest) {
+                return Err(unknown(VALUE_FORM, 0, i));
+            }
+            return take_value(walk, &o.arg, i, at + 1, rest);
+        }
+        at += 1;
+        left = rest;
+    }
+    Ok(walk)
+}
+
+// ---- The walk (section 4.2)
+
+fn child_path(parent: &[Vec<u8>], w: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ parent.now ++ [ w.now ] }
+{
+    let mut path = Vec::new();
+    for x in parent {
+        path.push(x.to_vec());
+    }
+    path.push(w.to_vec());
+    path
+}
+
+/// A word that is no option: a subcommand or an operand.
+fn plain_word<'a>(
+    nodes: &'a [Node],
+    mut walk: Walk<'a>,
+    i: usize,
+    w: &'a [u8],
+) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.plain_word nodes.now walk i w }
+{
+    if walk.node.kind == GROUP {
+        return match find_node(nodes, &child_path(&walk.node.path, w)) {
+            None => Err(unknown(UNKNOWN_SUBCOMMAND, 0, i)),
+            Some(node) => Ok(enter(walk, i, node)),
+        };
+    }
+    walk.operand_seen = true;
+    walk.arguments.push(Argument { word: i, start: 0, value: w, arg: None });
+    Ok(walk)
+}
+
+fn looks_like_option(w: &[u8]) -> bool
+    ensures { result ≡ specs.looks_like_option w.now }
+{
+    w.len() >= 2 && starts_with(b'-', w)
+}
+
+fn step<'a>(
+    nodes: &'a [Node],
+    mut walk: Walk<'a>,
+    i: usize,
+    w: &'a [u8],
+) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.step nodes.now walk i w }
+{
+    if let Some(arg) = walk.pending {
+        if looks_like_option(w) {
+            return Err(unknown(OPTION_LIKE_VALUE, 0, i));
+        }
+        return take_value(walk, arg, i, 0, w);
+    }
+    if walk.ended || !looks_like_option(w) {
+        return plain_word(nodes, walk, i, w);
+    }
+    let flags = walk.node.flags;
+    if walk.operand_seen && !has(flags, INTERLEAVE) {
+        return Err(unknown(OPTION_AFTER_OPERAND, 0, i));
+    }
+    if same(w, &[b'-', b'-']) {
+        if walk.node.kind == GROUP || !has(flags, DASHDASH) {
+            return Err(unknown(DASHDASH_REFUSED, 0, i));
+        }
+        walk.ended = true;
+        return Ok(walk);
+    }
+    let letters = after_first(w);
+    if starts_with(b'-', letters) || has(flags, WORD_STYLE) {
+        long_option(walk, i, w)
+    } else {
+        cluster(walk, i, letters)
+    }
+}
+
+/// What the end of the stage says of a walk over `n` words.
+fn finish(n: usize, walk: Walk<'_>) -> Result<Walk<'_>, Entry>
+    requires { 0 < n }
+    ensures { result ≡ specs.finish n walk }
+{
+    if walk.pending.is_some() {
+        return Err(unknown(MISSING_VALUE, 0, n - 1));
+    }
+    if walk.node.kind == GROUP {
+        return Err(unknown(MISSING_SUBCOMMAND, 0, NO_WORD));
+    }
+    Ok(walk)
+}
+
+pub fn walk_stage<'a>(table: &'a Table, stage: &'a [Vec<u8>]) -> Result<Walk<'a>, Entry>
+    ensures { result ≡ specs.walk_stage table.now stage.now }
+{
+    let Some((first, rest)) = stage.split_first() else {
+        return Err(unknown(UNKNOWN_VERB, 0, 0));
+    };
+    let Some(name) = verb(&table.dirs, first) else {
+        return Err(unknown(VERB_DIRECTORY, 0, 0));
+    };
+    let Some(node) = find_node(&table.nodes, &child_path(&[], name)) else {
+        return Err(unknown(UNKNOWN_VERB, 0, 0));
+    };
+    let mut walk = start(node);
+    let mut i = 1;
+    for w in rest {
+        walk = step(&table.nodes, walk, i, w)?;
+        i += 1;
+    }
+    finish(stage.len(), walk)
+}

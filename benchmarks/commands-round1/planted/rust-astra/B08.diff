@@ -1,0 +1,11 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -101,7 +101,7 @@
+                 None if o.mode == ATTACHED => return Err(MissingValue.at(i)),
+                 None => {
+                     let v = t.get(i+1).ok_or(MissingValue.at(i))?;
+-                    if option_like(v) { return Err(OptionLikeValue.at(i+1)); }
++                    if v.starts_with(b"-") { return Err(OptionLikeValue.at(i+1)); }
+                     (i+1, 0)
+                 }
+             };

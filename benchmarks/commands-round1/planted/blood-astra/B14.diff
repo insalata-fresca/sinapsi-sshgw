@@ -1,0 +1,20 @@
+--- a/core/decode.blood
++++ b/core/decode.blood
+@@ -138,7 +138,6 @@
+         for w in t { c.size += w.hi - w.lo }
+         stages.push(move t)
+     }
+-    if c.at != d.len() { fail std.Malformed { at: c.at } }
+     if c.options > 4096 || c.choices > 2048 || c.tokens > 512 || c.size > 24576 { c.over = true }
+     Request { dirs: move dirs, nodes: move nodes, args: move args, stages: move stages }
+ }
+--- a/core/answer.blood
++++ b/core/answer.blood
+@@ -81,6 +81,7 @@
+     let c = Cursor {}
+     let r = decode(d, mut c) catch { std.Malformed { .. } => return status(1) }
+     if c.over { return status(3) }
++    if c.at != d.len() { return status(1) }
+     if !valid_table(d, r) { return status(4) }
+     let out = status(0)
+     out.push_u16_be(r.stages.len().to_u16())

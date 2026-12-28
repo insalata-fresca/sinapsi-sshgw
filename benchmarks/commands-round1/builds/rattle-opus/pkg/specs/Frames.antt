@@ -1,0 +1,97 @@
+-- What the wrapper does with its input and output (section 7.1), as a claim on its system calls.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, take, true, ℕ, ℤ, pos, ◌%◌, ◌*◌, ◌+◌,
+    ◌++◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.commands.specs.Checks use respond
+pub from Rattle.std.specs.System.Io use Own, all_calls
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use all as all_calls_are
+
+abbrev pub longest : ℕ
+longest = 262144
+
+-- Four bytes as a number, and back.
+abbrev pub number_of : List ℕ → ℕ
+number_of [ a, b, c, d ] = a * 16777216 + b * 65536 + c * 256 + d
+number_of _ = 0
+
+abbrev pub frame : List ℕ → List ℕ
+frame body =
+    let n = length body in
+    n / 16777216 % 256 ∷ n / 65536 % 256 ∷ n / 256 % 256 ∷ n % 256 ∷ body
+
+-- The input is these complete frames one after the other, and the output has the response to each, in order.
+-- `head` is the length of a frame.
+pub data Serves : (input output : List ℕ) → Type 0 where
+  nothing : Serves [] []
+  one_more : {input output : List ℕ} (head body : List ℕ)
+      → Serves input output
+      → length head ≡ 4
+      → number_of head ≡ length body
+      → 0 < length body
+      → length body ≤ longest
+      → Serves (input ++ (head ++ body)) (output ++ frame (respond body))
+
+-- ---- The calls
+
+abbrev pub is_ours : Exchange → Bool
+is_ours call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+abbrev pub has_succeeded : Exchange → Bool
+has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
+
+-- After the complete frames, `tail` has been read. Of their responses, `waiting` hasn't been written.
+-- There was no other call, and none has failed.
+pub record State (tail waiting : List ℕ) (calls : List Exchange) : Type 0 where
+  pub input : List ℕ
+  pub output : List ℕ
+  pub serves : Serves input output
+  pub has_read : bytes_in 0 calls ≡ input ++ tail
+  pub has_written : bytes_out 1 calls ++ waiting ≡ output
+  pub only_ours : all_calls_are is_ours calls ≡ true
+  pub no_failure : all_calls_are has_succeeded calls ≡ true
+
+abbrev pub AllAnswered : List Exchange → Type 0
+AllAnswered calls = (tail : List ℕ) × State tail [] calls
+
+abbrev pub Answering : List Exchange → Type 0
+Answering calls = (waiting : List ℕ) × State [] waiting calls
+
+abbrev pub EndsWith : List Exchange → (Exchange → Type 0) → Type 0
+EndsWith calls Holds =
+    (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds last
+
+-- The last call failed, and until then all was well.
+abbrev pub HasFailed : List Exchange → Type 0
+HasFailed calls = EndsWith calls λ last.
+    (is_ours last ≡ true) × ((error : ℕ) × (last.result ≡ negsuc error))
+
+-- This holds after each call: the program reads on only when all responses are written.
+abbrev pub Serving : List Exchange → Type 0
+Serving calls = AllAnswered calls ⊎ (Answering calls ⊎ HasFailed calls)
+
+-- The last call was a read that found the end of the input.
+abbrev pub AtEnd : List Exchange → Type 0
+AtEnd calls = EndsWith calls λ last.
+    (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0)
+
+-- What follows the complete frames is no frame: its length is wrong, or the input ends inside it.
+abbrev pub IsBroken : (tail : List ℕ) → List Exchange → Type 0
+IsBroken tail calls =
+    ((length tail ≡ 4) × ((number_of tail ≡ 0) ⊎ (longest < number_of tail)))
+    ⊎ (AtEnd calls × ((0 < length tail) × ((length tail < 4)
+      ⊎ (length (take 4 tail) ≡ 4) × (length (drop 4 tail) < number_of (take 4 tail)))))
+
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls =
+    ((status ≡ 0) × (State [] [] calls × AtEnd calls))
+    ⊎ (((status ≡ 2) × ((tail : List ℕ) × (State tail [] calls × IsBroken tail calls)))
+    ⊎ ((status ≡ 1) × HasFailed calls))
+
+-- `bytes` have been read since `before`, and nothing else has happened.
+pub record Took (bytes : List ℕ) (before after : List Exchange) : Type 0 where
+  pub reads : bytes_in 0 after ≡ bytes_in 0 before ++ bytes
+  pub writes : bytes_out 1 after ≡ bytes_out 1 before
+  pub only_ours : all_calls_are is_ours after ≡ all_calls_are is_ours before
+  pub no_failure : all_calls_are has_succeeded after ≡ all_calls_are has_succeeded before

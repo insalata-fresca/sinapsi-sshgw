@@ -1,0 +1,119 @@
+-- The loops of the wrapper.
+from RattleGenerated.Prelude use ThisTarget
+mod Wrapper ⦃this_target : ThisTarget⦄ where
+
+from Rattle.commands.crate.needs use
+    fill-loop-filled-preserved-goal, fill-read-count-always-goal, fill-returns-then-count-eq0-goal, main-needs,
+    serve-write_all-requires-goal, write_all-loop-bytes-preserved-goal, write_all-write-written-always-goal
+from Rattle.commands.crate.proofs.Events use
+    answered_took, completed, nothing_yet, read_serves, took_both, was_read, was_written, write_serves
+from Rattle.commands.specs.Frames use State, Took, frame
+from Rattle.commands.specs.Checks use respond
+from Rattle.std.specs.Lemmas.Claims use only_own
+from RattleGenerated.Prelude use List, drop, [], inl, inr, length, take, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use drop_left, length-drop, length-take_of_le, take-add, take_left, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub fill-read-count-always {𝓁} : fill-read-count-always-goal {𝓁}
+fill-read-count-always known =
+    own_steps λ _. read_serves _ _ (answered_took known.requires.io known.loop-filled.invariant.0)
+
+taken : (old part : List ℕ) (filled count : ℕ)
+    → filled ≤ length old → take (filled + count) (take filled old ++ part) ≡ take filled old ++ take count part
+taken old part filled count within =
+    let front = take filled old in
+    cc (take-add filled count (front ++ part), take_left front part, drop_left front part,
+      length-take_of_le filled old within)
+
+-- The bytes in front of `part`, and `count` bytes of it.
+filled_more : (old new part : List ℕ) (filled count : ℕ)
+    → filled ≤ length old → new ≡ take filled old ++ part
+    → take filled old ++ take count part ≡ take (filled + count) new
+filled_more old new part filled count within is = rw is (sym (taken old part filled count within))
+
+pub fill-returns-then-count-eq0 {𝓁} : fill-returns-then-count-eq0-goal {𝓁}
+fill-returns-then-count-eq0 known =
+    elim (was_read _ _ known.read-count.result known.borrow.new known.read-count.ensures.io) [
+    | inl (count, is, took, at_end) ↦
+        let none : count ≡ 0 = cc in
+        let is_new : known.args.buffer.new ≡ take known.loop-filled.filled known.loop-filled.buffer ++ known.borrow.new =
+          known.end-buffer ∙ known.index.ensures.value.1
+          ∙ ap (take known.loop-filled.filled known.loop-filled.buffer ++◌) known.end-value in
+        let bytes : take known.loop-filled.filled known.loop-filled.buffer ++ take count known.borrow.new
+            ≡ take known.loop-filled.filled known.args.buffer.new =
+          filled_more known.loop-filled.buffer _ known.borrow.new known.loop-filled.filled count
+            known.loop-filled.invariant.1 is_new
+          ∙ ap (λ n. take n known.args.buffer.new) (omega only none) in
+        record {
+          plain = omega only (known.loop-filled.invariant.1, known.borrow-index.length, ap length known.end-buffer);
+          io = (subst (λ bytes. Took bytes known.io.old known.read-count.io) bytes
+              (took_both known.loop-filled.invariant.0 took),
+            λ _. at_end none);
+        }
+    | inr (_, is, _) ↦ absurd cc
+    ]
+
+pub fill-loop-filled-preserved {𝓁} : fill-loop-filled-preserved-goal {𝓁}
+fill-loop-filled-preserved known =
+    elim (was_read _ _ known.read-count.result known.borrow.new known.read-count.ensures.io) [
+    | inl (count, is, took, _) ↦
+        let counted : count ≡ known.in_ok-count.field-0 = cc in
+        let is_new : known.borrow-index.new ≡ take known.loop-filled.filled known.loop-filled.buffer ++ known.borrow.new =
+          known.index.ensures.value.1
+          ∙ ap (take known.loop-filled.filled known.loop-filled.buffer ++◌) known.end-value in
+        let bytes : take known.loop-filled.filled known.loop-filled.buffer ++ take count known.borrow.new
+            ≡ take known.filled.result known.borrow-index.new =
+          filled_more known.loop-filled.buffer _ known.borrow.new known.loop-filled.filled count
+            known.loop-filled.invariant.1 is_new
+          ∙ ap (λ n. take n known.borrow-index.new) (omega only (counted, known.filled.is)) in
+        (subst (λ bytes. Took bytes known.io.old known.read-count.io) bytes
+            (took_both known.loop-filled.invariant.0 took),
+          omega only (known.loop-filled.invariant.1, known.borrow-index.length, counted, known.filled.is,
+            known.read-count.ensures.plain.at_most count is,
+            ap length known.index.ensures.value.0
+              ∙ length-drop known.loop-filled.filled known.loop-filled.buffer))
+    | inr (_, is, _) ↦ absurd cc
+    ]
+
+pub write_all-write-written-always {𝓁} : write_all-write-written-always-goal {𝓁}
+write_all-write-written-always known = own_steps λ _. write_serves _ _ known.loop-bytes.invariant
+
+pub write_all-loop-bytes-preserved {𝓁} : write_all-loop-bytes-preserved-goal {𝓁}
+write_all-loop-bytes-preserved known =
+    elim (was_written _ _ known.write-written.result known.loop-bytes.bytes.now known.loop-bytes.invariant known.write-written.ensures.io) [
+    | inl (count, is, state) ↦
+        let same : drop count known.loop-bytes.bytes.now ≡ known.index-bytes.result.now = cc in
+        subst (λ bytes. State [] bytes known.write-written.io) same state
+    | inr (_, is, _) ↦ absurd cc
+    ]
+
+pub serve-write_all-requires {𝓁} : serve-write_all-requires-goal {𝓁}
+serve-write_all-requires known =
+    let head = known.borrow-fill.new in
+    let body = known.deref.result.now in
+    let whole : known.deref_mut.result.new ≡ body = cc in
+    let size : length body ≡ known.number_of-length.result =
+      ap length (sym whole) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before
+      ∙ known.vec!from_zero-body.ensures.len in
+    let first : Took head known.frames.io known.fill-got.io = subst (λ bytes. Took bytes known.frames.io known.fill-got.io)
+        (take_of_length-le head (omega only (known.ranges-returned-head.head-length, known.if-got-lt4.is)))
+        (rw known.in_ok-got.is at known.fill-got.ensures.io).0 in
+    let second : Took body known.fill-got.io known.fill.io = subst (λ bytes. Took bytes known.fill-got.io known.fill.io)
+        (take_of_length-le _ (omega only (ap length whole, size, known.if-fill-length.is)) ∙ whole)
+        (rw known.in_ok-fill.is at known.fill.ensures.io).0 in
+    let state : State [] (frame (respond body)) known.fill.io =
+      completed head body known.frames.invariant first second known.ranges-returned-head.head-length 
+        (cc only (size, known.number_of-length.ensures.value)) (omega only (size, known.if-length-eq0.is))
+        (omega only (size, known.if-length-gt262144.is)) in
+    record { plain = tt; io = subst (λ bytes. State [] bytes known.fill.io) cc state }
+
+pub main {𝓁} : main-needs {𝓁}
+main = record {
+  serve-requires = λ _. record { plain = tt; io = nothing_yet };
+  serve-always = λ _ _ serving. serving;
+  returns = λ known _ ends. rw (only_own ends) (elim known.match-serve.branch [
+    | inl way ↦ record { plain = tt; io = rw way.value-is (rw way.in-Ok.is at known.serve.ensures.io) }
+    | inr way ↦ record { plain = tt; io = inr (inr (way.value-is, rw way.in-Err.is at known.serve.ensures.io)) }
+  ]);
+}

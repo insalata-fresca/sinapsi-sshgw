@@ -1,0 +1,798 @@
+-- P4: a smaller table never allows more. Each step that succeeds with the smaller table does the same with the larger.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min, not,
+    refl, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.crate.proofs.Grammar use found_node, found_option, ok_apart, same_path_sound, same_sound
+from Rattle.commands.crate.proofs.Kept use all_at
+from Rattle.commands.crate.proofs.Refusals use paths_refuse, stage_refuses
+from Rattle.commands.specs.Bytes use all_of, first_index, has, is_dash, is_empty, is_url_byte, last_slash, listed, same
+from Rattle.commands.specs.Checks use
+    any_part, candidates, count_operands, entry, find_paths, found_with, judge, nothing_found, operand_word, recurses, settle,
+    slot_at, walk_refusal
+from Rattle.commands.specs.Promises use
+    In, Pairwise, SmallerArg, SmallerNode, SmallerOption, SmallerTable, Within, nothing, removed, smaller
+from Rattle.commands.specs.Reading use
+    arg_of, cluster, dir_listed, enter, finish, fits, is_url, long_option, looks_like_option, lower, name_of, option_part,
+    plain_word, scheme_end, start, step, steps, take_value, use_option, verb, walk_stage, was_seen, without_value
+from Rattle.commands.specs.Tables use
+    after_first, all, distinct_names, distinct_paths, find_node, find_option, good_node, good_table, is_none, same_path,
+    starts_with
+from Rattle.commands.types use
+    checks-Found as Found, reading-Argument as Argument, reading-Entry as Entry, reading-Part as Part,
+    reading-Path as Path, reading-Walk as Walk, table-Arg as Arg, table-Node as Node, table-Opt as Opt,
+    table-Table as Table
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Looking up
+
+listed_more : (w : List ℕ) (small large : List (List ℕ))
+    → Within ◌≡◌ small large → listed w small ≡ true → listed w large ≡ true
+listed_more _ _ _ nothing found = found
+listed_more w small _ (removed {large = large} x more) found =
+    grind_qf only (listed_more w small large more found)
+listed_more w _ _ (smaller {small = small} {large = large} {x = x} {y = y} is more) found =
+    go (listed_more w small large more) (same x w) refl
+  where
+    go : (listed w small ≡ true → listed w large ≡ true) → (test : Bool) → same x w ≡ test → listed w (y ∷ large) ≡ true
+    go _ true test = let test' : same y w ≡ true = ap (λ x. same x w) (sym is) ∙ test in grind_qf only test'
+    go later false test =
+        let rest : listed w large ≡ true = later (grind_qf only (found, test)) in or_true rest
+      where
+        or_true : listed w large ≡ true → listed w (y ∷ large) ≡ true
+        or_true rest = grind_qf only rest
+
+fits_more : (v : List ℕ) (small large : Arg) (stdin : Bool)
+    → SmallerArg small large → fits v small stdin ≡ true → fits v large stdin ≡ true
+unfolding fits is_url
+fits_more v small large stdin is fitting = go (scheme_end v 0) refl
+  where
+    go : (end : Option ℕ) → scheme_end v 0 ≡ end → fits v large stdin ≡ true
+    go None ends = grind_qf (is.kind, listed_more v small.words large.words is.words)
+    go (Some at) ends =
+        grind_qf (is.kind, listed_more v small.words large.words is.words,
+          listed_more (lower (take at v)) small.words large.words is.words)
+
+record LargerOption (name : List ℕ) (options : List Opt) (small : RefValue Opt) : Type 0 where
+  large : RefValue Opt
+  found : find_option name options ≡ Some large
+  is_smaller : SmallerOption small.now large.now
+
+option_more : (name : List ℕ) (small large : List Opt) (o : RefValue Opt)
+    → Within SmallerOption small large → distinct_names large ≡ true
+    → find_option name small ≡ Some o → LargerOption name large o
+option_more _ _ _ _ nothing _ found = absurd (cc only found)
+option_more name small _ o (removed {large = large} x more) distinct found =
+    let later = option_more name small large o more (grind_qf only distinct) found in
+    go later (same x.name name) refl
+  where
+    go : LargerOption name large o → (test : Bool) → same x.name name ≡ test → LargerOption name (x ∷ large) o
+    go later true test =
+        let twice : find_option x.name large ≡ Some later.large =
+          ap (λ name. find_option name large) (same_sound x.name name test) ∙ later.found in
+        absurd (grind_qf only (distinct, twice))
+    go later false test =
+        record { large = later.large; found = grind_qf only (test, later.found); is_smaller = later.is_smaller }
+option_more name _ _ o (smaller {small = small} {large = large} {x = x} {y = y} is more) distinct found =
+    go (option_more name small large o more (grind_qf only distinct)) (same x.name name) refl
+  where
+    go : (find_option name small ≡ Some o → LargerOption name large o)
+        → (test : Bool) → same x.name name ≡ test → LargerOption name (y ∷ large) o
+    go later test same_name =
+        let same_name' : same y.name name ≡ test = ap (λ (name' : List ℕ). same name' name) is.name ∙ same_name in
+        by_test later test same_name same_name'
+      where
+        by_test : (find_option name small ≡ Some o → LargerOption name large o)
+            → (test : Bool) → same x.name name ≡ test → same y.name name ≡ test → LargerOption name (y ∷ large) o
+        by_test _ true test test' =
+            let is_x : x ≡ o.now = grind_qf only (found, test) in
+            record {
+              large = record { now = y };
+              found = grind_qf only test';
+              is_smaller = subst (λ (x : Opt). SmallerOption x y) is_x is;
+            }
+        by_test later false test test' =
+            let rest = later (grind_qf only (found, test)) in
+            record { large = rest.large; found = grind_qf only (test', rest.found); is_smaller = rest.is_smaller }
+
+record LargerNode (path : List (List ℕ)) (nodes : List Node) (small : RefValue Node) : Type 0 where
+  large : RefValue Node
+  found : find_node path nodes ≡ Some large
+  is_smaller : SmallerNode small.now large.now
+
+node_more : (path : List (List ℕ)) (small large : List Node) (node : RefValue Node)
+    → Within SmallerNode small large → distinct_paths large ≡ true
+    → find_node path small ≡ Some node → LargerNode path large node
+node_more _ _ _ _ nothing _ found = absurd (cc only found)
+node_more path small _ node (removed {large = large} x more) distinct found =
+    go (node_more path small large node more (grind_qf only distinct) found) (same_path x.path path) refl
+  where
+    go : LargerNode path large node → (test : Bool) → same_path x.path path ≡ test → LargerNode path (x ∷ large) node
+    go later true test =
+        let twice : find_node x.path large ≡ Some later.large =
+          ap (λ path. find_node path large) (same_path_sound x.path path test) ∙ later.found in
+        absurd (grind_qf only (distinct, twice))
+    go later false test =
+        record { large = later.large; found = grind_qf only (test, later.found); is_smaller = later.is_smaller }
+node_more path _ _ node (smaller {small = small} {large = large} {x = x} {y = y} is more) distinct found =
+    go (node_more path small large node more (grind_qf only distinct)) (same_path x.path path) refl
+  where
+    by_test : (find_node path small ≡ Some node → LargerNode path large node)
+        → (test : Bool) → same_path x.path path ≡ test → same_path y.path path ≡ test → LargerNode path (y ∷ large) node
+    by_test _ true test test' =
+        let is_x : x ≡ node.now = grind_qf only (found, test) in
+        record {
+          large = record { now = y };
+          found = grind_qf only test';
+          is_smaller = subst (λ (x : Node). SmallerNode x y) is_x is;
+        }
+    by_test later false test test' =
+        let rest = later (grind_qf only (found, test)) in
+        record { large = rest.large; found = grind_qf only (test', rest.found); is_smaller = rest.is_smaller }
+
+    go : (find_node path small ≡ Some node → LargerNode path large node)
+        → (test : Bool) → same_path x.path path ≡ test → LargerNode path (y ∷ large) node
+    go later test same_one =
+        by_test later test same_one (ap (λ (path' : List (List ℕ)). same_path path' path) is.path ∙ same_one)
+
+-- ---- Two walks over the same words
+
+SameWait : (small large : Option (RefValue Arg)) → Type 0
+SameWait None None = ⊤
+SameWait None (Some _) = ⊥
+SameWait (Some _) None = ⊥
+SameWait (Some small) (Some large) = SmallerArg small.now large.now
+
+record SameArgument (small large : Argument) : Type 0 where
+  word : large.word ≡ small.word
+  start : large.start ≡ small.start
+  value : large.value ≡ small.value
+  arg : SameWait small.arg large.arg
+
+record Similar (small large : Walk) : Type 0 where
+  node : SmallerNode small.node.now large.node.now
+  names : distinct_names large.node.now.options ≡ true
+  ended : large.ended ≡ small.ended
+  operand_seen : large.operand_seen ≡ small.operand_seen
+  seen : large.seen ≡ small.seen
+  pending : SameWait small.pending large.pending
+  parts : large.parts ≡ small.parts
+  arguments : Pairwise SameArgument small.arguments large.arguments
+
+-- Where the smaller table reads on, so does the larger.
+record Carried (small : Walk) (large : Result Walk Entry) : Type 0 where
+  walk : Walk
+  is_ok : large ≡ Ok walk
+  similar : Similar small walk
+
+pairs_end : {A : Type 0} {R : A → A → Type 0} (small large : List A) (x y : A)
+    → Pairwise R small large → R x y → Pairwise R (small ++ [ x ]) (large ++ [ y ])
+pairs_end [] [] _ _ _ last = (last, tt)
+pairs_end [] (_ ∷ _) _ _ pairs _ = absurd pairs
+pairs_end (_ ∷ _) [] _ _ pairs _ = absurd pairs
+pairs_end (_ ∷ small) (_ ∷ large) x y (first, pairs) last = (first, pairs_end small large x y pairs last)
+
+abbrev with_option : Walk → ℕ → RefValue Opt → Walk
+with_option walk i o =
+    record walk { seen = walk.seen ++ [ name_of o ]; parts = walk.parts ++ [ option_part i o.now ] }
+
+used_is : (walk : Walk) (i : ℕ) (o : RefValue Opt) (after : Walk) → use_option walk i o ≡ Ok after
+    → (after ≡ with_option walk i o) × ((not (has o.now.flags 1) && was_seen o.now.name walk.seen) ≡ false)
+unfolding use_option
+used_is walk i o after e = go _ refl
+  where
+    go : (test : Bool) → (not (has o.now.flags 1) && was_seen o.now.name walk.seen) ≡ test
+        → (after ≡ with_option walk i o) × ((not (has o.now.flags 1) && was_seen o.now.name walk.seen) ≡ false)
+    go true test = absurd (grind_qf only (e, test))
+    go false test = (grind_qf only (e, test), test)
+
+use_carries : (small large : Walk) (i : ℕ) (o o' : RefValue Opt) (after : Walk)
+    → Similar small large → SmallerOption o.now o'.now
+    → use_option small i o ≡ Ok after → Carried after (use_option large i o')
+unfolding use_option
+use_carries small large i o o' after similar is e =
+    let (same_walk, unused) = used_is small i o after e in
+    let unused' : (not (has o'.now.flags 1) && was_seen o'.now.name large.seen) ≡ false =
+      (λ i. not (has (is.flags i) 1) && was_seen (is.name i) (similar.seen i)) ∙ unused in
+    record {
+      walk = with_option large i o';
+      is_ok = grind_qf only unused';
+      similar = subst (λ (small : Walk). Similar small (with_option large i o')) (sym same_walk) (record {
+        node = similar.node;
+        names = similar.names;
+        ended = similar.ended;
+        operand_seen = similar.operand_seen;
+        seen = λ i. similar.seen i ++ [ record { now = is.name i } ];
+        pending = similar.pending;
+        parts = λ j. similar.parts j ++ [ record { word = i; effect = is.effect j; node = 0; option = is.flags j } ];
+        arguments = similar.arguments;
+      });
+    }
+
+abbrev value_at : (i start : ℕ) → RefValue (List ℕ) → Option (RefValue Arg) → Argument
+value_at i start v arg = record { word = i; start = start; value = v; arg = arg }
+
+abbrev with_value : Walk → RefValue Arg → (i start : ℕ) → RefValue (List ℕ) → Walk
+with_value walk arg i start v =
+    record walk { pending = None; arguments = walk.arguments ++ [ value_at i start v (Some arg) ] }
+
+take_carries : (small large : Walk) (arg arg' : RefValue Arg) (i start : ℕ) (v : RefValue (List ℕ)) (after : Walk)
+    → Similar small large → SmallerArg arg.now arg'.now
+    → take_value small arg i start v ≡ Ok after → Carried after (take_value large arg' i start v)
+unfolding take_value SameWait
+take_carries small large arg arg' i start v after similar is e =
+    let fitting : fits v.now arg.now (has small.node.now.flags 8) ≡ true = grind_qf only e in
+    let same_walk : after ≡ with_value small arg i start v = grind_qf only (e, fitting) in
+    let fitting' : fits v.now arg'.now (has large.node.now.flags 8) ≡ true =
+      ap (λ flags. fits v.now arg'.now (has flags 8)) similar.node.flags ∙ fits_more v.now arg.now arg'.now _ is fitting in
+    record {
+      walk = with_value large arg' i start v;
+      is_ok = grind_qf only fitting';
+      similar = subst (λ (small : Walk). Similar small (with_value large arg' i start v)) (sym same_walk) (record {
+        node = similar.node;
+        names = similar.names;
+        ended = similar.ended;
+        operand_seen = similar.operand_seen;
+        seen = similar.seen;
+        pending = tt;
+        parts = similar.parts;
+        arguments = pairs_end small.arguments large.arguments _ _ similar.arguments
+            (record { word = refl; start = refl; value = refl; arg = is });
+      });
+    }
+
+similar_waits : {small large : Walk} (one other : Option (RefValue Arg))
+    → Similar small large → SameWait one other
+    → Similar (record small { pending = one }) (record large { pending = other })
+similar_waits one other similar waits = record {
+  node = similar.node;
+  names = similar.names;
+  ended = similar.ended;
+  operand_seen = similar.operand_seen;
+  seen = similar.seen;
+  pending = waits;
+  parts = similar.parts;
+  arguments = similar.arguments;
+}
+
+without_carries : (small large : Walk) (i : ℕ) (o o' : RefValue Opt) (after : Walk)
+    → Similar small large → SmallerOption o.now o'.now
+    → without_value small i o ≡ Ok after → Carried after (without_value large i o')
+unfolding without_value SameWait
+without_carries small large i o o' after similar is e =
+    go (eqb o.now.mode 0 || eqb o.now.mode 4) (eqb o.now.mode 1) refl refl
+  where
+    go : (none is_attached : Bool)
+        → (eqb o.now.mode 0 || eqb o.now.mode 4) ≡ none → eqb o.now.mode 1 ≡ is_attached
+        → Carried after (without_value large i o')
+    go true _ none _ =
+        record {
+          walk = large;
+          is_ok = grind_qf only (none, is.mode);
+          similar = subst (λ (small : Walk). Similar small large) (grind_qf only (e, none)) similar;
+        }
+    go false true none is_attached = absurd (grind_qf only (e, none, is_attached))
+    go false false none is_attached =
+        record {
+          walk = record large { pending = Some (arg_of o') };
+          is_ok = grind_qf only (none, is_attached, is.mode);
+          similar =
+              subst (λ (small : Walk). Similar small (record large { pending = Some (arg_of o') }))
+                (grind_qf only (e, none, is_attached))
+                (similar_waits (Some (arg_of o)) (Some (arg_of o')) similar is.arg);
+        }
+
+long_carries : (small large : Walk) (i : ℕ) (w : RefValue (List ℕ)) (after : Walk)
+    → Similar small large
+    → long_option small i w ≡ Ok after → Carried after (long_option large i w)
+unfolding long_option
+long_carries small large i w after similar e =
+    by_option (find_option (take (first_index 61 w.now 0) w.now) small.node.now.options) refl
+  where
+    by_rest : (o o' : RefValue Opt) (mid mid' : Walk)
+        → SmallerOption o.now o'.now → Similar mid mid'
+        → find_option (take (first_index 61 w.now 0) w.now) small.node.now.options ≡ Some o
+        → find_option (take (first_index 61 w.now 0) w.now) large.node.now.options ≡ Some o'
+        → use_option small i o ≡ Ok mid → use_option large i o' ≡ Ok mid'
+        → (attached : Bool) → ltb (first_index 61 w.now 0) (length w.now) ≡ attached
+        → Carried after (long_option large i w)
+    by_rest o o' mid mid' is alike found found' used used' true attached =
+        let next = first_index 61 w.now 0 + 1 in
+        let v : RefValue (List ℕ) = record { now = drop next w.now } in
+        let taken : take_value mid (arg_of o) i next v ≡ Ok after = grind_qf only (e, found, used, attached) in
+        let more = take_carries mid mid' (arg_of o) (arg_of o') i next v after alike is.arg taken in
+        record {
+          walk = more.walk;
+          is_ok = grind_qf only (found', used', attached, more.is_ok, is.mode, e, found, used);
+          similar = more.similar;
+        }
+    by_rest o o' mid mid' is alike found found' used used' false attached =
+        let valueless : without_value mid i o ≡ Ok after = grind_qf only (e, found, used, attached) in
+        let more = without_carries mid mid' i o o' after alike is valueless in
+        record {
+          walk = more.walk;
+          is_ok = grind_qf only (found', used', attached, more.is_ok);
+          similar = more.similar;
+        }
+
+    by_use : (o : RefValue Opt) → find_option (take (first_index 61 w.now 0) w.now) small.node.now.options ≡ Some o
+        → (used : Result Walk Entry) → use_option small i o ≡ used
+        → Carried after (long_option large i w)
+    by_use o found (Err _) used = absurd (grind_qf only (e, found, used))
+    by_use o found (Ok mid) used =
+        let there = option_more _ small.node.now.options large.node.now.options o similar.node.options similar.names found in
+        let first = use_carries small large i o there.large mid similar there.is_smaller used in
+        by_rest o there.large mid first.walk there.is_smaller first.similar found there.found used first.is_ok _ refl
+
+    by_option : (found : Option (RefValue Opt))
+        → find_option (take (first_index 61 w.now 0) w.now) small.node.now.options ≡ found
+        → Carried after (long_option large i w)
+    by_option None found = absurd (grind_qf only (e, found))
+    by_option (Some o) found = by_use o found (use_option small i o) refl
+
+cluster_carries : (letters : List ℕ) (small large : Walk) (i at : ℕ) (after : Walk)
+    → Similar small large
+    → cluster small i at letters ≡ Ok after → Carried after (cluster large i at letters)
+cluster_carries [] small large i at after similar e =
+    record { walk = large; is_ok = refl; similar = subst (λ (small : Walk). Similar small large) (cc only e) similar }
+cluster_carries (c ∷ rest) small large i at after similar e =
+    by_option (cluster_carries rest) (find_option [ 45, c ] small.node.now.options) refl
+  where
+    by_rest : ((small large : Walk) (i at : ℕ) (after : Walk) → Similar small large
+          → cluster small i at rest ≡ Ok after → Carried after (cluster large i at rest))
+        → (o o' : RefValue Opt) (mid mid' : Walk)
+        → SmallerOption o.now o'.now → Similar mid mid'
+        → find_option [ 45, c ] small.node.now.options ≡ Some o
+        → find_option [ 45, c ] large.node.now.options ≡ Some o'
+        → use_option small i o ≡ Ok mid → use_option large i o' ≡ Ok mid'
+        → (none ends : Bool) → eqb o.now.mode 0 ≡ none → is_empty rest ≡ ends
+        → Carried after (cluster large i at (c ∷ rest))
+    by_rest later o o' mid mid' is alike found found' used used' true _ none _ =
+        let more = later mid mid' i (at + 1) after alike (grind_qf only (e, found, used, none)) in
+        record {
+          walk = more.walk;
+          is_ok = grind_qf only (found', used', none, is.mode, more.is_ok);
+          similar = more.similar;
+        }
+    by_rest _ o o' mid mid' is alike found found' used used' false true none ends =
+        let more = without_carries mid mid' i o o' after alike is (grind_qf only (e, found, used, none, ends)) in
+        record {
+          walk = more.walk;
+          is_ok = grind_qf only (found', used', none, ends, is.mode, more.is_ok);
+          similar = more.similar;
+        }
+    by_rest _ o o' mid mid' is alike found found' used used' false false none ends =
+        let taken : take_value mid (arg_of o) i (at + 1) (record { now = rest }) ≡ Ok after =
+          grind_qf only (e, found, used, none, ends) in
+        let form : (eqb o.now.mode 2 || starts_with 61 rest) ≡ false = grind_qf only (e, found, used, none, ends) in
+        let more = take_carries mid mid' (arg_of o) (arg_of o') i (at + 1) (record { now = rest }) after alike is.arg taken in
+        record {
+          walk = more.walk;
+          is_ok = grind_qf only (found', used', none, ends, form, is.mode, more.is_ok);
+          similar = more.similar;
+        }
+
+    by_use : ((small large : Walk) (i at : ℕ) (after : Walk) → Similar small large
+          → cluster small i at rest ≡ Ok after → Carried after (cluster large i at rest))
+        → (o : RefValue Opt) → find_option [ 45, c ] small.node.now.options ≡ Some o
+        → (used : Result Walk Entry) → use_option small i o ≡ used
+        → Carried after (cluster large i at (c ∷ rest))
+    by_use _ o found (Err _) used = absurd (grind_qf only (e, found, used))
+    by_use later o found (Ok mid) used =
+        let there = option_more _ small.node.now.options large.node.now.options o similar.node.options similar.names found in
+        let first = use_carries small large i o there.large mid similar there.is_smaller used in
+        by_rest later o there.large mid first.walk there.is_smaller first.similar found there.found used first.is_ok
+          (eqb o.now.mode 0) (is_empty rest) refl refl
+
+    by_option : ((small large : Walk) (i at : ℕ) (after : Walk) → Similar small large
+          → cluster small i at rest ≡ Ok after → Carried after (cluster large i at rest))
+        → (found : Option (RefValue Opt)) → find_option [ 45, c ] small.node.now.options ≡ found
+        → Carried after (cluster large i at (c ∷ rest))
+    by_option _ None found = absurd (grind_qf only (e, found))
+    by_option later (Some o) found = by_use later o found (use_option small i o) refl
+
+mod _ (nodes nodes' : List Node) (is_within : Within SmallerNode nodes nodes') (paths : distinct_paths nodes' ≡ true)
+    (goods : all good_node nodes' ≡ true) where
+  names_at : (node : Node) → In node nodes' → distinct_names node.options ≡ true
+  unfolding good_node
+  names_at node there =
+      let good : good_node node ≡ true = all_at good_node nodes' goods node there in grind_qf only good
+
+  plain_carries : (small large : Walk) (i : ℕ) (w : RefValue (List ℕ)) (after : Walk)
+      → Similar small large
+      → plain_word nodes small i w ≡ Ok after → Carried after (plain_word nodes' large i w)
+  unfolding plain_word SameWait
+  plain_carries small large i w after similar e = by_kind (eqb small.node.now.kind 1) refl
+    where
+      by_node : eqb small.node.now.kind 1 ≡ true
+          → (found : Option (RefValue Node)) → find_node (small.node.now.path ++ [ w.now ]) nodes ≡ found
+          → Carried after (plain_word nodes' large i w)
+      by_node group None found = absurd (grind_qf only (e, group, found))
+      by_node group (Some node) found =
+          let there = node_more _ nodes nodes' node is_within paths found in
+          let found' : find_node (large.node.now.path ++ [ w.now ]) nodes' ≡ Some there.large =
+            ap (λ path. find_node (path ++ [ w.now ]) nodes') similar.node.path ∙ there.found in
+          let same_walk : enter small i node ≡ after = grind_qf only (e, group, found) in
+          record {
+            walk = enter large i there.large;
+            is_ok = grind_qf only (group, found', similar.node.kind);
+            similar = subst (λ (small : Walk). Similar small (enter large i there.large)) same_walk (record {
+              node = there.is_smaller;
+              names = names_at there.large.now (found_node _ nodes' there.large there.found).0;
+              ended = similar.ended;
+              operand_seen = similar.operand_seen;
+              seen = refl;
+              pending = similar.pending;
+              parts = λ j. similar.parts j
+                  ++ [ record { word = i; effect = there.is_smaller.effect j; node = there.is_smaller.flags j; option = 0 } ];
+              arguments = similar.arguments;
+            });
+          }
+
+      by_kind : (test : Bool) → eqb small.node.now.kind 1 ≡ test → Carried after (plain_word nodes' large i w)
+      by_kind true group = by_node group (find_node (small.node.now.path ++ [ w.now ]) nodes) refl
+      by_kind false leaf =
+          let operand = value_at i 0 w None in
+          record {
+            walk = record large { operand_seen = true; arguments = large.arguments ++ [ operand ] };
+            is_ok = grind_qf only (leaf, similar.node.kind);
+            similar =
+                subst (λ (small : Walk). Similar small (record large { operand_seen = true; arguments = large.arguments ++ [ operand ] }))
+                  (let it : record small { operand_seen = true; arguments = small.arguments ++ [ operand ] } ≡ after =
+                    grind_qf only (e, leaf) in it)
+                  (record {
+                    node = similar.node;
+                    names = similar.names;
+                    ended = similar.ended;
+                    operand_seen = refl;
+                    seen = similar.seen;
+                    pending = similar.pending;
+                    parts = similar.parts;
+                    arguments = pairs_end small.arguments large.arguments operand operand similar.arguments
+                        (record { word = refl; start = refl; value = refl; arg = tt });
+                  });
+          }
+
+  step_carries : (small large : Walk) (i : ℕ) (w : RefValue (List ℕ)) (after : Walk)
+      → Similar small large
+      → step nodes small i w ≡ Ok after → Carried after (step nodes' large i w)
+  unfolding step SameWait
+  step_carries small large i w after similar e = by_wait small.pending large.pending refl refl similar.pending
+    where
+      flags : large.node.now.flags ≡ small.node.now.flags
+      flags = similar.node.flags
+
+      by_style : small.pending ≡ None → large.pending ≡ None
+          → (small.ended || not (looks_like_option w.now)) ≡ false
+          → (small.operand_seen && not (has small.node.now.flags 2)) ≡ false
+          → (dashes is_long : Bool)
+          → same w.now [ 45, 45 ] ≡ dashes
+          → (starts_with 45 (after_first w.now) || has small.node.now.flags 4) ≡ is_long
+          → Carried after (step nodes' large i w)
+      by_style idle idle' is_option early true _ is_dashes _ =
+          let allowed : (eqb small.node.now.kind 1 || not (has small.node.now.flags 1)) ≡ false =
+            grind_qf only (e, idle, is_option, early, is_dashes) in
+          let same_walk : record small { ended = true } ≡ after =
+            grind_qf only (e, idle, is_option, early, is_dashes, allowed) in
+          record {
+            walk = record large { ended = true };
+            is_ok =
+                grind_qf only (idle', is_option, early, is_dashes, allowed, similar.ended, similar.operand_seen,
+                  similar.node.flags, similar.node.kind);
+            similar = subst (λ (small : Walk). Similar small (record large { ended = true })) same_walk (record {
+              node = similar.node;
+              names = similar.names;
+              ended = refl;
+              operand_seen = similar.operand_seen;
+              seen = similar.seen;
+              pending = similar.pending;
+              parts = similar.parts;
+              arguments = similar.arguments;
+            });
+          }
+      by_style idle idle' is_option early false true is_dashes is_long =
+          let more = long_carries small large i w after similar
+            (grind_qf only (e, idle, is_option, early, is_dashes, is_long)) in
+          record {
+            walk = more.walk;
+            is_ok =
+                grind_qf only (idle', is_option, early, is_dashes, is_long, similar.ended, similar.operand_seen,
+                  similar.node.flags, more.is_ok);
+            similar = more.similar;
+          }
+      by_style idle idle' is_option early false false is_dashes is_long =
+          let more = cluster_carries (after_first w.now) small large i 1 after similar
+            (grind_qf only (e, idle, is_option, early, is_dashes, is_long)) in
+          record {
+            walk = more.walk;
+            is_ok =
+                grind_qf only (idle', is_option, early, is_dashes, is_long, similar.ended, similar.operand_seen,
+                  similar.node.flags, more.is_ok);
+            similar = more.similar;
+          }
+
+      by_word : small.pending ≡ None → large.pending ≡ None
+          → (plain late : Bool)
+          → (small.ended || not (looks_like_option w.now)) ≡ plain
+          → (small.operand_seen && not (has small.node.now.flags 2)) ≡ late
+          → Carried after (step nodes' large i w)
+      by_word idle idle' true _ is_plain _ =
+          let more = plain_carries small large i w after similar (grind_qf only (e, idle, is_plain)) in
+          record {
+            walk = more.walk;
+            is_ok = grind_qf only (idle', is_plain, similar.ended, more.is_ok);
+            similar = more.similar;
+          }
+      by_word idle _ false true is_plain is_late = absurd (grind_qf only (e, idle, is_plain, is_late))
+      by_word idle idle' false false is_plain is_late =
+          by_style idle idle' is_plain is_late (same w.now [ 45, 45 ])
+            (starts_with 45 (after_first w.now) || has small.node.now.flags 4) refl refl
+
+      by_wait : (one other : Option (RefValue Arg)) → small.pending ≡ one → large.pending ≡ other
+          → SameWait one other → Carried after (step nodes' large i w)
+      by_wait None (Some _) _ _ waits = absurd waits
+      by_wait (Some _) None _ _ waits = absurd waits
+      by_wait None None idle idle' _ =
+          by_word idle idle' (small.ended || not (looks_like_option w.now))
+            (small.operand_seen && not (has small.node.now.flags 2)) refl refl
+      by_wait (Some arg) (Some arg') waiting waiting' is =
+          let form : looks_like_option w.now ≡ false = grind_qf only (e, waiting) in
+          let more = take_carries small large arg arg' i 0 w after similar is (grind_qf only (e, waiting, form)) in
+          record { walk = more.walk; is_ok = grind_qf only (waiting', form, more.is_ok); similar = more.similar }
+
+  steps_carry : (words : List (List ℕ)) (small large : Walk) (i : ℕ) (after : Walk)
+      → Similar small large
+      → steps nodes small i words ≡ Ok after → Carried after (steps nodes' large i words)
+  steps_carry [] small large i after similar e =
+      record { walk = large; is_ok = refl; similar = subst (λ (small : Walk). Similar small large) (cc only e) similar }
+  steps_carry (w ∷ rest) small large i after similar e =
+      go (λ small large. steps_carry rest small large (i + 1) after) (step nodes small i (record { now = w })) refl
+    where
+      go : ((small large : Walk) → Similar small large → steps nodes small (i + 1) rest ≡ Ok after
+            → Carried after (steps nodes' large (i + 1) rest))
+          → (stepped : Result Walk Entry) → step nodes small i (record { now = w }) ≡ stepped
+          → Carried after (steps nodes' large i (w ∷ rest))
+      go _ (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go later (Ok mid) stepped =
+          let first = step_carries small large i (record { now = w }) mid similar stepped in
+          let more = later mid first.walk first.similar (grind_qf only (e, stepped)) in
+          record { walk = more.walk; is_ok = grind_qf only (first.is_ok, more.is_ok); similar = more.similar }
+
+finish_carries : (n : ℕ) (small large after : Walk)
+    → Similar small large → finish n small ≡ Ok after → Carried after (finish n large)
+unfolding finish SameWait
+finish_carries n small large after similar e = go small.pending large.pending refl refl similar.pending
+  where
+    go : (one other : Option (RefValue Arg)) → small.pending ≡ one → large.pending ≡ other
+        → SameWait one other → Carried after (finish n large)
+    go None (Some _) _ _ waits = absurd waits
+    go (Some _) None _ _ waits = absurd waits
+    go (Some _) (Some _) waiting _ _ = absurd (grind_qf only (e, waiting))
+    go None None idle idle' _ =
+        let leaf : eqb small.node.now.kind 1 ≡ false = grind_qf only (e, idle) in
+        record {
+          walk = large;
+          is_ok = grind_qf only (idle', leaf, similar.node.kind);
+          similar = subst (λ (small : Walk). Similar small large) (grind_qf only (e, idle, leaf)) similar;
+        }
+
+verb_more : (dirs dirs' : List (List ℕ)) (w name : RefValue (List ℕ))
+    → Within ◌≡◌ dirs dirs' → verb dirs w ≡ Some name → verb dirs' w ≡ Some name
+unfolding verb
+verb_more dirs dirs' w name is e = go (last_slash w.now 0 None) refl
+  where
+    go : (at : Option ℕ) → last_slash w.now 0 None ≡ at → verb dirs' w ≡ Some name
+    go None slash = grind_qf only (e, slash)
+    go (Some at) slash =
+        grind_qf (listed_more [ 47 ] dirs dirs' is, listed_more (take at w.now) dirs dirs' is)
+
+stage_carries : (table table' : Table) (stage : List (List ℕ)) (after : Walk)
+    → SmallerTable table table' → good_table table' ≡ true
+    → walk_stage table stage ≡ Ok after → Carried after (walk_stage table' stage)
+unfolding walk_stage good_table SameWait
+stage_carries table table' [] after is good e = ok_apart e
+stage_carries table table' (w ∷ rest) after is good e = by_verb (verb table.dirs (record { now = w })) refl
+  where
+    goods : all good_node table'.nodes ≡ true
+    goods = grind_qf only good
+
+    paths : distinct_paths table'.nodes ≡ true
+    paths = grind_qf only good
+
+    by_steps : (name : RefValue (List ℕ)) (node : RefValue Node)
+        → verb table.dirs (record { now = w }) ≡ Some name → find_node [ name.now ] table.nodes ≡ Some node
+        → (stepped : Result Walk Entry) → steps table.nodes (start node) 1 rest ≡ stepped
+        → Carried after (walk_stage table' (w ∷ rest))
+    by_steps name node is_verb found (Err _) stepped = absurd (grind_qf only (e, is_verb, found, stepped))
+    by_steps name node is_verb found (Ok walk) stepped =
+        let is_verb' = verb_more table.dirs table'.dirs (record { now = w }) name is.dirs is_verb in
+        let there = node_more _ table.nodes table'.nodes node is.nodes paths found in
+        let similar : Similar (start node) (start there.large) = record {
+          node = there.is_smaller;
+          names =
+              names_at table.nodes table'.nodes is.nodes paths goods there.large.now
+                (found_node _ table'.nodes there.large there.found).0;
+          ended = refl;
+          operand_seen = refl;
+          seen = refl;
+          pending = tt;
+          parts = λ j.
+              [ record { word = 0; effect = there.is_smaller.effect j; node = there.is_smaller.flags j; option = 0 } ];
+          arguments = tt;
+        } in
+        let all_words = steps_carry table.nodes table'.nodes is.nodes paths goods rest (start node) (start there.large) 1 walk
+          similar stepped in
+        let last = finish_carries (length (w ∷ rest)) walk all_words.walk after all_words.similar
+          (grind_qf only (e, is_verb, found, stepped)) in
+        record {
+          walk = last.walk;
+          is_ok = grind_qf only (is_verb', there.found, all_words.is_ok, last.is_ok);
+          similar = last.similar;
+        }
+
+    by_node : (name : RefValue (List ℕ)) → verb table.dirs (record { now = w }) ≡ Some name
+        → (found : Option (RefValue Node)) → find_node [ name.now ] table.nodes ≡ found
+        → Carried after (walk_stage table' (w ∷ rest))
+    by_node name is_verb None found = absurd (grind_qf only (e, is_verb, found))
+    by_node name is_verb (Some node) found =
+        by_steps name node is_verb found (steps table.nodes (start node) 1 rest) refl
+
+    by_verb : (name : Option (RefValue (List ℕ))) → verb table.dirs (record { now = w }) ≡ name
+        → Carried after (walk_stage table' (w ∷ rest))
+    by_verb None is_verb = absurd (grind_qf only (e, is_verb))
+    by_verb (Some name) is_verb = by_node name is_verb (find_node [ name.now ] table.nodes) refl
+
+-- ---- The same operands, candidates and checks
+
+pair_at : (small large : List Arg) (n : ℕ) (arg : Arg)
+    → Pairwise SmallerArg small large → get_elem? small n ≡ Some arg
+    → (length large ≡ length small) × ((arg' : Arg) × ((get_elem? large n ≡ Some arg') × SmallerArg arg arg'))
+pair_at small large n arg pairs there = (same_length small large pairs, go small large n pairs there)
+  where
+    same_length : (small large : List Arg) → Pairwise SmallerArg small large → length large ≡ length small
+    same_length [] [] _ = refl
+    same_length [] (_ ∷ _) pairs = absurd pairs
+    same_length (_ ∷ _) [] pairs = absurd pairs
+    same_length (_ ∷ small) (_ ∷ large) (_, pairs) = ap suc (same_length small large pairs)
+
+    go : (small large : List Arg) (n : ℕ) → Pairwise SmallerArg small large → get_elem? small n ≡ Some arg
+        → (arg' : Arg) × ((get_elem? large n ≡ Some arg') × SmallerArg arg arg')
+    go [] _ _ _ there = absurd (cc only there)
+    go (_ ∷ _) [] _ pairs _ = absurd pairs
+    go (x ∷ _) (y ∷ _) zero (first, _) there =
+        (y, (refl, subst (λ (x : Arg). SmallerArg x y) (cc only there) first))
+    go (_ ∷ small) (_ ∷ large) (suc n) (_, pairs) there = go small large n pairs there
+
+slot_more : (small large : List Arg) (x : ℕ) (arg : RefValue Arg)
+    → Pairwise SmallerArg small large → slot_at small x ≡ Some arg
+    → (arg' : RefValue Arg) × ((slot_at large x ≡ Some arg') × SmallerArg arg.now arg'.now)
+slot_more small large x arg pairs slot = go _ refl
+  where
+    go : (found : Option Arg) → get_elem? small (min x (length small - 1)) ≡ found
+        → (arg' : RefValue Arg) × ((slot_at large x ≡ Some arg') × SmallerArg arg.now arg'.now)
+    go None found = absurd (grind_qf only (slot, found))
+    go (Some other) found =
+        let same_arg : other ≡ arg.now = grind_qf only (slot, found) in
+        let (size, (arg', (there, is))) = pair_at small large _ other pairs found in
+        let there' : get_elem? large (min x (length large - 1)) ≡ Some arg' =
+          ap (λ n. get_elem? large (min x (n - 1))) size ∙ there in
+        (record { now = arg' }, (grind_qf only there', subst (λ (arg : Arg). SmallerArg arg arg') same_arg is))
+
+same_found : (walked : Bool) (found : Found) (a a' : Argument) (arg arg' : Arg)
+    → SameArgument a a' → SmallerArg arg arg'
+    → found_with walked found a' arg' ≡ found_with walked found a arg
+unfolding candidates
+same_found walked found a a' arg arg' same_a is = λ i.
+    found_with walked found (value_at (same_a.word i) (same_a.start i) (same_a.value i) None)
+      (record { kind = is.kind i; flags = is.flags i; seps = is.seps i; words = [] })
+
+settle_same : (leaf leaf' : Node) (walked : Bool) (small large : List Argument) (found : Found) (x : ℕ) (after : Found)
+    → SmallerNode leaf leaf' → Pairwise SameArgument small large
+    → settle leaf walked found x small ≡ Ok after → settle leaf' walked found x large ≡ Ok after
+unfolding SameWait
+settle_same _ _ _ [] [] _ _ _ _ _ e = e
+settle_same _ _ _ [] (_ ∷ _) _ _ _ _ pairs _ = absurd pairs
+settle_same _ _ _ (_ ∷ _) [] _ _ _ _ pairs _ = absurd pairs
+settle_same leaf leaf' walked (a ∷ small) (a' ∷ large) found x after is (first, pairs) e =
+    go (λ found x. settle_same leaf leaf' walked small large found x after is pairs) a.arg a'.arg refl refl first.arg
+  where
+    by_slot : ((found : Found) (x : ℕ) → settle leaf walked found x small ≡ Ok after → settle leaf' walked found x large ≡ Ok after)
+        → a.arg ≡ None → a'.arg ≡ None
+        → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+        → settle leaf' walked found x (a' ∷ large) ≡ Ok after
+    by_slot _ none _ None slot = absurd (grind_qf only (e, none, slot))
+    by_slot later none none' (Some arg) slot =
+        let (arg', (slot', smaller_arg)) = slot_more leaf.slots leaf'.slots x arg is.slots slot in
+        let fitting : fits a.value.now arg.now (has leaf.flags 8) ≡ true = grind_qf only (e, none, slot) in
+        let fitting' : fits a'.value.now arg'.now (has leaf'.flags 8) ≡ true =
+          (λ i. fits (first.value i).now arg'.now (has (is.flags i) 8))
+          ∙ fits_more a.value.now arg.now arg'.now _ smaller_arg fitting in
+        let same_one = same_found walked found a a' arg.now arg'.now first smaller_arg in
+        let rest : settle leaf' walked (found_with walked found a arg.now) (x + 1) large ≡ Ok after =
+          later (found_with walked found a arg.now) (x + 1) (grind_qf only (e, none, slot, fitting)) in
+        let rest' : settle leaf' walked (found_with walked found a' arg'.now) (x + 1) large ≡ Ok after =
+          ap (λ (found : Found). settle leaf' walked found (x + 1) large) same_one ∙ rest in
+        grind_qf only (none', slot', fitting', rest')
+
+    go : ((found : Found) (x : ℕ) → settle leaf walked found x small ≡ Ok after → settle leaf' walked found x large ≡ Ok after)
+        → (one other : Option (RefValue Arg)) → a.arg ≡ one → a'.arg ≡ other → SameWait one other
+        → settle leaf' walked found x (a' ∷ large) ≡ Ok after
+    go _ None (Some _) _ _ waits = absurd waits
+    go _ (Some _) None _ _ waits = absurd waits
+    go later (Some arg) (Some arg') has_arg has_arg' smaller_arg =
+        let same_one = same_found walked found a a' arg.now arg'.now first smaller_arg in
+        let rest : settle leaf' walked (found_with walked found a arg.now) x large ≡ Ok after =
+          later (found_with walked found a arg.now) x (grind_qf only (e, has_arg)) in
+        let rest' : settle leaf' walked (found_with walked found a' arg'.now) x large ≡ Ok after =
+          ap (λ (found : Found). settle leaf' walked found x large) same_one ∙ rest in
+        grind_qf only (has_arg', rest')
+    go later None None none none' _ = by_slot later none none' (slot_at leaf.slots x) refl
+
+same_count : (small large : List Argument) → Pairwise SameArgument small large → count_operands large ≡ count_operands small
+unfolding SameWait
+same_count [] [] _ = refl
+same_count [] (_ ∷ _) pairs = absurd pairs
+same_count (_ ∷ _) [] pairs = absurd pairs
+same_count (a ∷ small) (a' ∷ large) (first, pairs) = go a.arg a'.arg refl refl first.arg (same_count small large pairs)
+  where
+    go : (one other : Option (RefValue Arg)) → a.arg ≡ one → a'.arg ≡ other → SameWait one other
+        → count_operands large ≡ count_operands small
+        → count_operands (a' ∷ large) ≡ count_operands (a ∷ small)
+    go None (Some _) _ _ waits _ = absurd waits
+    go (Some _) None _ _ waits _ = absurd waits
+    go (Some _) (Some _) is is' _ rest = grind_qf only (is, is', rest)
+    go None None is is' _ rest = grind_qf only (is, is', rest)
+
+paths_same : (small large : Walk) (found : Found)
+    → Similar small large → find_paths small ≡ Ok found → find_paths large ≡ Ok found
+unfolding find_paths
+paths_same small large found similar e = go _ refl
+  where
+    go : (settled : Result Found Entry)
+        → settle small.node.now (recurses small.parts) nothing_found (cond (any_part 0 32 small.parts) 1 0) small.arguments
+          ≡ settled
+        → find_paths large ≡ Ok found
+    go (Err _) settled = absurd (grind_qf only (e, settled))
+    go (Ok other) settled =
+        let settled' : settle large.node.now (recurses large.parts) nothing_found (cond (any_part 0 32 large.parts) 1 0) large.arguments
+            ≡ Ok other =
+          (λ i. settle large.node.now (recurses (similar.parts i)) nothing_found (cond (any_part 0 32 (similar.parts i)) 1 0) large.arguments)
+          ∙ settle_same small.node.now large.node.now _ small.arguments large.arguments nothing_found _ other similar.node
+            similar.arguments settled in
+        let min : large.node.now.min ≡ small.node.now.min = similar.node.min in
+        let max : large.node.now.max ≡ small.node.now.max = similar.node.max in
+        let shift : cond {A = ℕ} (any_part 0 32 large.parts) 1 0 ≡ cond (any_part 0 32 small.parts) 1 0 =
+          ap (λ parts. cond (any_part 0 32 parts) 1 0) similar.parts in
+        let count = same_count small.arguments large.arguments similar.arguments in
+        grind_qf only (e, settled, settled', min, max, shift, count)
+
+same_judge : (pos : ℕ) (small large : Walk) (found : Found)
+    → Similar small large → judge pos large found ≡ judge pos small found
+unfolding judge walk_refusal
+same_judge pos small large found similar = λ i.
+    judge pos (record small { parts = similar.parts i; node = record { now = record small.node.now { flags = similar.node.flags i } } }) found
+
+-- An entry with the smaller table that isn't `UNKNOWN` is the entry with the larger one.
+pub smaller_allows_less : (small large : Table) (pos : ℕ) (stage : List (List ℕ))
+    → SmallerTable small large → good_table large ≡ true
+    → (entry small pos stage).class ≢ 4
+    → entry large pos stage ≡ entry small pos stage
+unfolding entry
+smaller_allows_less small large pos stage is good known = by_walk (walk_stage small stage) refl
+  where
+    by_walk : (walked : Result Walk Entry) → walk_stage small stage ≡ walked → entry large pos stage ≡ entry small pos stage
+    by_walk (Err other) walked =
+        let refused : (entry small pos stage).class ≡ 4 = grind_qf only (walked, (stage_refuses small stage other walked).0) in
+        absurd (known refused)
+    by_walk (Ok walk) walked = by_paths (find_paths walk) refl
+      where
+        by_paths : (found : Result Found Entry) → find_paths walk ≡ found → entry large pos stage ≡ entry small pos stage
+        by_paths (Err other) found =
+            let refused : (entry small pos stage).class ≡ 4 = grind_qf only (walked, found, (paths_refuse walk other found).0) in
+            absurd (known refused)
+        by_paths (Ok found) paths =
+            let more = stage_carries small large stage walk is good walked in
+            let paths' = paths_same walk more.walk found more.similar paths in
+            grind_qf only (walked, paths, more.is_ok, paths', same_judge pos walk more.walk found more.similar)

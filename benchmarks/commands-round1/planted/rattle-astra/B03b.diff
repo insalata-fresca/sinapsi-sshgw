@@ -1,0 +1,20 @@
+--- a/pkg/src/main.rt
++++ b/pkg/src/main.rt
+@@ -688,6 +688,7 @@
+     let mut out = vec![0];
+     put(&mut out, stages.len());
+     let mut piped = false;
++    let mut pos = 0usize;
+     for stage in stages {
+         if let Err((code, detail, word)) = walk(&mut out, dirs, nodes, stage, piped) {
+             out.push(if code < 17 { 4 } else { 3 });
+@@ -696,7 +697,8 @@
+             put(&mut out, word);
+             put(&mut out, 0);
+         }
+-        piped = true;
++        pos = pos.saturating_add(1);
++        piped = pos > 1;
+     }
+     out
+ }

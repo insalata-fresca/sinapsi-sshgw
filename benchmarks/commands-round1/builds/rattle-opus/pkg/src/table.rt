@@ -1,0 +1,497 @@
+//! The table of a question (section 3), and when it is too large or bad.
+
+use crate::bytes::{
+    all_name_bytes, all_path_word_bytes, all_visible, has, is_alnum, listed, same,
+};
+use crate::wire::Question;
+
+// Kinds of a node
+pub const LEAF: u8 = 0;
+pub const GROUP: u8 = 1;
+
+// Modes of an option
+pub const NONE: u8 = 0;
+pub const ATTACHED: u8 = 1;
+pub const SEPARATE: u8 = 2;
+pub const OPTIONAL: u8 = 4;
+
+// Kinds of an argument
+pub const PATH: u8 = 1;
+pub const NUMBER: u8 = 2;
+pub const WORD: u8 = 3;
+pub const HOST: u8 = 4;
+pub const URL: u8 = 5;
+pub const TEXT: u8 = 6;
+
+// Flags of an argument, a node and an option
+pub const TARGET: u8 = 1;
+
+pub const DASHDASH: u8 = 1;
+pub const INTERLEAVE: u8 = 2;
+pub const WORD_STYLE: u8 = 4;
+pub const STDIN: u8 = 8;
+pub const NODE_SENDS: u8 = 16;
+pub const NODE_RECURSES: u8 = 32;
+pub const NEEDS_SELECTOR: u8 = 64;
+pub const PIPE_STDIN: u8 = 128;
+
+pub const REPEATABLE: u8 = 1;
+pub const SENDS: u8 = 2;
+pub const RECURSES: u8 = 4;
+pub const FOLLOWS: u8 = 8;
+pub const SELECTOR: u8 = 16;
+pub const FILLS_FIRST: u8 = 32;
+
+#[derive(Drop)]
+pub struct Arg {
+    pub kind: u8,
+    pub flags: u8,
+    pub seps: Vec<u8>,
+    pub words: Vec<Vec<u8>>,
+}
+
+#[derive(Drop)]
+pub struct Opt {
+    pub name: Vec<u8>,
+    pub mode: u8,
+    pub effect: u8,
+    pub flags: u8,
+    /// `wire::no_arg()` when the mode is `NONE`.
+    pub arg: Arg,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub path: Vec<Vec<u8>>,
+    pub kind: u8,
+    pub effect: u8,
+    pub flags: u8,
+    pub min: usize,
+    pub max: usize,
+    pub slots: Vec<Arg>,
+    pub options: Vec<Opt>,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    pub dirs: Vec<Vec<u8>>,
+    pub nodes: Vec<Node>,
+}
+
+// ---- Limits (section 7.4)
+
+/// Each string has at most `size` bytes.
+fn each_within(size: usize, strings: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.each_within size strings.now }
+{
+    for s in strings {
+        if s.len() > size {
+            return false;
+        }
+    }
+    true
+}
+
+fn arg_within(arg: &Arg) -> bool
+    ensures { result ≡ specs.arg_within arg.now }
+{
+    arg.seps.len() <= 4 && arg.words.len() <= 64 && each_within(64, &arg.words)
+}
+
+fn slots_within(slots: &[Arg]) -> bool
+    ensures { result ≡ specs.all specs.arg_within slots.now }
+{
+    for arg in slots {
+        if !arg_within(arg) {
+            return false;
+        }
+    }
+    true
+}
+
+fn options_within(options: &[Opt]) -> bool
+    ensures { result ≡ specs.all specs.option_within options.now }
+{
+    for o in options {
+        if o.name.len() > 64 || !arg_within(&o.arg) {
+            return false;
+        }
+    }
+    true
+}
+
+fn node_within(node: &Node) -> bool
+    ensures { result ≡ specs.node_within node.now }
+{
+    node.path.len() <= 4
+        && each_within(64, &node.path)
+        && node.slots.len() <= 4
+        && slots_within(&node.slots)
+        && node.options.len() <= 128
+        && options_within(&node.options)
+}
+
+fn nodes_within(nodes: &[Node]) -> bool
+    ensures { result ≡ specs.all specs.node_within nodes.now }
+{
+    for node in nodes {
+        if !node_within(node) {
+            return false;
+        }
+    }
+    true
+}
+
+/// What is left of a budget after `count` of it, if that is enough.
+fn spend(budget: usize, count: usize) -> Option<usize>
+    ensures { result ≡ cond (leb count budget) (Some (budget - count)) None }
+{
+    if count <= budget { Some(budget - count) } else { None }
+}
+
+fn options_fit(nodes: &[Node], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum (λ node. length node.options) nodes.now) budget }
+{
+    for node in nodes {
+        match spend(budget, node.options.len()) {
+            Some(left) => budget = left,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn spend_slots(slots: &[Arg], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.words_of_slots slots.now) }
+{
+    for arg in slots {
+        budget = spend(budget, arg.words.len())?;
+    }
+    Some(budget)
+}
+
+fn spend_options(options: &[Opt], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.words_of_options options.now) }
+{
+    for o in options {
+        budget = spend(budget, o.arg.words.len())?;
+    }
+    Some(budget)
+}
+
+fn words_fit(nodes: &[Node], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum specs.words_of nodes.now) budget }
+{
+    for node in nodes {
+        let Some(left) = spend_slots(&node.slots, budget) else { return false };
+        let Some(left) = spend_options(&node.options, left) else { return false };
+        budget = left;
+    }
+    true
+}
+
+fn stages_fit(stages: &[Vec<Vec<u8>>], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum length stages.now) budget }
+{
+    for stage in stages {
+        match spend(budget, stage.len()) {
+            Some(left) => budget = left,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn spend_bytes(stage: &[Vec<u8>], mut budget: usize) -> Option<usize>
+    ensures { result ≡ specs.spend budget (specs.sum length stage.now) }
+{
+    for w in stage {
+        budget = spend(budget, w.len())?;
+    }
+    Some(budget)
+}
+
+fn bytes_fit(stages: &[Vec<Vec<u8>>], mut budget: usize) -> bool
+    ensures { result ≡ leb (specs.sum (specs.sum length) stages.now) budget }
+{
+    for stage in stages {
+        match spend_bytes(stage, budget) {
+            Some(left) => budget = left,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn stage_words_within(stages: &[Vec<Vec<u8>>]) -> bool
+    ensures { result ≡ specs.all (specs.each_within 4096) stages.now }
+{
+    for stage in stages {
+        if !each_within(4096, stage) {
+            return false;
+        }
+    }
+    true
+}
+
+/// No limit is exceeded.
+pub fn within(question: &Question) -> bool
+    ensures { result ≡ specs.within question.now }
+{
+    let table = &question.table;
+    let stages = &question.stages;
+    table.dirs.len() <= 8
+        && each_within(256, &table.dirs)
+        && table.nodes.len() <= 512
+        && nodes_within(&table.nodes)
+        && options_fit(&table.nodes, 4096)
+        && words_fit(&table.nodes, 2048)
+        && stages.len() <= 16
+        && stages_fit(stages, 512)
+        && stage_words_within(stages)
+        && bytes_fit(stages, 24576)
+}
+
+// ---- Bad tables (section 3.2)
+
+/// A part of a directory between two `/`.
+fn good_part(part: &[u8]) -> bool
+    ensures { result ≡ specs.good_part part.now }
+{
+    part.len() > 0 && !same(part, &[b'.']) && !same(part, &[b'.', b'.'])
+}
+
+pub fn starts_with(c: u8, bytes: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with c bytes.now }
+{
+    bytes.len() > 0 && bytes[0] == c
+}
+
+pub fn after_first(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_first bytes.now }
+{
+    match bytes.split_first() {
+        Some((_, rest)) => rest,
+        None => bytes,
+    }
+}
+
+fn good_parts(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.good_parts [] bytes.now }
+{
+    let mut part = Vec::new();
+    for &c in bytes {
+        if c == b'/' {
+            if !good_part(&part) {
+                return false;
+            }
+            part = Vec::new();
+        } else {
+            part.push(c);
+        }
+    }
+    good_part(&part)
+}
+
+fn good_dir(dir: &[u8]) -> bool
+    ensures { result ≡ specs.good_dir dir.now }
+{
+    all_visible(dir)
+        && (same(dir, &[b'/']) || starts_with(b'/', dir) && good_parts(after_first(dir)))
+}
+
+fn good_dirs(dirs: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.good_dir dirs.now }
+{
+    for dir in dirs {
+        if !good_dir(dir) {
+            return false;
+        }
+    }
+    true
+}
+
+fn good_path(path: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.good_path_word path.now }
+{
+    for w in path {
+        if w.len() == 0 || starts_with(b'-', w) || !all_path_word_bytes(w) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 1 to 62 bytes of `A-Z a-z 0-9 . _ -`
+fn good_letters(name: &[u8]) -> bool
+    ensures { result ≡ specs.good_letters name.now }
+{
+    1 <= name.len() && name.len() <= 62 && all_name_bytes(name)
+}
+
+fn starts_alnum(name: &[u8]) -> bool
+    ensures { result ≡ specs.starts_alnum name.now }
+{
+    name.len() > 0 && is_alnum(name[0])
+}
+
+fn good_name(word_style: bool, full: &[u8]) -> bool
+    ensures { result ≡ specs.good_name word_style full.now }
+{
+    let Some((&dash, name)) = full.split_first() else { return false };
+    if dash != b'-' {
+        return false;
+    }
+    if starts_with(b'-', name) {
+        let letters = after_first(name);
+        return good_letters(letters) && !starts_with(b'-', letters);
+    }
+    starts_alnum(name) && (name.len() == 1 || word_style && good_letters(name))
+}
+
+fn good_arg(arg: &Arg) -> bool
+    ensures { result ≡ specs.good_arg arg.now }
+{
+    (!has(arg.flags, TARGET) || arg.kind == PATH)
+        && (arg.words.len() == 0 || arg.kind == WORD || arg.kind == URL)
+        && !listed(&[], &arg.words)
+}
+
+fn good_slots(slots: &[Arg]) -> bool
+    ensures { result ≡ specs.all specs.good_arg slots.now }
+{
+    for arg in slots {
+        if !good_arg(arg) {
+            return false;
+        }
+    }
+    true
+}
+
+fn good_options(word_style: bool, options: &[Opt]) -> bool
+    ensures { result ≡ specs.all (specs.good_option word_style) options.now }
+{
+    for o in options {
+        if !good_name(word_style, &o.name) || !good_arg(&o.arg) {
+            return false;
+        }
+    }
+    true
+}
+
+fn fills_first(options: &[Opt]) -> bool
+    ensures { result ≡ specs.fills_first options.now }
+{
+    for o in options {
+        if has(o.flags, FILLS_FIRST) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Rules 5 and 6.
+fn good_counts(node: &Node) -> bool
+    ensures { result ≡ specs.good_counts node.now }
+{
+    let slots = node.slots.len();
+    if node.kind == LEAF {
+        node.min <= node.max
+            && node.max <= 512
+            && (if slots == 0 { node.max == 0 } else { node.max != 0 })
+            && (2 <= slots || !fills_first(&node.options))
+    } else {
+        node.min == 0 && node.max == 0 && slots == 0 && !fills_first(&node.options)
+    }
+}
+
+fn same_path(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.same_path a.now b.now }
+{
+    let mut right = b;
+    for x in a {
+        let Some((y, more)) = right.split_first() else { return false };
+        if !same(x, y) {
+            return false;
+        }
+        right = more;
+    }
+    right.len() == 0
+}
+
+/// The node with this path.
+pub fn find_node<'a>(nodes: &'a [Node], path: &[Vec<u8>]) -> Option<&'a Node>
+    ensures { result ≡ specs.find_node path.now nodes.now }
+{
+    for node in nodes {
+        if same_path(&node.path, path) {
+            return Some(node);
+        }
+    }
+    None
+}
+
+/// The option with this name.
+pub fn find_option<'a>(options: &'a [Opt], name: &[u8]) -> Option<&'a Opt>
+    ensures { result ≡ specs.find_option name.now options.now }
+{
+    for o in options {
+        if same(&o.name, name) {
+            return Some(o);
+        }
+    }
+    None
+}
+
+fn distinct_paths(nodes: &[Node]) -> bool
+    ensures { result ≡ specs.distinct_paths nodes.now }
+{
+    let mut rest = nodes;
+    while let Some((node, more)) = rest.split_first() {
+        if find_node(more, &node.path).is_some() {
+            return false;
+        }
+        rest = more;
+    }
+    true
+}
+
+fn distinct_names(options: &[Opt]) -> bool
+    ensures { result ≡ specs.distinct_names options.now }
+{
+    let mut rest = options;
+    while let Some((o, more)) = rest.split_first() {
+        if find_option(more, &o.name).is_some() {
+            return false;
+        }
+        rest = more;
+    }
+    true
+}
+
+fn good_node(node: &Node) -> bool
+    ensures { result ≡ specs.good_node node.now }
+{
+    good_path(&node.path)
+        && good_counts(node)
+        && good_slots(&node.slots)
+        && good_options(has(node.flags, WORD_STYLE), &node.options)
+        && distinct_names(&node.options)
+}
+
+fn good_nodes(nodes: &[Node]) -> bool
+    ensures { result ≡ specs.all specs.good_node nodes.now }
+{
+    for node in nodes {
+        if !good_node(node) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn good_table(table: &Table) -> bool
+    ensures { result ≡ specs.good_table table.now }
+{
+    good_dirs(&table.dirs) && good_nodes(&table.nodes) && distinct_paths(&table.nodes)
+}

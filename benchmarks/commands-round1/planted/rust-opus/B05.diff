@@ -1,0 +1,11 @@
+--- a/src/reading.rs
++++ b/src/reading.rs
+@@ -161,7 +161,7 @@
+         unknown: Stop,
+     ) -> Result<&'a Opt<'a>, Stop> {
+         let option = node.options.iter().find(|option| option.name == name).ok_or(unknown)?;
+-        let is_used = || self.options.iter().any(|&(_, used)| std::ptr::eq(used, option));
++        let is_used = || self.options.iter().any(|&(word, used)| word != i && std::ptr::eq(used, option));
+         if !option.has(opt_flag::REPEATABLE) && is_used() {
+             return Err(Code::RepeatedOption.at(i));
+         }

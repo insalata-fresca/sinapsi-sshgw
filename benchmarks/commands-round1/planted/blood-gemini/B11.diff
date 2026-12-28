@@ -1,0 +1,16 @@
+--- a/core/src/eval.blood
++++ b/core/src/eval.blood
+@@ -268,10 +268,11 @@
+     let verb_name: [u8] = match last_slash {
+         .None => w0,
+         .Some(sl) => {
+-            let ok = if sl == 0 {
++            let end: u64 = if sl > 0 && w0[sl - 1] == 0x2F { sl - 1 } else { sl }
++            let ok = if end == 0 {
+                 verb_dir_matches(body, table, w0[0..0], true)
+             } else {
+-                verb_dir_matches(body, table, w0[0..sl], false)
++                verb_dir_matches(body, table, w0[0..end], false)
+             }
+             if !ok { return make_unknown(CODE_VERB_DIRECTORY, 0, 0) }
+             w0[sl + 1..w0.len]

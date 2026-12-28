@@ -1,0 +1,29 @@
+--- a/core/table.blood
++++ b/core/table.blood
+@@ -61,7 +61,7 @@
+             if i == start { return false }
+             if v[start] == '.' && (i == start + 1 || (i == start + 2 && v[start + 1] == '.')) { return false }
+             start = i + 1
+-        } else if v[i] < '!' || v[i] > '~' { return false }
++        } else if v[i] < ' ' || v[i] > '~' { return false }
+     }
+     true
+ }
+@@ -81,7 +81,7 @@
+     for p in n.path {
+         if p.lo == p.hi || d[p.lo] == 45 { return false }
+         for b in d[p.lo..p.hi] {
+-            if b < '!' || b > '~' || b == '/' || b == '=' { return false }
++            if b < ' ' || b > '~' || b == '/' || b == '=' { return false }
+         }
+     }
+     if n.low > n.high || n.high > 512 || n.slots.is_empty() != (n.high == 0) { return false }
+@@ -137,7 +137,7 @@
+     let split = v.len()
+     for i in 0..v.len() {
+         let b = v[i]
+-        if b < '!' || b > '~' || (b >= '[' && b <= ']') || b == '{' || b == '}' { return false }
++        if b < ' ' || b > '~' || (b >= '[' && b <= ']') || b == '{' || b == '}' { return false }
+         if split == v.len() && b == ':' && i + 2 < v.len() && v[i + 1] == '/' && v[i + 2] == '/' {
+             split = i
+         }

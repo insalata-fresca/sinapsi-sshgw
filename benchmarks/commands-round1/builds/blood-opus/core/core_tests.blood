@@ -1,0 +1,212 @@
+/// Unit tests of the rules, and the promises over a finite model: one table and every stage of up
+/// to four words from a small alphabet. The comparison with a second implementation is in tests/.
+namespace core
+
+priv fn text(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// `"a b"` as a list of words, `""` as the empty list. `~` is the empty word.
+priv fn words(s: str) -> Vec<Vec<u8>> {
+    if s.len() == 0 { return [] }
+    [if w == "~" { [] } else { text(w) } for w in s.split(" ")]
+}
+
+priv fn an_arg(kind: Kind, seps: str, list: str) -> Arg {
+    Arg { kind, target: false, seps: text(seps), words: words(list) }
+}
+
+priv fn an_option(name: str, mode: Mode, effect: u8, flags: u8, move arg: Arg) -> Opt {
+    Opt { name: text(name), mode, effect, flags, arg }
+}
+
+priv fn flag_option(name: str, effect: u8, flags: u8) -> Opt {
+    an_option(name, .NoValue, effect, flags, an_arg(.Word, "", ""))
+}
+
+priv fn a_leaf(path: str, effect: u8, flags: u8, max: u64, move slots: Vec<Arg>, move options: Vec<Opt>) -> Node {
+    Node { path: words(path), group: false, effect, flags, min: 0, max, slots, options }
+}
+
+/// Every flag, kind of node and mode is used by some stage of the model.
+priv fn model() -> Table {
+    let find = a_leaf("f", 0, DASHDASH | INTERLEAVE | STDIN | PIPE_STDIN, 2, [
+        an_arg(.Text, "@", "")
+        Arg { target: true, ..an_arg(.Path, "", "") }
+    ], [
+        flag_option("-r", 0, OPTION_RECURSES | REPEATABLE)
+        flag_option("-L", 0, OPTION_RECURSES | FOLLOWS)
+        flag_option("-w", 2, OPTION_SENDS)
+        flag_option("-x", 3, 0)
+        an_option("-e", .Either, 1, FILLS_FIRST, an_arg(.Path, "@", ""))
+    ])
+    let group = Node { group: true, ..a_leaf("t", 0, 0, 0, [], [flag_option("-q", 0, 0)]) }
+    let show = a_leaf("t f", 1, NEEDS_SELECTOR | NODE_SENDS, 1, [an_arg(.Word, "", "a@b -")], [
+        flag_option("-r", 0, SELECTOR)
+        an_option("-e", .Optional, 0, REPEATABLE, an_arg(.Word, "", "a@b r"))
+    ])
+    Table { verb_dirs: words("/ /b"), nodes: [find, group, show] }
+}
+
+/// Calls `each` with every stage of the model.
+priv fn every_stage(each: (Vec<Vec<u8>>) -> ()) {
+    let verbs = words("f t /f /b/f /b/t")
+    let alphabet = words("~ - -- a a@b @ f -r -rr -L -w -x -e -ea@b -re -q")
+    for verb in verbs {
+        each([verb.clone()])
+        for a in alphabet {
+            each([verb.clone(), a.clone()])
+            for b in alphabet {
+                each([verb.clone(), a.clone(), b.clone()])
+                for c in alphabet { each([verb.clone(), a.clone(), b.clone(), c.clone()]) }
+            }
+        }
+    }
+}
+
+priv fn same(a: Entry, b: Entry) -> bool {
+    let left = std.bytes.Bytes.new()
+    let right = std.bytes.Bytes.new()
+    encode_entry(mut left, a)
+    encode_entry(mut right, b)
+    left.view_of().eq(right.view_of())
+}
+
+/// How often a word of the stage spells `letter` as an option of the model.
+priv fn spells(stage: Vec<Vec<u8>>, letter: u8) -> bool {
+    for w in stage {
+        if w == b"--" { return false }
+        if w.len() >= 2 && w[0] == '-' && w[1] != 'e' {
+            for c in w { if c == letter { return true } }
+        }
+    }
+    false
+}
+
+test "the model is a good table" { assert !is_bad(model()) }
+
+test "P2, P5, P6: effects, sending and walks over the model" {
+    let table = model()
+    let possible: u64 = 0
+    let walked: u64 = 0
+    every_stage { stage =>
+        for pos in 0u64..2 {
+            let entry = judge(table, stage, pos)
+            if entry.class < FORBIDDEN {
+                possible += 1
+                let first = stage[0]
+                let finds = first[first.len() - 1] == 'f'
+                assert !spells(stage, 'x')
+                assert finds || pos == 0
+                assert !spells(stage, 'w') || (pos == 0 && entry.class == 2)
+                if finds && (spells(stage, 'r') || spells(stage, 'L')) {
+                    let marked: u64 = 0
+                    for path in entry.paths { if path.recursive { marked += 1 } }
+                    if marked > 0 { walked += 1 }
+                    assert if marked == 0 { pos == 1 } else { !spells(stage, 'L') }
+                } else {
+                    for path in entry.paths { assert !path.recursive }
+                }
+            }
+        }
+    }
+    assert possible > 1000
+    assert walked > 100
+}
+
+/// `T'` allows nothing that `T` does not, for one `T'` and every stage of the model.
+priv fn allows_no_more(smaller: Table) -> bool {
+    let table = model()
+    let held = !is_bad(smaller)
+    every_stage { stage =>
+        for pos in 0u64..2 {
+            let entry = judge(smaller, stage, pos)
+            if entry.class != UNKNOWN && !same(entry, judge(table, stage, pos)) { held = false }
+        }
+    }
+    held
+}
+
+test "P4: without any one node, option, string or directory" {
+    let table = model()
+    for n in 0..table.nodes.len() {
+        let without = model()
+        let _ = try without.nodes.remove(n)
+        assert allows_no_more(without)
+        for k in 0..table.nodes[n].options.len() {
+            let fewer = model()
+            let _ = try fewer.nodes[n].options.remove(k)
+            assert allows_no_more(fewer)
+        }
+    }
+    for d in 0..table.verb_dirs.len() {
+        let without = model()
+        let _ = try without.verb_dirs.remove(d)
+        assert allows_no_more(without)
+    }
+    let without = model()
+    without.nodes[2].slots[0].words.clear()
+    without.nodes[2].options[1].arg.words.clear()
+    assert allows_no_more(without)
+}
+
+test "3.1: what fits each kind" {
+    let any = an_arg(.Text, "", "")
+    assert fits(b"", any, false) && fits(b"-", any, false)
+    let path = an_arg(.Path, "", "")
+    assert !fits(b"", path, true) && fits(b"-", path, true) && !fits(b"-", path, false) && fits(b"--", path, false)
+    let number = an_arg(.Number, "", "")
+    for good in words("0 +1 -1 123456789012345678 -123456789012345678") { assert fits(good, number, false) }
+    for bad in words("~ + - +-1 1- 1a 1234567890123456789 +1234567890123456789") { assert !fits(bad, number, false) }
+    let host = an_arg(.Host, "", "")
+    for good in words("h 0 :: h.invalid:80 a_b-") { assert fits(good, host, false) }
+    for bad in words("~ .h -h _h h/1 h@i") { assert !fits(bad, host, false) }
+    let url = an_arg(.Url, "", "https a+b")
+    for good in words("https://h HTTPS://h https://:// A+b://x") { assert fits(good, url, false) }
+    for bad in words("~ https:// http://h ://h https:/h https://{ https://} https://[ https://] https://\\ xhttps://h") {
+        assert !fits(bad, url, false)
+    }
+    assert !fits(b"https://h i", url, false) && !fits(b"https://h\x7F", url, false)
+}
+
+test "3.2: directories, path words and option names" {
+    for good in words("/ /a /a/b /... /.a /a.") { assert is_verb_dir(good) }
+    for bad in words("~ a // /a/ /a//b //a /. /.. /a/../b") { assert !is_verb_dir(bad) }
+    assert !is_verb_dir(b"/a b") && !is_verb_dir(b"/\x7F")
+    for good in words("a a- ~~ .") { assert is_path_word(good) }
+    for bad in words("~ - -a a/b a=b") { assert !is_path_word(bad) }
+    for good in words("-a -Z -0 --a --.a --_- --a-b") { assert is_option_name(good, false) && is_option_name(good, true) }
+    for bad in words("~ - -- --- ---a -_ -. --a= --a/b a ab") { assert !is_option_name(bad, false) && !is_option_name(bad, true) }
+    for styled in words("-ab -a-b -0.") { assert is_option_name(styled, true) && !is_option_name(styled, false) }
+}
+
+test "P7: any bytes give one known status, twice the same" {
+    verify.property(.{ seed: 90210, trials: 3000 }) { mut t =>
+        let body = t.bytes(80)
+        if t.pick(8) > 0 { body = [b % 7 for b in body] }
+        body.push(1)
+        body.reverse()
+        let first = answer(body)
+        first.view_of().eq(answer(body).view_of()) && first.view_of()[0] <= BAD_TABLE && (first.len() == 1) == (first.view_of()[0] != OK)
+    }
+}
+
+test "the contract of judge refuses a wrong entry" {
+    let stage = words("f a@b c")
+    let good = Entry { class: 0, code: 0, detail: 0, word: NO_WORD, paths: [Path { word: 1, offset: 0, recursive: true }, Path { word: 1, offset: 2, recursive: false }, Path { word: 2, offset: 0, recursive: false }] }
+    assert is_well_formed(good, stage)
+    assert !is_well_formed(Entry { code: 1, ..good.clone() }, stage)
+    assert !is_well_formed(Entry { word: 1, ..good.clone() }, stage)
+    assert !is_well_formed(Entry { class: UNKNOWN, code: 1, ..good.clone() }, stage)
+    for wrong in [Path { word: 2, offset: 0, recursive: false }, Path { word: 2, offset: 1, recursive: false }, Path { word: 3, offset: 0, recursive: false }] {
+        let bad = good.clone()
+        bad.paths.push(wrong)
+        assert !is_well_formed(bad, stage)
+    }
+    let swapped = good.clone()
+    swapped.paths = [good.paths[1], good.paths[0]]
+    assert !is_well_formed(swapped, stage)
+    let stopped = Entry { class: FORBIDDEN, code: NO_TARGET, detail: 0, word: NO_WORD, paths: [] }
+    assert is_well_formed(stopped, stage)
+    assert !is_well_formed(Entry { class: UNKNOWN, ..stopped.clone() }, stage)
+    assert !is_well_formed(Entry { code: CANDIDATE_LIMIT, ..stopped.clone() }, stage)
+    assert !is_well_formed(Entry { code: 0, ..stopped.clone() }, stage)
+}

@@ -1,0 +1,42 @@
+namespace core
+
+test "zero stages encode an empty list" {
+    let d: Vec<u8> = [1, 0, 0, 0, 0, 0, 0]
+    let a = answer(d.view_of())
+    assert a.len() == 3
+    for b in a.view_of() { assert b == 0 }
+}
+
+test "every opcode short form" {
+    for i in 0..256 {
+        let d: Vec<u8> = [i.to_u8()]
+        let a = answer(d.view_of())
+        assert a.len() == 1
+        if i == 1 {
+            assert a.view_of()[0] == 1
+        } else {
+            assert a.view_of()[0] == 2
+        }
+    }
+}
+
+test "arbitrary bytes give stable answers" {
+    verify.property(seed: 712331, trials: 1024) { mut tape =>
+        let d = tape.vec<u8>(256) { mut t => t.draw<u8>() }
+        let a = answer(d.view_of())
+        let b = answer(d.view_of())
+        same(a.view_of(), b.view_of())
+    }
+}
+
+test "arbitrary opcode one payloads have a bounded response" {
+    verify.property(seed: 8726101, trials: 2048) { mut tape =>
+        let payload = tape.vec<u8>(512) { mut t => t.draw<u8>() }
+        let d = std.bytes.Bytes.new()
+        d.push_byte(1)
+        d.push_bytes(payload.view_of())
+        let a = answer(d.view_of())
+        let code = a.view_of()[0]
+        (code == 0 && a.len() >= 3) || ((code == 1 || code == 3 || code == 4) && a.len() == 1)
+    }
+}

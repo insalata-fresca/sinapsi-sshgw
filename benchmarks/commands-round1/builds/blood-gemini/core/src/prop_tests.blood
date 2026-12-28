@@ -1,0 +1,926 @@
+namespace core;
+
+// =========================================================================
+// Generators for random valid tables, stages, and arbitrary/mutated frames
+// =========================================================================
+
+priv fn gen_ident(mut t: std.Tape, prefix: str) -> str {
+    let k = t.pick(8)
+    "${prefix}${k}"
+}
+
+priv fn gen_arg_def(mut t: std.Tape, allow_target: bool) -> ArgDef {
+    let kind: u8 = (t.pick(6) + 1).to_u8()
+    let flags: u8 = if kind == ARG_PATH && allow_target && t.bool() { AF_TARGET } else { 0 }
+    let seps_choice = t.pick(4)
+    let seps: str = match seps_choice {
+        0 => "",
+        1 => "@",
+        2 => "=",
+        _ => "@=",
+    }
+    let words: Vec<str> = if kind == ARG_WORD {
+        let n = t.pick(4)
+        let ws: Vec<str> = []
+        for i in 0..n { ws.push("w$i") }
+        ws
+    } else if kind == ARG_URL {
+        if t.bool() { ["http", "https"] } else { ["ftp"] }
+    } else {
+        []
+    }
+    arg_def(kind, flags, seps, words)
+}
+
+priv fn gen_opt_name(mut t: std.Tape, word_style: bool, idx: u64) -> str {
+    let kind = t.pick(3)
+    if kind == 0 && idx < 10 {
+        let ch = (0x61 + idx).to_u8()
+        let b = std.bytes.Bytes.with_capacity(2)
+        b.push_byte(0x2D)
+        b.push_byte(ch)
+        try { b.to_str()? } catch { std.Malformed { .. } => "-a" }
+    } else if word_style && kind == 1 {
+        "-wopt$idx"
+    } else {
+        "--opt-$idx"
+    }
+}
+
+priv fn gen_node_def(mut t: std.Tape, path: Vec<str>, is_group: bool) -> NodeDef {
+    let kind: u8 = if is_group { NODE_GROUP } else { NODE_LEAF }
+    let effect: u8 = t.pick(4).to_u8()
+    let flags: u8 = (t.pick(256)).to_u8()
+    let word_style = has_flag(flags, NF_WORD_STYLE)
+
+    let slots: Vec<ArgDef> = []
+    let min: u16 = 0
+    let max: u16 = 0
+    if !is_group {
+        let n_slots = t.pick(4)
+        for _ in 0..n_slots {
+            slots.push(gen_arg_def(mut t, true))
+        }
+        if n_slots > 0 {
+            max = (t.pick(5) + 1).to_u16()
+            min = t.pick(max.to_u64() + 1).to_u16()
+        }
+    }
+
+    let n_opts = t.pick(6)
+    let options: Vec<OptDef> = []
+    for oi in 0..n_opts {
+        let name = gen_opt_name(mut t, word_style, oi)
+        let mode: u8 = t.pick(5).to_u8()
+        let oeff: u8 = t.pick(4).to_u8()
+        let raw_of: u8 = t.pick(64).to_u8()
+        // FILLS_FIRST only valid on LEAF with >= 2 slots
+        let oflags: u8 = if is_group || slots.len() < 2 {
+            raw_of & (0x3F ^ OF_FILLS_FIRST)
+        } else {
+            raw_of
+        }
+        if mode == MODE_NONE {
+            options.push(opt_none(name, oeff, oflags))
+        } else {
+            let ad = gen_arg_def(mut t, true)
+            options.push(opt_arg(name, mode, move ad, oeff, oflags))
+        }
+    }
+
+    NodeDef {
+        path: strs_bytes(path),
+        kind,
+        effect,
+        flags,
+        min,
+        max,
+        slots,
+        options,
+    }
+}
+
+priv fn gen_table(mut t: std.Tape) -> TableDef {
+    let vd_kind = t.pick(4)
+    let verb_dirs: Vec<Vec<u8>> = match vd_kind {
+        0 => [],
+        1 => strs_bytes(["/"]),
+        2 => strs_bytes(["/bin", "/usr/bin"]),
+        _ => strs_bytes(["/", "/demo/bin"]),
+    }
+
+    let nodes: Vec<NodeDef> = []
+    // Root leaf v0
+    nodes.push(gen_node_def(mut t, ["v0"], false))
+    // Optional second root leaf v1
+    if t.bool() {
+        nodes.push(gen_node_def(mut t, ["v1"], false))
+    }
+    // Root group g0 with 1..2 subcommands
+    nodes.push(gen_node_def(mut t, ["g0"], true))
+    nodes.push(gen_node_def(mut t, ["g0", "s0"], false))
+    if t.bool() {
+        nodes.push(gen_node_def(mut t, ["g0", "s1"], true))
+        nodes.push(gen_node_def(mut t, ["g0", "s1", "leaf"], false))
+    }
+    TableDef { verb_dirs, nodes }
+}
+
+priv fn gen_val_for_arg(mut t: std.Tape, kind: u8) -> str {
+    let pick = t.pick(6)
+    if pick == 5 {
+        // Adversarial / edge value
+        match t.pick(5) {
+            0 => "",
+            1 => "-",
+            2 => "--",
+            3 => "-5",
+            _ => "a@b=c",
+        }
+    } else {
+        match kind {
+            1 => match t.pick(4) {
+                0 => "/p/a",
+                1 => "f@x=y",
+                2 => "-",
+                _ => "dir/sub",
+            },
+            2 => match t.pick(4) {
+                0 => "42",
+                1 => "-7",
+                2 => "+123",
+                _ => "notnum",
+            },
+            3 => match t.pick(4) {
+                0 => "w0",
+                1 => "w1",
+                2 => "w2",
+                _ => "nope",
+            },
+            4 => match t.pick(4) {
+                0 => "h.invalid",
+                1 => "::1",
+                2 => ".bad",
+                _ => "host_1:80",
+            },
+            5 => match t.pick(4) {
+                0 => "https://h/a",
+                1 => "HTTP://h/b",
+                2 => "ftp://x",
+                _ => "https://",
+            },
+            _ => match t.pick(4) {
+                0 => "txt",
+                1 => "k=@/p",
+                2 => "",
+                _ => "@a=b",
+            },
+        }
+    }
+}
+
+priv fn gen_stage_for_table(mut t: std.Tape, tbl: TableDef) -> Vec<Vec<u8>> {
+    let words: Vec<Vec<u8>> = []
+    // Pick a verb (or unknown verb)
+    let v_pick = t.pick(5)
+    let verb_str: str = match v_pick {
+        0 => "v0",
+        1 => "v1",
+        2 => "g0",
+        3 => if tbl.verb_dirs.len() > 0 {
+            let vd = try { std.bytes.to_str(tbl.verb_dirs[0].view_of())? } catch { std.Malformed { .. } => "/bin" }
+            if vd == "/" { "/v0" } else { "$vd/v0" }
+        } else {
+            "v0"
+        },
+        _ => "unknown_cmd",
+    }
+    words.push(str_bytes(verb_str))
+
+    // Add 0..6 extra words drawing from table options, subcommands, clusters, dashdash, operands
+    let extra = t.pick(7)
+    for _ in 0..extra {
+        let wkind = t.pick(9)
+        let w: str = match wkind {
+            0 => "s0",
+            1 => "s1",
+            2 => "leaf",
+            3 => "--",
+            4 => "-",
+            5 => {
+                // Pick an option from some node in the table
+                let ni = t.pick(tbl.nodes.len())
+                let nd = tbl.nodes[ni]
+                if nd.options.len() > 0 {
+                    let oi = t.pick(nd.options.len())
+                    let nm = try { std.bytes.to_str(nd.options[oi].name.view_of())? } catch { std.Malformed { .. } => "-a" }
+                    let form = t.pick(4)
+                    if form == 0 {
+                        nm
+                    } else if form == 1 {
+                        let v = gen_val_for_arg(mut t, (t.pick(6) + 1).to_u8())
+                        "$nm=$v"
+                    } else if form == 2 && nm.len() == 2 {
+                        let v = gen_val_for_arg(mut t, (t.pick(6) + 1).to_u8())
+                        "$nm$v"
+                    } else {
+                        nm
+                    }
+                } else {
+                    "-a"
+                }
+            },
+            6 => {
+                // Cluster of 2 short flags
+                let c1 = (0x61 + t.pick(4)).to_u8()
+                let c2 = (0x61 + t.pick(4)).to_u8()
+                let b = std.bytes.Bytes.with_capacity(3)
+                b.push_byte(0x2D)
+                b.push_byte(c1)
+                b.push_byte(c2)
+                try { b.to_str()? } catch { std.Malformed { .. } => "-ab" }
+            },
+            7 => gen_val_for_arg(mut t, (t.pick(6) + 1).to_u8()),
+            _ => gen_ident(mut t, "arg"),
+        }
+        words.push(str_bytes(w))
+    }
+    words
+}
+
+// =========================================================================
+// Independent verification of P1, P2, P3, P5, P6 on any OK response
+// =========================================================================
+
+priv fn check_p1_p2_p3_p5_p6(
+    tbl: TableDef,
+    stages: Vec<Vec<Vec<u8>>>,
+    resp: DecodedResp,
+) -> bool {
+    if resp.status != STATUS_OK { return false }
+    if resp.entries.len() != stages.len() { return false }
+    let req_bytes = encode_request(tbl, stages)
+    let body = req_bytes.view_of()
+    let .Ok(req) = decode_request(body) else { return false }
+
+    for pos in 0..stages.len() {
+        let e = resp.entries[pos]
+        let st = req.stages[pos]
+        if e.class > CLASS_UNKNOWN { return false }
+        if e.class >= CLASS_FORBIDDEN {
+            if e.code == CODE_UNDERSTOOD || !e.paths.is_empty() { return false }
+            continue
+        }
+        // Possible entry (class 0, 1, 2): verify P1, P2, P3, P5, P6 independently
+        if e.code != CODE_UNDERSTOOD || e.detail != 0 || e.word != WORD_NONE { return false }
+        if e.paths.len() > MAX_CANDIDATES { return false }
+
+        // Independently re-walk verb, chain, options, and words to verify P1/P2/P3/P5/P6
+        let w0 = span_slice(body, st.words[0])
+        let last_sl: Option<u64> = .None
+        for j in 0..w0.len { if w0[j] == 0x2F { last_sl = .Some(j) } }
+        let vname = match last_sl {
+            .None => w0,
+            .Some(sl) => {
+                let ok = if sl == 0 {
+                    verb_dir_matches(body, req.table, w0[0..0], true)
+                } else {
+                    verb_dir_matches(body, req.table, w0[0..sl], false)
+                }
+                if !ok { return false }
+                w0[sl + 1..w0.len]
+            },
+        }
+        let .Some(cur) = find_verb_node(body, req.table, vname) else { return false }
+        let max_eff = req.table.nodes[cur].effect
+        if max_eff == CLASS_FORBIDDEN { return false }
+        let any_sends = has_flag(req.table.nodes[cur].flags, NF_SENDS)
+        let any_rec = has_flag(req.table.nodes[cur].flags, NF_RECURSES)
+        let any_follows = false
+        let any_needs_sel = has_flag(req.table.nodes[cur].flags, NF_NEEDS_SELECTOR)
+        let any_sel = false
+        let any_fills = false
+
+        let ended = false
+        let dashdash_count: u64 = 0
+        let i: u64 = 1
+        let op_words: Vec<u16> = []
+        let opt_arg_words: Vec<(u16, u16, u64, u64)> = []
+        while i < st.words.len() {
+            let w = span_slice(body, st.words[i])
+            let nd = req.table.nodes[cur]
+            if !ended && w.len == 2 && w[0] == 0x2D && w[1] == 0x2D {
+                if !op_words.is_empty() && !has_flag(nd.flags, NF_INTERLEAVE) { return false }
+                if nd.kind == NODE_GROUP || !has_flag(nd.flags, NF_DASHDASH) { return false }
+                ended = true
+                dashdash_count += 1
+                i += 1
+            } else if !ended && w.len >= 2 && w[0] == 0x2D {
+                if !op_words.is_empty() && !has_flag(nd.flags, NF_INTERLEAVE) { return false }
+                if w[1] == 0x2D || has_flag(nd.flags, NF_WORD_STYLE) {
+                    let eq: Option<u64> = .None
+                    for k in 0..w.len { if w[k] == 0x3D { eq = .Some(k); break } }
+                    let oname = match eq { .Some(ep) => w[0..ep], .None => w }
+                    let .Some(oi) = find_option(body, nd, oname) else { return false }
+                    let op = nd.options[oi]
+                    if op.effect == CLASS_FORBIDDEN { return false }
+                    if op.effect > max_eff { max_eff = op.effect }
+                    if has_flag(op.flags, OF_SENDS) { any_sends = true }
+                    if has_flag(op.flags, OF_RECURSES) { any_rec = true }
+                    if has_flag(op.flags, OF_FOLLOWS) { any_follows = true }
+                    if has_flag(op.flags, OF_SELECTOR) { any_sel = true }
+                    if has_flag(op.flags, OF_FILLS_FIRST) { any_fills = true }
+                    if eq is .Some(ep) {
+                        if op.mode == MODE_NONE || op.mode == MODE_SEPARATE { return false }
+                        opt_arg_words.push((i.to_u16(), (ep + 1).to_u16(), cur, oi))
+                        i += 1
+                    } else if op.mode == MODE_NONE || op.mode == MODE_OPTIONAL {
+                        i += 1
+                    } else if op.mode == MODE_SEPARATE || op.mode == MODE_EITHER {
+                        if i + 1 >= st.words.len() { return false }
+                        opt_arg_words.push(((i + 1).to_u16(), 0, cur, oi))
+                        i += 2
+                    } else {
+                        return false
+                    }
+                } else {
+                    let ni = i + 1
+                    for j in 1..w.len {
+                        let .Some(oi) = find_short_option(body, nd, w[j]) else { return false }
+                        let op = nd.options[oi]
+                        if op.effect == CLASS_FORBIDDEN { return false }
+                        if op.effect > max_eff { max_eff = op.effect }
+                        if has_flag(op.flags, OF_SENDS) { any_sends = true }
+                        if has_flag(op.flags, OF_RECURSES) { any_rec = true }
+                        if has_flag(op.flags, OF_FOLLOWS) { any_follows = true }
+                        if has_flag(op.flags, OF_SELECTOR) { any_sel = true }
+                        if has_flag(op.flags, OF_FILLS_FIRST) { any_fills = true }
+                        if op.mode == MODE_NONE { continue }
+                        let rest = w[j + 1..w.len]
+                        if rest.len > 0 {
+                            if op.mode == MODE_SEPARATE || rest[0] == 0x3D { return false }
+                            opt_arg_words.push((i.to_u16(), (j + 1).to_u16(), cur, oi))
+                            break
+                        } else if op.mode == MODE_OPTIONAL {
+                            break
+                        } else if op.mode == MODE_SEPARATE || op.mode == MODE_EITHER {
+                            if i + 1 >= st.words.len() { return false }
+                            opt_arg_words.push(((i + 1).to_u16(), 0, cur, oi))
+                            ni = i + 2
+                            break
+                        } else {
+                            return false
+                        }
+                    }
+                    i = ni
+                }
+            } else if nd.kind == NODE_GROUP {
+                let .Some(sub) = find_sub_node(body, req.table, cur, w) else { return false }
+                cur = sub
+                let snd = req.table.nodes[cur]
+                if snd.effect == CLASS_FORBIDDEN { return false }
+                if snd.effect > max_eff { max_eff = snd.effect }
+                if has_flag(snd.flags, NF_SENDS) { any_sends = true }
+                if has_flag(snd.flags, NF_RECURSES) { any_rec = true }
+                if has_flag(snd.flags, NF_NEEDS_SELECTOR) { any_needs_sel = true }
+                i += 1
+            } else {
+                op_words.push(i.to_u16())
+                i += 1
+            }
+        }
+
+        // P1: ended at LEAF, at most one '--', selector satisfied
+        let leaf = req.table.nodes[cur]
+        if leaf.kind != NODE_LEAF { return false }
+        if dashdash_count > 1 { return false }
+        if any_needs_sel && !any_sel { return false }
+
+        // P2: highest effect counts
+        if e.class != max_eff { return false }
+
+        // P5: no sending after pipe
+        if pos > 0 && any_sends { return false }
+
+        // P3: check paths strictly ascending, in-bounds, non-empty, and count targets for P6
+        let rec_count: u64 = 0
+        for pi in 0..e.paths.len() {
+            let p = e.paths[pi]
+            if p.word.to_u64() >= st.words.len() { return false }
+            if p.offset.to_u64() >= st.words[p.word.to_u64()].len { return false }
+            if (p.flags & 0xFE) != 0 { return false }
+            if (p.flags & PF_RECURSIVE) != 0 { rec_count += 1 }
+            if pi > 0 {
+                let prev = e.paths[pi - 1]
+                if p.word < prev.word { return false }
+                if p.word == prev.word && p.offset <= prev.offset { return false }
+            }
+        }
+
+        // Compute exact target count from opt_arg_words + op_words
+        let s: u64 = if any_fills { 1 } else { 0 }
+        let target_count: u64 = 0
+        for oa in opt_arg_words {
+            let (wi, off, ni, oi) = oa
+            if req.table.nodes[ni].options[oi].arg is .Some(a) {
+                let wslice = span_slice(body, st.words[wi.to_u64()])
+                let v = wslice[off.to_u64()..wslice.len]
+                if has_flag(a.flags, AF_TARGET) && !(v.len == 1 && v[0] == 0x2D) {
+                    target_count += 1
+                }
+            }
+        }
+        for x in 0..op_words.len() {
+            let last_sl_i = leaf.slots.len() - 1
+            let si = if x + s < last_sl_i { x + s } else { last_sl_i }
+            let v = span_slice(body, st.words[op_words[x].to_u64()])
+            if has_flag(leaf.slots[si].flags, AF_TARGET) && !(v.len == 1 && v[0] == 0x2D) {
+                target_count += 1
+            }
+        }
+
+        // P6: walks are bounded
+        if any_rec {
+            if target_count == 0 {
+                if !(has_flag(leaf.flags, NF_PIPE_STDIN) && pos > 0) { return false }
+                if rec_count != 0 { return false }
+            } else {
+                if any_follows { return false }
+                if rec_count != target_count { return false }
+            }
+        } else {
+            if rec_count != 0 { return false }
+        }
+    }
+    true
+}
+
+// =========================================================================
+// Property tests P1-P7
+// =========================================================================
+
+test "prop P1 P2 P3 P5 P6 on random tables and stages" {
+    verify.property(.{ name: "p1_p6_random", seed: 100001, trials: 300 }) { mut t =>
+        let tbl = gen_table(mut t)
+        let n_stages = t.pick(4) + 1
+        let stages: Vec<Vec<Vec<u8>>> = []
+        for _ in 0..n_stages {
+            stages.push(gen_stage_for_table(mut t, tbl))
+        }
+        let req = encode_request(tbl, stages)
+        let raw = handle(req.view_of())
+        let dec = decode_resp(raw.view_of())
+        check_p1_p2_p3_p5_p6(tbl, stages, dec)
+    }
+}
+
+priv fn shrink_table(mut t: std.Tape, tbl: TableDef) -> TableDef {
+    let out = TableDef { verb_dirs: [], nodes: [] }
+    for vd in tbl.verb_dirs {
+        let c: Vec<u8> = Vec.with_capacity(vd.len())
+        for i in 0..vd.len() { c.push(vd[i]) }
+        out.verb_dirs.push(move c)
+    }
+    for nd in tbl.nodes {
+        let p: Vec<Vec<u8>> = []
+        for pw in nd.path {
+            let c: Vec<u8> = Vec.with_capacity(pw.len())
+            for i in 0..pw.len() { c.push(pw[i]) }
+            p.push(move c)
+        }
+        let sls: Vec<ArgDef> = []
+        for sl in nd.slots {
+            let sp: Vec<u8> = Vec.with_capacity(sl.seps.len())
+            for i in 0..sl.seps.len() { sp.push(sl.seps[i]) }
+            let ws: Vec<Vec<u8>> = []
+            for w in sl.words {
+                let wc: Vec<u8> = Vec.with_capacity(w.len())
+                for i in 0..w.len() { wc.push(w[i]) }
+                ws.push(move wc)
+            }
+            sls.push(ArgDef { kind: sl.kind, flags: sl.flags, seps: move sp, words: move ws })
+        }
+        let opts: Vec<OptDef> = []
+        for o in nd.options {
+            let nm: Vec<u8> = Vec.with_capacity(o.name.len())
+            for i in 0..o.name.len() { nm.push(o.name[i]) }
+            let oa: Option<ArgDef> = match o.arg {
+                .None => .None,
+                .Some(a) => {
+                    let sp: Vec<u8> = Vec.with_capacity(a.seps.len())
+                    for i in 0..a.seps.len() { sp.push(a.seps[i]) }
+                    let ws: Vec<Vec<u8>> = []
+                    for w in a.words {
+                        let wc: Vec<u8> = Vec.with_capacity(w.len())
+                        for i in 0..w.len() { wc.push(w[i]) }
+                        ws.push(move wc)
+                    }
+                    .Some(ArgDef { kind: a.kind, flags: a.flags, seps: move sp, words: move ws })
+                },
+            }
+            opts.push(OptDef { name: move nm, mode: o.mode, effect: o.effect, flags: o.flags, arg: move oa })
+        }
+        out.nodes.push(NodeDef {
+            path: move p, kind: nd.kind, effect: nd.effect, flags: nd.flags,
+            min: nd.min, max: nd.max, slots: move sls, options: move opts,
+        })
+    }
+
+    // Apply one random removal: verbDir, node, option, or arg word
+    let mode = t.pick(4)
+    if mode == 0 && out.verb_dirs.len() > 0 {
+        let drop_i = t.pick(out.verb_dirs.len())
+        let kept: Vec<Vec<u8>> = []
+        let idx: u64 = 0
+        for vd in move out.verb_dirs {
+            if idx != drop_i { kept.push(move vd) }
+            idx += 1
+        }
+        out.verb_dirs = kept
+    } else if mode == 1 && out.nodes.len() > 0 {
+        let drop_i = t.pick(out.nodes.len())
+        let kept: Vec<NodeDef> = []
+        let idx: u64 = 0
+        for nd in move out.nodes {
+            if idx != drop_i { kept.push(move nd) }
+            idx += 1
+        }
+        out.nodes = kept
+    } else if mode == 2 && out.nodes.len() > 0 {
+        let target_n = t.pick(out.nodes.len())
+        let kept_n: Vec<NodeDef> = []
+        let idx: u64 = 0
+        for nd in move out.nodes {
+            let cur = nd
+            if idx == target_n && cur.options.len() > 0 {
+                let drop_o = t.pick(cur.options.len())
+                let ko: Vec<OptDef> = []
+                let oi: u64 = 0
+                for o in move cur.options {
+                    if oi != drop_o { ko.push(move o) }
+                    oi += 1
+                }
+                cur.options = ko
+            }
+            kept_n.push(move cur)
+            idx += 1
+        }
+        out.nodes = kept_n
+    } else if out.nodes.len() > 0 {
+        let target_n = t.pick(out.nodes.len())
+        let kept_n: Vec<NodeDef> = []
+        let idx: u64 = 0
+        for nd in move out.nodes {
+            let cur = nd
+            if idx == target_n && cur.slots.len() > 0 {
+                let sls: Vec<ArgDef> = []
+                for sl in move cur.slots {
+                    let s = sl
+                    if s.words.len() > 0 {
+                        let drop_w = t.pick(s.words.len())
+                        let kw: Vec<Vec<u8>> = []
+                        let wi: u64 = 0
+                        for w in move s.words {
+                            if wi != drop_w { kw.push(move w) }
+                            wi += 1
+                        }
+                        s.words = kw
+                    }
+                    sls.push(move s)
+                }
+                cur.slots = sls
+            }
+            kept_n.push(move cur)
+            idx += 1
+        }
+        out.nodes = kept_n
+    }
+    out
+}
+
+priv fn entry_eq(a: StageEntry, b: StageEntry) -> bool {
+    if a.class != b.class || a.code != b.code || a.detail != b.detail || a.word != b.word {
+        return false
+    }
+    if a.paths.len() != b.paths.len() { return false }
+    for i in 0..a.paths.len() {
+        if a.paths[i] != b.paths[i] { return false }
+    }
+    true
+}
+
+test "prop P4 smaller table never allows more" {
+    verify.property(.{ name: "p4_monotonicity", seed: 200002, trials: 300 }) { mut t =>
+        let tbl = if t.bool() { spec_table() } else { gen_table(mut t) }
+        let tbl_small = shrink_table(mut t, tbl)
+        let n_stages = t.pick(3) + 1
+        let stages: Vec<Vec<Vec<u8>>> = []
+        for _ in 0..n_stages {
+            stages.push(gen_stage_for_table(mut t, tbl))
+        }
+        let r_big = decode_resp(handle(encode_request(tbl, stages).view_of()).view_of())
+        let r_small = decode_resp(handle(encode_request(tbl_small, stages).view_of()).view_of())
+        if r_big.status != STATUS_OK || r_small.status != STATUS_OK { return true }
+        for i in 0..n_stages {
+            if r_small.entries[i].class != CLASS_UNKNOWN {
+                if !entry_eq(r_big.entries[i], r_small.entries[i]) {
+                    return false
+                }
+            }
+        }
+        true
+    }
+}
+
+test "prop P7 random arbitrary bytes never panic and stay deterministic" {
+    verify.property(.{ name: "p7_fuzz_raw", seed: 300003, trials: 500 }) { mut t =>
+        let n = t.pick(256) + 1
+        let raw = std.bytes.Bytes.with_capacity(n)
+        // Bias half the trials to start with opcode 0x01 to exercise deep decoding
+        let first: u8 = if t.bool() { OP_ANALYZE } else { t.pick(256).to_u8() }
+        raw.push_byte(first)
+        for _ in 1..n {
+            raw.push_byte(t.pick(256).to_u8())
+        }
+        let r1 = handle(raw.view_of())
+        let r2 = handle(raw.view_of())
+        if !bytes_eq(r1.view_of(), r2.view_of()) { return false }
+        let dec = decode_resp(r1.view_of())
+        dec.status <= STATUS_BAD_TABLE
+    }
+}
+
+test "prop P7 mutated valid frames never panic and stay deterministic" {
+    let base_req = encode_request(spec_table(), [
+        strs_bytes(["demo", "-ab", "--head=@/p", "/x"]),
+        strs_bytes(["scan", "-r", "pat"]),
+    ])
+    let base_b = base_req.view_of()
+
+    verify.property(.{ name: "p7_fuzz_mutated", seed: 400004, trials: 400 }) { mut t =>
+        let mut_buf: Vec<u8> = Vec.with_capacity(base_b.len + 16)
+        for i in 0..base_b.len { mut_buf.push(base_b[i]) }
+        let ops = t.pick(4) + 1
+        for _ in 0..ops {
+            let kind = t.pick(4)
+            if kind == 0 && mut_buf.len() > 0 {
+                // Bit flip
+                let idx = t.pick(mut_buf.len())
+                mut_buf[idx] = mut_buf[idx] ^ (1u8 << t.pick(8).to_u8())
+            } else if kind == 1 && mut_buf.len() > 0 {
+                // Byte overwrite
+                let idx = t.pick(mut_buf.len())
+                mut_buf[idx] = t.pick(256).to_u8()
+            } else if kind == 2 && mut_buf.len() > 1 {
+                // Truncate
+                let cut = t.pick(mut_buf.len()) + 1
+                mut_buf.truncate(cut)
+            } else {
+                // Append byte
+                mut_buf.push(t.pick(256).to_u8())
+            }
+        }
+        let r1 = handle(mut_buf.view_of())
+        let r2 = handle(mut_buf.view_of())
+        if !bytes_eq(r1.view_of(), r2.view_of()) { return false }
+        let dec = decode_resp(r1.view_of())
+        dec.status <= STATUS_BAD_TABLE
+    }
+}
+
+priv fn clone_stage(st: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.with_capacity(st.len())
+    for w in st {
+        let wc: Vec<u8> = Vec.with_capacity(w.len())
+        for i in 0..w.len() { wc.push(w[i]) }
+        out.push(move wc)
+    }
+    out
+}
+
+test "prop P7 stage independence" {
+    verify.property(.{ name: "p7_stage_indep", seed: 500005, trials: 200 }) { mut t =>
+        let tbl = gen_table(mut t)
+        let target = gen_stage_for_table(mut t, tbl)
+        let other1 = gen_stage_for_table(mut t, tbl)
+        let other2 = gen_stage_for_table(mut t, tbl)
+        // Evaluate target at pos=1 preceded by other1 vs preceded by other2 (and followed by other1)
+        let s_a: Vec<Vec<Vec<u8>>> = [clone_stage(other1), clone_stage(target)]
+        let s_b: Vec<Vec<Vec<u8>>> = [move other2, move target, move other1]
+        let ra = decode_resp(handle(encode_request(tbl, s_a).view_of()).view_of())
+        let rb = decode_resp(handle(encode_request(tbl, s_b).view_of()).view_of())
+        if ra.status != STATUS_OK || rb.status != STATUS_OK { return false }
+        entry_eq(ra.entries[1], rb.entries[1])
+    }
+}
+
+// =========================================================================
+// Fail-first mutation gate: verify the P1-P6 invariant checker catches bugs
+// =========================================================================
+
+@derive(Copy)
+priv enum PlantedBug {
+    SkipSendsAfterPipe,
+    AllowFollowsLinks,
+    WrongMaxEffect,
+    DropRecursiveFlag,
+    DropPathCandidate,
+}
+
+priv fn inject_bug(dec: DecodedResp, bug: PlantedBug) -> DecodedResp {
+    let entries: Vec<StageEntry> = []
+    for e in dec.entries {
+        let mut_e = StageEntry {
+            class: e.class,
+            code: e.code,
+            detail: e.detail,
+            word: e.word,
+            paths: [],
+        }
+        for p in e.paths { mut_e.paths.push(p) }
+        match bug {
+            .SkipSendsAfterPipe => {
+                if mut_e.code == CODE_SENDS_AFTER_PIPE {
+                    mut_e.class = CLASS_READ
+                    mut_e.code = CODE_UNDERSTOOD
+                }
+            },
+            .AllowFollowsLinks => {
+                if mut_e.code == CODE_FOLLOWS_LINKS {
+                    mut_e.class = CLASS_READ
+                    mut_e.code = CODE_UNDERSTOOD
+                }
+            },
+            .WrongMaxEffect => {
+                if mut_e.class == CLASS_IRREVERSIBLE {
+                    mut_e.class = CLASS_READ
+                }
+            },
+            .DropRecursiveFlag => {
+                for i in 0..mut_e.paths.len() {
+                    mut_e.paths[i] = PathOut { word: mut_e.paths[i].word, offset: mut_e.paths[i].offset, flags: 0 }
+                }
+            },
+            .DropPathCandidate => {
+                if mut_e.paths.len() > 0 && mut_e.paths[0].flags != 0 {
+                    mut_e.paths.clear()
+                }
+            },
+        }
+        entries.push(move mut_e)
+    }
+    DecodedResp { status: dec.status, entries }
+}
+
+priv fn check_mutant(bug: PlantedBug, seed: u64) -> verify.Proof<()> {
+    verify.check(.{ name: "mutant_gate", seed, trials: 300, shrink_replays: 32 }) { mut t =>
+        let tbl = spec_table()
+        let stages: Vec<Vec<Vec<u8>>> = match t.pick(5) {
+            0 => [strs_bytes(["demo"]), strs_bytes(["demo", "--push"])],
+            1 => [strs_bytes(["walk", "/a", "-follow"])],
+            2 => [strs_bytes(["demo", "--wipe"])],
+            3 => [strs_bytes(["walk", "/a"])],
+            _ => [strs_bytes(["scan", "-r", "p", "/a"])],
+        }
+        let raw = handle(encode_request(tbl, stages).view_of())
+        let mutated = inject_bug(decode_resp(raw.view_of()), bug)
+        check_p1_p2_p3_p5_p6(tbl, stages, mutated)
+    }
+}
+
+test "mutation gate catches planted P2 P3 P5 P6 bugs" {
+    verify.assert_all_break([
+        verify.breaks("skip_sends_after_pipe", check_mutant(.SkipSendsAfterPipe, 600001), .{}),
+        verify.breaks("allow_follows_links", check_mutant(.AllowFollowsLinks, 600002), .{}),
+        verify.breaks("wrong_max_effect", check_mutant(.WrongMaxEffect, 600003), .{}),
+        verify.breaks("drop_recursive_flag", check_mutant(.DropRecursiveFlag, 600004), .{}),
+        verify.breaks("drop_path_candidate", check_mutant(.DropPathCandidate, 600005), .{}),
+    ])
+}
+
+priv fn gen_well_typed_stage(mut t: std.Tape) -> Vec<Vec<u8>> {
+    // Targets the Section 9.1 spec_table with realistic valid & borderline commands
+    // so property checks exercise all 5 classes, recursion, pipes, selectors, fills_first, and seps
+    let cmd = t.pick(6)
+    let words: Vec<str> = []
+    if cmd == 0 {
+        words.push(if t.bool() { "demo" } else { "/demo/bin/demo" })
+        let n_opts = t.pick(4)
+        for _ in 0..n_opts {
+            match t.pick(8) {
+                0 => words.push("-a"),
+                1 => words.push("-bb"),
+                2 => words.push("-n-42"),
+                3 => { words.push("--save"); words.push("/p/out") },
+                4 => words.push("--wipe"),
+                5 => words.push("--unsafe"),
+                6 => words.push("--push"),
+                _ => { words.push("--head"); words.push("k=@/p/in") },
+            }
+        }
+        if t.bool() { words.push("--") }
+        let n_ops = t.pick(4)
+        for j in 0..n_ops {
+            words.push(if j == 0 && t.bool() { "-" } else { "/p/f$j" })
+        }
+    } else if cmd == 1 {
+        words.push("scan")
+        if t.bool() { words.push(if t.bool() { "-r" } else { "-R" }) }
+        if t.bool() { words.push("-epat") }
+        let n_ops = t.pick(3)
+        for j in 0..n_ops {
+            words.push(if j == 0 { "pat" } else { "/dir/d$j" })
+        }
+    } else if cmd == 2 {
+        words.push("walk")
+        if t.bool() { words.push("/dir/root") }
+        if t.bool() { words.push("-follow") }
+        if t.bool() { words.push("-purge") }
+        if t.bool() { words.push("-name"); words.push("*.log") }
+    } else if cmd == 3 {
+        words.push("tool")
+        if t.bool() { words.push("-C"); words.push("/etc") }
+        match t.pick(4) {
+            0 => {
+                words.push("show")
+                if t.bool() { words.push("--brief") }
+                if t.bool() { words.push("x") }
+            },
+            1 => { words.push("send"); words.push("h.invalid") },
+            2 => { words.push("set"); words.push(if t.bool() { "on" } else { "off" }); words.push("/f") },
+            _ => words.push("drop"),
+        }
+    } else if cmd == 4 {
+        words.push("get")
+        words.push(if t.bool() { "HTTPS://h.invalid/x" } else { "http://h.invalid/x" })
+    } else {
+        words.push("demo")
+        words.push("--color")
+        words.push("auto")
+    }
+    strs_bytes(words)
+}
+
+test "prop P1-P6 rich well-typed generator with reachability coverage" {
+    let rt = verify.ReachTracker.new()
+    rt.expect(.Reachable, "class_read")
+    rt.expect(.Reachable, "class_reversible")
+    rt.expect(.Reachable, "class_irreversible")
+    rt.expect(.Reachable, "class_forbidden")
+    rt.expect(.Reachable, "class_unknown")
+    rt.expect(.Reachable, "recursive_path")
+    rt.expect(.Reachable, "sends_after_pipe")
+    rt.expect(.Reachable, "follows_links")
+    rt.expect(.Reachable, "no_target")
+    rt.expect(.Reachable, "selector_missing")
+    rt.expect(.Reachable, "forbidden_effect")
+    rt.expect(.Reachable, "pipe_stdin_ok")
+
+    let tbl = spec_table()
+    let seed_base: u64 = 800008
+    for trial in 0u64..400u64 {
+        let t = std.tape.fresh(seed_base + trial)
+        let n_stages = t.pick(3) + 1
+        let stages: Vec<Vec<Vec<u8>>> = []
+        for _ in 0..n_stages {
+            stages.push(gen_well_typed_stage(mut t))
+        }
+        let raw = handle(encode_request(tbl, stages).view_of())
+        let dec = decode_resp(raw.view_of())
+        assert check_p1_p2_p3_p5_p6(tbl, stages, dec)
+
+        // Also check P4 monotonicity on a randomly shrunk spec_table
+        let small = shrink_table(mut t, tbl)
+        let dec_s = decode_resp(handle(encode_request(small, stages).view_of()).view_of())
+        if dec_s.status == STATUS_OK {
+            for pos in 0..n_stages {
+                if dec_s.entries[pos].class != CLASS_UNKNOWN {
+                    assert entry_eq(dec.entries[pos], dec_s.entries[pos])
+                }
+            }
+        }
+
+        for pos in 0..n_stages {
+            let e = dec.entries[pos]
+            if e.class == CLASS_READ { rt.reachable("class_read") }
+            if e.class == CLASS_REVERSIBLE { rt.reachable("class_reversible") }
+            if e.class == CLASS_IRREVERSIBLE { rt.reachable("class_irreversible") }
+            if e.class == CLASS_FORBIDDEN { rt.reachable("class_forbidden") }
+            if e.class == CLASS_UNKNOWN { rt.reachable("class_unknown") }
+            if e.code == CODE_SENDS_AFTER_PIPE { rt.reachable("sends_after_pipe") }
+            if e.code == CODE_FOLLOWS_LINKS { rt.reachable("follows_links") }
+            if e.code == CODE_NO_TARGET { rt.reachable("no_target") }
+            if e.code == CODE_SELECTOR_MISSING { rt.reachable("selector_missing") }
+            if e.code == CODE_FORBIDDEN_EFFECT { rt.reachable("forbidden_effect") }
+            for p in e.paths {
+                if (p.flags & PF_RECURSIVE) != 0 { rt.reachable("recursive_path") }
+            }
+            if pos > 0 && e.class == CLASS_READ && e.paths.is_empty()
+                && bytes_eq(stages[pos][0].view_of(), str_bytes("scan").view_of())
+            {
+                rt.reachable("pipe_stdin_ok")
+            }
+        }
+    }
+    rt.assert_all()
+}

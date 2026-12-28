@@ -1,0 +1,30 @@
+--- a/core/reading.go
++++ b/core/reading.go
+@@ -7,6 +7,7 @@
+ 	word, offset int
+ 	value        string
+ 	arg          *arg // nil for an operand until section 4.4 gives it a slot
++	operand      bool
+ }
+ 
+ // reading is what sections 4.1 to 4.4 understand of a stage. Everything is
+@@ -111,7 +112,7 @@
+ 			r.enter(sub, i)
+ 			i++
+ 		default:
+-			r.args = append(r.args, argument{word: i, value: w})
++			r.args = append(r.args, argument{word: i, value: w, operand: true})
+ 			r.operands++
+ 			i++
+ 		}
+--- a/core/classify.go
++++ b/core/classify.go
+@@ -83,7 +83,7 @@
+ 		a := &r.args[i]
+ 		if a.arg.kind == argPath && a.value != "-" {
+ 			p := path{word: a.word, offset: a.offset}
+-			if r.recurses() && a.isTarget() {
++			if r.recurses() && a.isTarget() && a.operand {
+ 				p.flags = flagRecursive
+ 			}
+ 			paths = append(paths, p)

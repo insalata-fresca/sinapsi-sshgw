@@ -1,0 +1,11 @@
+--- a/src/effect.rs
++++ b/src/effect.rs
+@@ -60,7 +60,7 @@
+     if pos > 0 && (any_node(node_flag::SENDS) || any_option(opt_flag::SENDS)) {
+         return Err(Code::SendsAfterPipe.nowhere());
+     }
+-    let has_target = reading.arguments.iter().any(is_target);
++    let has_target = reading.arguments.iter().any(|a| is_target(a) && a.start == 0);
+     let reads_pipe = !has_target && pos > 0 && reading.leaf.has(node_flag::PIPE_STDIN);
+     if recurses && !reads_pipe {
+         if any_option(opt_flag::FOLLOWS) {

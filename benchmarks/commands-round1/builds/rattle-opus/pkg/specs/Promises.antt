@@ -1,0 +1,280 @@
+-- The promises of section 8, said without the algorithm: a grammar for what a stage may be, and what is then true of
+-- its entry. `Promised` is the claim that the code makes of each entry.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.specs.Bytes use contains, has, is_dash
+from Rattle.commands.specs.Checks use entry, slot_at
+from Rattle.commands.specs.Reading use fits, looks_like_option
+from Rattle.commands.specs.Tables use starts_with
+from Rattle.commands.types use
+    reading-Entry as Entry, reading-Path as Path, table-Arg as Arg, table-Node as Node, table-Opt as Opt,
+    table-Table as Table
+from native.List use get_elem?
+
+abbrev pub In : {A : Type 0} → A → List A → Type 0
+In _ [] = ⊥
+In x (y ∷ rest) = (x ≡ y) ⊎ In x rest
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = ⊤
+Each Holds (x ∷ rest) = Holds x × Each Holds rest
+
+-- What a word, or a part of it, was used for. Values have the `Arg` of their option.
+pub data Use : Type 0 where
+  a_node : (word : ℕ) (node : Node) → Use
+  an_option : (word : ℕ) (o : Opt) → Use
+  a_value : (word start : ℕ) (v : List ℕ) (arg : Arg) → Use
+  an_operand : (word : ℕ) (v : List ℕ) → Use
+
+-- ---- The grammar
+
+abbrev pub is_group : Node → Bool
+is_group node = eqb node.kind 1
+
+abbrev pub Fits : List ℕ → Arg → Node → Type 0
+Fits v arg node = fits v arg (has node.flags 8) ≡ true
+
+-- Modes are 0 NONE, 1 ATTACHED, 2 SEPARATE, 3 EITHER and 4 OPTIONAL.
+abbrev pub alone : Opt → Bool
+alone o = eqb o.mode 0 || eqb o.mode 4
+
+abbrev pub attached : Opt → Bool
+attached o = not (eqb o.mode 0 || eqb o.mode 2)
+
+abbrev pub separate : Opt → Bool
+separate o = not (eqb o.mode 0 || (eqb o.mode 4 || eqb o.mode 1))
+
+-- The bytes of word `i` from `at` on are options of the node, and maybe a value. `awaited` takes the next word.
+pub data Cluster (node : Node) (i : ℕ)
+    : (at : ℕ) (letters : List ℕ) (awaited : Option Opt) (uses : List Use) → Type 0 where
+  no_more : {at : ℕ} → Cluster node i at [] None []
+  letter : {at c : ℕ} {rest : List ℕ} {awaited : Option Opt} {uses : List Use} (o : Opt)
+      → In o node.options → o.name ≡ [ 45, c ] → alone o ≡ true
+      → Cluster node i (at + 1) rest awaited uses
+      → Cluster node i at (c ∷ rest) awaited (an_option i o ∷ uses)
+  letter_with : {at c : ℕ} (v : List ℕ) (o : Opt)
+      → In o node.options → o.name ≡ [ 45, c ] → attached o ≡ true → Fits v o.arg node
+      → Cluster node i at (c ∷ v) None [ an_option i o, a_value i (at + 1) v o.arg ]
+  letter_before : {at c : ℕ} (o : Opt)
+      → In o node.options → o.name ≡ [ 45, c ] → separate o ≡ true
+      → Cluster node i at [ c ] (Some o) [ an_option i o ]
+
+-- The words from number `i` on, read from `node`: the last node is `leaf`. `awaited` is the option whose value comes
+-- first. `ended` says that `--` was read.
+pub data Words (nodes : List Node)
+    : (node : Node) (awaited : Option Opt) (ended : Bool) (i : ℕ) (words : List (List ℕ)) (leaf : Node)
+      (uses : List Use) → Type 0 where
+  the_end : {node : Node} {ended : Bool} {i : ℕ}
+      → is_group node ≡ false → Words nodes node None ended i [] node []
+  value : {node leaf : Node} {ended : Bool} {i : ℕ} {rest : List (List ℕ)} {uses : List Use} (v : List ℕ) (o : Opt)
+      → looks_like_option v ≡ false → Fits v o.arg node
+      → Words nodes node None ended (i + 1) rest leaf uses
+      → Words nodes node (Some o) ended i (v ∷ rest) leaf (a_value i 0 v o.arg ∷ uses)
+  subcommand : {node leaf : Node} {ended : Bool} {i : ℕ} {rest : List (List ℕ)} {uses : List Use}
+      (w : List ℕ) (next : Node)
+      → is_group node ≡ true → In next nodes → next.path ≡ node.path ++ [ w ]
+      → Words nodes next None ended (i + 1) rest leaf uses
+      → Words nodes node None ended i (w ∷ rest) leaf (a_node i next ∷ uses)
+  operand : {node leaf : Node} {ended : Bool} {i : ℕ} {rest : List (List ℕ)} {uses : List Use} (w : List ℕ)
+      → is_group node ≡ false → (ended || not (looks_like_option w)) ≡ true
+      → Words nodes node None ended (i + 1) rest leaf uses
+      → Words nodes node None ended i (w ∷ rest) leaf (an_operand i w ∷ uses)
+  dashes : {node leaf : Node} {i : ℕ} {rest : List (List ℕ)} {uses : List Use}
+      → is_group node ≡ false → has node.flags 1 ≡ true
+      → Words nodes node None true (i + 1) rest leaf uses
+      → Words nodes node None false i ([ 45, 45 ] ∷ rest) leaf uses
+  option : {node leaf : Node} {i : ℕ} {rest : List (List ℕ)} {uses : List Use} (o : Opt)
+      → In o node.options → alone o ≡ true
+      → Words nodes node None false (i + 1) rest leaf uses
+      → Words nodes node None false i (o.name ∷ rest) leaf (an_option i o ∷ uses)
+  option_with : {node leaf : Node} {i : ℕ} {rest : List (List ℕ)} {uses : List Use} (o : Opt) (v : List ℕ)
+      → In o node.options → attached o ≡ true → Fits v o.arg node
+      → Words nodes node None false (i + 1) rest leaf uses
+      → Words nodes node None false i ((o.name ++ 61 ∷ v) ∷ rest) leaf
+        (an_option i o ∷ a_value i (length o.name + 1) v o.arg ∷ uses)
+  option_before : {node leaf : Node} {i : ℕ} {rest : List (List ℕ)} {uses : List Use} (o : Opt)
+      → In o node.options → separate o ≡ true
+      → Words nodes node (Some o) false (i + 1) rest leaf uses
+      → Words nodes node None false i (o.name ∷ rest) leaf (an_option i o ∷ uses)
+  cluster : {node leaf : Node} {i : ℕ} {rest : List (List ℕ)} {first uses : List Use}
+      (letters : List ℕ) (awaited : Option Opt)
+      → Cluster node i 1 letters awaited first
+      → Words nodes node awaited false (i + 1) rest leaf uses
+      → Words nodes node None false i ((45 ∷ letters) ∷ rest) leaf (first ++ uses)
+
+-- The verb `name`, alone or behind a directory of the table.
+abbrev pub IsVerb : (dirs : List (List ℕ)) (w name : List ℕ) → Type 0
+IsVerb dirs w name =
+    (contains 47 name ≡ false)
+    × ((w ≡ name) ⊎ ((In [ 47 ] dirs × (w ≡ 47 ∷ name))
+      ⊎ ((dir : List ℕ) × (In dir dirs × ((dir ≢ [ 47 ]) × (w ≡ dir ++ 47 ∷ name))))))
+
+pub record IsRead (table : Table) (stage : List (List ℕ)) (leaf : Node) (uses : List Use) : Type 0 where
+  pub first : List ℕ
+  pub rest : List (List ℕ)
+  pub is_stage : stage ≡ first ∷ rest
+  pub name : List ℕ
+  pub is_verb : IsVerb table.dirs first name
+  pub node : Node
+  pub in_table : In node table.nodes
+  pub has_name : node.path ≡ [ name ]
+  pub later : List Use
+  pub words : Words table.nodes node None false 1 rest leaf later
+  pub is_uses : uses ≡ a_node 0 node ∷ later
+
+-- ---- What the uses say
+
+-- One of the nodes has this flag, or one of the options has that one. A flag of 0 stands for none.
+abbrev pub flagged : (node_flag option_flag : ℕ) → Use → Bool
+flagged node_flag _ (a_node _ node) = has node.flags node_flag
+flagged _ option_flag (an_option _ o) = has o.flags option_flag
+flagged _ _ (a_value _ _ _ _) = false
+flagged _ _ (an_operand _ _) = false
+
+abbrev pub any_use : (Use → Bool) → List Use → Bool
+any_use _ [] = false
+any_use test (u ∷ rest) = test u || any_use test rest
+
+abbrev pub effects : List Use → List ℕ
+effects [] = []
+effects (a_node _ node ∷ rest) = node.effect ∷ effects rest
+effects (an_option _ o ∷ rest) = o.effect ∷ effects rest
+effects (a_value _ _ _ _ ∷ rest) = effects rest
+effects (an_operand _ _ ∷ rest) = effects rest
+
+-- An option that fills the first slot shifts the operands by one.
+abbrev pub shift : List Use → ℕ
+shift uses = cond (any_use (flagged 0 32) uses) 1 0
+
+-- An operand or a value: the end of word `word` from byte `start` on, and the `Arg` that it has to fit.
+pub record Settled : Type 0 where
+  pub word : ℕ
+  pub start : ℕ
+  pub value : List ℕ
+  pub arg : Arg
+
+-- All operands and values in word order, if each operand fits its slot. The next operand is number `x`.
+pub data Settles (leaf : Node) : (x : ℕ) (uses : List Use) (settled : List Settled) → Type 0 where
+  none_left : {x : ℕ} → Settles leaf x [] []
+  skip_node : {x word : ℕ} {node : Node} {uses : List Use} {settled : List Settled}
+      → Settles leaf x uses settled → Settles leaf x (a_node word node ∷ uses) settled
+  skip_option : {x word : ℕ} {o : Opt} {uses : List Use} {settled : List Settled}
+      → Settles leaf x uses settled → Settles leaf x (an_option word o ∷ uses) settled
+  a_value : {x word start : ℕ} {v : List ℕ} {arg : Arg} {uses : List Use} {settled : List Settled}
+      → Settles leaf x uses settled
+      → Settles leaf x (a_value word start v arg ∷ uses)
+        (record { word = word; start = start; value = v; arg = arg } ∷ settled)
+  an_operand : {x word : ℕ} {v : List ℕ} {uses : List Use} {settled : List Settled} (arg : Arg)
+      → slot_at leaf.slots x ≡ Some (record { now = arg }) → Fits v arg leaf
+      → Settles leaf (x + 1) uses settled
+      → Settles leaf x (an_operand word v ∷ uses)
+        (record { word = word; start = 0; value = v; arg = arg } ∷ settled)
+
+-- ---- Paths
+
+-- A candidate of an argument: the whole of it, or what follows a separator that isn't its last byte.
+abbrev pub IsCandidate : Settled → (offset : ℕ) → Type 0
+IsCandidate a offset =
+    ((offset ≡ a.start) × ((a.arg.kind ≡ 1) × (is_dash a.value ≡ false)))
+    ⊎ ((j c : ℕ) × ((get_elem? a.value j ≡ Some c) × ((contains c a.arg.seps ≡ true)
+      × ((j + 1 < length a.value) × (offset ≡ a.start + j + 1)))))
+
+abbrev pub Reported : (word offset : ℕ) → List Path → Type 0
+Reported word offset paths = (flags : ℕ) × In (record { word = word; offset = offset; flags = flags }) paths
+
+abbrev pub Before : Path → Path → Type 0
+Before a b = (a.word < b.word) ⊎ ((a.word ≡ b.word) × (a.offset < b.offset))
+
+abbrev pub Ascending : List Path → Type 0
+Ascending [] = ⊤
+Ascending (path ∷ rest) = Each (Before path) rest × Ascending rest
+
+abbrev pub IsInside : (stage : List (List ℕ)) → Path → Type 0
+IsInside stage path = (w : List ℕ) × ((get_elem? stage path.word ≡ Some w) × (path.offset < length w))
+
+abbrev pub is_target : Settled → Bool
+is_target a = has a.arg.flags 1 && not (is_dash a.value)
+
+abbrev pub HasTarget : List Settled → Type 0
+HasTarget settled = (a : Settled) × (In a settled × (is_target a ≡ true))
+
+-- ---- The promises, for a reading of a stage
+
+pub record Kept (table : Table) (pos : ℕ) (stage : List (List ℕ)) (result : Entry) : Type 0 where
+  pub leaf : Node
+  pub uses : List Use
+  pub settled : List Settled
+  -- P1
+  pub is_read : IsRead table stage leaf uses
+  pub settles : Settles leaf (shift uses) uses settled
+  -- P2
+  pub is_an_effect : In result.class (effects uses)
+  pub is_highest : Each (λ effect. effect ≤ result.class) (effects uses)
+  -- P3
+  pub only_candidates : Each (λ path. (a : Settled) × (In a settled × ((path.word ≡ a.word) × IsCandidate a path.offset)))
+    result.paths
+  pub all_candidates : (a : Settled) (offset : ℕ)
+      → In a settled → IsCandidate a offset → Reported a.word offset result.paths
+  pub ascending : Ascending result.paths
+  pub inside : Each (IsInside stage) result.paths
+  -- P5
+  pub sends_nothing : 0 < pos → any_use (flagged 16 2) uses ≡ false
+  -- P6
+  pub walks : any_use (flagged 32 4) uses ≡ true
+      → ((0 < pos) × ((has leaf.flags 128 ≡ true) × ¬ HasTarget settled))
+        ⊎ ((any_use (flagged 0 8) uses ≡ false) × (HasTarget settled
+          × ((a : Settled) → In a settled → is_target a ≡ true
+            → In (record { word = a.word; offset = a.start; flags = 1 }) result.paths)))
+
+-- An entry with class 0, 1 or 2 is possible.
+abbrev pub Promised : (table : Table) (pos : ℕ) (stage : List (List ℕ)) (result : Entry) → Type 0
+Promised table pos stage result = result.class < 3 → Kept table pos stage result
+
+-- ---- P4: a smaller table
+
+-- `small` is `large` after removing any entries, and making the others smaller.
+pub data Within {A : Type 0} (Smaller : A → A → Type 0) : (small large : List A) → Type 0 where
+  nothing : Within Smaller [] []
+  removed : {small large : List A} (x : A) → Within Smaller small large → Within Smaller small (x ∷ large)
+  smaller : {small large : List A} {x y : A}
+      → Smaller x y → Within Smaller small large → Within Smaller (x ∷ small) (y ∷ large)
+
+abbrev pub Pairwise : {A : Type 0} → (A → A → Type 0) → (small large : List A) → Type 0
+Pairwise _ [] [] = ⊤
+Pairwise _ [] (_ ∷ _) = ⊥
+Pairwise _ (_ ∷ _) [] = ⊥
+Pairwise Smaller (x ∷ small) (y ∷ large) = Smaller x y × Pairwise Smaller small large
+
+pub record SmallerArg (small large : Arg) : Type 0 where
+  pub kind : large.kind ≡ small.kind
+  pub flags : large.flags ≡ small.flags
+  pub seps : large.seps ≡ small.seps
+  pub words : Within ◌≡◌ small.words large.words
+
+pub record SmallerOption (small large : Opt) : Type 0 where
+  pub name : large.name ≡ small.name
+  pub mode : large.mode ≡ small.mode
+  pub effect : large.effect ≡ small.effect
+  pub flags : large.flags ≡ small.flags
+  pub arg : SmallerArg small.arg large.arg
+
+pub record SmallerNode (small large : Node) : Type 0 where
+  pub path : large.path ≡ small.path
+  pub kind : large.kind ≡ small.kind
+  pub effect : large.effect ≡ small.effect
+  pub flags : large.flags ≡ small.flags
+  pub min : large.min ≡ small.min
+  pub max : large.max ≡ small.max
+  pub slots : Pairwise SmallerArg small.slots large.slots
+  pub options : Within SmallerOption small.options large.options
+
+pub record SmallerTable (small large : Table) : Type 0 where
+  pub dirs : Within ◌≡◌ small.dirs large.dirs
+  pub nodes : Within SmallerNode small.nodes large.nodes
+
+-- The entry is also that of each smaller table that understands the stage.
+abbrev pub SameIfSmaller : (table : Table) (pos : ℕ) (stage : List (List ℕ)) (result : Entry) → Type 0
+SameIfSmaller table pos stage result =
+    (small : Table) → SmallerTable small table → (entry small pos stage).class ≢ 4 → result ≡ entry small pos stage

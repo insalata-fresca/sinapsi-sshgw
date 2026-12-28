@@ -1,0 +1,21 @@
+--- a/src/effect.rs
++++ b/src/effect.rs
+@@ -57,7 +57,7 @@
+     if any_node(node_flag::NEEDS_SELECTOR) && !any_option(opt_flag::SELECTOR) {
+         return Err(Code::SelectorMissing.nowhere());
+     }
+-    if pos > 0 && (any_node(node_flag::SENDS) || any_option(opt_flag::SENDS)) {
++    if pos > 0 && any_node(node_flag::SENDS) {
+         return Err(Code::SendsAfterPipe.nowhere());
+     }
+     let has_target = reading.arguments.iter().any(is_target);
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -66,7 +66,6 @@
+ /// The bits of `Opt::flags`.
+ pub mod opt_flag {
+     pub const REPEATABLE: u8 = 1 << 0;
+-    pub const SENDS: u8 = 1 << 1;
+     pub const RECURSES: u8 = 1 << 2;
+     pub const FOLLOWS: u8 = 1 << 3;
+     pub const SELECTOR: u8 = 1 << 4;

@@ -1,0 +1,21 @@
+--- a/src/frame.rs
++++ b/src/frame.rs
+@@ -56,7 +56,8 @@
+     loop {
+         let len = match read_header(&mut reader) {
+             HeaderStatus::EofClean => return 0,
+-            HeaderStatus::EofPartial | HeaderStatus::IoErr => return 2,
++            HeaderStatus::EofPartial => return 0,
++            HeaderStatus::IoErr => return 2,
+             HeaderStatus::Len(n) => n as usize,
+         };
+         if len == 0 || len > MAX_FRAME_LEN {
+@@ -64,7 +65,7 @@
+         }
+         body.resize(len, 0);
+         if !read_exact_body(&mut reader, &mut body) {
+-            return 2;
++            return 0;
+         }
+         let resp = handler(&body);
+         let Ok(resp_len) = u32::try_from(resp.len()) else {

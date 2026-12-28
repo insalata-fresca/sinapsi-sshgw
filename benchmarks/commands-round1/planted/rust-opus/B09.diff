@@ -1,0 +1,12 @@
+--- a/src/effect.rs
++++ b/src/effect.rs
+@@ -41,7 +41,8 @@
+ 
+     let mut paths = vec![];
+     for argument in &reading.arguments {
+-        add_candidates(argument, recurses, &mut paths);
++        let operand = reading.leaf.slots.iter().any(|slot| std::ptr::eq(slot, argument.arg));
++        add_candidates(argument, recurses && operand, &mut paths);
+     }
+     if paths.len() > MAX_CANDIDATES {
+         return Err(Code::CandidateLimit.nowhere());

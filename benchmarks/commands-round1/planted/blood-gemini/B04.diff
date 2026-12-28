@@ -1,0 +1,20 @@
+--- a/core/src/eval.blood
++++ b/core/src/eval.blood
+@@ -207,7 +207,7 @@
+     let off = offset.to_u64()
+     let v = w[off..w.len]
+     if arg.kind == ARG_PATH && !(v.len == 1 && v[0] == 0x2D) {
+-        if cands.len() >= MAX_CANDIDATES { return false }
++        if cands.len() > MAX_CANDIDATES { return false }
+         cands.push(Candidate {
+             word_idx,
+             offset,
+@@ -218,7 +218,7 @@
+     if seps.len > 0 && v.len > 1 {
+         for i in 0..(v.len - 1) {
+             if slice_contains_byte(seps, v[i]) {
+-                if cands.len() >= MAX_CANDIDATES { return false }
++                if cands.len() > MAX_CANDIDATES { return false }
+                 cands.push(Candidate {
+                     word_idx,
+                     offset: (off + i + 1).to_u16(),

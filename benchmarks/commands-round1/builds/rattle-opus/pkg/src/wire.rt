@@ -1,0 +1,203 @@
+//! Reading a request and writing a response, byte by byte (sections 7.1 and 7.2).
+//! Each reader takes the bytes that are left, and gives a value and what is left after it.
+
+use crate::checks::entry;
+use crate::reading::Entry;
+use crate::table::{Arg, Node, Opt, Table, good_table, within};
+
+const OPCODE: u8 = 0x01;
+
+const OK: u8 = 0x00;
+const MALFORMED: u8 = 0x01;
+const UNKNOWN_OPCODE: u8 = 0x02;
+const LIMIT_EXCEEDED: u8 = 0x03;
+const BAD_TABLE: u8 = 0x04;
+
+#[derive(Drop)]
+pub struct Question {
+    pub table: Table,
+    pub stages: Vec<Vec<Vec<u8>>>,
+}
+
+fn byte(rest: &[u8]) -> Option<(u8, &[u8])>
+    ensures { result ≡ specs.byte rest }
+{
+    let (first, more) = rest.split_first()?;
+    Some((*first, more))
+}
+
+/// A byte that is at most `high`.
+fn small(high: u8, rest: &[u8]) -> Option<(u8, &[u8])>
+    ensures { result ≡ specs.small high rest }
+{
+    let (value, rest) = byte(rest)?;
+    if value <= high { Some((value, rest)) } else { None }
+}
+
+fn number(rest: &[u8]) -> Option<(usize, &[u8])>
+    ensures { result ≡ specs.number rest }
+    ensures bounded { (value : ℕ) → (more : specs.Rest) → result ≡ Some (value, more) → value < 65536 }
+{
+    let (high, rest) = byte(rest)?;
+    let (low, rest) = byte(rest)?;
+    Some((high as usize * 256 + low as usize, rest))
+}
+
+/// Something that can be read.
+pub trait Wire: Drop {
+    ghost reads: { specs.Rest → Option (Self × specs.Rest) };
+
+    fn read(rest: &[u8]) -> Option<(Self, &[u8])>
+        ensures { result ≡ reads rest };
+}
+
+fn list<T: Wire>(rest: &[u8]) -> Option<(Vec<T>, &[u8])>
+    ensures { result ≡ specs.list T-Wire.reads rest }
+{
+    let (count, mut rest) = number(rest)?;
+    let mut items = Vec::new();
+    let mut left = count;
+    while left > 0 {
+        let (item, more) = T::read(rest)?;
+        items.push(item);
+        rest = more;
+        left -= 1;
+    }
+    Some((items, rest))
+}
+
+impl Wire for Vec<u8> {
+    ghost reads = { specs.string };
+
+    fn read(rest: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+        let (size, rest) = number(rest)?;
+        let (raw, rest) = rest.split_at_checked(size)?;
+        Some((raw.to_vec(), rest))
+    }
+}
+
+/// A stage, or the path of a node: a list of strings that isn't empty.
+impl Wire for Vec<Vec<u8>> {
+    ghost reads = { specs.words };
+
+    fn read(rest: &[u8]) -> Option<(Vec<Vec<u8>>, &[u8])> {
+        let (words, rest) = list::<Vec<u8>>(rest)?;
+        if words.len() == 0 { None } else { Some((words, rest)) }
+    }
+}
+
+impl Wire for Arg {
+    ghost reads = { specs.arg };
+
+    fn read(rest: &[u8]) -> Option<(Arg, &[u8])> {
+        let (kind, rest) = small(6, rest)?;
+        let (flags, rest) = small(1, rest)?;
+        let (seps, rest) = Vec::<u8>::read(rest)?;
+        let (words, rest) = list::<Vec<u8>>(rest)?;
+        if kind == 0 { None } else { Some((Arg { kind, flags, seps, words }, rest)) }
+    }
+}
+
+impl Wire for Opt {
+    ghost reads = { specs.option };
+
+    fn read(rest: &[u8]) -> Option<(Opt, &[u8])> {
+        let (name, rest) = Vec::<u8>::read(rest)?;
+        let (mode, rest) = small(4, rest)?;
+        let (effect, rest) = small(3, rest)?;
+        let (flags, rest) = small(63, rest)?;
+        let (arg, rest) = if mode == 0 { (no_arg(), rest) } else { Arg::read(rest)? };
+        Some((Opt { name, mode, effect, flags, arg }, rest))
+    }
+}
+
+/// What stands in the place of an `Arg` when the mode is `NONE`.
+fn no_arg() -> Arg
+    ensures { result ≡ specs.no_arg }
+{
+    Arg { kind: 0, flags: 0, seps: Vec::new(), words: Vec::new() }
+}
+
+impl Wire for Node {
+    ghost reads = { specs.node };
+
+    fn read(rest: &[u8]) -> Option<(Node, &[u8])> {
+        let (path, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (kind, rest) = small(1, rest)?;
+        let (effect, rest) = small(3, rest)?;
+        let (flags, rest) = byte(rest)?;
+        let (min, rest) = number(rest)?;
+        let (max, rest) = number(rest)?;
+        let (slots, rest) = list::<Arg>(rest)?;
+        let (options, rest) = list::<Opt>(rest)?;
+        Some((Node { path, kind, effect, flags, min, max, slots, options }, rest))
+    }
+}
+
+/// The payload, which has to end with the last stage.
+pub fn question(payload: &[u8]) -> Option<Question>
+    ensures { result ≡ specs.question payload }
+{
+    let (dirs, rest) = list::<Vec<u8>>(payload)?;
+    let (nodes, rest) = list::<Node>(rest)?;
+    let (stages, rest) = list::<Vec<Vec<u8>>>(rest)?;
+    if rest.len() == 0 {
+        Some(Question { table: Table { dirs, nodes }, stages })
+    } else {
+        None
+    }
+}
+
+// ---- The response
+
+fn put_number(out: &mut Vec<u8>, n: usize)
+    ensures { out.new ≡ out.old ++ specs.two_bytes n }
+{
+    out.push((n / 256 % 256) as u8);
+    out.push((n % 256) as u8);
+}
+
+fn put_entry(out: &mut Vec<u8>, entry: &Entry)
+    ensures { out.new ≡ out.old ++ specs.entry_bytes entry.now }
+{
+    out.push(entry.class);
+    out.push(entry.code);
+    out.push(entry.detail);
+    put_number(out, entry.word);
+    put_number(out, entry.paths.len());
+    for path in &entry.paths {
+        put_number(out, path.word);
+        put_number(out, path.offset);
+        out.push(path.flags);
+    }
+}
+
+fn status(status: u8) -> Vec<u8>
+    ensures { result ≡ [ status ] }
+{
+    let mut out = Vec::new();
+    out.push(status);
+    out
+}
+
+/// The core: the response body to a request body.
+pub fn respond(body: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.respond body.now }
+{
+    let Some((&OPCODE, payload)) = body.split_first() else { return status(UNKNOWN_OPCODE) };
+    let Some(question) = question(payload) else { return status(MALFORMED) };
+    if !within(&question) {
+        return status(LIMIT_EXCEEDED);
+    }
+    if !good_table(&question.table) {
+        return status(BAD_TABLE);
+    }
+    let mut out = status(OK);
+    put_number(&mut out, question.stages.len());
+    let mut pos = 0;
+    for stage in &question.stages {
+        put_entry(&mut out, &entry(&question.table, pos, stage));
+        pos += 1;
+    }
+    out
+}

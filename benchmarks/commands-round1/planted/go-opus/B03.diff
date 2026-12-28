@@ -1,0 +1,28 @@
+--- a/core/classify.go
++++ b/core/classify.go
+@@ -61,7 +61,7 @@
+ 	if len(paths) > maxCandidates {
+ 		return unknown(codeCandidateLimit, noWord)
+ 	}
+-	if stop := r.check(pos > 0); stop != nil {
++	if stop := r.check(pos > 0, pos > 1); stop != nil {
+ 		return stop
+ 	}
+ 	return &entry{class: r.effect, code: codeUnderstood, word: noWord, paths: paths}
+@@ -98,14 +98,14 @@
+ }
+ 
+ // check refuses readings that are understood but never allowed (section 5).
+-func (r *reading) check(afterPipe bool) *entry {
++func (r *reading) check(afterPipe, mayNotSend bool) *entry {
+ 	if r.effect == classForbidden {
+ 		return forbidden(codeForbiddenEffect, r.forbiddenAt)
+ 	}
+ 	if r.nodeFlags&nodeNeedsSelector != 0 && r.optionFlags&optionSelector == 0 {
+ 		return forbidden(codeSelectorMissing, noWord)
+ 	}
+-	if afterPipe && (r.nodeFlags&nodeSends != 0 || r.optionFlags&optionSends != 0) {
++	if mayNotSend && (r.nodeFlags&nodeSends != 0 || r.optionFlags&optionSends != 0) {
+ 		return forbidden(codeSendsAfterPipe, noWord)
+ 	}
+ 	if !r.recurses() {

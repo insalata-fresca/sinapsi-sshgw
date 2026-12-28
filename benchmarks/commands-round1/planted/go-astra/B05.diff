@@ -1,0 +1,33 @@
+--- a/src/stage.go
++++ b/src/stage.go
+@@ -57,7 +57,7 @@
+ type reading struct {
+ 	words                          []string
+ 	args                           []argument
+-	used                           map[*option]bool
++	used                           map[*option]int
+ 	nodeFlags, optionFlags, effect byte
+ 	forbiddenAt                    int
+ }
+@@ -86,7 +86,7 @@
+ 		return stop(unknownVerb, 0)
+ 	}
+ 
+-	r := reading{words: words, args: make([]argument, len(words)), used: make(map[*option]bool), nodeFlags: n.flags}
++	r := reading{words: words, args: make([]argument, len(words)), used: make(map[*option]int), nodeFlags: n.flags}
+ 	r.observe(n.effect, 0)
+ 	var ops []int
+ 	ended := false
+@@ -167,10 +167,10 @@
+ 			}
+ 			return i, e
+ 		}
+-		if r.used[o] && o.flags&repeatable == 0 {
++		if at := r.used[o]; at != 0 && at != i && o.flags&repeatable == 0 {
+ 			return i, stop(repeatedOption, i)
+ 		}
+-		r.used[o] = true
++		r.used[o] = i
+ 		r.observe(o.effect, i)
+ 		r.optionFlags |= o.flags
+ 

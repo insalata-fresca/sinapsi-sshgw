@@ -1,0 +1,19 @@
+--- a/core/src/eval.blood
++++ b/core/src/eval.blood
+@@ -389,13 +389,15 @@
+             } else {
+                 // Cluster form
+                 let next_i = i + 1
++                let seen_lo = used_lo
++                let seen_hi = used_hi
+                 for j in 1..w.len {
+                     let ch = w[j]
+                     let .Some(oi) = find_short_option(body, cur_node, ch) else {
+                         return make_unknown(CODE_UNKNOWN_OPTION, ch, i.to_u16())
+                     }
+                     let opt = cur_node.options[oi]
+-                    if opt_bit_is_set(used_lo, used_hi, oi) && !has_flag(opt.flags, OF_REPEATABLE) {
++                    if opt_bit_is_set(seen_lo, seen_hi, oi) && !has_flag(opt.flags, OF_REPEATABLE) {
+                         return make_unknown(CODE_REPEATED_OPTION, 0, i.to_u16())
+                     }
+                     set_opt_bit(mut used_lo, mut used_hi, oi)

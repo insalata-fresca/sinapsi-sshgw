@@ -1,0 +1,368 @@
+namespace core;
+
+priv struct ArgDef {
+    kind: u8,
+    flags: u8,
+    seps: Vec<u8>,
+    words: Vec<Vec<u8>>,
+}
+
+priv struct OptDef {
+    name: Vec<u8>,
+    mode: u8,
+    effect: u8,
+    flags: u8,
+    arg: Option<ArgDef>,
+}
+
+priv struct NodeDef {
+    path: Vec<Vec<u8>>,
+    kind: u8,
+    effect: u8,
+    flags: u8,
+    min: u16,
+    max: u16,
+    slots: Vec<ArgDef>,
+    options: Vec<OptDef>,
+}
+
+priv struct TableDef {
+    verb_dirs: Vec<Vec<u8>>,
+    nodes: Vec<NodeDef>,
+}
+
+priv fn str_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+priv fn strs_bytes(xs: Vec<str>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.with_capacity(xs.len())
+    for s in xs { out.push(std.bytes.of_str(s)) }
+    out
+}
+
+priv fn arg_def(kind: u8, flags: u8, seps: str, words: Vec<str>) -> ArgDef {
+    ArgDef { kind, flags, seps: str_bytes(seps), words: strs_bytes(words) }
+}
+
+priv fn opt_none(name: str, effect: u8, flags: u8) -> OptDef {
+    OptDef { name: str_bytes(name), mode: MODE_NONE, effect, flags, arg: .None }
+}
+
+priv fn opt_arg(name: str, mode: u8, move arg: ArgDef, effect: u8, flags: u8) -> OptDef {
+    OptDef { name: str_bytes(name), mode, effect, flags, arg: .Some(arg) }
+}
+
+priv fn push_wire_bytes(mut out: std.bytes.Bytes, b: [u8]) {
+    out.push_u16_be(b.len.to_u16())
+    out.push_bytes(b)
+}
+
+priv fn encode_arg_def(mut out: std.bytes.Bytes, a: ArgDef) {
+    out.push_byte(a.kind)
+    out.push_byte(a.flags)
+    push_wire_bytes(mut out, a.seps.view_of())
+    out.push_u16_be(a.words.len().to_u16())
+    for w in a.words {
+        push_wire_bytes(mut out, w.view_of())
+    }
+}
+
+priv fn encode_request(tbl: TableDef, stages: Vec<Vec<Vec<u8>>>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_byte(OP_ANALYZE)
+    out.push_u16_be(tbl.verb_dirs.len().to_u16())
+    for vd in tbl.verb_dirs {
+        push_wire_bytes(mut out, vd.view_of())
+    }
+    out.push_u16_be(tbl.nodes.len().to_u16())
+    for nd in tbl.nodes {
+        out.push_u16_be(nd.path.len().to_u16())
+        for pw in nd.path {
+            push_wire_bytes(mut out, pw.view_of())
+        }
+        out.push_byte(nd.kind)
+        out.push_byte(nd.effect)
+        out.push_byte(nd.flags)
+        out.push_u16_be(nd.min)
+        out.push_u16_be(nd.max)
+        out.push_u16_be(nd.slots.len().to_u16())
+        for sl in nd.slots {
+            encode_arg_def(mut out, sl)
+        }
+        out.push_u16_be(nd.options.len().to_u16())
+        for op in nd.options {
+            push_wire_bytes(mut out, op.name.view_of())
+            out.push_byte(op.mode)
+            out.push_byte(op.effect)
+            out.push_byte(op.flags)
+            if op.mode != MODE_NONE {
+                if op.arg is .Some(a) {
+                    encode_arg_def(mut out, a)
+                }
+            }
+        }
+    }
+    out.push_u16_be(stages.len().to_u16())
+    for st in stages {
+        out.push_u16_be(st.len().to_u16())
+        for w in st {
+            push_wire_bytes(mut out, w.view_of())
+        }
+    }
+    out
+}
+
+priv struct DecodedResp {
+    status: u8,
+    entries: Vec<StageEntry>,
+}
+
+priv fn decode_resp(b: [u8]) -> DecodedResp {
+    assert b.len >= 1
+    let status = b[0]
+    if status != STATUS_OK {
+        assert b.len == 1
+        return DecodedResp { status, entries: [] }
+    }
+    let r = Reader { pos: 1 }
+    let count = try { read_u16(b, mut r)? } catch { WireMalformed {} => 0xFFFF }
+    assert count != 0xFFFF
+    let entries: Vec<StageEntry> = Vec.with_capacity(count.to_u64())
+    for _ in 0..count.to_u64() {
+        let class = try { read_u8(b, mut r)? } catch { WireMalformed {} => 0xFF }
+        let code = try { read_u8(b, mut r)? } catch { WireMalformed {} => 0xFF }
+        let detail = try { read_u8(b, mut r)? } catch { WireMalformed {} => 0xFF }
+        let word = try { read_u16(b, mut r)? } catch { WireMalformed {} => 0xFFFE }
+        let pcount = try { read_u16(b, mut r)? } catch { WireMalformed {} => 0xFFFF }
+        let paths: Vec<PathOut> = Vec.with_capacity(pcount.to_u64())
+        for _ in 0..pcount.to_u64() {
+            let pw = try { read_u16(b, mut r)? } catch { WireMalformed {} => 0xFFFF }
+            let po = try { read_u16(b, mut r)? } catch { WireMalformed {} => 0xFFFF }
+            let pf = try { read_u8(b, mut r)? } catch { WireMalformed {} => 0xFF }
+            paths.push(PathOut { word: pw, offset: po, flags: pf })
+        }
+        entries.push(StageEntry { class, code, detail, word, paths })
+    }
+    assert r.pos == b.len
+    DecodedResp { status, entries }
+}
+
+priv fn spec_table() -> TableDef {
+    TableDef {
+        verb_dirs: strs_bytes(["/demo/bin"]),
+        nodes: [
+            NodeDef {
+                path: strs_bytes(["demo"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_DASHDASH | NF_INTERLEAVE | NF_STDIN,
+                min: 0,
+                max: 3,
+                slots: [arg_def(ARG_PATH, 0, "", [])],
+                options: [
+                    opt_none("-a", 0, 0),
+                    opt_none("-b", 0, OF_REPEATABLE),
+                    opt_arg("-n", MODE_EITHER, move arg_def(ARG_NUMBER, 0, "", []), 0, 0),
+                    opt_arg("-x", MODE_SEPARATE, move arg_def(ARG_TEXT, 0, "", []), 0, 0),
+                    opt_none("--alpha", 0, 0),
+                    opt_none("--alpha-two", 0, 0),
+                    opt_arg("--mode", MODE_EITHER, move arg_def(ARG_WORD, 0, "", ["fast", "slow"]), 0, 0),
+                    opt_arg("--color", MODE_OPTIONAL, move arg_def(ARG_WORD, 0, "", ["never", "auto"]), 0, 0),
+                    opt_arg("--from", MODE_ATTACHED, move arg_def(ARG_PATH, 0, "", []), 0, 0),
+                    opt_arg("--head", MODE_EITHER, move arg_def(ARG_TEXT, 0, "@=", []), 0, 0),
+                    opt_none("--push", 0, OF_SENDS),
+                    opt_arg("--save", MODE_SEPARATE, move arg_def(ARG_PATH, 0, "", []), 1, 0),
+                    opt_none("--wipe", 2, 0),
+                    opt_none("--unsafe", 3, 0),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["scan"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_INTERLEAVE | NF_STDIN | NF_PIPE_STDIN,
+                min: 1,
+                max: 512,
+                slots: [
+                    arg_def(ARG_TEXT, 0, "", []),
+                    arg_def(ARG_PATH, AF_TARGET, "", []),
+                ],
+                options: [
+                    opt_none("-r", 0, OF_RECURSES),
+                    opt_none("-R", 0, OF_RECURSES | OF_FOLLOWS),
+                    opt_arg("-e", MODE_EITHER, move arg_def(ARG_TEXT, 0, "", []), 0, OF_REPEATABLE | OF_FILLS_FIRST),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["walk"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_INTERLEAVE | NF_WORD_STYLE | NF_RECURSES,
+                min: 0,
+                max: 16,
+                slots: [arg_def(ARG_PATH, AF_TARGET, "", [])],
+                options: [
+                    opt_none("-a", 0, 0),
+                    opt_none("-b", 0, 0),
+                    opt_arg("-name", MODE_SEPARATE, move arg_def(ARG_TEXT, 0, "", []), 0, OF_REPEATABLE),
+                    opt_none("-follow", 0, OF_FOLLOWS),
+                    opt_none("-purge", 2, 0),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["tool"]),
+                kind: NODE_GROUP,
+                effect: 0,
+                flags: 0,
+                min: 0,
+                max: 0,
+                slots: [],
+                options: [
+                    opt_arg("-C", MODE_SEPARATE, move arg_def(ARG_PATH, 0, "", []), 0, 0),
+                    opt_none("--quiet", 0, 0),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["tool", "show"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_NEEDS_SELECTOR,
+                min: 0,
+                max: 1,
+                slots: [arg_def(ARG_TEXT, 0, "", [])],
+                options: [
+                    opt_none("--brief", 0, OF_SELECTOR),
+                    opt_none("--long", 0, 0),
+                ],
+            },
+            NodeDef {
+                path: strs_bytes(["tool", "send"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: NF_SENDS,
+                min: 1,
+                max: 1,
+                slots: [arg_def(ARG_HOST, 0, "", [])],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["tool", "set"]),
+                kind: NODE_LEAF,
+                effect: 1,
+                flags: 0,
+                min: 1,
+                max: 2,
+                slots: [
+                    arg_def(ARG_WORD, 0, "", ["on", "off"]),
+                    arg_def(ARG_PATH, 0, "", []),
+                ],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["tool", "drop"]),
+                kind: NODE_LEAF,
+                effect: 3,
+                flags: 0,
+                min: 0,
+                max: 0,
+                slots: [],
+                options: [],
+            },
+            NodeDef {
+                path: strs_bytes(["get"]),
+                kind: NODE_LEAF,
+                effect: 0,
+                flags: 0,
+                min: 1,
+                max: 1,
+                slots: [arg_def(ARG_URL, 0, "", ["https"])],
+                options: [],
+            },
+        ],
+    }
+}
+
+priv fn po(word: u16, offset: u16) -> PathOut {
+    PathOut { word, offset, flags: 0 }
+}
+
+priv fn por(word: u16, offset: u16) -> PathOut {
+    PathOut { word, offset, flags: PF_RECURSIVE }
+}
+
+priv fn check_stage_tbl(
+    tbl: TableDef,
+    pos: u64,
+    words: Vec<str>,
+    exp_class: u8,
+    exp_code: u8,
+    exp_detail: u8,
+    exp_word: u16,
+    exp_paths: Vec<PathOut>,
+) needs { std.test.Asserts } {
+    let stages: Vec<Vec<Vec<u8>>> = if pos == 0 {
+        [strs_bytes(words)]
+    } else {
+        [strs_bytes(["demo"]), strs_bytes(words)]
+    }
+    let req = encode_request(tbl, stages)
+    let raw = handle(req.view_of())
+    let dec = decode_resp(raw.view_of())
+    assert dec.status == STATUS_OK
+    assert dec.entries.len() == stages.len()
+    let e = dec.entries[pos]
+    assert e.class == exp_class
+    assert e.code == exp_code
+    assert e.detail == exp_detail
+    assert e.word == exp_word
+    assert e.paths.len() == exp_paths.len()
+    for i in 0..exp_paths.len() {
+        assert e.paths[i] == exp_paths[i]
+    }
+}
+
+priv fn check_spec(
+    pos: u64,
+    words: Vec<str>,
+    exp_class: u8,
+    exp_code: u8,
+    exp_detail: u8,
+    exp_word: u16,
+    exp_paths: Vec<PathOut>,
+) needs { std.test.Asserts } {
+    check_stage_tbl(spec_table(), pos, words, exp_class, exp_code, exp_detail, exp_word, exp_paths)
+}
+
+priv fn hex_bytes(hex: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let hi: i64 = -1
+    for i in 0..hex.len() {
+        let c = hex.byte(i)
+        if c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { continue }
+        let v: i64 = if c >= 0x30 && c <= 0x39 {
+            (c - 0x30).to_i64()
+        } else if c >= 0x61 && c <= 0x66 {
+            (c - 0x61 + 10).to_i64()
+        } else if c >= 0x41 && c <= 0x46 {
+            (c - 0x41 + 10).to_i64()
+        } else {
+            -2
+        }
+        assert v >= 0
+        if hi < 0 {
+            hi = v
+        } else {
+            out.push(((hi << 4) | v).to_u8())
+            hi = -1
+        }
+    }
+    assert hi < 0
+    out
+}
+
+priv fn repeat_byte_str(ch: u8, n: u64) -> str fails { std.Malformed } {
+    let b = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n { b.push_byte(ch) }
+    b.to_str()?
+}

@@ -1,0 +1,23 @@
+--- a/src/eval.rs
++++ b/src/eval.rs
+@@ -502,18 +502,14 @@
+         if eff == 3 {
+             forbidden_word = Some(forbidden_word.map_or(wi, |cur| cur.min(wi)));
+         }
+-        if eff > max_effect {
+-            max_effect = eff;
+-        }
++        max_effect = eff;
+     }
+     for u in &used_opts {
+         let eff = req.nodes[u.node_idx].options[u.opt_idx].effect;
+         if eff == 3 {
+             forbidden_word = Some(forbidden_word.map_or(u.word, |cur| cur.min(u.word)));
+         }
+-        if eff > max_effect {
+-            max_effect = eff;
+-        }
++        max_effect = eff;
+     }
+     if let Some(wi) = forbidden_word {
+         return StageEntry::forbidden(CODE_FORBIDDEN_EFFECT, wi);

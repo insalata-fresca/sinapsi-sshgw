@@ -1,0 +1,242 @@
+-- Reading a stage (section 4, up to 4.3), as one step for each word.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take,
+    true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.specs.Bytes use
+    all_of, first_index, has, is_alnum, is_dash, is_digit, is_empty, is_host_byte, is_upper, is_url_byte,
+    last_slash, listed, same
+from Rattle.commands.specs.Tables use after_first, find_node, find_option, starts_with
+from Rattle.commands.types use
+    reading-Argument as Argument, reading-Entry as Entry, reading-Part as Part, reading-Walk as Walk,
+    table-Arg as Arg, table-Node as Node, table-Opt as Opt, table-Table as Table
+
+-- ---- Kinds of arguments (section 3.1)
+
+abbrev pub after_sign : List ℕ → List ℕ
+after_sign v = cond (starts_with 43 v || starts_with 45 v) (after_first v) v
+
+unfoldable pub is_number : List ℕ → Bool
+is_number v =
+    let digits = after_sign v in
+    leb 1 (length digits) && (leb (length digits) 18 && all_of is_digit digits)
+
+-- A letter, a digit or `:`
+abbrev pub starts_host : List ℕ → Bool
+starts_host [] = false
+starts_host (c ∷ _) = is_alnum c || eqb c 58
+
+unfoldable pub is_host : List ℕ → Bool
+is_host v = leb (length v) 253 && (starts_host v && all_of is_host_byte v)
+
+abbrev pub lower : List ℕ → List ℕ
+lower [] = []
+lower (c ∷ rest) = cond (is_upper c) (c + 32) c ∷ lower rest
+
+-- The index of the first `://`. The first byte is number `at`.
+abbrev pub scheme_end : List ℕ → (at : ℕ) → Option ℕ
+scheme_end [] _ = None
+scheme_end (c ∷ rest) at =
+    cond (eqb c 58 && (starts_with 47 rest && starts_with 47 (after_first rest))) (Some at)
+      (scheme_end rest (at + 1))
+
+unfoldable pub is_url : List ℕ → (schemes : List (List ℕ)) → Bool
+is_url v schemes =
+    all_of is_url_byte v
+    && elim (scheme_end v 0) [
+      | None ↦ false
+      | Some at ↦ listed (lower (take at v)) schemes && ltb (at + 3) (length v)
+      ]
+
+-- `IN(v, arg, node)`, where `stdin` says whether the node has `STDIN`.
+unfoldable pub fits : List ℕ → Arg → (stdin : Bool) → Bool
+fits v arg stdin =
+    cond (eqb arg.kind 1) (not (is_empty v) && (not (is_dash v) || stdin))
+      (cond (eqb arg.kind 2) (is_number v)
+        (cond (eqb arg.kind 3) (listed v arg.words)
+          (cond (eqb arg.kind 4) (is_host v)
+            (cond (eqb arg.kind 5) (is_url v arg.words) (eqb arg.kind 6)))))
+
+-- ---- Entries
+
+abbrev pub no_word : ℕ
+no_word = 65535
+
+-- Class 4 is `UNKNOWN`, and class 3 is `FORBIDDEN`.
+abbrev pub unknown : (code detail word : ℕ) → Entry
+unknown code detail word = record { class = 4; code = code; detail = detail; word = word; paths = [] }
+
+abbrev pub forbidden : (code word : ℕ) → Entry
+forbidden code word = record { class = 3; code = code; detail = 0; word = word; paths = [] }
+
+abbrev pub and_then : {A B : Type 0} → Result A Entry → (A → Result B Entry) → Result B Entry
+and_then (Err entry) _ = Err entry
+and_then (Ok value) next = next value
+
+-- ---- The verb (section 4.1)
+
+abbrev pub dir_listed : (dirs : List (List ℕ)) (dir : List ℕ) → Bool
+dir_listed dirs dir =
+    cond (is_empty dir) (listed [ 47 ] dirs) (not (same dir [ 47 ]) && listed dir dirs)
+
+unfoldable pub verb : (dirs : List (List ℕ)) → RefValue (List ℕ) → Option (RefValue (List ℕ))
+verb dirs w = elim (last_slash w.now 0 None) [
+  | None ↦ Some w
+  | Some at ↦
+      cond (dir_listed dirs (take at w.now)) (Some (record { now = drop (at + 1) w.now })) None
+  ]
+
+-- ---- What a walk collects
+
+abbrev pub node_part : (word : ℕ) → Node → Part
+node_part word node = record { word = word; effect = node.effect; node = node.flags; option = 0 }
+
+abbrev pub option_part : (word : ℕ) → Opt → Part
+option_part word o = record { word = word; effect = o.effect; node = 0; option = o.flags }
+
+-- `node` becomes the last node of the chain. None of its options has been used.
+abbrev pub enter : Walk → (word : ℕ) → RefValue Node → Walk
+enter walk word node = record {
+  node = node;
+  ended = walk.ended;
+  operand_seen = walk.operand_seen;
+  seen = [];
+  pending = walk.pending;
+  parts = walk.parts ++ [ node_part word node.now ];
+  arguments = walk.arguments;
+}
+
+abbrev pub start : RefValue Node → Walk
+start node = record {
+  node = node;
+  ended = false;
+  operand_seen = false;
+  seen = [];
+  pending = None;
+  parts = [ node_part 0 node.now ];
+  arguments = [];
+}
+
+abbrev pub was_seen : List ℕ → List (RefValue (List ℕ)) → Bool
+was_seen _ [] = false
+was_seen name (x ∷ rest) = same x.now name || was_seen name rest
+
+-- ---- Options (section 4.3)
+
+abbrev pub name_of : RefValue Opt → RefValue (List ℕ)
+name_of o = record { now = o.now.name }
+
+abbrev pub arg_of : RefValue Opt → RefValue Arg
+arg_of o = record { now = o.now.arg }
+
+unfoldable pub use_option : Walk → (i : ℕ) → RefValue Opt → Result Walk Entry
+use_option walk i o =
+    cond (not (has o.now.flags 1) && was_seen o.now.name walk.seen)
+      (Err (unknown 0x0A 0 i))
+      (Ok (record walk {
+        seen = walk.seen ++ [ name_of o ];
+        parts = walk.parts ++ [ option_part i o.now ];
+      }))
+
+-- The value `v` is the end of word `i`, from byte `start` on.
+unfoldable pub take_value :
+    Walk → RefValue Arg → (i start : ℕ) → (v : RefValue (List ℕ)) → Result Walk Entry
+take_value walk arg i start v =
+    cond (fits v.now arg.now (has walk.node.now.flags 8))
+      (Ok (record walk {
+        pending = None;
+        arguments =
+            walk.arguments ++ [ record { word = i; start = start; value = v; arg = Some arg } ];
+      }))
+      (Err (unknown 0x0D 0 i))
+
+-- The word ends after the option. A separate value is the next word, so the walk waits for it.
+unfoldable pub without_value : Walk → (i : ℕ) → RefValue Opt → Result Walk Entry
+without_value walk i o =
+    cond (eqb o.now.mode 0 || eqb o.now.mode 4) (Ok walk)
+      (cond (eqb o.now.mode 1) (Err (unknown 0x07 0 i))
+        (Ok (record walk { pending = Some (arg_of o) })))
+
+unfoldable pub long_option : Walk → (i : ℕ) → (w : RefValue (List ℕ)) → Result Walk Entry
+long_option walk i w =
+    let at = first_index 61 w.now 0 in
+    elim (find_option (take at w.now) walk.node.now.options) [
+    | None ↦ Err (unknown 0x05 0 i)
+    | Some o ↦ and_then (use_option walk i o) λ walk.
+        cond (ltb at (length w.now))
+          (cond (eqb o.now.mode 0) (Err (unknown 0x06 0 i))
+            (cond (eqb o.now.mode 2) (Err (unknown 0x08 0 i))
+              (take_value walk (arg_of o) i (at + 1) (record { now = drop (at + 1) w.now }))))
+          (without_value walk i o)
+    ]
+
+-- The letters that are left of word `i`, from byte `at` on.
+abbrev pub cluster : Walk → (i at : ℕ) → (letters : List ℕ) → Result Walk Entry
+cluster walk _ _ [] = Ok walk
+cluster walk i at (c ∷ rest) =
+    elim (find_option [ 45, c ] walk.node.now.options) [
+    | None ↦ Err (unknown 0x05 c i)
+    | Some o ↦ and_then (use_option walk i o) λ walk.
+        cond (eqb o.now.mode 0) (cluster walk i (at + 1) rest)
+          (cond (is_empty rest) (without_value walk i o)
+            (cond (eqb o.now.mode 2 || starts_with 61 rest) (Err (unknown 0x08 0 i))
+              (take_value walk (arg_of o) i (at + 1) (record { now = rest }))))
+    ]
+
+-- ---- The walk (section 4.2)
+
+-- A word that is no option: a subcommand or an operand.
+unfoldable pub plain_word :
+    List Node → Walk → (i : ℕ) → (w : RefValue (List ℕ)) → Result Walk Entry
+plain_word nodes walk i w =
+    cond (eqb walk.node.now.kind 1)
+      (elim (find_node (walk.node.now.path ++ [ w.now ]) nodes) [
+        | None ↦ Err (unknown 0x03 0 i)
+        | Some node ↦ Ok (enter walk i node)
+        ])
+      (Ok (record walk {
+        operand_seen = true;
+        arguments = walk.arguments ++ [ record { word = i; start = 0; value = w; arg = None } ];
+      }))
+
+abbrev pub looks_like_option : List ℕ → Bool
+looks_like_option w = leb 2 (length w) && starts_with 45 w
+
+unfoldable pub step : List Node → Walk → (i : ℕ) → (w : RefValue (List ℕ)) → Result Walk Entry
+step nodes walk i w = elim walk.pending [
+  | Some arg ↦
+      cond (looks_like_option w.now) (Err (unknown 0x09 0 i)) (take_value walk arg i 0 w)
+  | None ↦
+      let flags = walk.node.now.flags in
+      cond (walk.ended || not (looks_like_option w.now)) (plain_word nodes walk i w)
+        (cond (walk.operand_seen && not (has flags 2)) (Err (unknown 0x0C 0 i))
+          (cond (same w.now [ 45, 45 ])
+            (cond (eqb walk.node.now.kind 1 || not (has flags 1)) (Err (unknown 0x0B 0 i))
+              (Ok (record walk { ended = true })))
+            (cond (starts_with 45 (after_first w.now) || has flags 4) (long_option walk i w)
+              (cluster walk i 1 (after_first w.now)))))
+  ]
+
+-- The words that are left, from number `i` on.
+abbrev pub steps : List Node → Walk → (i : ℕ) → (words : List (List ℕ)) → Result Walk Entry
+steps _ walk _ [] = Ok walk
+steps nodes walk i (w ∷ rest) =
+    and_then (step nodes walk i (record { now = w })) λ walk. steps nodes walk (i + 1) rest
+
+-- What the end of the stage says of a walk over `n` words.
+unfoldable pub finish : (n : ℕ) → Walk → Result Walk Entry
+finish n walk = elim walk.pending [
+  | Some _ ↦ Err (unknown 0x07 0 (n - 1))
+  | None ↦ cond (eqb walk.node.now.kind 1) (Err (unknown 0x04 0 no_word)) (Ok walk)
+  ]
+
+unfoldable pub walk_stage : Table → (stage : List (List ℕ)) → Result Walk Entry
+walk_stage table [] = Err (unknown 0x01 0 0)
+walk_stage table (w ∷ rest) = elim (verb table.dirs (record { now = w })) [
+  | None ↦ Err (unknown 0x02 0 0)
+  | Some name ↦ elim (find_node [ name.now ] table.nodes) [
+    | None ↦ Err (unknown 0x01 0 0)
+    | Some node ↦
+        and_then (steps table.nodes (start node) 1 rest) λ walk. finish (length (w ∷ rest)) walk
+    ]
+  ]

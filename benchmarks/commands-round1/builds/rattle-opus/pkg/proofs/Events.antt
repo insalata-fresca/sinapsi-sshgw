@@ -1,0 +1,189 @@
+-- What one more read or write does to the calls so far. After `cat`'s proof in Rattle's tests.
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, [], cond, drop, false, inl, inr, length, pos, refl, take, true, ℕ, ℤ, ◌++◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.commands.specs.Frames use
+    AllAnswered, AtEnd, HasFailed, Serves, Serving, State, Took, frame, has_succeeded, is_ours, longest,
+    nothing, number_of, one_more
+from Rattle.commands.specs.Checks use respond
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, append_nothing, count_is, is_a_read, is_a_write, or_true, read_adds_input,
+    read_adds_no_output, take-drop, write_adds_no_input, write_adds_output
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, StartsWith, Writes, bytes_in, bytes_out, bytes_read, count_of, decode, is_transfer
+from Rattle.std.types use io-Errno
+from RattleIntegers.Integer use negsuc
+from RattleLanguage.Options use all
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub as_error : ℕ → Result ℕ io-Errno
+as_error error = Err (record { field-0 = error })
+
+pub took_nothing : (calls : List Exchange) → Took [] calls calls
+took_nothing calls = record {
+  reads = sym (append-nil (bytes_in 0 calls));
+  writes = refl;
+  only_ours = refl;
+  no_failure = refl;
+}
+
+pub took_both : {one two : List ℕ} {a b c : List Exchange} → Took one a b → Took two b c → Took (one ++ two) a c
+took_both {one} {two} first second = record {
+  reads = second.reads ∙ ap (◌++ two) first.reads ∙ append_assoc _ one two;
+  writes = second.writes ∙ first.writes;
+  only_ours = second.only_ours ∙ first.only_ours;
+  no_failure = second.no_failure ∙ first.no_failure;
+}
+
+pub state_took : {tail bytes : List ℕ} {a b : List Exchange}
+    → State tail [] a → Took bytes a b → State (tail ++ bytes) [] b
+state_took {tail} {bytes} state took = record {
+  input = state.input;
+  output = state.output;
+  serves = state.serves;
+  has_read = took.reads ∙ ap (◌++ bytes) state.has_read ∙ append_assoc state.input tail bytes;
+  has_written = ap (◌++ []) took.writes ∙ state.has_written;
+  only_ours = took.only_ours ∙ state.only_ours;
+  no_failure = took.no_failure ∙ state.no_failure;
+}
+
+pub answered_took : {bytes : List ℕ} {a b : List Exchange} → AllAnswered a → Took bytes a b → AllAnswered b
+answered_took (tail, state) took = (_, state_took state took)
+
+mod _ (io after : List Exchange) where
+  still_ours : (call : Exchange)
+      → io ++ [ call ] ≡ after → is_ours call ≡ true → all is_ours after ≡ all is_ours io
+  still_ours call is_next ours = ap (all is_ours) (sym is_next) ∙ all_and_one_more is_ours io call ours
+
+  still_succeeding : {count : ℕ} (call : Exchange)
+      → io ++ [ call ] ≡ after
+      → call.result ≡ pos count
+      → all has_succeeded after ≡ all has_succeeded io
+  still_succeeding call is_next answered =
+      ap (all has_succeeded) (sym is_next)
+      ∙ all_and_one_more has_succeeded io call λ i. has_succeeded (record call { result = answered i })
+
+  read_is_ours : {size : ℕ} (it : Reads 0 size io after) → is_ours it.call ≡ true
+  read_is_ours it = ap (◌|| is_transfer "write" 1 it.call) (is_a_read it)
+
+  write_is_ours : {bytes : List ℕ} (it : Writes 1 bytes io after) → is_ours it.call ≡ true
+  write_is_ours it = ap (is_transfer "read" 0 it.call ||◌) (is_a_write it) ∙ or_true _
+
+  pub read_took : {size count : ℕ} (it : Reads 0 size io after)
+      → it.call.result ≡ pos count → Took (bytes_read it.call) io after
+  read_took it answered = record {
+    reads = read_adds_input it;
+    writes = read_adds_no_output it 1 ∙ append-nil (bytes_out 1 io);
+    only_ours = still_ours it.call it.is_next (read_is_ours it);
+    no_failure = still_succeeding it.call it.is_next answered;
+  }
+
+  pub wrote : {waiting : List ℕ} {count : ℕ} (it : Writes 1 waiting io after)
+      → it.call.result ≡ pos count → State [] waiting io → State [] (drop count waiting) after
+  wrote {waiting} {count} it answered state = record {
+    input = state.input;
+    output = state.output;
+    serves = state.serves;
+    has_read = write_adds_no_input it 0 ∙ append-nil (bytes_in 0 io) ∙ state.has_read;
+    has_written =
+        ap (λ n. bytes_out 1 after ++ drop n waiting) (sym (count_is it.call count answered))
+        ∙ ap (◌++ drop (count_of it.call) waiting) (write_adds_output it)
+        ∙ append_assoc (bytes_out 1 io) _ _
+        ∙ ap (bytes_out 1 io ++◌) (take-drop (count_of it.call) waiting)
+        ∙ state.has_written;
+    only_ours = still_ours it.call it.is_next (write_is_ours it) ∙ state.only_ours;
+    no_failure = still_succeeding it.call it.is_next answered ∙ state.no_failure;
+  }
+
+  failed : (call : Exchange) (error : ℕ)
+      → io ++ [ call ] ≡ after → is_ours call ≡ true → call.result ≡ negsuc error → HasFailed after
+  failed call error is_next ours answered = (io, call, is_next, (ours, (error, answered)))
+
+  after_read : {size : ℕ} (it : Reads 0 size io after) (answer : ℤ)
+      → it.call.result ≡ answer → AllAnswered io → Serving after
+  after_read it (pos _) answered before = inl (answered_took before (read_took it answered))
+  after_read it (negsuc error) answered _ =
+      inr (inr (failed it.call error it.is_next (read_is_ours it) answered))
+
+  pub read_serves : {size : ℕ} → AllAnswered io → Reads 0 size io after → Serving after
+  read_serves before it = after_read it it.call.result refl before
+
+  after_write : {waiting : List ℕ} (it : Writes 1 waiting io after) (answer : ℤ)
+      → it.call.result ≡ answer → State [] waiting io → Serving after
+  after_write it (pos _) answered before = inr (inl (_, wrote it answered before))
+  after_write it (negsuc error) answered _ =
+      inr (inr (failed it.call error it.is_next (write_is_ours it) answered))
+
+  pub write_serves : {waiting : List ℕ} → State [] waiting io → Writes 1 waiting io after → Serving after
+  write_serves before it = after_write it it.call.result refl before
+
+  mod _ (result : Result ℕ io-Errno) where
+    -- What a read gave: an error, or some bytes, or none at the end of the input.
+    abbrev pub ReadOutcome : (buffer : List ℕ) → Type 0
+    ReadOutcome buffer =
+        ((count : ℕ) × (result ≡ Ok count) × Took (take count buffer) io after × (count ≡ 0 → AtEnd after))
+        ⊎ ((error : io-Errno) × (result ≡ Err error) × HasFailed after)
+
+    read_answer : {size : ℕ} (buffer : List ℕ) (it : Reads 0 size io after) (answer : ℤ)
+        → it.call.result ≡ answer
+        → StartsWith buffer it.call
+        → result ≡ decode Ok as_error answer
+        → ReadOutcome buffer
+    read_answer buffer it (pos count) answered starts is =
+        inl (count, is,
+          subst (λ bytes. Took bytes io after)
+            (sym starts ∙ ap (λ n. take n buffer) (count_is it.call count answered)) (read_took it answered),
+          λ is_zero. (io, it.call, it.is_next, (is_a_read it, answered ∙ ap pos is_zero)))
+    read_answer _ it (negsuc error) answered _ is =
+        inr (_, is, failed it.call error it.is_next (read_is_ours it) answered)
+
+    pub was_read : {size : ℕ} (buffer : List ℕ)
+        → (it : Reads 0 size io after) × StartsWith buffer it.call × (result ≡ decode Ok as_error it.call.result)
+        → ReadOutcome buffer
+    was_read buffer (it, starts, is) = read_answer buffer it it.call.result refl starts is
+
+    abbrev pub WriteOutcome : (waiting : List ℕ) → Type 0
+    WriteOutcome waiting =
+        ((count : ℕ) × (result ≡ Ok count) × State [] (drop count waiting) after)
+        ⊎ ((error : io-Errno) × (result ≡ Err error) × HasFailed after)
+
+    write_answer : (waiting : List ℕ) (it : Writes 1 waiting io after) (answer : ℤ)
+        → it.call.result ≡ answer
+        → State [] waiting io
+        → result ≡ decode Ok as_error answer
+        → WriteOutcome waiting
+    write_answer _ it (pos count) answered before is = inl (count, is, wrote it answered before)
+    write_answer _ it (negsuc error) answered _ is =
+        inr (_, is, failed it.call error it.is_next (write_is_ours it) answered)
+
+    pub was_written : (waiting : List ℕ)
+        → State [] waiting io
+        → (it : Writes 1 waiting io after) × (result ≡ decode Ok as_error it.call.result)
+        → WriteOutcome waiting
+    was_written waiting before (it, is) = write_answer waiting it it.call.result refl before is
+
+-- A frame is complete, so its response is waiting.
+pub completed : {a b c : List Exchange} (head body : List ℕ)
+    → State [] [] a → Took head a b → Took body b c
+    → length head ≡ 4 → number_of head ≡ length body → 0 < length body → length body ≤ longest
+    → State [] (frame (respond body)) c
+completed head body state first second four is_length some few =
+    let both = took_both first second in
+    record {
+      input = state.input ++ (head ++ body);
+      output = state.output ++ frame (respond body);
+      serves = one_more head body state.serves four is_length some few;
+      has_read =
+          both.reads ∙ ap (◌++ (head ++ body)) (state.has_read ∙ append-nil state.input)
+          ∙ sym (append-nil (state.input ++ (head ++ body)));
+      has_written = ap (◌++ frame (respond body)) (both.writes ∙ sym (append-nil _) ∙ state.has_written);
+      only_ours = both.only_ours ∙ state.only_ours;
+      no_failure = both.no_failure ∙ state.no_failure;
+    }
+
+pub nothing_yet : State [] [] []
+nothing_yet = record {
+  input = []; output = []; serves = nothing; has_read = refl; has_written = refl; only_ours = refl;
+  no_failure = refl;
+}

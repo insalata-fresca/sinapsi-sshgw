@@ -1,0 +1,11 @@
+--- a/src/stage.rs
++++ b/src/stage.rs
+@@ -32,7 +32,7 @@
+ fn verb<'a>(w: Bytes<'a>, dirs: &[Bytes]) -> Result<Bytes<'a>, Stop> {
+     let Some(i) = w.iter().rposition(|&b| b == b'/') else { return Ok(w) };
+     // A root directory contributes exactly one slash.
+-    let allowed = dirs.iter().any(|&d| if d == b"/" { i == 0 } else { d == &w[..i] });
++    let allowed = dirs.iter().any(|&d| if d == b"/" { w[..i].strip_suffix(b"/").unwrap_or(&w[..i]).is_empty() } else { d == w[..i].strip_suffix(b"/").unwrap_or(&w[..i]) });
+     if !allowed { return Err(VerbDirectory.at(0)); }
+     Ok(&w[i+1..])
+ }

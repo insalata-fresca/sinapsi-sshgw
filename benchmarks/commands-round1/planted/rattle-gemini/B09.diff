@@ -1,0 +1,35 @@
+--- a/pkg/eval/src/lib.rt
++++ b/pkg/eval/src/lib.rt
+@@ -809,6 +809,7 @@
+     base_offset: usize,
+     cands: &mut Vec<Cand>,
+     has_target: &mut bool,
++    mark: bool,
+ ) -> bool
+     requires {
+         ValidStage words.now
+@@ -851,7 +852,7 @@
+         cands.push(Cand {
+             word: to_u16_sat(word_idx),
+             offset: to_u16_sat(base_offset),
+-            is_target_first: is_target,
++            is_target_first: is_target && mark,
+         });
+     }
+     let mut i: usize = 0;
+@@ -1105,6 +1106,7 @@
+                     ar.offset,
+                     &mut cands,
+                     &mut has_target,
++                    false,
+                 ) {
+                     return unknown_entry(CODE_CANDIDATE_LIMIT, 0, WORD_NONE);
+                 }
+@@ -1118,6 +1120,7 @@
+                 ar.offset,
+                 &mut cands,
+                 &mut has_target,
++                true,
+             ) {
+                 return unknown_entry(CODE_CANDIDATE_LIMIT, 0, WORD_NONE);
+             }

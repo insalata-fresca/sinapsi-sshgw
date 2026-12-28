@@ -1,0 +1,200 @@
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.commands.types use BodyFull, BodyIoErr, BodyTruncated, HdrEof, HdrFull, HdrIoErr, HdrTruncated };
+ghost { from Rattle.eval.specs use CoreResponse };
+ghost { from Rattle.std.specs.System.Io use bytes_in, bytes_out };
+ghost { from native.List use take };
+
+use eval::process_request;
+use std::io;
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+const MAX_FRAME_LEN: usize = 262144;
+
+const EXIT_OK: u8 = 0;
+const EXIT_IO_ERR: u8 = 1;
+const EXIT_BAD_FRAME: u8 = 2;
+
+#[derive(Clone, Copy)]
+enum HeaderRead {
+    HdrFull,
+    HdrEof,
+    HdrTruncated,
+    HdrIoErr,
+}
+
+#[derive(Clone, Copy)]
+enum BodyRead {
+    BodyFull,
+    BodyTruncated,
+    BodyIoErr,
+}
+
+fn read_header(buf: &mut [u8]) -> HeaderRead
+    requires { length buf.old ≡ 4 }
+    ensures { length buf.new ≡ 4 }
+
+    requires io {
+        specs.Moved io.old (bytes_in 0 io.old) (bytes_out 1 io.old)
+        × specs.FramedStream (bytes_in 0 io.old) (bytes_out 1 io.old)
+    }
+    always io { specs.Own specs.OnCourse io.log }
+    ensures io {
+        elim result [
+          | HdrFull ↦ specs.Moved io.new (bytes_in 0 io.old ++ buf.new) (bytes_out 1 io.old)
+          | HdrEof ↦
+              specs.Moved io.new (bytes_in 0 io.old) (bytes_out 1 io.old)
+              × specs.ReadAll io.new
+          | HdrTruncated ↦
+              specs.Moved io.new (bytes_in 0 io.new) (bytes_out 1 io.old)
+              × specs.ReadAll io.new
+              × (tail : List ℕ) × (1 ≤ length tail) × (length tail < 4)
+              × (bytes_in 0 io.new ≡ bytes_in 0 io.old ++ tail)
+          | HdrIoErr ↦ ¬ specs.NoneFailed io.new
+        ]
+    }
+{
+    let mut filled: usize = 0;
+    'hdr: while filled < 4 {
+        let Ok(count) = io::read(INPUT, &mut buf[filled..]) else {
+            return HeaderRead::HdrIoErr;
+        };
+        if count == 0 {
+            if filled == 0 {
+                return HeaderRead::HdrEof;
+            }
+            return HeaderRead::HdrTruncated;
+        }
+        filled += count;
+    }
+    HeaderRead::HdrFull
+}
+
+fn read_body(buf: &mut [u8]) -> BodyRead
+    requires { (1 ≤ length buf.old) × (length buf.old ≤ 262144) }
+    ensures { length buf.new ≡ length buf.old }
+
+    requires io {
+        (in_done hdr : List ℕ)
+        × specs.Moved io.old (in_done ++ hdr) (bytes_out 1 io.old)
+        × specs.FramedStream in_done (bytes_out 1 io.old)
+        × (length hdr ≡ 4)
+        × (specs.decode_be32 hdr ≡ length buf.old)
+    }
+    always io { specs.Own specs.OnCourse io.log }
+    ensures io {
+        elim result [
+          | BodyFull ↦
+              specs.Moved io.new (bytes_in 0 io.old ++ buf.new) (bytes_out 1 io.old)
+          | BodyTruncated ↦
+              specs.Moved io.new (bytes_in 0 io.new) (bytes_out 1 io.old)
+              × specs.ReadAll io.new
+              × (tail : List ℕ) × (length tail < length buf.old)
+              × (bytes_in 0 io.new ≡ bytes_in 0 io.old ++ tail)
+          | BodyIoErr ↦ ¬ specs.NoneFailed io.new
+        ]
+    }
+{
+    let total = buf.len();
+    let mut filled: usize = 0;
+    'body: while filled < total {
+        let Ok(count) = io::read(INPUT, &mut buf[filled..]) else {
+            return BodyRead::BodyIoErr;
+        };
+        if count == 0 {
+            return BodyRead::BodyTruncated;
+        }
+        filled += count;
+    }
+    BodyRead::BodyFull
+}
+
+fn write_all_fd(mut bytes: &[u8]) -> bool
+    requires io {
+        (in_done out_done hdr body resp : List ℕ)
+        × specs.Moved io.old (in_done ++ hdr ++ body) out_done
+        × specs.FramedStream in_done out_done
+        × (length hdr ≡ 4)
+        × (specs.decode_be32 hdr ≡ length body)
+        × (1 ≤ length body) × (length body ≤ 262144)
+        × CoreResponse body resp
+        × (bytes.now ≡ specs.be32 (length resp) ++ resp)
+    }
+    always io { specs.Own specs.OnCourse io.log }
+    ensures io {
+        elim result [
+          | true ↦
+              specs.Moved io.new (bytes_in 0 io.old) (bytes_out 1 io.old ++ bytes.now)
+          | false ↦ ¬ specs.NoneFailed io.new
+        ]
+    }
+{
+    'wr: while bytes.len() > 0 {
+        let Ok(written) = io::write(OUTPUT, bytes) else {
+            return false;
+        };
+        bytes = &bytes[written..];
+    }
+    true
+}
+
+#[total]
+fn decode_u32_be(hdr: &[u8]) -> usize
+    requires { length hdr.now ≡ 4 }
+    ensures { result ≡ specs.decode_be32 hdr.now }
+{
+    let b0 = hdr[0] as usize;
+    let b1 = hdr[1] as usize;
+    let b2 = hdr[2] as usize;
+    let b3 = hdr[3] as usize;
+    b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+}
+
+#[total]
+fn frame_response(resp: &[u8]) -> Vec<u8>
+    requires { length resp.now ≤ 5235 }
+    ensures { result ≡ specs.be32 (length resp.now) ++ resp.now }
+{
+    let len = resp.len();
+    let mut out = Vec::new();
+    out.push((len / 16777216) as u8);
+    out.push(((len / 65536) % 256) as u8);
+    out.push(((len / 256) % 256) as u8);
+    out.push((len % 256) as u8);
+    for &b in resp {
+        out.push(b);
+    }
+    out
+}
+
+fn main() -> u8
+    always io { specs.Own specs.OnCourse io.log }
+    ensures io { specs.Exits result (specs.all_calls io.log) }
+{
+    let mut hdr = [0u8; 4];
+    let mut body_buf = Vec::zeroed(MAX_FRAME_LEN);
+    'frames: loop {
+        match read_header(&mut hdr) {
+            HeaderRead::HdrEof => return EXIT_OK,
+            HeaderRead::HdrTruncated => return EXIT_BAD_FRAME,
+            HeaderRead::HdrIoErr => return EXIT_IO_ERR,
+            HeaderRead::HdrFull => {}
+        }
+        let frame_len = decode_u32_be(&hdr);
+        if frame_len == 0 || frame_len > MAX_FRAME_LEN {
+            return EXIT_BAD_FRAME;
+        }
+        match read_body(&mut body_buf[0..frame_len]) {
+            BodyRead::BodyTruncated => return EXIT_BAD_FRAME,
+            BodyRead::BodyIoErr => return EXIT_IO_ERR,
+            BodyRead::BodyFull => {}
+        }
+        let resp = process_request(&body_buf[0..frame_len]);
+        let framed = frame_response(&resp);
+        if !write_all_fd(&framed) {
+            return EXIT_IO_ERR;
+        }
+    }
+}

@@ -1,0 +1,161 @@
+-- What stops a reading has the class `UNKNOWN`, no paths, and one of the words or `0xFFFF`.
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, max, refl, take, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.specs.Bytes use first_index, has, is_empty
+from Rattle.commands.specs.Checks use any_part, find_paths, found_with, is_operand, nothing_found, operand_word, recurses, settle, slot_at
+from Rattle.commands.specs.Reading use
+    arg_of, cluster, finish, fits, long_option, plain_word, start, step, steps, take_value, unknown, use_option, verb,
+    walk_stage, without_value
+from Rattle.commands.specs.Tables use after_first, find_node, find_option, starts_with
+from Rattle.commands.types use
+    checks-Found as Found, reading-Argument as Argument, reading-Entry as Entry, reading-Walk as Walk,
+    table-Arg as Arg, table-Node as Node, table-Opt as Opt, table-Table as Table
+
+abbrev pub Refused : (bound : ℕ) → Entry → Type 0
+Refused bound entry = (entry.class ≡ 4) × ((entry.paths ≡ []) × (entry.word ≤ max 65535 bound))
+
+abbrev pub Refuses : {A : Type 0} → (bound : ℕ) → Result A Entry → Type 0
+Refuses bound result = (entry : Entry) → result ≡ Err entry → Refused bound entry
+
+further : {bound bound' : ℕ} (entry : Entry) → bound ≤ bound' → Refused bound entry → Refused bound' entry
+further _ less (class, (paths, word)) = (class, (paths, grind only (less, word)))
+
+-- The last word that an argument stands in.
+abbrev pub last_word : List Argument → ℕ
+last_word [] = 0
+last_word (a ∷ rest) = max a.word (last_word rest)
+
+use_refuses : (walk : Walk) (i : ℕ) (o : RefValue Opt) → Refuses i (use_option walk i o)
+unfolding use_option
+use_refuses walk i o entry e = grind_qf
+
+take_refuses : (walk : Walk) (arg : RefValue Arg) (i start : ℕ) (v : RefValue (List ℕ))
+    → Refuses i (take_value walk arg i start v)
+unfolding take_value
+take_refuses walk arg i start v entry e = grind_qf
+
+without_refuses : (walk : Walk) (i : ℕ) (o : RefValue Opt) → Refuses i (without_value walk i o)
+unfolding without_value
+without_refuses walk i o entry e = grind_qf
+
+long_refuses : (walk : Walk) (i : ℕ) (w : RefValue (List ℕ)) → Refuses i (long_option walk i w)
+unfolding long_option
+long_refuses walk i w entry e = by_option (find_option (take (first_index 61 w.now 0) w.now) walk.node.now.options) refl
+  where
+    by_use : (o : RefValue Opt) → find_option (take (first_index 61 w.now 0) w.now) walk.node.now.options ≡ Some o
+        → (used : Result Walk Entry) → use_option walk i o ≡ used → Refused i entry
+    by_use o found (Err other) used = use_refuses walk i o entry (grind_qf only (e, found, used))
+    by_use o found (Ok mid) used =
+        grind_qf (without_refuses mid i o entry,
+          take_refuses mid (arg_of o) i (first_index 61 w.now 0 + 1) (record { now = drop (first_index 61 w.now 0 + 1) w.now }) entry)
+
+    by_option : (found : Option (RefValue Opt))
+        → find_option (take (first_index 61 w.now 0) w.now) walk.node.now.options ≡ found → Refused i entry
+    by_option None found = grind_qf only (e, found)
+    by_option (Some o) found = by_use o found (use_option walk i o) refl
+
+cluster_refuses : (letters : List ℕ) (walk : Walk) (i at : ℕ) → Refuses i (cluster walk i at letters)
+cluster_refuses [] walk i at entry e = absurd (grind_qf only e)
+cluster_refuses (c ∷ rest) walk i at entry e =
+    by_option (λ walk at. cluster_refuses rest walk i at entry) (find_option [ 45, c ] walk.node.now.options) refl
+  where
+    by_use : ((walk : Walk) (at : ℕ) → cluster walk i at rest ≡ Err entry → Refused i entry)
+        → (o : RefValue Opt) → find_option [ 45, c ] walk.node.now.options ≡ Some o
+        → (used : Result Walk Entry) → use_option walk i o ≡ used → Refused i entry
+    by_use _ o found (Err other) used = use_refuses walk i o entry (grind_qf only (e, found, used))
+    by_use later o found (Ok mid) used =
+        grind_qf (later mid (at + 1), without_refuses mid i o entry,
+          take_refuses mid (arg_of o) i (at + 1) (record { now = rest }) entry)
+
+    by_option : ((walk : Walk) (at : ℕ) → cluster walk i at rest ≡ Err entry → Refused i entry)
+        → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found → Refused i entry
+    by_option _ None found = grind_qf only (e, found)
+    by_option later (Some o) found = by_use later o found (use_option walk i o) refl
+
+plain_refuses : (nodes : List Node) (walk : Walk) (i : ℕ) (w : RefValue (List ℕ)) → Refuses i (plain_word nodes walk i w)
+unfolding plain_word
+plain_refuses nodes walk i w entry e = grind_qf
+
+step_refuses : (nodes : List Node) (walk : Walk) (i : ℕ) (w : RefValue (List ℕ)) → Refuses i (step nodes walk i w)
+unfolding step
+step_refuses nodes walk i w entry e = go walk.pending refl
+  where
+    go : (pending : Option (RefValue Arg)) → walk.pending ≡ pending → Refused i entry
+    go (Some arg) waits = grind_qf (take_refuses walk arg i 0 w entry)
+    go None waits =
+        grind_qf (plain_refuses nodes walk i w entry, long_refuses walk i w entry,
+          cluster_refuses (after_first w.now) walk i 1 entry)
+
+steps_refuse : (nodes : List Node) (words : List (List ℕ)) (walk : Walk) (i : ℕ) → Refuses (i + length words) (steps nodes walk i words)
+steps_refuse _ [] _ _ _ e = absurd (grind_qf only e)
+steps_refuse nodes (w ∷ rest) walk i entry e =
+    go (λ walk. steps_refuse nodes rest walk (i + 1) entry) (step nodes walk i (record { now = w })) refl
+  where
+    go : ((walk : Walk) → steps nodes walk (i + 1) rest ≡ Err entry → Refused (i + 1 + length rest) entry)
+        → (stepped : Result Walk Entry) → step nodes walk i (record { now = w }) ≡ stepped → Refused (i + length (w ∷ rest)) entry
+    go _ (Err other) stepped = further entry omega (step_refuses nodes walk i (record { now = w }) entry (grind_qf only (e, stepped)))
+    go later (Ok mid) stepped = further entry omega (later mid (grind_qf only (e, stepped)))
+
+finish_refuses : (n : ℕ) (walk : Walk) → Refuses n (finish n walk)
+unfolding finish
+finish_refuses n walk entry e = grind_qf
+
+pub stage_refuses : (table : Table) (stage : List (List ℕ)) → Refuses (length stage) (walk_stage table stage)
+unfolding walk_stage
+stage_refuses table [] entry e = grind_qf only e
+stage_refuses table (w ∷ rest) entry e = by_verb (verb table.dirs (record { now = w })) refl
+  where
+    by_node : (name : RefValue (List ℕ)) → verb table.dirs (record { now = w }) ≡ Some name
+        → (found : Option (RefValue Node)) → find_node [ name.now ] table.nodes ≡ found → Refused (length (w ∷ rest)) entry
+    by_node name is_verb None found = grind_qf only (e, is_verb, found)
+    by_node name is_verb (Some node) found = go (steps table.nodes (start node) 1 rest) refl
+      where
+        go : (stepped : Result Walk Entry) → steps table.nodes (start node) 1 rest ≡ stepped → Refused (length (w ∷ rest)) entry
+        go (Err other) stepped =
+            further entry omega (steps_refuse table.nodes rest (start node) 1 entry (grind_qf only (e, is_verb, found, stepped)))
+        go (Ok walk) stepped =
+            finish_refuses (length (w ∷ rest)) walk entry (grind_qf only (e, is_verb, found, stepped))
+
+    by_verb : (name : Option (RefValue (List ℕ))) → verb table.dirs (record { now = w }) ≡ name → Refused (length (w ∷ rest)) entry
+    by_verb None is_verb = grind_qf only (e, is_verb)
+    by_verb (Some name) is_verb = by_node name is_verb (find_node [ name.now ] table.nodes) refl
+
+settle_refuses : (leaf : Node) (walked : Bool) (arguments : List Argument) (found : Found) (x : ℕ)
+    → Refuses (last_word arguments) (settle leaf walked found x arguments)
+settle_refuses _ _ [] _ _ _ e = absurd (grind_qf only e)
+settle_refuses leaf walked (a ∷ rest) found x entry e =
+    go (λ found x. settle_refuses leaf walked rest found x entry) a.arg refl (slot_at leaf.slots x) refl
+  where
+    go : ((found : Found) (x : ℕ) → settle leaf walked found x rest ≡ Err entry → Refused (last_word rest) entry)
+        → (arg : Option (RefValue Arg)) → a.arg ≡ arg
+        → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot → Refused (last_word (a ∷ rest)) entry
+    go later (Some arg) has_arg _ _ =
+        further entry grind (later (found_with walked found a arg.now) x (grind_qf only (e, has_arg)))
+    go _ None has_arg None slot = grind_qf only (e, has_arg, slot)
+    go later None has_arg (Some arg) slot =
+        grind_qf (later (found_with walked found a arg.now) (x + 1))
+
+word_below : (n : ℕ) (arguments : List Argument) → operand_word n arguments ≤ max 65535 (last_word arguments)
+word_below _ [] = grind
+word_below n (a ∷ rest) = go (is_operand a) refl (word_below n rest) (word_below (n - 1) rest)
+  where
+    go : (test : Bool) → is_operand a ≡ test
+        → operand_word n rest ≤ max 65535 (last_word rest) → operand_word (n - 1) rest ≤ max 65535 (last_word rest)
+        → operand_word n (a ∷ rest) ≤ max 65535 (last_word (a ∷ rest))
+    go true is _ less = grind only (is, less)
+    go false is less _ = grind only (is, less)
+
+pub paths_refuse : (walk : Walk) → Refuses (last_word walk.arguments) (find_paths walk)
+unfolding find_paths
+paths_refuse walk entry e = go _ refl
+  where
+    go : (settled : Result Found Entry)
+        → settle walk.node.now (recurses walk.parts) nothing_found (cond (any_part 0 32 walk.parts) 1 0) walk.arguments ≡ settled
+        → Refused (last_word walk.arguments) entry
+    go (Err other) settled =
+        grind_qf (settle_refuses walk.node.now (recurses walk.parts) walk.arguments nothing_found
+          (cond (any_part 0 32 walk.parts) 1 0) entry,
+          word_below (walk.node.now.max - cond (any_part 0 32 walk.parts) 1 0) walk.arguments)
+    go (Ok found) settled =
+        grind_qf (word_below (walk.node.now.max - cond (any_part 0 32 walk.parts) 1 0) walk.arguments)

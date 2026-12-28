@@ -1,0 +1,713 @@
+-- P1 to P6: every possible entry keeps the promises of `specs/Promises.antt`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, max, min, not,
+    refl, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.commands.crate.proofs.Grammar use
+    StageRead, arguments_of, ok_apart, parts_of, stage_reads, value_of
+from Rattle.commands.crate.proofs.Refusals use paths_refuse, stage_refuses
+from Rattle.commands.specs.Bytes use contains, has, is_dash, is_empty
+from Rattle.commands.specs.Checks use
+    after_seps, any_part, candidates, either, entry, find_paths, first_forbidden, found_with, highest, is_operand,
+    judge, nothing_found, recurses, settle, slot_at, walk_refusal
+from Rattle.commands.specs.Promises use
+    Ascending, Before, Cluster, Each, Fits, HasTarget, In, IsCandidate, IsInside, IsRead, Kept, Promised, Reported,
+    Settled, Settles, Use, Words, a_node, a_value, an_operand, an_option, any_use, effects, flagged, is_target,
+    none_left, shift, skip_node, skip_option
+use Rattle.commands.specs.Promises as grammar
+from Rattle.commands.specs.Reading use and_then, fits, forbidden, no_word, unknown, walk_stage
+from Rattle.commands.specs.Tables use all, good_arg, good_node, good_option, good_table
+from Rattle.commands.types use
+    checks-Found as Found, reading-Argument as Argument, reading-Entry as Entry, reading-Part as Part,
+    reading-Path as Path, reading-Walk as Walk, table-Arg as Arg, table-Node as Node, table-Opt as Opt,
+    table-Table as Table
+from native.Bits use bit_and-zero, zero-bit_and
+from native.List use get_elem?, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub each_of : {P : A → Type 0} (xs : List A) → ((x : A) → In x xs → P x) → Each P xs
+  each_of [] _ = tt
+  each_of (x ∷ rest) all = (all x (inl refl), each_of rest λ y there. all y (inr there))
+
+  pub each_at : {P : A → Type 0} (xs : List A) → Each P xs → (x : A) → In x xs → P x
+  each_at [] _ _ there = absurd there
+  each_at {P} (y ∷ rest) (here, _) x (inl is) = subst P (sym is) here
+  each_at (y ∷ rest) (_, later) x (inr there) = each_at rest later x there
+
+  pub each_both : {P : A → Type 0} (xs ys : List A) → Each P xs → Each P ys → Each P (xs ++ ys)
+  each_both [] _ _ second = second
+  each_both (_ ∷ rest) ys (here, later) second = (here, each_both rest ys later second)
+
+  pub each_so : {P Q : A → Type 0} (xs : List A) → ((x : A) → P x → Q x) → Each P xs → Each Q xs
+  each_so [] _ _ = tt
+  each_so (x ∷ rest) so (here, later) = (so x here, each_so rest so later)
+
+  pub in_front : (x : A) (xs ys : List A) → In x xs → In x (xs ++ ys)
+  in_front _ [] _ there = absurd there
+  in_front _ (_ ∷ _) _ (inl is) = inl is
+  in_front x (_ ∷ rest) ys (inr there) = inr (in_front x rest ys there)
+
+  pub in_back : (x : A) (xs ys : List A) → In x ys → In x (xs ++ ys)
+  in_back _ [] _ there = there
+  in_back x (_ ∷ rest) ys there = inr (in_back x rest ys there)
+
+  pub all_at : (test : A → Bool) (xs : List A) → all test xs ≡ true → (x : A) → In x xs → test x ≡ true
+  all_at _ [] _ _ there = absurd there
+  all_at test (y ∷ rest) e x (inl is) = ap test is ∙ grind_qf only e
+  all_at test (y ∷ rest) e x (inr there) = all_at test rest (grind_qf only e) x there
+
+-- ---- Flags and effects
+
+no_flag : (flag : ℕ) → has 0 flag ≡ false
+no_flag flag = ap (λ n. not (eqb n 0)) (zero-bit_and flag)
+
+any_is : (node_flag option_flag : ℕ) (uses : List Use)
+    → any_part node_flag option_flag (parts_of uses) ≡ any_use (flagged node_flag option_flag) uses
+any_is _ _ [] = refl
+any_is node_flag option_flag (a_node word node ∷ rest) =
+    grind_qf (any_is node_flag option_flag rest, no_flag option_flag)
+any_is node_flag option_flag (an_option word o ∷ rest) =
+    grind_qf (any_is node_flag option_flag rest, no_flag node_flag)
+any_is node_flag option_flag (a_value _ _ _ _ ∷ rest) = any_is node_flag option_flag rest
+any_is node_flag option_flag (an_operand _ _ ∷ rest) = any_is node_flag option_flag rest
+
+most_of : (effect most : ℕ) (rest : List ℕ)
+    → (most ≡ 0) ⊎ In most rest → In (max effect most) (effect ∷ rest)
+most_of effect most rest found = go (leb most effect) refl found
+  where
+    go : (test : Bool) → leb most effect ≡ test → (most ≡ 0) ⊎ In most rest → In (max effect most) (effect ∷ rest)
+    go true is _ = inl (grind only is)
+    go false is (inl none) = absurd (grind only (is, none))
+    go false is (inr there) = let it : most ≡ max effect most = grind only is in inr (subst (λ n. In n rest) it there)
+
+highest_in : (uses : List Use) → (highest (parts_of uses) ≡ 0) ⊎ In (highest (parts_of uses)) (effects uses)
+highest_in [] = inl refl
+highest_in (a_node _ node ∷ rest) = inr (most_of node.effect (highest (parts_of rest)) (effects rest) (highest_in rest))
+highest_in (an_option _ o ∷ rest) = inr (most_of o.effect (highest (parts_of rest)) (effects rest) (highest_in rest))
+highest_in (a_value _ _ _ _ ∷ rest) = highest_in rest
+highest_in (an_operand _ _ ∷ rest) = highest_in rest
+
+highest_above : (uses : List Use) → Each (λ effect. effect ≤ highest (parts_of uses)) (effects uses)
+highest_above [] = tt
+highest_above (a_node _ node ∷ rest) =
+    (grind, each_so (effects rest) (λ effect below. grind only below) (highest_above rest))
+highest_above (an_option _ o ∷ rest) =
+    (grind, each_so (effects rest) (λ effect below. grind only below) (highest_above rest))
+highest_above (a_value _ _ _ _ ∷ rest) = highest_above rest
+highest_above (an_operand _ _ ∷ rest) = highest_above rest
+
+-- ---- Operands and their slots
+
+abbrev argument_of : Settled → Argument
+argument_of a = value_of a.word a.start a.value None
+
+abbrev paths_of : (walked : Bool) → List Settled → List Path
+paths_of _ [] = []
+paths_of walked (a ∷ rest) = candidates walked (argument_of a) a.arg ++ paths_of walked rest
+
+any_target : List Settled → Bool
+any_target [] = false
+any_target (a ∷ rest) = is_target a || any_target rest
+
+candidates_same : (walked : Bool) (word start : ℕ) (v : List ℕ) (arg : Arg) (one other : Option (RefValue Arg))
+    → candidates walked (value_of word start v one) arg ≡ candidates walked (value_of word start v other) arg
+unfolding candidates
+candidates_same _ _ _ _ _ _ _ = refl
+
+pub record SettleRead (leaf : Node) (walked : Bool) (before : Found) (x : ℕ) (uses : List Use) (after : Found) : Type 0 where
+  settled : List Settled
+  settles : Settles leaf x uses settled
+  paths : after.paths ≡ before.paths ++ paths_of walked settled
+  targets : after.has_target ≡ (before.has_target || any_target settled)
+
+or_assoc : (a b c : Bool) → ((a || b) || c) ≡ (a || (b || c))
+or_assoc true _ _ = refl
+or_assoc false _ _ = refl
+
+or_false : (a : Bool) → (a || false) ≡ a
+or_false true = refl
+or_false false = refl
+
+settle_reads : (leaf : Node) (walked : Bool) (uses : List Use) (before : Found) (x : ℕ) (after : Found)
+    → settle leaf walked before x (arguments_of uses) ≡ Ok after → SettleRead leaf walked before x uses after
+unfolding any_target
+settle_reads _ _ [] before x after e =
+    let same_found : after ≡ before = cc only e in
+    record {
+      settled = [];
+      settles = none_left;
+      paths = ap (λ (found : Found). found.paths) same_found ∙ sym (append-nil before.paths);
+      targets = ap (λ (found : Found). found.has_target) same_found ∙ sym (or_false before.has_target);
+    }
+settle_reads leaf walked (a_node _ _ ∷ rest) before x after e =
+    let read = settle_reads leaf walked rest before x after e in
+    record { settled = read.settled; settles = skip_node read.settles; paths = read.paths; targets = read.targets }
+settle_reads leaf walked (an_option _ _ ∷ rest) before x after e =
+    let read = settle_reads leaf walked rest before x after e in
+    record { settled = read.settled; settles = skip_option read.settles; paths = read.paths; targets = read.targets }
+settle_reads leaf walked (a_value word start v arg ∷ rest) before x after e =
+    let read = settle_reads leaf walked rest _ x after e in
+    record {
+      settled = record { word = word; start = start; value = v; arg = arg } ∷ read.settled;
+      settles = grammar.Settles.a_value read.settles;
+      paths =
+          read.paths ∙ append_assoc before.paths _ _
+          ∙ ap (λ one. before.paths ++ (one ++ paths_of walked read.settled))
+            (candidates_same walked word start v arg (Some (record { now = arg })) None);
+      targets = read.targets ∙ or_assoc before.has_target _ _;
+    }
+settle_reads leaf walked (an_operand word v ∷ rest) before x after e =
+    by_slot (λ found. settle_reads leaf walked rest found (x + 1) after) (slot_at leaf.slots x) refl
+  where
+    by_fit : ((found : Found) → settle leaf walked found (x + 1) (arguments_of rest) ≡ Ok after
+          → SettleRead leaf walked found (x + 1) rest after)
+        → (arg : RefValue Arg) → slot_at leaf.slots x ≡ Some arg
+        → (test : Bool) → fits v arg.now (has leaf.flags 8) ≡ test
+        → SettleRead leaf walked before x (an_operand word v ∷ rest) after
+    by_fit _ arg slot false fitting = absurd (grind_qf only (e, slot, fitting))
+    by_fit later arg slot true fitting =
+        let read = later (found_with walked before (value_of word 0 v None) arg.now) (grind_qf only (e, slot, fitting)) in
+        record {
+          settled = record { word = word; start = 0; value = v; arg = arg.now } ∷ read.settled;
+          settles = grammar.Settles.an_operand arg.now slot fitting read.settles;
+          paths = read.paths ∙ append_assoc before.paths _ _;
+          targets = read.targets ∙ or_assoc before.has_target _ _;
+        }
+
+    by_slot : ((found : Found) → settle leaf walked found (x + 1) (arguments_of rest) ≡ Ok after
+          → SettleRead leaf walked found (x + 1) rest after)
+        → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+        → SettleRead leaf walked before x (an_operand word v ∷ rest) after
+    by_slot _ None slot = absurd (grind_qf only (e, slot))
+    by_slot later (Some arg) slot = by_fit later arg slot (fits v arg.now (has leaf.flags 8)) refl
+
+-- ---- Where the arguments stand
+
+-- The words of the arguments go up, and the first is number `i` or later.
+abbrev Placed : (i : ℕ) → List Use → Type 0
+Placed _ [] = ⊤
+Placed i (a_node _ _ ∷ rest) = Placed i rest
+Placed i (an_option _ _ ∷ rest) = Placed i rest
+Placed i (a_value word _ _ _ ∷ rest) = (i ≤ word) × Placed (word + 1) rest
+Placed i (an_operand word _ ∷ rest) = (i ≤ word) × Placed (word + 1) rest
+
+placed_later : (i j : ℕ) (uses : List Use) → i ≤ j → Placed j uses → Placed i uses
+placed_later _ _ [] _ _ = tt
+placed_later i j (a_node _ _ ∷ rest) at placed = placed_later i j rest at placed
+placed_later i j (an_option _ _ ∷ rest) at placed = placed_later i j rest at placed
+placed_later i j (a_value _ _ _ _ ∷ rest) at (first, later) = (omega only (at, first), later)
+placed_later i j (an_operand _ _ ∷ rest) at (first, later) = (omega only (at, first), later)
+
+cluster_placed : {node : Node} {i at : ℕ} {letters : List ℕ} {awaited : Option Opt} {first : List Use}
+    (rest : List Use)
+    → Cluster node i at letters awaited first → Placed (i + 1) rest → Placed i (first ++ rest)
+cluster_placed {i} rest grammar.Cluster.no_more placed = placed_later i (i + 1) rest omega placed
+cluster_placed rest (grammar.Cluster.letter _ _ _ _ more) placed = cluster_placed rest more placed
+cluster_placed rest (grammar.Cluster.letter_with _ _ _ _ _ _) placed = (omega, placed)
+cluster_placed {i} rest (grammar.Cluster.letter_before _ _ _ _) placed = placed_later i (i + 1) rest omega placed
+
+words_placed : {nodes : List Node} {node leaf : Node} {awaited : Option Opt} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use}
+    → Words nodes node awaited ended i words leaf uses → Placed i uses
+words_placed (grammar.Words.the_end _) = tt
+words_placed (grammar.Words.value _ _ _ _ more) = (omega, words_placed more)
+words_placed {i} (grammar.Words.subcommand {uses = uses} _ _ _ _ _ more) =
+    placed_later i (i + 1) uses omega (words_placed more)
+words_placed (grammar.Words.operand _ _ _ more) = (omega, words_placed more)
+words_placed {i} {uses} (grammar.Words.dashes _ _ more) = placed_later i (i + 1) uses omega (words_placed more)
+words_placed {i} (grammar.Words.option {uses = uses} _ _ _ more) =
+    placed_later i (i + 1) uses omega (words_placed more)
+words_placed (grammar.Words.option_with _ _ _ _ _ more) = (omega, words_placed more)
+words_placed {i} (grammar.Words.option_before {uses = uses} _ _ _ more) =
+    placed_later i (i + 1) uses omega (words_placed more)
+words_placed (grammar.Words.cluster {uses = uses} _ _ first more) = cluster_placed uses first (words_placed more)
+
+-- The end of a word of the stage, for an `Arg` that isn't bad.
+abbrev IsEnd : (stage : List (List ℕ)) (word start : ℕ) (v : List ℕ) → Type 0
+IsEnd stage word start v = (w : List ℕ) × ((get_elem? stage word ≡ Some w) × (start + length v ≡ length w))
+
+abbrev IsSound : (stage : List (List ℕ)) → Use → Type 0
+IsSound _ (a_node _ _) = ⊤
+IsSound _ (an_option _ _) = ⊤
+IsSound stage (a_value word start v arg) =
+    IsEnd stage word start v × ((good_arg arg ≡ true) × (arg.kind ≡ 1 → 0 < length v))
+IsSound stage (an_operand word v) = IsEnd stage word 0 v
+
+path_not_empty : (v : List ℕ) (arg : Arg) (stdin : Bool) → fits v arg stdin ≡ true → arg.kind ≡ 1 → 0 < length v
+unfolding fits
+path_not_empty [] arg stdin fitting path = absurd (grind_qf only (fitting, path))
+path_not_empty (_ ∷ _) _ _ _ _ = omega
+
+good_options : (node : Node) (o : Opt) → good_node node ≡ true → In o node.options → good_arg o.arg ≡ true
+unfolding good_node good_option
+good_options node o good there =
+    let each : all (good_option (has node.flags 4)) node.options ≡ true = grind_qf only good in
+    let one : good_option (has node.flags 4) o ≡ true = all_at _ node.options each o there in
+    grind_qf only one
+
+cluster_sound : {node : Node} {i at : ℕ} {letters : List ℕ} {awaited : Option Opt} {first : List Use}
+    (stage : List (List ℕ)) (w : List ℕ)
+    → good_node node ≡ true → get_elem? stage i ≡ Some w → at + length letters ≡ length w
+    → Cluster node i at letters awaited first → Each (IsSound stage) first
+cluster_sound _ _ _ _ _ grammar.Cluster.no_more = tt
+cluster_sound stage w good here size (grammar.Cluster.letter _ _ _ _ more) =
+    (tt, cluster_sound stage w good here (omega only size) more)
+cluster_sound {node} stage w good here size (grammar.Cluster.letter_with v o there _ _ fitting) =
+    (tt, (((w, (here, omega only size)), (good_options node o good there, path_not_empty v o.arg _ fitting)), tt))
+cluster_sound _ _ _ _ _ (grammar.Cluster.letter_before _ _ _ _) = (tt, tt)
+
+cluster_waits : {node : Node} {i at : ℕ} {letters : List ℕ} {awaited : Option Opt} {first : List Use}
+    → good_node node ≡ true → Cluster node i at letters awaited first
+    → (o : Opt) → awaited ≡ Some o → good_arg o.arg ≡ true
+cluster_waits _ grammar.Cluster.no_more _ waits = absurd (cc only waits)
+cluster_waits good (grammar.Cluster.letter _ _ _ _ more) o waits = cluster_waits good more o waits
+cluster_waits _ (grammar.Cluster.letter_with _ _ _ _ _ _) _ waits = absurd (cc only waits)
+cluster_waits {node} good (grammar.Cluster.letter_before o there _ _) o' waits =
+    let same_option : o ≡ o' = cc only waits in
+    subst (λ (o : Opt). good_arg o.arg ≡ true) same_option (good_options node o good there)
+
+mod _ (stage : List (List ℕ)) (i : ℕ) (w : List ℕ) (rest : List (List ℕ))
+    (at : (j : ℕ) → get_elem? stage (i + j) ≡ get_elem? (w ∷ rest) j) where
+  first_word : get_elem? stage i ≡ Some w
+  first_word = let same_index : i ≡ i + 0 = omega in ap (get_elem? stage) same_index ∙ at 0
+
+  next_words : (j : ℕ) → get_elem? stage (i + 1 + j) ≡ get_elem? rest j
+  next_words j = let same_index : i + 1 + j ≡ i + suc j = omega in ap (get_elem? stage) same_index ∙ at (suc j)
+
+  whole_word : IsEnd stage i 0 w
+  whole_word = (w, (first_word, omega))
+
+no_wait : (o : Opt) → None ≡ Some o → good_arg o.arg ≡ true
+no_wait _ waits = absurd (cc only waits)
+
+words_sound : {nodes : List Node} {node leaf : Node} {awaited : Option Opt} {ended : Bool} {i : ℕ}
+    {words : List (List ℕ)} {uses : List Use} (stage : List (List ℕ))
+    → all good_node nodes ≡ true → good_node node ≡ true
+    → ((o : Opt) → awaited ≡ Some o → good_arg o.arg ≡ true)
+    → ((j : ℕ) → get_elem? stage (i + j) ≡ get_elem? words j)
+    → Words nodes node awaited ended i words leaf uses
+    → Each (IsSound stage) uses × (good_node leaf ≡ true)
+words_sound _ _ good _ _ (grammar.Words.the_end _) = (tt, good)
+words_sound {i} stage goods good waits at (grammar.Words.value {rest = rest} v o _ fitting more) =
+    let (later, leaf) = words_sound stage goods good no_wait (next_words stage i v rest at) more in
+    ((((whole_word stage i v rest at), (waits o refl, path_not_empty v o.arg _ fitting)), later), leaf)
+words_sound {nodes} {i} stage goods good _ at (grammar.Words.subcommand {rest = rest} w next _ there _ more) =
+    let (later, leaf) = words_sound stage goods (all_at good_node nodes goods next there) no_wait
+      (next_words stage i w rest at) more in
+    ((tt, later), leaf)
+words_sound {i} stage goods good _ at (grammar.Words.operand {rest = rest} w _ _ more) =
+    let (later, leaf) = words_sound stage goods good no_wait (next_words stage i w rest at) more in
+    ((whole_word stage i w rest at, later), leaf)
+words_sound {i} stage goods good _ at (grammar.Words.dashes {rest = rest} _ _ more) =
+    words_sound stage goods good no_wait (next_words stage i _ rest at) more
+words_sound {i} stage goods good _ at (grammar.Words.option {rest = rest} o _ _ more) =
+    let (later, leaf) = words_sound stage goods good no_wait (next_words stage i _ rest at) more in
+    ((tt, later), leaf)
+words_sound {node} {i} stage goods good _ at (grammar.Words.option_with {rest = rest} o v there _ fitting more) =
+    let (later, leaf) = words_sound stage goods good no_wait (next_words stage i _ rest at) more in
+    let size : length o.name + 1 + length v ≡ length (o.name ++ 61 ∷ v) =
+      omega only (length-append o.name (61 ∷ v)) in
+    ((tt, (((_, (first_word stage i _ rest at, size)),
+        (good_options node o good there, path_not_empty v o.arg _ fitting)), later)), leaf)
+words_sound {node} {i} stage goods good _ at (grammar.Words.option_before {rest = rest} o there _ more) =
+    let (later, leaf) = words_sound stage goods good
+      (λ o' waits. let same_option : o ≡ o' = cc only waits in
+        subst (λ (o : Opt). good_arg o.arg ≡ true) same_option (good_options node o good there))
+      (next_words stage i _ rest at) more in
+    ((tt, later), leaf)
+words_sound {i} stage goods good _ at (grammar.Words.cluster {rest = rest} {first = first} {uses = uses} letters _ derivation more) =
+    let (later, leaf) = words_sound stage goods good (cluster_waits good derivation)
+      (next_words stage i _ rest at) more in
+    let front = cluster_sound stage (45 ∷ letters) good (first_word stage i _ rest at) omega derivation in
+    (each_both first uses front later, leaf)
+
+-- ---- The same for the settled arguments
+
+pub SettledSound : (stage : List (List ℕ)) → Settled → Type 0
+SettledSound stage a =
+    IsEnd stage a.word a.start a.value × ((good_arg a.arg ≡ true) × (a.arg.kind ≡ 1 → 0 < length a.value))
+
+pub in_list : {A : Type 0} (xs : List A) (n : ℕ) (x : A) → get_elem? xs n ≡ Some x → In x xs
+in_list [] _ _ e = absurd (cc only e)
+in_list (y ∷ _) zero x e = inl (cc only e)
+in_list (_ ∷ rest) (suc n) x e = inr (in_list rest n x e)
+
+good_slot : (leaf : Node) (x : ℕ) (arg : Arg)
+    → good_node leaf ≡ true → slot_at leaf.slots x ≡ Some (record { now = arg }) → good_arg arg ≡ true
+unfolding good_node
+good_slot leaf x arg good slot = go (get_elem? leaf.slots _) refl
+  where
+    go : (found : Option Arg) → get_elem? leaf.slots (min x (length leaf.slots - 1)) ≡ found → good_arg arg ≡ true
+    go None found = absurd (grind_qf only (slot, found))
+    go (Some other) found =
+        let same_arg : other ≡ arg = grind_qf only (slot, found) in
+        let goods : all good_arg leaf.slots ≡ true = grind_qf only good in
+        subst (λ (arg : Arg). good_arg arg ≡ true) same_arg
+          (all_at good_arg leaf.slots goods other (in_list leaf.slots _ other found))
+
+settles_sound : {leaf : Node} {x : ℕ} {uses : List Use} {settled : List Settled} (stage : List (List ℕ))
+    → good_node leaf ≡ true → Settles leaf x uses settled → Each (IsSound stage) uses → Each (SettledSound stage) settled
+unfolding SettledSound
+settles_sound _ _ grammar.Settles.none_left _ = tt
+settles_sound stage good (grammar.Settles.skip_node more) (_, later) = settles_sound stage good more later
+settles_sound stage good (grammar.Settles.skip_option more) (_, later) = settles_sound stage good more later
+settles_sound stage good (grammar.Settles.a_value more) (here, later) = (here, settles_sound stage good more later)
+settles_sound {leaf} {x} stage good (grammar.Settles.an_operand {v = v} arg slot fitting more) (here, later) =
+    ((here, (good_slot leaf x arg good slot, path_not_empty v arg _ fitting)), settles_sound stage good more later)
+
+abbrev pub Up : (i : ℕ) → List Settled → Type 0
+Up _ [] = ⊤
+Up i (a ∷ rest) = (i ≤ a.word) × Up (a.word + 1) rest
+
+settles_up : {leaf : Node} {x i : ℕ} {uses : List Use} {settled : List Settled}
+    → Settles leaf x uses settled → Placed i uses → Up i settled
+settles_up grammar.Settles.none_left _ = tt
+settles_up (grammar.Settles.skip_node more) placed = settles_up more placed
+settles_up (grammar.Settles.skip_option more) placed = settles_up more placed
+settles_up (grammar.Settles.a_value more) (first, later) = (first, settles_up more later)
+settles_up (grammar.Settles.an_operand _ _ _ more) (first, later) = (first, settles_up more later)
+
+-- ---- Candidates
+
+abbrev IsAfter : (word : ℕ) (seps : List ℕ) (at : ℕ) (v : List ℕ) → Path → Type 0
+IsAfter word seps at v path =
+    (path.word ≡ word) × ((j c : ℕ) × ((get_elem? v j ≡ Some c) × ((contains c seps ≡ true)
+      × ((j + 1 < length v) × (path.offset ≡ at + j + 1)))))
+
+-- A list that starts with `x` if a test holds.
+abbrev maybe : {A : Type 0} → Bool → A → List A → List A
+maybe test x rest = cond test [ x ] [] ++ rest
+
+each_maybe : {A : Type 0} {P : A → Type 0} (test : Bool) (x : A) (rest : List A)
+    → (test ≡ true → P x) → Each P rest → Each P (maybe test x rest)
+each_maybe true _ _ here later = (here refl, later)
+each_maybe false _ _ _ later = later
+
+in_maybe : {A : Type 0} (test : Bool) (x : A) (rest : List A) → test ≡ true → In x (maybe test x rest)
+in_maybe true _ _ _ = inl refl
+in_maybe false _ _ is = absurd (cc only is)
+
+ascending_maybe : (test : Bool) (x : Path) (rest : List Path)
+    → Each (Before x) rest → Ascending rest → Ascending (maybe test x rest)
+ascending_maybe true _ _ first later = (first, later)
+ascending_maybe false _ _ _ later = later
+
+ascending_both : (one two : List Path)
+    → Ascending one → Ascending two → Each (λ path. Each (Before path) two) one → Ascending (one ++ two)
+ascending_both [] _ _ later _ = later
+ascending_both (path ∷ rest) two (first, up) later (before, between) =
+    (each_both rest two first before, ascending_both rest two up later between)
+
+mod _ (word : ℕ) (seps : List ℕ) where
+  seps_only : (v : List ℕ) (at : ℕ) → Each (IsAfter word seps at v) (after_seps word seps at v)
+  seps_only [] _ = tt
+  seps_only (c ∷ rest) at =
+      each_maybe (contains c seps && not (is_empty rest)) _ (after_seps word seps (at + 1) rest)
+        (λ test. (refl, (0, c, (refl, (grind_qf only test, (more rest (grind_qf only test), omega))))))
+        (each_so (after_seps word seps (at + 1) rest)
+          (λ path (same_word, (j, d, (there, (is_sep, (inside, offset))))).
+            (same_word, (suc j, d, (there, (is_sep, (omega only inside, omega only offset))))))
+          (seps_only rest (at + 1)))
+    where
+      more : (rest : List ℕ) → is_empty rest ≡ false → 0 + 1 < length (c ∷ rest)
+      more [] none = absurd (cc only none)
+      more (_ ∷ _) _ = omega
+
+  seps_has : (v : List ℕ) (at j c : ℕ)
+      → get_elem? v j ≡ Some c → contains c seps ≡ true → j + 1 < length v
+      → In (record { word = word; offset = at + j + 1; flags = 0 }) (after_seps word seps at v)
+  seps_has [] _ _ _ there _ _ = absurd (cc only there)
+  seps_has (_ ∷ []) _ zero _ _ _ inside = absurd (omega only inside)
+  seps_has (x ∷ y ∷ rest) at zero c there is_sep _ =
+      let same_byte : x ≡ c = cc only there in
+      let same_offset : at + 1 ≡ at + 0 + 1 = omega in
+      subst (λ offset. In (record { word = word; offset = offset; flags = 0 }) (after_seps word seps at (x ∷ y ∷ rest)))
+        same_offset
+        (in_maybe (contains x seps && true) _ (after_seps word seps (at + 1) (y ∷ rest)) (grind_qf only (same_byte, is_sep)))
+  seps_has (x ∷ rest) at (suc j) c there is_sep inside =
+      let same_offset : at + 1 + j + 1 ≡ at + suc j + 1 = omega in
+      subst (λ offset. In (record { word = word; offset = offset; flags = 0 }) (after_seps word seps at (x ∷ rest)))
+        same_offset
+        (in_back _ (cond (contains x seps && not (is_empty rest)) [ record { word = word; offset = at + 1; flags = 0 } ] [])
+          (after_seps word seps (at + 1) rest)
+          (seps_has rest (at + 1) j c there is_sep (omega only inside)))
+
+  seps_above : (v : List ℕ) (at : ℕ) → Each (λ path. (path.word ≡ word) × (at < path.offset)) (after_seps word seps at v)
+  seps_above v at =
+      each_so (after_seps word seps at v) (λ path (same_word, (j, c, (_, (_, (_, offset))))). (same_word, omega only offset))
+        (seps_only v at)
+
+  seps_ascend : (v : List ℕ) (at : ℕ) → Ascending (after_seps word seps at v)
+  seps_ascend [] _ = tt
+  seps_ascend (c ∷ rest) at =
+      ascending_maybe (contains c seps && not (is_empty rest)) _ (after_seps word seps (at + 1) rest)
+        (each_so (after_seps word seps (at + 1) rest) (λ path (same_word, above). inr (sym same_word, above))
+          (seps_above rest (at + 1)))
+        (seps_ascend rest (at + 1))
+
+mod _ (walked : Bool) where
+  one_only : (a : Settled)
+      → Each (λ path. (path.word ≡ a.word) × IsCandidate a path.offset) (candidates walked (argument_of a) a.arg)
+  unfolding candidates
+  one_only a =
+      each_maybe (eqb a.arg.kind 1 && not (is_dash a.value)) _ (after_seps a.word a.arg.seps a.start a.value)
+        (λ test. (refl, inl (refl, (grind_qf only test, grind_qf only test))))
+        (each_so (after_seps a.word a.arg.seps a.start a.value) (λ path (same_word, after). (same_word, inr after))
+          (seps_only a.word a.arg.seps a.value a.start))
+
+  one_has : (a : Settled) (offset : ℕ)
+      → IsCandidate a offset → Reported a.word offset (candidates walked (argument_of a) a.arg)
+  unfolding candidates
+  one_has a offset (inl (is_start, (path, value))) =
+      (cond (walked && is_target a) 1 0,
+        subst (λ offset. In (record { word = a.word; offset = offset; flags = cond (walked && is_target a) 1 0 })
+            (candidates walked (argument_of a) a.arg)) (sym is_start)
+          (in_maybe (eqb a.arg.kind 1 && not (is_dash a.value)) _ (after_seps a.word a.arg.seps a.start a.value)
+            (grind_qf only (path, value))))
+  one_has a offset (inr (j, c, (there, (is_sep, (inside, is))))) =
+      (0,
+        subst (λ offset. In (record { word = a.word; offset = offset; flags = 0 }) (candidates walked (argument_of a) a.arg))
+          (sym is)
+          (in_back _ (cond (eqb a.arg.kind 1 && not (is_dash a.value)) [ _ ] []) (after_seps a.word a.arg.seps a.start a.value)
+            (seps_has a.word a.arg.seps a.value a.start j c there is_sep inside)))
+
+  one_ascends : (a : Settled) → Ascending (candidates walked (argument_of a) a.arg)
+  unfolding candidates
+  one_ascends a =
+      ascending_maybe (eqb a.arg.kind 1 && not (is_dash a.value)) _ (after_seps a.word a.arg.seps a.start a.value)
+        (each_so (after_seps a.word a.arg.seps a.start a.value) (λ path (same_word, above). inr (sym same_word, above))
+          (seps_above a.word a.arg.seps a.value a.start))
+        (seps_ascend a.word a.arg.seps a.value a.start)
+
+  abbrev IsOf : (settled : List Settled) → Path → Type 0
+  IsOf settled path = (a : Settled) × (In a settled × ((path.word ≡ a.word) × IsCandidate a path.offset))
+
+  paths_only : (settled : List Settled) → Each (IsOf settled) (paths_of walked settled)
+  paths_only [] = tt
+  paths_only (a ∷ rest) =
+      each_both (candidates walked (argument_of a) a.arg) (paths_of walked rest)
+        (each_so (candidates walked (argument_of a) a.arg) (λ path is. (a, (inl refl, is))) (one_only a))
+        (each_so (paths_of walked rest) (λ path (b, (there, is)). (b, (inr there, is))) (paths_only rest))
+
+  paths_has : (settled : List Settled) (a : Settled) (offset : ℕ)
+      → In a settled → IsCandidate a offset → Reported a.word offset (paths_of walked settled)
+  paths_has [] _ _ there _ = absurd there
+  paths_has (b ∷ rest) a offset (inl is) candidate =
+      let (flags, there) = one_has a offset candidate in
+      (flags, in_front _ (candidates walked (argument_of b) b.arg) (paths_of walked rest)
+        (subst (λ (b : Settled). In (record { word = a.word; offset = offset; flags = flags })
+          (candidates walked (argument_of b) b.arg)) is there))
+  paths_has (b ∷ rest) a offset (inr there) candidate =
+      let (flags, found) = paths_has rest a offset there candidate in
+      (flags, in_back _ (candidates walked (argument_of b) b.arg) (paths_of walked rest) found)
+
+  paths_ascend : (i : ℕ) (settled : List Settled) → Up i settled
+      → Ascending (paths_of walked settled) × Each (λ path. i ≤ path.word) (paths_of walked settled)
+  paths_ascend _ [] _ = (tt, tt)
+  paths_ascend i (a ∷ rest) (first, up) =
+      let (later, above) = paths_ascend (a.word + 1) rest up in
+      let one = candidates walked (argument_of a) a.arg in
+      (ascending_both one (paths_of walked rest) (one_ascends a) later
+          (each_so one (λ path (same_word, _).
+              each_so (paths_of walked rest) (λ other more. inl (omega only (same_word, more))) above)
+            (one_only a)),
+        each_both one (paths_of walked rest)
+          (each_so one (λ path (same_word, _). omega only (same_word, first)) (one_only a))
+          (each_so (paths_of walked rest) (λ path more. omega only (more, first)) above))
+
+  paths_inside : (stage : List (List ℕ)) (settled : List Settled)
+      → Each (SettledSound stage) settled → Each (IsInside stage) (paths_of walked settled)
+  unfolding SettledSound
+  paths_inside stage settled sound =
+      each_so (paths_of walked settled) (λ path (a, (there, (same_word, candidate))).
+          let ((w, (is_word, size)), (_, path_size)) = each_at {P = SettledSound stage} settled sound a there in
+          (w, (ap (get_elem? stage) same_word ∙ is_word, elim candidate [
+            | inl (is_start, (path, _)) ↦ omega only (is_start, path_size path, size)
+            | inr (j, _, (_, (_, (inside, is)))) ↦ omega only (inside, is, size)
+          ])))
+        (paths_only settled)
+
+-- ---- An entry
+
+-- What a possible entry says of the steps that led to it.
+judged : (pos : ℕ) (walk : Walk) (found : Found) → (judge pos walk found).class < 3
+    → (judge pos walk found ≡ record {
+          class = highest walk.parts; code = 0; detail = 0; word = no_word; paths = found.paths;
+        })
+      × ((0 < pos → any_part 16 2 walk.parts ≡ false) × (walk_refusal pos walk found.has_target ≡ None))
+unfolding judge
+judged pos walk found possible = go (first_forbidden walk.parts) refl (walk_refusal pos walk found.has_target) refl
+  where
+    go : (never : Option ℕ) → first_forbidden walk.parts ≡ never
+        → (refusal : Option ℕ) → walk_refusal pos walk found.has_target ≡ refusal
+        → (judge pos walk found ≡ record {
+              class = highest walk.parts; code = 0; detail = 0; word = no_word; paths = found.paths;
+            })
+          × ((0 < pos → any_part 16 2 walk.parts ≡ false) × (walk_refusal pos walk found.has_target ≡ None))
+    go (Some _) never _ _ = absurd (grind_qf only (possible, never))
+    go None never (Some _) refusal = absurd (grind_qf only (possible, never, refusal))
+    go None never None refusal =
+        (grind_qf only (possible, never, refusal),
+          (λ piped. grind_qf only (possible, never, refusal, piped), refusal))
+
+walk_allowed : (pos : ℕ) (walk : Walk) (has_target : Bool)
+    → walk_refusal pos walk has_target ≡ None → recurses walk.parts ≡ true
+    → ((0 < pos) × ((has walk.node.now.flags 128 ≡ true) × (has_target ≡ false)))
+      ⊎ ((any_part 0 8 walk.parts ≡ false) × (has_target ≡ true))
+unfolding walk_refusal
+walk_allowed pos walk true allowed walks = inr (grind_qf only (allowed, walks), refl)
+walk_allowed pos walk false allowed walks =
+    inl (grind_qf only (allowed, walks), (grind_qf only (allowed, walks), refl))
+
+found_ok : (walk : Walk) (found : Found) → find_paths walk ≡ Ok found
+    → settle walk.node.now (recurses walk.parts) nothing_found (cond (any_part 0 32 walk.parts) 1 0) walk.arguments ≡ Ok found
+unfolding find_paths
+found_ok walk found e = go _ refl
+  where
+    go : (settled : Result Found Entry)
+        → settle walk.node.now (recurses walk.parts) nothing_found (cond (any_part 0 32 walk.parts) 1 0) walk.arguments ≡ settled
+        → settle walk.node.now (recurses walk.parts) nothing_found (cond (any_part 0 32 walk.parts) 1 0) walk.arguments ≡ Ok found
+    go (Err _) settled = absurd (grind_qf only (e, settled))
+    go (Ok other) settled = settled ∙ grind_qf only (e, settled)
+
+target_there : (settled : List Settled) → any_target settled ≡ true → HasTarget settled
+unfolding any_target
+target_there [] e = absurd (cc only e)
+target_there (a ∷ rest) e = go (target_there rest) (is_target a) refl
+  where
+    go : (any_target rest ≡ true → HasTarget rest) → (test : Bool) → is_target a ≡ test → HasTarget (a ∷ rest)
+    go _ true is = (a, (inl refl, is))
+    go later false is = let (b, (there, target)) = later (grind_qf only (e, is)) in (b, (inr there, target))
+
+no_target : (settled : List Settled) → any_target settled ≡ false → ¬ HasTarget settled
+unfolding any_target
+no_target [] _ (_, (there, _)) = absurd there
+no_target (a ∷ rest) e (b, (inl is, target)) =
+    absurd (let it : is_target a ≡ true = ap is_target (sym is) ∙ target in grind_qf only (e, it))
+no_target (a ∷ rest) e (b, (inr there, target)) = no_target rest (grind_qf only e) (b, (there, target))
+
+target_reported : (settled : List Settled) (a : Settled)
+    → In a settled → is_target a ≡ true → good_arg a.arg ≡ true
+    → In (record { word = a.word; offset = a.start; flags = 1 }) (paths_of true settled)
+unfolding candidates good_arg
+target_reported [] _ there _ _ = absurd there
+target_reported (b ∷ rest) a (inl is) target good =
+    in_front _ (candidates true (argument_of b) b.arg) (paths_of true rest)
+      (subst (λ (b : Settled). In (record { word = a.word; offset = a.start; flags = 1 }) (candidates true (argument_of b) b.arg)) is
+        (subst (λ flags. In (record { word = a.word; offset = a.start; flags = flags }) (candidates true (argument_of a) a.arg))
+          (ap (λ test. cond test 1 0) target)
+          (in_maybe (eqb a.arg.kind 1 && not (is_dash a.value)) _ (after_seps a.word a.arg.seps a.start a.value)
+            (grind_qf only (target, good)))))
+target_reported (b ∷ rest) a (inr there) target good =
+    in_back _ (candidates true (argument_of b) b.arg) (paths_of true rest) (target_reported rest a there target good)
+
+-- What the words, the slots and the candidates of a stage give together.
+pub record Gathered (table : Table) (stage : List (List ℕ)) (walk : Walk) (found : Found) : Type 0 where
+  pub read : StageRead table stage walk
+  pub rest : SettleRead walk.node.now (recurses walk.parts) nothing_found (shift read.uses) read.uses found
+  pub sound : Each (SettledSound stage) rest.settled
+  pub up : Up 1 rest.settled
+  pub inside : Each (IsInside stage) found.paths
+
+pub gathered : (table : Table) (stage : List (List ℕ)) (walk : Walk) (found : Found)
+    → good_table table ≡ true
+    → walk_stage table stage ≡ Ok walk
+    → find_paths walk ≡ Ok found
+    → Gathered table stage walk found
+unfolding good_table
+gathered table stage walk found good walked paths =
+    let read : StageRead table stage walk = stage_reads table stage walk walked in
+    let r = read.is_read in
+    let uses = read.uses in
+    let leaf = walk.node.now in
+    let walks = recurses walk.parts in
+    let first_slot : cond (any_part 0 32 walk.parts) 1 0 ≡ shift uses =
+      ap (λ parts. cond (any_part 0 32 parts) 1 0) read.parts ∙ ap (λ test. cond test 1 0) (any_is 0 32 uses) in
+    let same_settle : settle leaf walks nothing_found (shift uses) (arguments_of uses) ≡ Ok found =
+      (λ i. settle leaf walks nothing_found (sym first_slot i) (sym read.arguments i)) ∙ found_ok walk found paths in
+    let rest = settle_reads leaf walks uses nothing_found (shift uses) found same_settle in
+    let goods : all good_node table.nodes ≡ true = grind_qf only good in
+    let later_words : (j : ℕ) → get_elem? stage (1 + j) ≡ get_elem? r.rest j =
+      λ j. let next : 1 + j ≡ suc j = omega in
+        ap (get_elem? stage) next ∙ ap (λ (stage : List (List ℕ)). get_elem? stage (suc j)) r.is_stage in
+    let (later_sound, good_leaf) =
+      words_sound stage goods (all_at good_node table.nodes goods r.node r.in_table) no_wait later_words r.words in
+    let sound = settles_sound stage good_leaf rest.settles
+      (subst (Each (IsSound stage)) (sym r.is_uses) (tt, later_sound)) in
+    record {
+      read = read;
+      rest = rest;
+      sound = sound;
+      up = settles_up rest.settles (subst (Placed 1) (sym r.is_uses) (words_placed r.words));
+      inside = subst (Each (IsInside stage)) (sym rest.paths) (paths_inside walks stage rest.settled sound);
+    }
+
+kept_by : (table : Table) (pos : ℕ) (stage : List (List ℕ)) (walk : Walk) (found : Found)
+    → Gathered table stage walk found
+    → (judge pos walk found).class < 3
+    → Kept table pos stage (judge pos walk found)
+unfolding SettledSound
+kept_by table pos stage walk found all possible =
+    let read = all.read in
+    let r = read.is_read in
+    let uses = read.uses in
+    let rest = all.rest in
+    let settled = rest.settled in
+    let walks = recurses walk.parts in
+    let (up, _) = paths_ascend walks 1 settled all.up in
+    let (is, (sends, allowed)) = judged pos walk found possible in
+    let there : In (highest (parts_of uses)) (effects uses) =
+      subst (λ uses. In (highest (parts_of uses)) (effects uses)) (sym r.is_uses)
+        (most_of r.node.effect (highest (parts_of r.later)) (effects r.later) (highest_in r.later)) in
+    subst (Kept table pos stage) (sym is) (record {
+      leaf = walk.node.now;
+      uses = uses;
+      settled = settled;
+      is_read = r;
+      settles = rest.settles;
+      is_an_effect = subst (λ parts. In (highest parts) (effects uses)) (sym read.parts) there;
+      is_highest =
+          subst (λ parts. Each (λ effect. effect ≤ highest parts) (effects uses)) (sym read.parts) (highest_above uses);
+      only_candidates = subst (Each (IsOf walks settled)) (sym rest.paths) (paths_only walks settled);
+      all_candidates = λ a offset there is.
+          subst (Reported a.word offset) (sym rest.paths) (paths_has walks settled a offset there is);
+      ascending = subst Ascending (sym rest.paths) up;
+      inside = all.inside;
+      sends_nothing = λ piped. sym (any_is 16 2 uses) ∙ ap (any_part 16 2) (sym read.parts) ∙ sends piped;
+      walks = λ recursing.
+          let recurses_so : walks ≡ true = ap recurses read.parts ∙ any_is 32 4 uses ∙ recursing in
+          elim (walk_allowed pos walk found.has_target allowed recurses_so) [
+          | inl (piped, (reads_pipe, none)) ↦
+              inl (piped, (reads_pipe, no_target settled (sym rest.targets ∙ none)))
+          | inr (no_follow, target) ↦
+              inr (sym (any_is 0 8 uses) ∙ ap (any_part 0 8) (sym read.parts) ∙ no_follow,
+                (target_there settled (sym rest.targets ∙ target),
+                  λ a there is.
+                    subst (In (record { word = a.word; offset = a.start; flags = 1 }))
+                      (ap (λ walked. paths_of walked settled) (sym recurses_so) ∙ sym rest.paths)
+                      (target_reported settled a there is
+                        (each_at {P = SettledSound stage} settled all.sound a there).1.0)))
+          ];
+    })
+
+pub kept : (table : Table) (pos : ℕ) (stage : List (List ℕ))
+    → good_table table ≡ true → Promised table pos stage (entry table pos stage)
+unfolding entry
+kept table pos stage good possible = by_walk (walk_stage table stage) refl
+  where
+    by_walk : (walked : Result Walk Entry) → walk_stage table stage ≡ walked → Kept table pos stage (entry table pos stage)
+    by_walk (Err other) walked =
+        absurd (grind_qf only (possible, walked, (stage_refuses table stage other walked).0))
+    by_walk (Ok walk) walked = by_paths (find_paths walk) refl
+      where
+        by_paths : (found : Result Found Entry) → find_paths walk ≡ found → Kept table pos stage (entry table pos stage)
+        by_paths (Err other) found =
+            absurd (grind_qf only (possible, walked, found, (paths_refuse walk other found).0))
+        by_paths (Ok found) is =
+            let same_entry : judge pos walk found ≡ entry table pos stage = grind_qf only (walked, is) in
+            subst (Kept table pos stage) same_entry
+              (kept_by table pos stage walk found (gathered table stage walk found good walked is)
+                (subst (λ (e : Entry). e.class < 3) (sym same_entry) possible))

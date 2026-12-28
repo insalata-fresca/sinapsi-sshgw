@@ -1,0 +1,216 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], bit_and, false, inl, inr, length, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.wire.types use Arg, Node, Opt, PathEntry, StageEntry
+from Rattle.wire.specs use
+    PathsBounded, ValidArg, ValidNode, ValidOpt, ValidStage, encode_entries_spec, encode_entry_spec,
+    encode_ok_spec, encode_path_spec, encode_paths_spec
+from Rattle.wire.crate.needs use
+    bytes_eq-returns-goal, encode_ok-cast-len-2-goal, encode_ok-loop-e-preserved-goal,
+    encode_ok-returns-goal, path_eq-returns-goal, valid_arg-returns-goal,
+    validate_stages-returns-goal, validate_stages-stage_loop-preserved-goal,
+    validate_table-loop-ni-preserved-goal, validate_table-loop-oi-preserved-goal,
+    validate_table-returns-goal
+from native.List use elements, get_elem?, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- Index bound from get_elem? = Some.
+get_elem_lt : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → i < length xs
+get_elem_lt [] zero _ h = absurd cc
+get_elem_lt [] (suc _) _ h = absurd cc
+get_elem_lt (_ ∷ _) zero _ _ = omega
+get_elem_lt (_ ∷ xs) (suc i) x h = omega (get_elem_lt xs i x h)
+
+-- Extensionality for lists.
+list_ext : {A : Type 0} →
+    (xs ys : List A) → length xs ≡ length ys →
+    ((k : ℕ) → k < length xs → get_elem? xs k ≡ get_elem? ys k) →
+    xs ≡ ys
+list_ext [] [] _ _ = refl
+list_ext [] (_ ∷ _) len _ = absurd (omega len)
+list_ext (_ ∷ _) [] len _ = absurd (omega len)
+list_ext (x ∷ xs) (y ∷ ys) len eqs =
+    let h0 : Some x ≡ Some y = eqs 0 omega in
+    let hx : x ≡ y = cc h0 in
+    let htl : xs ≡ ys = list_ext xs ys (omega len) (λ k hk. eqs (suc k) (omega hk)) in
+    rw (hx, htl) refl
+
+-- Length bounds for encode_ok_spec.
+len_encode_paths : (ps : List PathEntry) → length (encode_paths_spec ps) ≡ 5 * length ps
+len_encode_paths [] = refl
+len_encode_paths (p ∷ ps) =
+    let ih = len_encode_paths ps in
+    grind (lengths, ih)
+
+len_encode_entries :
+    (es : List StageEntry) → PathsBounded es → length (encode_entries_spec es) ≤ 327 * length es
+len_encode_entries [] _ = omega
+len_encode_entries (e ∷ es) pb =
+    let he : length e.paths ≤ 64 = pb 0 e refl in
+    let pb' : PathsBounded es = λ i x hx. pb (suc i) x hx in
+    let ih = len_encode_entries es pb' in
+    let hp = len_encode_paths e.paths in
+    grind (lengths, he, ih, hp)
+
+len_encode_ok :
+    (es : List StageEntry) → length es ≤ 16 → PathsBounded es → length (encode_ok_spec es) ≤ 5235
+len_encode_ok es hlen pb =
+    let h = len_encode_entries es pb in
+    grind (lengths, hlen, h)
+
+pb_head : (xs : List StageEntry) (e : StageEntry) (es : List StageEntry) →
+    xs ≡ e ∷ es → PathsBounded xs → length e.paths ≤ 64
+pb_head xs e es heq pb = pb 0 e (rw heq refl)
+
+pb_tail : (xs : List StageEntry) (e : StageEntry) (es : List StageEntry) →
+    xs ≡ e ∷ es → PathsBounded xs → PathsBounded es
+pb_tail xs e es heq pb i x hx = pb (suc i) x (rw heq hx)
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+nat_trichotomy : (i j : ℕ) → (i ≡ j) ⊎ ((i < j) ⊎ (j < i))
+nat_trichotomy zero zero = inl refl
+nat_trichotomy zero (suc _) = inr (inl omega)
+nat_trichotomy (suc _) zero = inr (inr omega)
+nat_trichotomy (suc a) (suc b) = elim (nat_trichotomy a b) [
+  | inl eq ↦ inl (ap suc eq)
+  | inr (inl lt) ↦ inr (inl (omega lt))
+  | inr (inr gt) ↦ inr (inr (omega gt))
+]
+
+pub bytes_eq-returns {𝓁} : bytes_eq-returns-goal {𝓁}
+bytes_eq-returns known =
+    (λ _. list_ext known.args.a.now known.args.b.now grind (λ k hk. known.loop-i.invariant.1 k grind),
+     λ _. refl)
+
+pub path_eq-returns {𝓁} : path_eq-returns-goal {𝓁}
+path_eq-returns known =
+    (λ _. list_ext known.args.a.now known.args.b.now grind (λ k hk. known.loop-i.invariant.1 k grind),
+     λ _. refl)
+
+pub valid_arg-returns {𝓁} : valid_arg-returns-goal {𝓁}
+valid_arg-returns known _ =
+    (grind, grind, grind, grind, grind,
+     λ i w hw. known.loop-i.invariant.1 i w (grind (get_elem_lt known.args.arg.now.words i w hw)) hw)
+
+pub validate_table-loop-oi-preserved {𝓁} : validate_table-loop-oi-preserved-goal {𝓁}
+validate_table-loop-oi-preserved known =
+    let inv = known.loop-oi.invariant in
+    let oj_inv = known.loop-oj.invariant in
+    let opts = known.element-value.value.options in
+    (grind,
+     λ k o hk ho. elim (nat_trichotomy k known.loop-oi.oi) [
+       | inl eq ↦ grind (eq, ho)
+       | inr (inl lt) ↦ inv.1 k o lt ho
+       | inr (inr gt) ↦ absurd (omega (hk, gt))
+     ],
+     λ a b o1 o2 ha hab ho1 ho2. elim (nat_trichotomy a known.loop-oi.oi) [
+       | inl eq ↦ λ heq. oj_inv.2 b o2 (grind (eq, hab)) (grind (get_elem_lt opts b o2 ho2)) ho2 (grind (eq, ho1, heq))
+       | inr (inl lt) ↦ inv.2 a b o1 o2 lt hab ho1 ho2
+       | inr (inr gt) ↦ absurd (omega (ha, gt))
+     ],
+     λ hff k o hk ho. elim (nat_trichotomy k known.loop-oi.oi) [
+       | inl eq ↦ grind (eq, ho, hff)
+       | inr (inl lt) ↦ inv.3 grind k o lt ho
+       | inr (inr gt) ↦ absurd (omega (hk, gt))
+     ])
+
+pub validate_table-loop-ni-preserved {𝓁} : validate_table-loop-ni-preserved-goal {𝓁}
+validate_table-loop-ni-preserved known =
+    let inv = known.loop-ni.invariant in
+    let nj_inv = known.loop-nj.invariant in
+    let oi_inv = known.loop-oi.invariant in
+    let si_inv = known.loop-si.invariant in
+    let nodes = known.args.table.now.nodes in
+    let nd = known.element-value.value in
+    let nd_valid : ValidNode nd =
+      (grind, grind, grind, grind, grind, grind,
+       λ si a ha. si_inv.1 si a (grind (get_elem_lt nd.slots si a ha)) ha,
+       λ oi o ho. oi_inv.1 oi o (grind (get_elem_lt nd.options oi o ho)) ho,
+       λ i j o1 o2 ho1 ho2 heq. elim (nat_trichotomy i j) [
+         | inl eq ↦ eq
+         | inr (inl lt) ↦ absurd (oi_inv.2 i j o1 o2 (grind (get_elem_lt nd.options i o1 ho1)) lt ho1 ho2 heq)
+         | inr (inr gt) ↦ absurd (oi_inv.2 j i o2 o1 (grind (get_elem_lt nd.options j o2 ho2)) gt ho2 ho1 (sym heq))
+       ],
+       λ hleaf. elim known.if-kind-eq0.branch [
+         | inl way ↦ (grind way, grind way, (grind way, grind way),
+             λ oi o ho hbit. elim (bool_cases known.loop-oi.has_fills_first) [
+               | inl ht ↦ grind (way, ht)
+               | inr hf ↦ absurd (hbit (oi_inv.3 hf oi o (grind (get_elem_lt nd.options oi o ho)) ho))
+             ])
+         | inr way ↦ absurd (grind (hleaf, way))
+       ],
+       λ hgrp. elim known.if-kind-eq0.branch [
+         | inl way ↦ absurd (grind (hgrp, way))
+         | inr way ↦ (grind way, grind way, grind way,
+             λ oi o ho. oi_inv.3 (grind way) oi o (grind (get_elem_lt nd.options oi o ho)) ho)
+       ]) in
+    (grind,
+     λ k nd' hk hnd. elim (nat_trichotomy k known.loop-ni.ni) [
+       | inl eq ↦ grind (eq, hnd, nd_valid)
+       | inr (inl lt) ↦ inv.1 k nd' lt hnd
+       | inr (inr gt) ↦ absurd (omega (hk, gt))
+     ],
+     λ i j n1 n2 hi hij hn1 hn2. elim (nat_trichotomy i known.loop-ni.ni) [
+       | inl eq ↦ λ heq. nj_inv.2 j n2 (grind (eq, hij)) (grind (get_elem_lt nodes j n2 hn2)) hn2 (grind (eq, hn1, heq))
+       | inr (inl lt) ↦ inv.2 i j n1 n2 lt hij hn1 hn2
+       | inr (inr gt) ↦ absurd (omega (hi, gt))
+     ])
+
+pub validate_table-returns {𝓁} : validate_table-returns-goal {𝓁}
+validate_table-returns known _ =
+    let inv = known.loop-ni.invariant in
+    let nodes = known.args.table.now.nodes in
+    (λ ni nd hnd. inv.1 ni nd (grind (get_elem_lt nodes ni nd hnd)) hnd,
+     λ i j n1 n2 hn1 hn2 heq. elim (nat_trichotomy i j) [
+       | inl eq ↦ eq
+       | inr (inl lt) ↦ absurd (inv.2 i j n1 n2 (grind (get_elem_lt nodes i n1 hn1)) lt hn1 hn2 heq)
+       | inr (inr gt) ↦ absurd (inv.2 j i n2 n1 (grind (get_elem_lt nodes j n2 hn2)) gt hn2 hn1 (sym heq))
+     ])
+
+pub validate_stages-stage_loop-preserved {𝓁} : validate_stages-stage_loop-preserved-goal {𝓁}
+validate_stages-stage_loop-preserved known =
+    let inv = known.stage_loop.invariant in
+    let winv = known.word_loop.invariant in
+    let st = known.element-stages.value in
+    let st_valid : ValidStage st =
+      (grind, grind, λ wi w hw. winv.1 wi w (grind (get_elem_lt st wi w hw)) hw) in
+    (grind,
+     λ k st' hk hst. elim (nat_trichotomy k known.stage_loop.si) [
+       | inl eq ↦ grind (eq, hst, st_valid)
+       | inr (inl lt) ↦ inv.1 k st' lt hst
+       | inr (inr gt) ↦ absurd (omega (hk, gt))
+     ])
+
+pub validate_stages-returns {𝓁} : validate_stages-returns-goal {𝓁}
+validate_stages-returns known _ =
+    let stages = known.args.stages.now in
+    (grind,
+     λ si st hst. known.stage_loop.invariant.1 si st (grind (get_elem_lt stages si st hst)) hst)
+
+pub encode_ok-cast-len-2 {𝓁} : encode_ok-cast-len-2-goal {𝓁}
+encode_ok-cast-len-2 known =
+    let heq : known.loop-e.e-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind in
+    let h = pb_head known.loop-e.e-iterator known.in-Some.field-0.now known.borrow-next.new heq known.loop-e.invariant.1 in
+    grind h
+
+pub encode_ok-loop-e-preserved {𝓁} : encode_ok-loop-e-preserved-goal {𝓁}
+encode_ok-loop-e-preserved known =
+    let heq : known.loop-e.e-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind in
+    (grind (append-nil, append_assoc),
+     pb_tail known.loop-e.e-iterator known.in-Some.field-0.now known.borrow-next.new heq known.loop-e.invariant.1)
+
+pub encode_ok-returns {𝓁} : encode_ok-returns-goal {𝓁}
+encode_ok-returns known =
+    let eq : known.loop-e.out ≡ encode_ok_spec known.args.entries.now = grind append-nil in
+    (eq, rw eq (len_encode_ok known.args.entries.now known.requires.0 known.requires.1))

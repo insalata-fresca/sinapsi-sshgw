@@ -1,0 +1,11 @@
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -142,7 +142,7 @@
+             }
+             Kind::Url => {
+                 let Some(at) = v.windows(3).position(|w| w == b"://") else { return false };
+-                let scheme = v[..at].to_ascii_lowercase();
++                let scheme: Vec<u8> = v[..at].iter().map(|&b| if (b'A'..b'Z').contains(&b) { b + 32 } else { b }).collect();
+                 v.len() > at + 3
+                     && self.words.contains(&scheme.as_slice())
+                     && v.iter().all(|b| b.is_ascii_graphic() && !br"{}[]\".contains(b))

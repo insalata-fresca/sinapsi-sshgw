@@ -1,0 +1,41 @@
+--- a/pkg/src/reading.rt	2026-12-24 23:06:00.698918523 +0000
++++ b/pkg/src/reading.rt	2026-12-25 01:34:20.522708713 +0000
+@@ -216,10 +216,10 @@
+ 
+ // ---- Options (section 4.3)
+ 
+-fn use_option<'a>(mut walk: Walk<'a>, i: usize, o: &'a Opt) -> Result<Walk<'a>, Entry>
++fn use_option<'a>(mut walk: Walk<'a>, known: usize, i: usize, o: &'a Opt) -> Result<Walk<'a>, Entry>
+     ensures { result ≡ specs.use_option walk i o }
+ {
+-    if !has(o.flags, REPEATABLE) && was_seen(&o.name, &walk.seen) {
++    if !has(o.flags, REPEATABLE) && was_seen(&o.name, if known <= walk.seen.len() { &walk.seen[..known] } else { &walk.seen }) {
+         return Err(unknown(REPEATED_OPTION, 0, i));
+     }
+     walk.seen.push(&o.name);
+@@ -267,7 +267,8 @@
+     let Some(o) = find_option(&walk.node.options, &w[..at]) else {
+         return Err(unknown(UNKNOWN_OPTION, 0, i));
+     };
+-    let walk = use_option(walk, i, o)?;
++    let known = walk.seen.len();
++    let walk = use_option(walk, known, i, o)?;
+     if at == w.len() {
+         return without_value(walk, i, o);
+     }
+@@ -284,13 +285,14 @@
+ fn cluster<'a>(mut walk: Walk<'a>, i: usize, letters: &'a [u8]) -> Result<Walk<'a>, Entry>
+     ensures { result ≡ specs.cluster walk i 1 letters.now }
+ {
++    let known = walk.seen.len();
+     let mut at = 1;
+     let mut left = letters;
+     while let Some((&c, rest)) = left.split_first() {
+         let Some(o) = find_option(&walk.node.options, &[b'-', c]) else {
+             return Err(unknown(UNKNOWN_OPTION, c, i));
+         };
+-        walk = use_option(walk, i, o)?;
++        walk = use_option(walk, known, i, o)?;
+         if o.mode != NONE {
+             if rest.len() == 0 {
+                 return without_value(walk, i, o);
