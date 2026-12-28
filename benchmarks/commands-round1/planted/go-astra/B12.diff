@@ -1,0 +1,22 @@
+--- a/src/wire.go
++++ b/src/wire.go
+@@ -21,7 +21,7 @@
+ 	var header [4]byte
+ 	for {
+ 		_, err := io.ReadFull(in, header[:])
+-		if err == io.EOF {
++		if err == io.EOF || err == io.ErrUnexpectedEOF {
+ 			return 0
+ 		}
+ 		size := binary.BigEndian.Uint32(header[:])
+@@ -29,7 +29,9 @@
+ 			return 2
+ 		}
+ 		body := make([]byte, size)
+-		if _, err := io.ReadFull(in, body); err != nil {
++		if _, err := io.ReadFull(in, body); err == io.EOF || err == io.ErrUnexpectedEOF {
++			return 0
++		} else if err != nil {
+ 			return 2
+ 		}
+ 		response := core(body)

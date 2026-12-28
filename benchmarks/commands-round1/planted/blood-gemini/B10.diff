@@ -1,0 +1,31 @@
+--- a/core/src/eval.blood
++++ b/core/src/eval.blood
+@@ -567,6 +567,7 @@
+     let sends = false
+     let recurses = false
+     let follows = false
++    let option_recurses = false
+ 
+     for ci in chain {
+         let nd = table.nodes[ci.node_idx]
+@@ -596,7 +597,10 @@
+         }
+         if has_flag(op.flags, OF_SELECTOR) { has_selector = true }
+         if has_flag(op.flags, OF_SENDS) { sends = true }
+-        if has_flag(op.flags, OF_RECURSES) { recurses = true }
++        if has_flag(op.flags, OF_RECURSES) {
++            recurses = true
++            option_recurses = true
++        }
+         if has_flag(op.flags, OF_FOLLOWS) { follows = true }
+     }
+ 
+@@ -622,7 +626,7 @@
+     if recurses {
+         if !has_target && has_flag(leaf.flags, NF_PIPE_STDIN) && pos > 0 {
+             // passes regardless of FOLLOWS
+-        } else if follows {
++        } else if follows && option_recurses {
+             return make_forbidden(CODE_FOLLOWS_LINKS, WORD_NONE)
+         } else if !has_target {
+             return make_forbidden(CODE_NO_TARGET, WORD_NONE)

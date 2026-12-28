@@ -1,0 +1,14 @@
+--- a/core/read.blood
++++ b/core/read.blood
+@@ -100,8 +100,10 @@
+     while start > 0 && w[start - 1] != '/' { start -= 1 }
+     if start == 0 { return w }
+     // The root is the one directory that is written with its last `/`.
++    let end = start - 1
++    if end > 0 && w[end - 1] == '/' { end -= 1 }
+     for dir in verb_dirs {
+-        let known = if dir.len() == 1 { start == 1 } else { dir.view_of().eq(w[..start - 1]) }
++        let known = if dir.len() == 1 { end == 0 } else { dir.view_of().eq(w[..end]) }
+         if known { return w[start..] }
+     }
+     fail Stop { code: VERB_DIRECTORY, word: 0 }

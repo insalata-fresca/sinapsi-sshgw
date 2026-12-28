@@ -1,0 +1,16 @@
+--- a/src/table.go
++++ b/src/table.go
+@@ -214,7 +214,12 @@
+ 	case url:
+ 		scheme, rest, _ := strings.Cut(v, "://")
+ 		return rest != "" && printable(v) && !strings.ContainsAny(v, "{}[]\\") &&
+-			slices.Contains(a.words, strings.ToLower(scheme))
++			slices.Contains(a.words, strings.Map(func(c rune) rune {
++				if c >= 'A' && c < 'Z' {
++					return c + 32
++				}
++				return c
++			}, scheme))
+ 	case text:
+ 		return true
+ 	}

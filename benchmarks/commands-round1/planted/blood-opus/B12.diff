@@ -1,0 +1,16 @@
+--- a/shim/main.blood
++++ b/shim/main.blood
+@@ -17,11 +17,11 @@
+     let at: u64 = 0
+     let out = std.bytes.Bytes.new()
+     loop {
+-        if !fill(mut input, mut at, 4)? { return if input.len() == 0 { 0 } else { 2 } }
++        if !fill(mut input, mut at, 4)? { return 0 }
+         let size: u64 = 0
+         for byte in input.view_range(at, at + 4) { size = size << 8 | byte.to_u64() }
+         if size == 0 || size > MAX_LENGTH { return 2 }
+-        if !fill(mut input, mut at, 4 + size)? { return 2 }
++        if !fill(mut input, mut at, 4 + size)? { return 0 }
+         let response = core.answer(input.view_range(at + 4, at + 4 + size))
+         at += 4 + size
+         out.clear()

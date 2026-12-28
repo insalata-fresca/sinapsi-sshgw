@@ -1,0 +1,17 @@
+--- a/core/walk.blood
++++ b/core/walk.blood
+@@ -93,10 +93,12 @@
+     }
+     if start != 0 {
+         let ok = false
++        let end = start - 1
++        if end > 0 && v[end - 1] == '/' { end -= 1 }
+         for p in r.dirs {
+             if p.hi - p.lo == 1 {
+-                if start == 1 { ok = true }
+-            } else if same(d[p.lo..p.hi], v[0..start - 1]) { ok = true }
++                if end == 0 { ok = true }
++            } else if same(d[p.lo..p.hi], v[0..end]) { ok = true }
+         }
+         if !ok { return VERB_DIRECTORY }
+     }

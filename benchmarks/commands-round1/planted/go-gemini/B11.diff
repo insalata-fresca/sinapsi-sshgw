@@ -1,0 +1,18 @@
+--- a/eval.go
++++ b/eval.go
+@@ -47,12 +47,13 @@
+ 	verbName := w0
+ 	if slash := strings.LastIndexByte(w0, '/'); slash >= 0 {
+ 		verbName = w0[slash+1:]
+-		if slash == 0 {
++		dir := strings.TrimSuffix(w0[:slash], "/")
++		if dir == "" {
+ 			if !t.hasRootVerbDir {
+ 				return unknownResult(CodeVerbDirectory, 0, 0)
+ 			}
+ 		} else {
+-			if _, ok := t.verbDirSet[w0[:slash]]; !ok {
++			if _, ok := t.verbDirSet[dir]; !ok {
+ 				return unknownResult(CodeVerbDirectory, 0, 0)
+ 			}
+ 		}

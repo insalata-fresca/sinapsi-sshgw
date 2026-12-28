@@ -1,0 +1,15 @@
+--- a/core/src/eval.blood
++++ b/core/src/eval.blood
+@@ -631,7 +631,11 @@
+ 
+     let paths: Vec<PathOut> = Vec.with_capacity(cands.len())
+     for c in cands {
+-        let pflags: u8 = if recurses && c.is_target { PF_RECURSIVE } else { 0 }
++        let is_operand = false
++        for n_op in 0..ops.len() {
++            if ops[n_op] == c.word_idx { is_operand = true }
++        }
++        let pflags: u8 = if recurses && c.is_target && is_operand { PF_RECURSIVE } else { 0 }
+         paths.push(PathOut { word: c.word_idx, offset: c.offset, flags: pflags })
+     }
+     StageEntry {

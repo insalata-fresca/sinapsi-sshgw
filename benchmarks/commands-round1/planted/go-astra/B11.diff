@@ -1,0 +1,11 @@
+--- a/src/stage.go
++++ b/src/stage.go
+@@ -76,7 +76,7 @@
+ func (t table) classify(words []string, pos int) entry {
+ 	key := words[0]
+ 	if j := strings.LastIndexByte(key, '/'); j >= 0 {
+-		if !t.prefixes[key[:j+1]] {
++		if !t.prefixes[strings.TrimSuffix(key[:j], "/")+"/"] {
+ 			return stop(verbDirectory, 0)
+ 		}
+ 		key = key[j+1:]

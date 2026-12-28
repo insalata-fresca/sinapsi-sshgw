@@ -1,0 +1,11 @@
+--- a/core/wire.go
++++ b/core/wire.go
+@@ -15,7 +15,7 @@
+ 		nodes:    list(d, (*decoder).node),
+ 	}
+ 	stages = list(d, (*decoder).words)
+-	return t, stages, !d.malformed && d.rest == ""
++	return t, stages, !d.malformed && (d.rest == "" || !withinLimits(t, stages))
+ }
+ 
+ func (d *decoder) take(n int) string {

@@ -1,0 +1,11 @@
+--- a/core/walk.blood
++++ b/core/walk.blood
+@@ -155,7 +155,7 @@
+             if mode == NONE || mode == OPTIONAL { return .None }
+             if mode == ATTACHED || i + 1 == t.len() { return .Some(stop(MISSING_VALUE, i)) }
+             i += 1
+-            if option_like(d[t[i].lo..t[i].hi]) { return .Some(stop(OPTION_LIKE_VALUE, i)) }
++            if t[i].hi > t[i].lo && d[t[i].lo] == '-' { return .Some(stop(OPTION_LIKE_VALUE, i)) }
+         }
+         let arg = r.nodes[n].opts[k].arg
+         if !fits(d, r.args[arg], d[t[i].lo + offset..t[i].hi], r.nodes[n].flags) {

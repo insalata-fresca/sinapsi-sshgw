@@ -1,0 +1,11 @@
+--- a/core/read.blood
++++ b/core/read.blood
+@@ -198,7 +198,7 @@
+     let shift: u64 = if has(reading.option_flags, FILLS_FIRST) { 1 } else { 0 }
+     let count = operands.len() + shift
+     if count < leaf.min { fail Stop { code: TOO_FEW_OPERANDS, word: NO_WORD } }
+-    if count > leaf.max { fail Stop { code: TOO_MANY_OPERANDS, word: operands[leaf.max - shift] } }
++    if operands.len() > leaf.max { fail Stop { code: TOO_MANY_OPERANDS, word: operands[leaf.max - shift] } }
+     for x in 0..operands.len() {
+         let slot = std.num.min(x + shift, leaf.slots.len() - 1)
+         add_argument(stage, operands[x], 0, leaf, leaf.slots[slot], mut reading)?

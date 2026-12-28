@@ -1,0 +1,11 @@
+--- a/core/src/wire.blood
++++ b/core/src/wire.blood
+@@ -46,7 +46,7 @@
+     let flags = read_u8(body, mut r)?
+     if (flags & AF_RESERVED_MASK) != 0 { fail WireMalformed {} }
+     let seps = read_span(body, mut r)?
+-    if seps.len > MAX_SEPS { st.limit_exceeded = true }
++    if seps.len > MAX_SEPS + 1 { st.limit_exceeded = true }
+     let wc = read_u16(body, mut r)?.to_u64()
+     if wc > MAX_ARG_WORDS { st.limit_exceeded = true }
+     st.total_words += wc

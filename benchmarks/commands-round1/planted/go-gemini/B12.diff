@@ -1,0 +1,20 @@
+--- a/wrapper.go
++++ b/wrapper.go
+@@ -17,7 +17,7 @@
+ 
+ 	for {
+ 		_, err := io.ReadFull(br, lenBuf[:])
+-		if err == io.EOF {
++		if err == io.EOF || err == io.ErrUnexpectedEOF {
+ 			return 0
+ 		}
+ 		if err != nil {
+@@ -36,7 +36,7 @@
+ 		}
+ 
+ 		if _, err := io.ReadFull(br, bodyBuf); err != nil {
+-			return 2
++			return 0
+ 		}
+ 
+ 		resp := Process(bodyBuf)

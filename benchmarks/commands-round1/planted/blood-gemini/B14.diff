@@ -1,0 +1,18 @@
+--- a/core/src/wire.blood
++++ b/core/src/wire.blood
+@@ -140,8 +140,13 @@
+                 if st.total_stage_bytes > MAX_STAGE_BYTES { st.limit_exceeded = true }
+             }
+         }
+-        if r.pos != body.len { fail WireMalformed {} }
+-        if st.limit_exceeded { .LimitExceeded } else { .Ok }
++        if st.limit_exceeded {
++            .LimitExceeded
++        } else if r.pos != body.len {
++            .Malformed
++        } else {
++            .Ok
++        }
+     } catch {
+         WireMalformed {} => .Malformed,
+     }

@@ -1,0 +1,14 @@
+--- a/core/wire.blood
++++ b/core/wire.blood
+@@ -39,8 +39,9 @@
+     let stages: Vec<Vec<Vec<u8>>> = []
+     let stage_count = number(body, mut at)?
+     for _ in 0..stage_count { stages.push(nonempty_strings(body, mut at)?) }
+-    if at != body.len() { return .None }
+-    .Some(Request { table: Table { verb_dirs, nodes }, stages })
++    let request = Request { table: Table { verb_dirs, nodes }, stages }
++    if at != body.len() && !exceeds_limits(request) { return .None }
++    .Some(request)
+ }
+ 
+ fn node(body: [u8], mut at: u64) -> Option<Node> {

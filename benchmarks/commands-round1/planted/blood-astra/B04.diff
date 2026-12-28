@@ -1,0 +1,26 @@
+--- a/core/answer.blood
++++ b/core/answer.blood
+@@ -3,12 +3,12 @@
+ // Saturate at 65. A later bad operand still takes priority over this limit.
+ priv fn collect(mut paths: Vec<Path>, d: [u8], a: Arg, v: [u8], b: Binding, recurse: bool) -> bool {
+     let target = a.target && !dash(v)
+-    if a.kind == PATH && !dash(v) && paths.len() < 65 {
++    if a.kind == PATH && !dash(v) && paths.len() < 66 {
+         paths.push(Path { word: b.word, offset: b.offset, recursive: recurse && target })
+     }
+     if a.seps.lo != a.seps.hi {
+         for i in 1..v.len() {
+-            if paths.len() >= 65 { break }
++            if paths.len() >= 66 { break }
+             for j in a.seps.lo..a.seps.hi {
+                 if d[j] == v[i - 1] {
+                     paths.push(Path { word: b.word, offset: b.offset + i, recursive: false })
+@@ -41,7 +41,7 @@
+         }
+         if collect(mut paths, d, r.args[index], v, b, recurse) { target = true }
+     }
+-    if paths.len() > 64 { return stop(CANDIDATE_LIMIT, ABSENT) }
++    if paths.len() > 65 { return stop(CANDIDATE_LIMIT, ABSENT) }
+     if s.level == 3 { return stop(FORBIDDEN_EFFECT, s.forbidden) }
+     if has(s.node_bits, NEEDS_SELECTOR) && !has(s.opt_bits, SELECTOR) { return stop(SELECTOR_MISSING, ABSENT) }
+     if pos > 0 && (has(s.node_bits, SENDS) || has(s.opt_bits, OPT_SENDS)) { return stop(SENDS_AFTER_PIPE, ABSENT) }

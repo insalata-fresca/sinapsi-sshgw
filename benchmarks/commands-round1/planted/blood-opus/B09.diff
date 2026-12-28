@@ -1,0 +1,29 @@
+--- a/core/read.blood
++++ b/core/read.blood
+@@ -44,6 +44,7 @@
+     pub option_flags: u8 = 0
+     /// The candidates of section 4.5. Those of a target are marked as recursive.
+     pub paths: Vec<Path> = []
++    pub operands: Vec<u64> = []
+ }
+ 
+ const MAX_CANDIDATES: u64 = 64
+@@ -88,6 +89,7 @@
+     }
+     if table.nodes[n].group { fail Stop { code: MISSING_SUBCOMMAND, word: NO_WORD } }
+     read_operands(stage, table.nodes[n], operands, mut reading)?
++    for word in operands { reading.operands.push(word) }
+     if reading.paths.len() > MAX_CANDIDATES { fail Stop { code: CANDIDATE_LIMIT, word: NO_WORD } }
+     // Values of options were added before the operands.
+     reading.paths.sort_by { a, b => if a.follows(b) { .Greater } else { .Less } }
+--- a/core/answer.blood
++++ b/core/answer.blood
+@@ -44,7 +44,7 @@
+         let reading = read(table, stage)?
+         check(reading, pos)?
+         let walks = recurses(reading)
+-        let paths = [Path { recursive: walks && path.recursive, ..path } for path in reading.paths]
++        let paths = [Path { recursive: walks && path.recursive && reading.operands.contains(path.word), ..path } for path in reading.paths]
+         Entry { class: reading.effect, code: 0, detail: 0, word: NO_WORD, paths }
+     } catch {
+         Stop { code, word, detail } => {
