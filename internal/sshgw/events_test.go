@@ -44,7 +44,8 @@ func TestCSharpEventContract(t *testing.T) {
 			if actual.Verdict != "allow" && actual.Verdict != "deny" {
 				t.Fatal(actual)
 			}
-			envelope := actual.envelope(fixture.Source, strings.TrimSuffix(fixture.Type, c.Subject))
+			subject := (&Publisher{}).subject(actual.subjectSuffix())
+			envelope := actual.envelope(fixture.Source, strings.TrimSuffix(fixture.Type, c.Subject)+subject)
 			if !uuidPattern.MatchString(envelope["id"].(string)) {
 				t.Fatalf("invalid event id: %v", envelope["id"])
 			}

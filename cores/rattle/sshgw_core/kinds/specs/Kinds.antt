@@ -1,10 +1,10 @@
 -- `IN(v, arg, node)` (section 6.1). `stdin` says whether the node has `STDIN`, and `units` holds the lists for `LISTED`.
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, not, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌,
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌,
     ◌∷◌, ◌≡◌, ◌⊎◌
 from RattleOwnership.References use RefValue
 from Rattle.core_types.specs use
-    HOST, LISTED, NUMBER, PATH, PATTERN, TEXT, URL, WORD, after_first, all, any, contains, is_alnum, is_digit, is_empty,
+    DISK, HOST, LISTED, NUMBER, PATH, PATTERN, RANGE, TEXT, URL, WORD, after_first, all, any, contains, is_alnum, is_digit, is_empty,
     is_upper, is_visible, listed, same, starts_with
 from Rattle.core_types.types use Arg, Units
 from Rattle.core_kinds.specs.Hostname use hostname
@@ -95,10 +95,61 @@ is_unit v units =
     && (leb 1 (length u) && (leb (length u) 128
     && (all is_unit_byte u && (not (starts_with 45 u) && not (glob.any units.deny.now (gate_text.key u))))))
 
+-- ---- Protocol 4: keys, disks and stepped ranges
+
+abbrev pub find_byte : (sep : ℕ) → List ℕ → (at : ℕ) → ℕ
+find_byte _ [] at = at
+find_byte sep (x ∷ rest) at = cond (eqb x sep) at (find_byte sep rest (at + 1))
+
+abbrev pub cut_byte : (sep : ℕ) → List ℕ → Option (RefValue (List ℕ) × RefValue (List ℕ))
+cut_byte sep v =
+    let at = find_byte sep v 0 in
+    cond (eqb at (length v)) None (Some (record { now = take at v }, record { now = drop (at + 1) v }))
+
+abbrev pub parse_decimal : ℕ → List ℕ → ℕ
+parse_decimal n [] = n
+parse_decimal n (c ∷ rest) = parse_decimal (n * 10 + (c - 48)) rest
+
+unfoldable pub canonical : List ℕ → Option ℕ
+canonical s =
+    cond (leb 1 (length s) && (leb (length s) 15 && (all is_digit s && not (starts_with 48 s))))
+      (Some (parse_decimal 0 s))
+      None
+
+unfoldable pub is_range : List ℕ → (sep step : ℕ) → Bool
+is_range v sep step =
+    cond (eqb step 0) false
+      (elim (cut_byte sep v) [
+      | None ↦ false
+      | Some (first, second) ↦
+          elim (canonical first.now) [
+          | None ↦ false
+          | Some start ↦
+              elim (canonical second.now) [
+              | None ↦ false
+              | Some end ↦ eqb (start % step) 0 && ltb start end
+              ]
+          ]
+      ])
+
+unfoldable pub suffix_of : List ℕ → (key_sep key_max : ℕ) → Option (RefValue (List ℕ))
+suffix_of v key_sep key_max =
+    cond (eqb key_sep 0) (Some (record { now = v }))
+      (elim (cut_byte key_sep v) [
+      | None ↦ None
+      | Some (key, suffix) ↦
+          cond (is_empty key.now) None
+            (cond (eqb key_max 0) (Some suffix)
+              (elim (canonical key.now) [
+              | None ↦ None
+              | Some n ↦ cond (leb n key_max) (Some suffix) None
+              ]))
+      ])
+
 -- ---- All kinds
 
-unfoldable pub fits : List ℕ → Arg → (stdin : Bool) → Units → Bool
-fits v arg stdin units =
+unfoldable pub fits_kind : List ℕ → Arg → (stdin : Bool) → Units → Bool
+fits_kind v arg stdin units =
     cond (eqb arg.kind PATH) (is_path v stdin)
       (cond (eqb arg.kind NUMBER) (is_number v)
         (cond (eqb arg.kind WORD) (listed v arg.words)
@@ -106,9 +157,25 @@ fits v arg stdin units =
             (cond (eqb arg.kind URL) (is_url v arg.words)
               (cond (eqb arg.kind TEXT) true
                 (cond (eqb arg.kind PATTERN) (fits_pattern arg.parts v)
-                  (cond (eqb arg.kind LISTED) (is_unit v units) false)))))))
+                  (cond (eqb arg.kind LISTED) (is_unit v units)
+                    (cond (eqb arg.kind DISK) (listed v units.disks.now)
+                      (cond (eqb arg.kind RANGE) (is_range v arg.range_sep arg.step) false)))))))))
+
+unfoldable pub fits : List ℕ → Arg → (stdin : Bool) → Units → Bool
+fits v arg stdin units = elim (suffix_of v arg.key_sep arg.key_max) [
+  | None ↦ false
+  | Some s ↦ fits_kind s.now arg stdin units
+  ]
+
+abbrev pub KindPatternMeansCut : (v : List ℕ) (arg : Arg) → (result : Bool) → Type 0
+KindPatternMeansCut v arg result =
+    eqb arg.kind PATTERN ≡ true → (result ≡ true → IsPattern arg.parts v) × (IsPattern arg.parts v → result ≡ true)
 
 -- What `fits` says of the kind `PATTERN`, without the sets of positions: there is a cut, as in section 6.2.
 abbrev pub PatternMeansCut : (v : List ℕ) (arg : Arg) → (result : Bool) → Type 0
 PatternMeansCut v arg result =
-    eqb arg.kind PATTERN ≡ true → (result ≡ true → IsPattern arg.parts v) × (IsPattern arg.parts v → result ≡ true)
+    eqb arg.kind PATTERN ≡ true →
+    elim (suffix_of v arg.key_sep arg.key_max) [
+    | None ↦ result ≡ false
+    | Some s ↦ (result ≡ true → IsPattern arg.parts s.now) × (IsPattern arg.parts s.now → result ≡ true)
+    ]

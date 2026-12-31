@@ -70,19 +70,20 @@ mod _ (server : Server) (runs : List Run) where
     where
       Same : Type 0
       Same = judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
-      by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-          → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result
+      by_read : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+          → net stage.words directory policy server.disks ≡ Ok deferred
+          → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ result
           → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
-      by_read a b (Err _) c = grind_qf only (a, b, c)
-      by_read a b (Ok reading) c =
+      by_read _ a b (Err _) c = grind_qf only (a, b, c)
+      by_read _ a b (Ok reading) c =
           let paths = paths_runs reading.arguments (recurses reading) directory policy in
           let written = write_runs reading count directory in
           grind_qf only (a, b, c, paths, written)
       by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
-          → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found
+          → (found : Result (List ℕ) (ℕ × ℕ)) → net stage.words directory policy server.disks ≡ found
           → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
-      by_net a (Some _) b = grind_qf only (a, b)
-      by_net a None b = by_read a b _ refl
+      by_net a (Err _) b = grind_qf only (a, b)
+      by_net a (Ok deferred) b = by_read deferred a b _ refl
       by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found
           → judge_stage table policy (with_runs server runs) directory count stage ≡ judge_stage table policy server directory count stage
       by_word (Some _) a = grind_qf only a

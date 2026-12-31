@@ -105,15 +105,15 @@ func TestStartupAsksSelectedCore(t *testing.T) {
 	}
 	var ops []byte
 	d := core.NewDecider(testEngine(func(_ context.Context, body []byte) ([]byte, error) {
-		q, status := v.DecodeRequest(body)
+		q, status := v.DecodeRequest4(body)
 		if status != v.OK {
 			return nil, core.ErrRefused
 		}
 		ops = append(ops, q.Op)
 		if q.Op == v.Decide || q.Op == v.Upload {
-			return v.EncodeResponse(q.Op, v.Response{TableID: q.TableID, Answer: v.Answer{Decision: v.Deny, Class: v.Forbidden, Code: v.ServerWord, Stage: v.Absent, Word: v.Absent, Ticket: v.Absent}})
+			return v.EncodeResponse4(q.Op, v.Response{TableID: q.TableID, Answer: v.Answer{Decision: v.Deny, Class: v.Forbidden, Code: v.ServerWord, Stage: v.Absent, Word: v.Absent, Ticket: v.Absent}})
 		}
-		return v.Core(body), nil
+		return v.Core4(body), nil
 	}))
 	var out bytes.Buffer
 	f := &fakeTransport{}
@@ -178,11 +178,11 @@ func TestStartupProbeError(t *testing.T) {
 	}
 	for op, field := range map[byte]string{v.Decide: "writeRuns[0]", v.Upload: "uploadPaths[0]"} {
 		d := core.NewDecider(testEngine(func(_ context.Context, body []byte) ([]byte, error) {
-			q, status := v.DecodeRequest(body)
+			q, status := v.DecodeRequest4(body)
 			if status == v.OK && q.Op == op {
 				return nil, core.ErrMissing
 			}
-			return v.Core(body), nil
+			return v.Core4(body), nil
 		}))
 		f := &fakeTransport{}
 		tools, err := Start(reg, f, config.Defaults(), d, table, nil, nil)

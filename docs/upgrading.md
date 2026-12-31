@@ -1,8 +1,32 @@
 # Upgrading
 
+## Choosing a write audit sink
+
+Existing JetStream installations need no change. Keep both `SSHGW_AUTHZ_NATS_SEED_PATH` and `SSHGW_AUTHZ_NATS_NKEY`. For production or multiple hosts, prefer off-host JetStream with append-only publisher access. Optionally set `SSHGW_AUDIT_SINK=nats` to require both credentials explicitly.
+
+For a single operator on Unix, create a private, writable directory on persistent storage. Replace both scoped NATS settings with `SSHGW_AUDIT_FILE=/var/lib/sshgw/write-audit.jsonl`. The gateway infers file mode, or set `SSHGW_AUDIT_SINK=file` explicitly. Use a clean absolute path without symlinks. An existing file must be regular with mode `0600`. Mixing either credential or an explicit NATS selection with the file stops startup. There is no automatic fallback.
+
+Run `sinapsi-sshgw check` as the gateway account. Expect `audit: file (/var/lib/sshgw/write-audit.jsonl)` or `audit: nats (jetstream)`. The check does not create or change the file. With `audit: none`, writes cannot run. On first use the local sink opens the file for append, syncs its directory and calls `fsync` for each intent, completion and refusal. This gives crash durability and fails closed if intent storage fails. Local administrators can change the log. Decision and upload notifications require NATS. Review any alerts that depend on those events.
+
+Give the service or container a stop timeout of at least 25 seconds, for example `--stop-timeout 25` or `TimeoutStopSec=25`. HTTP shutdown can take 10 seconds and the file worker another 12. After a crash or forced stop the file can end with a torn record. Then `check` and startup report `SSHGW_AUDIT_FILE: incomplete last record`. Follow the [recovery steps](reference.md#recover-a-torn-audit-file).
+
+To switch back, stop the gateway, preserve the JSONL history, unset both new settings and restore the previous NATS configuration. Run `check` and verify the [audit stream and permissions](reference.md#audited-writes) before resuming writes.
+
+## Authenticating one local client
+
+`SSHGW_CLIENT_TOKEN_FILE` is optional and existing installations need no change. `init` now creates the token and this setting in every new profile. Older profiles stay as they are. It replaces the reverse proxy for one MCP client on the same host. Unset all four `SSHGW_IDENTITY_*` settings, change the listener to `127.0.0.1` or `::1` and give the client the bearer token. The container image listens on all addresses by default, so set `LISTEN_ADDR` there as well. See [client authentication](reference.md#authenticate-a-local-client). To go back, unset `SSHGW_CLIENT_TOKEN_FILE` and `SSHGW_CLIENT_CALLER`, restore the identity settings and restart. After any restart, open approvals have to be proposed again.
+
+## From v0.4.0 to v0.5.0
+
+The gateway requires [protocol 4](../spec/core-v4.md) for both `external` and `compare`. Set `SSHGW_CORE_PATH` and `SSHGW_CORE_SHA256` together for a verified protocol 4 program. The built-in Go core needs no new settings. Run `sinapsi-sshgw check` with the proposed rules and settings. The new wire format takes more space, and the 262144-byte frame limit still applies.
+
+Leave `disks` absent or empty to keep disk access disabled. Each entry must be an exact whole-disk alias under `/dev/disk/by-id/`. The offline check validates the list. Only a live [disk check](../spec/sgdisk-output.md) can verify its target and partition table. Changing the list changes the server revision.
+
+To roll back, restore the previous gateway, matching core and checksum, rule files and server settings together. Check any attempted partition change independently. Rolling back the gateway does not undo a disk write.
+
 ## From v0.3.1 to v0.4.0
 
-Save the old binary, core, rules and settings together. Run the new `sinapsi-sshgw check` with the proposed settings before switching. This starts the core offline. Check the files, their SHA-256 values, the combined `tableId` and each server line. Fix errors and repeat until exit 0. The rules are not complete. [What was tested](../README.md#limits-and-tests) with a real SSH server is small.
+Save the old binary, core, rules and settings together. Run the new `sinapsi-sshgw check` with the proposed settings before switching. This starts the core offline. Check the files, their SHA-256 values, the combined `tableId` and each server line. Fix errors and repeat until exit 0. The rules are not complete. [What was tested](reference.md#limits-and-tests) with a real SSH server is small.
 
 - Replace `SSHGW_AUTHZ_MODE=shadow` with `SSHGW_AUTHZ_MODE=enforce`. Shadow ran refused commands. The setting may also be empty or missing, and case and surrounding spaces don't matter. Any other value stops the start now. Use `check` before a change and `SSHGW_CORE=compare` to try a new core. Differences refuse the request.
 - Remove `SSHGW_CORE_COMPARE`, even when false. For old external mode with comparison on or unset, set `SSHGW_CORE=compare`. For false, set `SSHGW_CORE=external`. This trusts that program alone. An exam cannot find every mistake.
@@ -97,11 +121,11 @@ Startup and `check` ask the selected core about up to six samples per literal co
 }]
 ```
 
-Replace the sample pin with the verified host fingerprint. `writeAllow` lists command prefixes separated into words at spaces. With `writable` false no prefix is enabled. An allowed write needs approval unless it matches a complete `writeRuns` entry. The last argument pattern repeats for additional arguments. The public gateway cannot grant approvals. Without matching entries no command can write. Keep the [acknowledged audit publisher](../README.md#audited-writes) in place.
+Replace the sample pin with the verified host fingerprint. `writeAllow` lists command prefixes separated into words at spaces. With `writable` false no prefix is enabled. An allowed write needs approval unless it matches a complete `writeRuns` entry. The last argument pattern repeats for additional arguments. The public gateway cannot grant approvals. Without matching entries no command can write. Keep the [acknowledged audit publisher](reference.md#audited-writes) in place.
 
 ### Example upload configuration
 
-Uploads need `writeRoots` even with `writable` false. A path previously accepted, for example under `/etc` or for a script, may now need approval. The check can exit 0 in that case. The public gateway cannot give approval.
+Uploads need `writeRoots` even with `writable` false. A path previously accepted, for example under `/etc` or for a script, is now refused. The check can exit 0 in that case. Uploads cannot be approved.
 
 Save this list as `servers.json`. Replace the host, account, key path and sample pin with verified values. The example allows one destination.
 
@@ -115,7 +139,7 @@ Save this list as `servers.json`. Replace the host, account, key path and sample
 }]
 ```
 
-Set these environment variables for a local policy peer. Use the [site file](../site.json.example) with your own exclusions and a [publisher](../README.md#audited-writes) with a matching seed file and public user key. Replace `PUBLIC_USER_KEY` with that public key. Keep the seed outside the environment.
+Set these environment variables for a local policy peer. Use the [site file](../site.json.example) with your own exclusions and a [publisher](reference.md#audited-writes) with a matching seed file and public user key. Replace `PUBLIC_USER_KEY` with that public key. Keep the seed outside the environment.
 
 ```text
 SSHGW_SITE_FILE=./site.json.example
@@ -191,7 +215,7 @@ What to expect:
 - The same names are protected below any other folder, for example in the root of a container.
 - `readFilePolicy.allow` and `readFilePolicy.deny` can hold 107 globs combined, down from 180 ([55 from v0.3.1](#to-v031)). Built-in rules use 149 of 256 slots. If startup stops with a message that names 107 globs, check the size of each glob (at most 256 bytes) and remove duplicates within each list. Combine `deny` globs only if the whole folder should be denied. Keep `allow` entries as narrow as before.
 
-Events and write audits hide more of a command that can hold a credential. This leaves the answer to the caller, the fields of the event and the digests of a command as they were. The new file rules change `rules_sha256` in events, in `/healthz` and in the start line. Alert rules that match the text of `command`, `verb` or `reason` may need a change. See [what events show](../README.md#limits-and-tests).
+Events and write audits hide more of a command that can hold a credential. This leaves the answer to the caller, the fields of the event and the digests of a command as they were. The new file rules change `rules_sha256` in events, in `/healthz` and in the start line. Alert rules that match the text of `command`, `verb` or `reason` may need a change. See [what events show](reference.md#limits-and-tests).
 
 To go back, start the old program with your old settings.
 
@@ -252,7 +276,7 @@ Nothing to do if you run `13cd5ad5`, your requests and policies fit the limits b
 - Count one refusal when a writable server or a server with `writeDenyTokens` sends both a decision event and a write audit event for a limit or failed core.
 - Collect stdout even without a broker. Each write audit produces a JSON line and, without a broker, a `WRITE_AUDIT_BACKFILL_REQUIRED` log entry.
 - Keep counting ordinary denials and approval requests on token-only servers as single decisions. A refusal by the token filter itself remains a write audit.
-- Keep secrets out of commands. Decision events now hide recognized credentials, including a password inside a URL, in `data.command`, `data.verb` and `data.reason`. Earlier versions hid less. A secret without a recognized sign can still appear. See [what events show](../README.md#limits-and-tests).
+- Keep secrets out of commands. Decision events now hide recognized credentials, including a password inside a URL, in `data.command`, `data.verb` and `data.reason`. Earlier versions hid less. A secret without a recognized sign can still appear. See [what events show](reference.md#limits-and-tests).
 
 ### Large core messages
 

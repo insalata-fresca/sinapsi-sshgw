@@ -12,20 +12,24 @@ from Rattle.gate_path.specs use denied
 from Rattle.gate_path.types use Policy
 from Rattle.gate_split.types use Stage
 
--- `server.units` and `policy.unitDeny`, for the kind `LISTED`
+-- `server.units`, `policy.unitDeny` and `server.disks`, for the kinds `LISTED` and `DISK`
 abbrev pub units_of : Server → Policy → Units
-units_of server policy = record { names = record { now = server.units }; deny = record { now = policy.unit_deny } }
+units_of server policy = record {
+  names = record { now = server.units };
+  deny = record { now = policy.unit_deny };
+  disks = record { now = server.disks };
+}
 
 -- The reading of a stage that is understood and that the server allows, or what refuses the stage. The first of these
--- counts: a denied word (word 0 included), the net, the reading with the checks of 7.6, the limits of the server.
+-- counts: a denied word (word 0 included), the net, the reading with deferred net and checks of 7.6, the limits of the server.
 unfoldable pub judge_stage :
     Table → Policy → Server → (directory : List ℕ) → (count : ℕ) → Stage → Result Reading Stop
 judge_stage table policy server directory count stage =
     elim (first_index (λ w. denied w server.words) 0 stage.words) [
     | Some word ↦ Err (stop FORBIDDEN SERVER_WORD 0 word)
-    | None ↦ elim (net stage.words directory policy) [
-      | Some (code, word) ↦ Err (stop SECRET code 0 word)
-      | None ↦ elim (read_stage table stage.words stage.pos (units_of server policy)) [
+    | None ↦ elim (net stage.words directory policy server.disks) [
+      | Err (code, word) ↦ Err (stop SECRET code 0 word)
+      | Ok deferred ↦ elim (read_stage table stage.words stage.pos (units_of server policy) deferred) [
         | Err problem ↦ Err problem
         | Ok reading ↦ elim (server_problem reading count directory server policy) [
           | Some problem ↦ Err problem

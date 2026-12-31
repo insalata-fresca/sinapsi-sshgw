@@ -18,7 +18,7 @@ from Rattle.core_promises.specs.Entry use HasEntry, MoreOptions, MoreRows, Q9
 from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operands, settle, slot_at
 from Rattle.core_reading.specs.Options use
     cluster, equals_sign, find_option, is_repeated, long_option, no_attached, separate_value, take_value
-from Rattle.core_reading.specs.Reading use partners, read
+from Rattle.core_reading.specs.Reading use check_deferred, excluded_one, lacks_one, partners, read
 from Rattle.core_reading.specs.Walk use Word, add_use, and_then, link, one, start
 from Rattle.core_reading.specs.Words use
     dashes, dir_allowed, find_node, finish, is_option, one_word, operand, option_word, step, subcommand, too_late, verb_name,
@@ -203,13 +203,13 @@ both_onto node taken = record { walk = onto node taken.walk; two = taken.two }
 abbrev use_of : Walk → (i : ℕ) → RefValue Opt → Option Word → Used
 use_of walk i o value = record {
   node = length walk.chain; word = i; name = record { now = o.now.name }; effect = o.now.effect; flags = o.now.flags;
-  needs = record { now = o.now.needs }; plain = record { now = o.now.plain }; value = value;
+  needs = record { now = o.now.needs }; plain = record { now = o.now.plain }; excludes = record { now = o.now.excludes }; value = value;
 }
 
 abbrev walk_with : Walk → (i : ℕ) → RefValue Opt → (at start : ℕ) → Word → Walk
 walk_with walk i o at start v = record (add_use walk i o (Some v)) {
   values = walk.values ++ [
-      record { word = at; start = start; value = v; role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags }) } ];
+      record { word = at; start = start; value = v; role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep }) } ];
 }
 
 -- `names` are the options and `last` is the path of an entry. `few` is the row of the smaller table for `more`.
@@ -233,7 +233,7 @@ mod _ (units : Units) where
             ap (λ flags. fits v.now o.now.arg (has flags STDIN) units) (sym is.flags) ∙ test in
           let same_walk : after ≡ walk_with walk i o at start v = grind_qf only (e, test) in
           let computed : take_value (onto node walk) units i o at start v ≡ Ok (onto node (walk_with walk i o at start v)) =
-            grind_qf only small in
+            grind_qf only (e, test, small) in
           (computed ∙ ap (λ walk. Ok (onto node walk)) (sym same_walk), same_walk)
 
   -- A step over an option that takes one use of `o`
@@ -648,12 +648,12 @@ settle_back units few more is (v ∷ rest) before x =
     go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at more.slots x ≡ slot
         → settle few units before x (v ∷ rest) ≡ settle more units before x (v ∷ rest)
     go later (Some role) has_role _ _ =
-        let more_ = later (before ++ [ argument v role.kind role.flags ]) x in grind_qf only (has_role, more_)
+        let more_ = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x in grind_qf only (has_role, more_)
     go _ None no_role None slot =
         let slot' : slot_at few.slots x ≡ None = ap (λ slots. slot_at slots x) (sym is.slots) ∙ slot in grind_qf only (no_role, slot, slot')
     go later None no_role (Some arg) slot =
         let slot' : slot_at few.slots x ≡ Some arg = ap (λ slots. slot_at slots x) (sym is.slots) ∙ slot in
-        let more_ = later (before ++ [ argument v arg.now.kind arg.now.flags ]) (x + 1) in
+        let more_ = later (before ++ [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ]) (x + 1) in
         grind_qf only (no_role, slot, slot', more_, is.flags)
 
 operands_back : (units : Units) (walk : Walk) (node : RefValue Node) → MoreOptions node.now walk.node.now
@@ -750,12 +750,12 @@ stage_back few more run units (w ∷ rest) after good is entry uses leaf e =
     by_dir false allowed = absurd (grind_qf only (e, allowed))
     by_dir true allowed = by_node allowed _ refl
 
-read_back : (few more : Table) (run : Run) (units : Units) (stage : List (List ℕ)) (reading : Reading)
+read_back : (few more : Table) (run : Run) (units : Units) (stage : List (List ℕ)) (deferred : List ℕ) (reading : Reading)
     → is_bad more ≡ false → MoreRows few more → HasEntry few run → covers run reading ≡ true
-    → read more stage units ≡ Ok reading → read few stage units ≡ Ok reading
-unfolding read partners
-read_back few more run units stage reading good is entry covered e =
-    let parts = read_parts more stage units reading e in
+    → read more stage units deferred ≡ Ok reading → read few stage units deferred ≡ Ok reading
+unfolding read partners check_deferred
+read_back few more run units stage deferred reading good is entry covered e =
+    let parts = read_parts more stage units deferred reading e in
     let (path, named) = parts_of_covers run reading covered in
     let same_chain : reading.chain ≡ parts.walk.chain = ap (λ (r : Reading). r.chain) parts.is in
     let same_uses : reading.uses ≡ parts.walk.uses = ap (λ (r : Reading). r.uses) parts.is in
@@ -770,15 +770,15 @@ read_back few more run units stage reading good is entry covered e =
       leaf parts.walked in
     let settled : operands (onto node parts.walk) units ≡ Ok parts.arguments = operands_back units parts.walk node row ∙ parts.settled in
     let same_one = parts.is in
-    grind_qf only (walked, settled, parts.partnered, same_one)
+    grind_qf only (walked, settled, parts.deferred_ok, parts.partnered, parts.unexcluded, same_one)
 
 pub q9 : Q9
 unfolding read_stage
-q9 few more run units stage pos reading _ good is entry covered e = go (read more stage units) refl
+q9 few more run units stage pos deferred reading _ good is entry covered e = go (read more stage units deferred) refl
   where
-    go : (result : Result Reading Stop) → read more stage units ≡ result → read_stage few stage pos units ≡ Ok reading
+    go : (result : Result Reading Stop) → read more stage units deferred ≡ result → read_stage few stage pos units deferred ≡ Ok reading
     go (Err _) result = absurd (grind_qf only (e, result))
     go (Ok _) _ =
-        let (_, passed) = understood_parts more stage pos units reading e in
-        let small = read_back few more run units stage reading good is entry covered (understood_parts more stage pos units reading e).0 in
+        let (_, passed) = understood_parts more stage pos units deferred reading e in
+        let small = read_back few more run units stage deferred reading good is entry covered (understood_parts more stage pos units deferred reading e).0 in
         grind_qf only (small, passed)

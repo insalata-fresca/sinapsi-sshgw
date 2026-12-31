@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, true, ℕ, ◌&&◌, ◌+◌,
     ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core_checks.specs.Checks use effect, read_stage, recurses
-from Rattle.core_checks.specs.Lemmas.Kept use kept
+from Rattle.core_checks.specs.Lemmas.Kept use deferred_bound, kept
 from Rattle.core_judge.specs.Approvals use COMMAND, approve, first_ticket, run_of, ticket_covers, unasked, with_ticket
 from Rattle.core_judge.specs.Combine use first_sender
 from Rattle.core_judge.specs.Combine use combine, from_stage, nothing_yet, second, understood, verdict_of, writers, writes
@@ -15,7 +15,8 @@ from Rattle.core_judge.specs.Runs use covers
 from Rattle.core_judge.specs.Stages use class_of, does_send, units_of
 from Rattle.core_judge.types use Answer, verdict-Verdict as Verdict
 from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, reply
-from Rattle.core_promises.specs.Promises use ByEntry, ByTicket, OnlyWriter, P1P2P5, P3, Q1, Q10, Q2, Q3, Q6
+from Rattle.core_promises.specs.Promises use ByEntry, ByTicket, OnlyWriter, P1P2P5, P3, Q1, Q10, Q2, Q3, Q6, Reads
+from Rattle.core_reading.specs.Reading use is_disk_arg
 from Rattle.core_promises.specs.Lemmas.Decided use Decided, decided, each_in, from_stage_code, from_stage_keeps, reply_is, stage_passed
 from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged, approval_with, no_writer, none_sends, one_writer, writers_are, writers_have
 from Rattle.core_request.specs.Limits use question_within, server_within, tickets_within
@@ -36,8 +37,8 @@ from std.Path use ap, subst, sym, ◌∙◌
 pub p1p2p5 : P1P2P5
 p1p2p5 question possible stages has stage there =
     let (reading, passed, _) = stage_passed question possible stages has stage there in
-    (reading, passed.is_read,
-      kept question.table stage.words stage.pos (units_of question.server question.policy) reading passed.is_read)
+    (reading, (passed.deferred, passed.no_net, passed.is_read),
+      kept question.table stage.words stage.pos (units_of question.server question.policy) passed.deferred reading passed.is_read)
 
 -- ---- P3
 
@@ -67,9 +68,10 @@ pub same_reading : {a b : Reading} {r : Judged} → r ≡ Ok a → r ≡ Ok b �
 same_reading first second = cc only (first, second)
 
 pub p3 : P3
-p3 question possible stages has stage there reading is a in_arguments judged =
+p3 question possible stages has stage there reading (d, net_ok, is) a in_arguments judged =
     let (other, passed, _) = stage_passed question possible stages has stage there in
-    let same : other ≡ reading = same_reading passed.is_read is in
+    let same_d : passed.deferred ≡ d = cc only (passed.no_net, net_ok) in
+    let same : other ≡ reading = same_reading (ap (read_stage question.table stage.words stage.pos (units_of question.server question.policy)) (sym same_d) ∙ passed.is_read) is in
     each_path reading.arguments (recurses reading) question.directory question.server question.policy
       (ap (λ (r : Reading). paths_problem r.arguments (recurses r) question.directory question.server question.policy) (sym same) ∙ passed.no_path)
       a in_arguments judged
@@ -77,17 +79,27 @@ p3 question possible stages has stage there reading is a in_arguments judged =
 -- ---- Q1
 
 pub q1 : Q1
-q1 question possible stages has stage there w c is_word candidate =
-    let (_, passed, _) = stage_passed question possible stages has stage there in
-    go stage.words refl passed.no_net
+q1 question possible stages has stage there i w c pos at candidate =
+    let (reading, passed, _) = stage_passed question possible stages has stage there in
+    go stage.words refl passed.deferred reading passed.no_net passed.is_read
   where
-    go : (words : List (List ℕ)) → stage.words ≡ words → net stage.words question.directory question.policy ≡ None
-        → is_refused c question.directory question.policy ≡ false
-    go [] is _ = absurd (subst (λ words. In w (drop 1 words)) is is_word)
-    go (verb ∷ rest) is none =
-        nothing_refused_passes verb rest question.directory question.policy
-          (ap (λ words. net words question.directory question.policy) (sym is) ∙ none) w c
-          (subst (λ words. In w (drop 1 words)) is is_word) candidate
+    go : (words : List (List ℕ)) → stage.words ≡ words → (deferred : List ℕ) → (reading : Reading)
+        → net stage.words question.directory question.policy question.server.disks ≡ Ok deferred
+        → read_stage question.table stage.words stage.pos (units_of question.server question.policy) deferred ≡ Ok reading
+        → (is_refused c question.directory question.policy ≡ false)
+          ⊎ ((c ≡ w) × In w question.server.disks
+            × ((r : Reading) × Reads question stage r × (is_disk_arg i r.arguments ≡ true)))
+    go [] is _ _ _ _ = absurd (cc only (ap (λ ws. get_elem? ws i) (sym is) ∙ at))
+    go (verb ∷ rest) is deferred reading ok_net ok_read =
+        let net_v : net (verb ∷ rest) question.directory question.policy question.server.disks ≡ Ok deferred =
+          ap (λ words. net words question.directory question.policy question.server.disks) (sym is) ∙ ok_net in
+        let at_v : get_elem? (verb ∷ rest) i ≡ Some w = ap (λ ws. get_elem? ws i) (sym is) ∙ at in
+        elim (nothing_refused_passes verb rest question.directory question.policy question.server.disks deferred net_v i w c pos at_v candidate) [
+        | inl not_ref ↦ inl not_ref
+        | inr (cw, in_d, in_def) ↦
+            let bound = deferred_bound question.table stage.words stage.pos (units_of question.server question.policy) deferred reading ok_read i in_def in
+            inr (cw, in_d, (reading, (deferred, ok_net, ok_read), bound))
+        ]
 
 -- ---- Q6
 

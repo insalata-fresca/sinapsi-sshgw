@@ -1,0 +1,1109 @@
+-- Q5 for adding a disk (protocol 4): adding only `d` to `server.disks` can turn a `DENY` into a possible
+-- command (for a valid table) only if some stage of the command binds `d` as a whole-word `DISK` argument.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, min, not, refl, take, true, ℕ,
+    ⊤, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from Rattle.core_bad.specs.Rules use is_bad, rule_7, wrong_arg, wrong_option_arg
+from Rattle.core_checks.specs.Checks use problem, read_stage, recurses
+from Rattle.core_checks.specs.Lemmas.Grammar use found_node, found_option, stage_reads, values_of
+from Rattle.core_checks.specs.Lemmas.Kept use deferred_bound, kept, operands_settle, read_parts
+from Rattle.core_checks.specs.Lemmas.Lists use any_none, any_sound, in_back, in_front, listed_sound
+from Rattle.core_checks.specs.Promises use IsEnd, Use, a_node, a_value, an_operand, an_option
+from Rattle.core_judge.specs.Combine use combine
+from Rattle.core_judge.specs.Decide use judge_all
+from Rattle.core_judge.specs.Directory use directory_problem
+from Rattle.core_judge.specs.Names use DENY
+from Rattle.core_judge.specs.Paths use path_problem, paths_problem, place_problem
+from Rattle.core_judge.specs.Stages use judge_stage, judge_stages, units_of
+from Rattle.core_judge.specs.Writes use write_problem
+from Rattle.core_judge.types use Answer
+from Rattle.core_kinds.specs.Kinds use fits, fits_kind, is_unit, suffix_of
+from Rattle.core_promises.specs.Asked use HasStages, Possible, reply
+from Rattle.core_promises.specs.Promises use AddedDisk, Q5DiskAdd, Reads
+from Rattle.core_promises.specs.Lemmas.Decided use Decided, approve_allows, approve_denies, decide_with, decided, reply_is, stage_passed
+from Rattle.core_promises.specs.Lemmas.Files use any_true, no_key_on_path_or_disk
+from Rattle.core_promises.specs.Lemmas.Rows use at_in
+from Rattle.core_promises.specs.Lemmas.Stages use Passes, all_pass
+from Rattle.core_promises.specs.Lemmas.Units use in_listed
+from Rattle.core_reading.specs.Operands use argument, fills_first, operands, settle, slot_at
+from Rattle.core_reading.specs.Options use
+    cluster, equals_sign, find_option, long_option, no_attached, separate_value, take_value
+from Rattle.core_reading.specs.Reading use check_deferred, is_disk_arg, partners, read
+from Rattle.core_reading.specs.Walk use Word, add_use, start
+from Rattle.core_reading.specs.Words use
+    dashes, dir_allowed, find_node, finish, one_word, operand, option_word, step, subcommand, verb_name, walk_stage, walk_words
+from Rattle.core_reading.types use Role, Taken, Value, Walk
+from Rattle.core_request.types use Question, Server
+from Rattle.core_types.specs.Bytes use after_first, any, has, listed, same
+from Rattle.core_types.specs.Lists use Each, In
+from Rattle.core_types.specs.Names use DISK, STDIN
+from Rattle.core_types.specs.Lemmas.Bytes use same_itself, same_sound
+from Rattle.core_types.types use Arg, Argument, Node, Opt, Reading, Stop, Table, Units
+from Rattle.gate_net.specs.Net use
+    deferred_refused, is_refused, listed_disk, net, net_from, net_word, same_bytes, some_refused_other, starts
+from Rattle.gate_path.types use Policy
+from Rattle.gate_split.types use Stage
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- 1. Binding test for a whole-word `DISK` argument equal to `d`
+
+abbrev pub is_disk_bound : List ℕ → Argument → Bool
+is_disk_bound d a = eqb a.kind DISK && (eqb a.start 0 && (eqb a.key_sep 0 && same a.value.now d))
+
+abbrev pub binds_disk : List ℕ → List Argument → Bool
+binds_disk d = any (is_disk_bound d)
+
+-- ---- 2. Net check: if `d` is never deferred, `old_disks` produces the exact same `deferred` list.
+
+same_bytes_sound : (a b : List ℕ) → same_bytes a b ≡ true → a ≡ b
+same_bytes_sound [] [] _ = refl
+same_bytes_sound [] (_ ∷ _) e = absurd (grind_qf only e)
+same_bytes_sound (_ ∷ _) [] e = absurd (grind_qf only e)
+same_bytes_sound (x ∷ xs) (y ∷ ys) e =
+    let first : x ≡ y = grind only e in
+    let rest : same_bytes xs ys ≡ true = grind_qf only e in
+    λ i. first i ∷ same_bytes_sound xs ys rest i
+
+same_bytes_refl : (a : List ℕ) → same_bytes a a ≡ true
+same_bytes_refl [] = refl
+same_bytes_refl (_ ∷ xs) = grind_qf (same_bytes_refl xs)
+
+listed_disk_sound : (w : List ℕ) (disks : List (List ℕ)) → listed_disk w disks ≡ true → In w disks
+listed_disk_sound _ [] e = absurd (grind_qf only e)
+listed_disk_sound w (x ∷ rest) e = go (listed_disk_sound w rest) (same_bytes x w) refl
+  where
+    go : (listed_disk w rest ≡ true → In w rest) → (b : Bool) → same_bytes x w ≡ b → In w (x ∷ rest)
+    go _ true eq = inl (sym (same_bytes_sound x w eq))
+    go rec false eq = inr (rec (grind_qf only (e, eq)))
+
+listed_disk_complete : (w : List ℕ) (disks : List (List ℕ)) → In w disks → listed_disk w disks ≡ true
+listed_disk_complete _ [] there = absurd there
+listed_disk_complete w (x ∷ rest) (inl same_) =
+    let h : same_bytes x w ≡ true = ap (λ s. same_bytes s w) (sym same_) ∙ same_bytes_refl w in
+    grind_qf only h
+listed_disk_complete w (_ ∷ rest) (inr later) =
+    let h = listed_disk_complete w rest later in
+    grind_qf only h
+
+deferred_false_when_not_disk : (w : List ℕ) (list : List ℕ) (directory : List ℕ) (policy : Policy)
+    → deferred_refused w list directory policy false ≡ false
+deferred_false_when_not_disk _ [] _ _ = refl
+deferred_false_when_not_disk w (_ ∷ rest) directory policy =
+    deferred_false_when_not_disk w rest directory policy
+
+-- If neither `some_refused_other` nor `deferred_refused` fires for `b`, then neither fires for any `b'`.
+unrefused_any : (w : List ℕ) (list : List ℕ) (directory : List ℕ) (policy : Policy) (b b' : Bool)
+    → some_refused_other w list directory policy b ≡ false
+    → deferred_refused w list directory policy b ≡ false
+    → (some_refused_other w list directory policy b' ≡ false) × (deferred_refused w list directory policy b' ≡ false)
+unrefused_any _ [] _ _ _ _ _ _ = (refl, refl)
+unrefused_any w (at ∷ rest) directory policy b b' other_ok def_ok =
+    let (h_o, t_o) = split_or _ _ other_ok in
+    let (h_d, t_d) = split_or _ _ def_ok in
+    let (r_o, r_d) = unrefused_any w rest directory policy b b' t_o t_d in
+    let nr : is_refused (drop at w) directory policy ≡ false = not_ref (b && eqb at 0) refl h_o h_d in
+    (grind_qf only (nr, r_o), grind_qf only (nr, r_d))
+  where
+    split_or : (x y : Bool) → (x || y) ≡ false → (x ≡ false) × (y ≡ false)
+    split_or x y e = (grind_qf only e, grind_qf only e)
+    not_ref : (flag : Bool) → (b && eqb at 0) ≡ flag
+        → (not (b && eqb at 0) && is_refused (drop at w) directory policy) ≡ false
+        → (b && eqb at 0 && is_refused (drop at w) directory policy) ≡ false
+        → is_refused (drop at w) directory policy ≡ false
+    not_ref true eq _ hd = grind_qf only (eq, hd)
+    not_ref false eq ho _ = grind_qf only (eq, ho)
+
+net_from_keeps : (i : ℕ) (words : List (List ℕ)) (directory : List ℕ) (policy : Policy)
+    (disks : List (List ℕ)) (acc out : List ℕ)
+    → net_from i words directory policy disks acc ≡ Ok out
+    → (k : ℕ) → In k acc → In k out
+net_from_keeps _ [] _ _ _ acc out e k there = subst (In k) (cc only e) there
+net_from_keeps i (w ∷ rest) directory policy disks acc out e k there =
+    go (λ acc' e' th'. net_from_keeps (i + 1) rest directory policy disks acc' out e' k th')
+      (eqb (net_word w directory policy (listed_disk w disks)) 0)
+      (eqb (net_word w directory policy (listed_disk w disks)) 1) refl refl
+  where
+    go : ((acc' : List ℕ) → net_from (i + 1) rest directory policy disks acc' ≡ Ok out → In k acc' → In k out)
+        → (c0 c1 : Bool) → eqb (net_word w directory policy (listed_disk w disks)) 0 ≡ c0
+        → eqb (net_word w directory policy (listed_disk w disks)) 1 ≡ c1 → In k out
+    go rec true _ h0 _ = rec acc (grind_qf only (e, h0)) there
+    go rec false true h0 h1 = rec (acc ++ [ i ]) (grind_qf only (e, h0, h1)) (in_front k acc [ i ] there)
+    go _ false false h0 h1 = absurd (grind_qf only (e, h0, h1))
+
+net_from_except : (old_disks new_disks : List (List ℕ)) (d : List ℕ) → AddedDisk old_disks new_disks d
+    → (start : ℕ) (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) (acc out : List ℕ)
+    → net_from start words directory policy new_disks acc ≡ Ok out
+    → ((k : ℕ) → get_elem? words k ≡ Some d → In (start + k) out → ⊥)
+    → net_from start words directory policy old_disks acc ≡ Ok out
+net_from_except _ _ _ _ _ [] _ _ _ _ e _ = e
+net_from_except old_disks new_disks d only_d start (w ∷ rest) directory policy acc out e no_d =
+    go (λ acc' e' nd'. net_from_except old_disks new_disks d only_d (start + 1) rest directory policy acc' out e' nd')
+      (eqb (net_word w directory policy (listed_disk w new_disks)) 0)
+      (eqb (net_word w directory policy (listed_disk w new_disks)) 1) refl refl
+  where
+    later_no_d : (k : ℕ) → get_elem? rest k ≡ Some d → In ((start + 1) + k) out → ⊥
+    later_no_d k at in_out = no_d (suc k) at (subst (λ n. In n out) omega in_out)
+
+    go : ((acc' : List ℕ) → net_from (start + 1) rest directory policy new_disks acc' ≡ Ok out
+            → ((k : ℕ) → get_elem? rest k ≡ Some d → In ((start + 1) + k) out → ⊥)
+            → net_from (start + 1) rest directory policy old_disks acc' ≡ Ok out)
+        → (c0 c1 : Bool) → eqb (net_word w directory policy (listed_disk w new_disks)) 0 ≡ c0
+        → eqb (net_word w directory policy (listed_disk w new_disks)) 1 ≡ c1
+        → net_from start (w ∷ rest) directory policy old_disks acc ≡ Ok out
+    go rec true _ h0 _ =
+        let few : ltb 64 (length (starts w)) ≡ false = grind_qf only h0 in
+        let o_new : some_refused_other w (starts w) directory policy (listed_disk w new_disks) ≡ false = grind_qf only h0 in
+        let d_new : deferred_refused w (starts w) directory policy (listed_disk w new_disks) ≡ false = grind_qf only h0 in
+        let (o_old, d_old) = unrefused_any w (starts w) directory policy (listed_disk w new_disks) (listed_disk w old_disks) o_new d_new in
+        let old0 : eqb (net_word w directory policy (listed_disk w old_disks)) 0 ≡ true = grind_qf only (few, o_old, d_old) in
+        let tail_ok = rec acc (grind_qf only (e, h0)) later_no_d in
+        grind_qf only (old0, tail_ok)
+    go rec false true h0 h1 =
+        let d_new : deferred_refused w (starts w) directory policy (listed_disk w new_disks) ≡ true = grind_qf only h1 in
+        let is_new : listed_disk w new_disks ≡ true = by_disk (listed_disk w new_disks) refl d_new in
+        let in_new : In w new_disks = listed_disk_sound w new_disks is_new in
+        let in_out : In start out =
+          net_from_keeps (start + 1) rest directory policy new_disks (acc ++ [ start ]) out (grind_qf only (e, h0, h1)) start
+            (in_back start acc [ start ] (inl refl)) in
+        let in_old : In w old_disks = elim (only_d w in_new) [
+          | inl old_ ↦ old_
+          | inr is_d ↦ absurd (no_d zero (ap Some is_d) (subst (λ n. In n out) omega in_out))
+          ] in
+        let is_old : listed_disk w old_disks ≡ true = listed_disk_complete w old_disks in_old in
+        let same_flag : listed_disk w old_disks ≡ listed_disk w new_disks = is_old ∙ sym is_new in
+        let old0 : eqb (net_word w directory policy (listed_disk w old_disks)) 0 ≡ false =
+          ap (λ b. eqb (net_word w directory policy b) 0) same_flag ∙ h0 in
+        let old1 : eqb (net_word w directory policy (listed_disk w old_disks)) 1 ≡ true =
+          ap (λ b. eqb (net_word w directory policy b) 1) same_flag ∙ h1 in
+        let tail_ok = rec (acc ++ [ start ]) (grind_qf only (e, h0, h1)) later_no_d in
+        grind_qf only (old0, old1, tail_ok)
+      where
+        by_disk : (b : Bool) → listed_disk w new_disks ≡ b
+            → deferred_refused w (starts w) directory policy (listed_disk w new_disks) ≡ true
+            → listed_disk w new_disks ≡ true
+        by_disk true eq _ = eq
+        by_disk false eq h = absurd (cc only (ap (deferred_refused w (starts w) directory policy) (sym eq) ∙ h,
+          deferred_false_when_not_disk w (starts w) directory policy))
+    go _ false false h0 h1 = absurd (grind_qf only (e, h0, h1))
+
+net_except : (old_disks new_disks : List (List ℕ)) (d : List ℕ) → AddedDisk old_disks new_disks d
+    → (stage : List (List ℕ)) (directory : List ℕ) (policy : Policy) (deferred : List ℕ)
+    → net stage directory policy new_disks ≡ Ok deferred
+    → ((i : ℕ) → In i deferred → get_elem? stage i ≡ Some d → ⊥)
+    → net stage directory policy old_disks ≡ Ok deferred
+net_except _ _ _ _ [] _ _ _ e _ = e
+net_except old_disks new_disks d only_d (_ ∷ rest) directory policy deferred e no_d =
+    net_from_except old_disks new_disks d only_d 1 rest directory policy [] deferred e
+      (λ k at in_def. no_d (suc k) (subst (λ n. In n deferred) omega in_def) at)
+
+-- ---- 3. Values in a walk stay in the final walk and end up in `reading.arguments`.
+
+values_of_operand_start : (uses : List Use) → Each (λ (v : Value). v.role ≡ None → v.start ≡ 0) (values_of uses)
+values_of_operand_start [] = tt
+values_of_operand_start (a_node _ _ ∷ rest) = values_of_operand_start rest
+values_of_operand_start (an_option _ _ _ _ ∷ rest) = values_of_operand_start rest
+values_of_operand_start (a_value _ _ _ _ ∷ rest) = ((λ eq. absurd (cc only eq)), values_of_operand_start rest)
+values_of_operand_start (an_operand _ _ ∷ rest) = ((λ _. refl), values_of_operand_start rest)
+
+settle_keeps_before : (leaf : Node) (units : Units) (values : List Value) (before after : List Argument) (x : ℕ)
+    → settle leaf units before x values ≡ Ok after → (a : Argument) → In a before → In a after
+settle_keeps_before _ _ [] before after _ e a there = subst (In a) (cc only e) there
+settle_keeps_before leaf units (v ∷ rest) before after x e a there =
+    go (λ b x' e'. settle_keeps_before leaf units rest b after x' e' a) v.role refl (slot_at leaf.slots x) refl
+  where
+    Later : Type 0
+    Later = (b : List Argument) (x' : ℕ) → settle leaf units b x' rest ≡ Ok after → In a b → In a after
+    go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot → In a after
+    go later (Some role) hr _ _ =
+        later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, hr))
+          (in_front a before _ there)
+    go _ None nr None sl = absurd (grind_qf only (e, nr, sl))
+    go later None nr (Some slot) sl = by_fit (fits v.value.now slot.now (has leaf.flags STDIN) units) refl
+      where
+        by_fit : (b : Bool) → fits v.value.now slot.now (has leaf.flags STDIN) units ≡ b → In a after
+        by_fit false f = absurd (grind_qf only (e, nr, sl, f))
+        by_fit true f =
+            later (before ++ [ argument v slot.now.kind slot.now.flags true slot.now.key_sep ]) (x + 1)
+              (grind_qf only (e, nr, sl, f)) (in_front a before _ there)
+
+settle_has_role : (leaf : Node) (units : Units) (values : List Value) (before after : List Argument) (x : ℕ)
+    → settle leaf units before x values ≡ Ok after
+    → (v : Value) → In v values → (role : Role) → v.role ≡ Some role
+    → In (argument v role.kind role.flags false role.key_sep) after
+settle_has_role _ _ [] _ _ _ _ _ there _ _ = absurd there
+settle_has_role leaf units (y ∷ rest) before after x e v (inl is_y) role has_r =
+    let hr : y.role ≡ Some role = ap (λ (z : Value). z.role) (sym is_y) ∙ has_r in
+    let in_b : In (argument v role.kind role.flags false role.key_sep) (before ++ [ argument y role.kind role.flags false role.key_sep ]) =
+      in_back _ before _ (inl (ap (λ z. argument z role.kind role.flags false role.key_sep) is_y)) in
+    settle_keeps_before leaf units rest (before ++ [ argument y role.kind role.flags false role.key_sep ]) after x
+      (grind_qf only (e, hr)) _ in_b
+settle_has_role leaf units (y ∷ rest) before after x e v (inr in_rest) role has_r =
+    go (λ b x' e'. settle_has_role leaf units rest b after x' e' v in_rest role has_r) y.role refl (slot_at leaf.slots x) refl
+  where
+    Later : Type 0
+    Later = (b : List Argument) (x' : ℕ) → settle leaf units b x' rest ≡ Ok after
+        → In (argument v role.kind role.flags false role.key_sep) after
+    go : Later → (r : Option Role) → y.role ≡ r → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+        → In (argument v role.kind role.flags false role.key_sep) after
+    go later (Some r) hr _ _ = later (before ++ [ argument y r.kind r.flags false r.key_sep ]) x (grind_qf only (e, hr))
+    go _ None nr None sl = absurd (grind_qf only (e, nr, sl))
+    go later None nr (Some slot) sl = by_fit (fits y.value.now slot.now (has leaf.flags STDIN) units) refl
+      where
+        by_fit : (b : Bool) → fits y.value.now slot.now (has leaf.flags STDIN) units ≡ b
+            → In (argument v role.kind role.flags false role.key_sep) after
+        by_fit false f = absurd (grind_qf only (e, nr, sl, f))
+        by_fit true f =
+            later (before ++ [ argument y slot.now.kind slot.now.flags true slot.now.key_sep ]) (x + 1)
+              (grind_qf only (e, nr, sl, f))
+
+-- Monotonicity of `walk.values` across `walk_words`
+mod _ (units : Units) where
+  take_grows : (walk after : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word)
+      → take_value walk units i o at start v ≡ Ok after → (val : Value) → In val walk.values → In val after.values
+  unfolding take_value
+  take_grows walk after i o at start v e val there =
+      let eq : after.values ≡ walk.values ++ [ record { word = at; start = start; value = v;
+        role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep }) } ] =
+        go (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl (not (eqb start 0) && eqb o.now.arg.kind DISK) refl in
+      subst (In val) (sym eq) (in_front val walk.values _ there)
+    where
+      go : (f : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ f
+          → (bad : Bool) → (not (eqb start 0) && eqb o.now.arg.kind DISK) ≡ bad
+          → after.values ≡ walk.values ++ [ record { word = at; start = start; value = v;
+            role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep }) } ]
+      go false f _ _ = absurd (grind_qf only (e, f))
+      go true f true bad = absurd (grind_qf only (e, f, bad))
+      go true f false bad = grind_qf only (e, f, bad)
+
+  take_adds : (walk after : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word)
+      → take_value walk units i o at start v ≡ Ok after
+      → In (record { word = at; start = start; value = v;
+            role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep }) }) after.values
+        × (o.now.arg.kind ≡ DISK → start ≡ 0)
+  unfolding take_value
+  take_adds walk after i o at start v e =
+      go (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl (not (eqb start 0) && eqb o.now.arg.kind DISK) refl
+    where
+      item : Value
+      item = record { word = at; start = start; value = v;
+        role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep }) }
+      go : (f : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ f
+          → (bad : Bool) → (not (eqb start 0) && eqb o.now.arg.kind DISK) ≡ bad
+          → In item after.values × (o.now.arg.kind ≡ DISK → start ≡ 0)
+      go false f _ _ = absurd (grind_qf only (e, f))
+      go true f true bad = absurd (grind_qf only (e, f, bad))
+      go true f false bad =
+          let eq : after.values ≡ walk.values ++ [ item ] = grind_qf only (e, f, bad) in
+          (subst (In item) (sym eq) (in_back item walk.values [ item ] (inl refl)),
+            λ is_d. grind only (bad, is_d))
+
+  separate_grows : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → separate_value walk units i o next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  unfolding separate_value
+  separate_grows walk i o None taken e _ _ = absurd (grind_qf only e)
+  separate_grows walk i o (Some v) taken e val there = go (take_value walk units i o (i + 1) 0 v) refl
+    where
+      go : (took : Result Walk Stop) → take_value walk units i o (i + 1) 0 v ≡ took → In val taken.walk.values
+      go (Err _) took = absurd (grind_qf only (e, took))
+      go (Ok after) took =
+          let same_w : taken.walk ≡ after = grind_qf only (e, took) in
+          subst (λ (w : Walk). In val w.values) (sym same_w) (take_grows walk after i o (i + 1) 0 v took val there)
+
+  ending_grows : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → no_attached walk units i o next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  unfolding no_attached
+  ending_grows walk i o next taken e val there = go (eqb o.now.mode 0 || eqb o.now.mode 4) (eqb o.now.mode 1) refl refl
+    where
+      go : (a b : Bool) → (eqb o.now.mode 0 || eqb o.now.mode 4) ≡ a → eqb o.now.mode 1 ≡ b → In val taken.walk.values
+      go true _ ha _ =
+          let same_v : taken.walk.values ≡ walk.values = grind_qf only (e, ha) in subst (In val) (sym same_v) there
+      go false true ha hb = absurd (grind_qf only (e, ha, hb))
+      go false false ha hb = separate_grows walk i o next taken (grind_qf only (e, ha, hb)) val there
+
+  long_grows : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → long_option walk units i w next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  unfolding long_option
+  long_grows walk i w next taken e val there = by_opt (find_option (take (equals_sign w.now 0) w.now) walk.node.now.options) refl
+    where
+      at : ℕ
+      at = equals_sign w.now 0
+      by_opt : (found : Option (RefValue Opt)) → find_option (take at w.now) walk.node.now.options ≡ found → In val taken.walk.values
+      by_opt None found = absurd (grind_qf only (e, found))
+      by_opt (Some o) found = by_whole (eqb at (length w.now)) refl
+        where
+          by_whole : (whole : Bool) → eqb at (length w.now) ≡ whole → In val taken.walk.values
+          by_whole true hw = ending_grows walk i o next taken (grind_qf only (e, found, hw)) val there
+          by_whole false hw = by_take (take_value walk units i o i (at + 1) (record { now = drop (at + 1) w.now })) refl
+            where
+              by_take : (took : Result Walk Stop)
+                  → take_value walk units i o i (at + 1) (record { now = drop (at + 1) w.now }) ≡ took → In val taken.walk.values
+              by_take (Err _) took = absurd (grind_qf only (e, found, hw, took))
+              by_take (Ok after) took =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hw, took) in
+                  subst (λ (wk : Walk). In val wk.values) (sym same_w)
+                    (take_grows walk after i o i (at + 1) (record { now = drop (at + 1) w.now }) took val there)
+
+  cluster_grows : (letters : List ℕ) (walk : Walk) (i j : ℕ) (next : Option Word) (taken : Taken)
+      → cluster walk units i j letters next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  cluster_grows [] walk _ _ _ taken e val there =
+      let same_v : taken.walk.values ≡ walk.values = grind_qf only e in subst (In val) (sym same_v) there
+  cluster_grows (c ∷ rest) walk i j next taken e val there =
+      by_opt (λ wk j'. cluster_grows rest wk i j' next taken) (find_option [ 45, c ] walk.node.now.options) refl
+    where
+      Later : Type 0
+      Later = (wk : Walk) (j' : ℕ) → cluster wk units i j' rest next ≡ Ok taken → (val : Value) → In val wk.values → In val taken.walk.values
+      by_opt : Later → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found → In val taken.walk.values
+      by_opt _ None found = absurd (grind_qf only (e, found))
+      by_opt later (Some o) found = by_mode (eqb o.now.mode 0) refl (eqb (length rest) 0) refl
+        where
+          by_mode : (none : Bool) → eqb o.now.mode 0 ≡ none → (emp : Bool) → eqb (length rest) 0 ≡ emp → In val taken.walk.values
+          by_mode true hn _ _ = later (add_use walk i o None) (j + 1) (grind_qf only (e, found, hn)) val there
+          by_mode false hn true he = ending_grows walk i o next taken (grind_qf only (e, found, hn, he)) val there
+          by_mode false hn false he = by_take (take_value walk units i o i (j + 1) (record { now = rest })) refl
+            where
+              by_take : (took : Result Walk Stop) → take_value walk units i o i (j + 1) (record { now = rest }) ≡ took → In val taken.walk.values
+              by_take (Err _) took = absurd (grind_qf only (e, found, hn, he, took))
+              by_take (Ok after) took =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hn, he, took) in
+                  subst (λ (wk : Walk). In val wk.values) (sym same_w)
+                    (take_grows walk after i o i (j + 1) (record { now = rest }) took val there)
+
+  option_grows : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → option_word walk units i w next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  unfolding option_word
+  option_grows walk i w next taken e val there =
+      let which : (long_option walk units i w next ≡ Ok taken) ⊎ (cluster walk units i 1 (after_first w.now) next ≡ Ok taken) =
+        grind_qf only e in
+      elim which [
+      | inl is ↦ long_grows walk i w next taken is val there
+      | inr is ↦ cluster_grows (after_first w.now) walk i 1 next taken is val there
+      ]
+
+  step_grows : (nodes : List Node) (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → step nodes units walk i w next ≡ Ok taken → (val : Value) → In val walk.values → In val taken.walk.values
+  unfolding step dashes subcommand
+  step_grows nodes walk i w next taken e val there =
+      let which : (taken.walk.values ≡ walk.values)
+          ⊎ ((taken.walk.values ≡ walk.values ++ [ record { word = i; start = 0; value = w; role = None } ])
+            ⊎ (option_word walk units i w next ≡ Ok taken)) =
+        by_sub (find_node (walk.node.now.path ++ [ w.now ]) nodes) refl in
+      elim which [
+      | inl same_v ↦ subst (In val) (sym same_v) there
+      | inr more ↦ elim more [
+        | inl app_v ↦ subst (In val) (sym app_v) (in_front val walk.values _ there)
+        | inr opt_ok ↦ option_grows walk i w next taken opt_ok val there
+        ]
+      ]
+    where
+      by_sub : (found : Option (RefValue Node)) → find_node (walk.node.now.path ++ [ w.now ]) nodes ≡ found
+          → (taken.walk.values ≡ walk.values)
+            ⊎ ((taken.walk.values ≡ walk.values ++ [ record { word = i; start = 0; value = w; role = None } ])
+              ⊎ (option_word walk units i w next ≡ Ok taken))
+      by_sub None found = grind_qf only (e, found)
+      by_sub (Some _) found = grind_qf only (e, found)
+
+  words_grows : (nodes : List Node) (words : List (List ℕ)) (walk : Walk) (i : ℕ) (after : Walk)
+      → walk_words nodes units walk i words ≡ Ok after → (val : Value) → In val walk.values → In val after.values
+  words_grows _ [] walk _ after e val there =
+      let eq : walk ≡ after = cc only e in subst (λ (w : Walk). In val w.values) eq there
+  words_grows nodes (w ∷ []) walk i after e val there = go (step nodes units walk i (record { now = w }) None) refl
+    where
+      go : (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) None ≡ stepped → In val after.values
+      go (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go (Ok taken) stepped =
+          let same_w : taken.walk ≡ after = grind_qf only (e, stepped) in
+          subst (λ (wk : Walk). In val wk.values) same_w (step_grows nodes walk i (record { now = w }) None taken stepped val there)
+  words_grows nodes (w ∷ x ∷ rest) walk i after e val there =
+      go (λ wk i'. words_grows nodes rest wk i' after) (λ wk i'. words_grows nodes (x ∷ rest) wk i' after)
+        (step nodes units walk i (record { now = w }) (Some (record { now = x }))) refl
+    where
+      go : ((wk : Walk) (i' : ℕ) → walk_words nodes units wk i' rest ≡ Ok after → (val : Value) → In val wk.values → In val after.values)
+          → ((wk : Walk) (i' : ℕ) → walk_words nodes units wk i' (x ∷ rest) ≡ Ok after → (val : Value) → In val wk.values → In val after.values)
+          → (stepped : Result Taken Stop) → step nodes units walk i (record { now = w }) (Some (record { now = x })) ≡ stepped
+          → In val after.values
+      go _ _ (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go two_later one_later (Ok taken) stepped =
+          let in_taken = step_grows nodes walk i (record { now = w }) (Some (record { now = x })) taken stepped val there in
+          by_two taken.two refl in_taken
+        where
+          by_two : (two : Bool) → taken.two ≡ two → In val taken.walk.values → In val after.values
+          by_two true two it = two_later taken.walk (i + 2) (grind_qf only (e, stepped, two)) val it
+          by_two false two it = one_later taken.walk (i + 1) (grind_qf only (e, stepped, two)) val it
+
+  -- Nodes visited during `step` stay in `nodes`.
+  take_node : (walk after : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word)
+      → take_value walk units i o at start v ≡ Ok after → after.node ≡ walk.node
+  unfolding take_value
+  take_node walk after i o at start v e = grind_qf only e
+
+  separate_node : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → separate_value walk units i o next ≡ Ok taken → taken.walk.node ≡ walk.node
+  unfolding separate_value
+  separate_node walk i o None taken e = absurd (grind_qf only e)
+  separate_node walk i o (Some v) taken e = go (take_value walk units i o (i + 1) 0 v) refl
+    where
+      go : (took : Result Walk Stop) → take_value walk units i o (i + 1) 0 v ≡ took → taken.walk.node ≡ walk.node
+      go (Err _) took = absurd (grind_qf only (e, took))
+      go (Ok after) took =
+          let same_w : taken.walk ≡ after = grind_qf only (e, took) in
+          ap (λ (wk : Walk). wk.node) same_w ∙ take_node walk after i o (i + 1) 0 v took
+
+  ending_node : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → no_attached walk units i o next ≡ Ok taken → taken.walk.node ≡ walk.node
+  unfolding no_attached
+  ending_node walk i o next taken e = go (eqb o.now.mode 0 || eqb o.now.mode 4) (eqb o.now.mode 1) refl refl
+    where
+      go : (a b : Bool) → (eqb o.now.mode 0 || eqb o.now.mode 4) ≡ a → eqb o.now.mode 1 ≡ b → taken.walk.node ≡ walk.node
+      go true _ ha _ = grind_qf only (e, ha)
+      go false true ha hb = absurd (grind_qf only (e, ha, hb))
+      go false false ha hb = separate_node walk i o next taken (grind_qf only (e, ha, hb))
+
+  long_node : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → long_option walk units i w next ≡ Ok taken → taken.walk.node ≡ walk.node
+  unfolding long_option
+  long_node walk i w next taken e = by_opt (find_option (take (equals_sign w.now 0) w.now) walk.node.now.options) refl
+    where
+      at : ℕ
+      at = equals_sign w.now 0
+      by_opt : (found : Option (RefValue Opt)) → find_option (take at w.now) walk.node.now.options ≡ found → taken.walk.node ≡ walk.node
+      by_opt None found = absurd (grind_qf only (e, found))
+      by_opt (Some o) found = by_whole (eqb at (length w.now)) refl
+        where
+          by_whole : (whole : Bool) → eqb at (length w.now) ≡ whole → taken.walk.node ≡ walk.node
+          by_whole true hw = ending_node walk i o next taken (grind_qf only (e, found, hw))
+          by_whole false hw = by_take (take_value walk units i o i (at + 1) (record { now = drop (at + 1) w.now })) refl
+            where
+              by_take : (took : Result Walk Stop)
+                  → take_value walk units i o i (at + 1) (record { now = drop (at + 1) w.now }) ≡ took → taken.walk.node ≡ walk.node
+              by_take (Err _) took = absurd (grind_qf only (e, found, hw, took))
+              by_take (Ok after) took =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hw, took) in
+                  ap (λ (wk : Walk). wk.node) same_w ∙ take_node walk after i o i (at + 1) (record { now = drop (at + 1) w.now }) took
+
+  cluster_node : (letters : List ℕ) (walk : Walk) (i j : ℕ) (next : Option Word) (taken : Taken)
+      → cluster walk units i j letters next ≡ Ok taken → taken.walk.node ≡ walk.node
+  cluster_node [] walk _ _ _ taken e = grind_qf only e
+  cluster_node (c ∷ rest) walk i j next taken e =
+      by_opt (λ wk j'. cluster_node rest wk i j' next taken) (find_option [ 45, c ] walk.node.now.options) refl
+    where
+      Later : Type 0
+      Later = (wk : Walk) (j' : ℕ) → cluster wk units i j' rest next ≡ Ok taken → taken.walk.node ≡ wk.node
+      by_opt : Later → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found → taken.walk.node ≡ walk.node
+      by_opt _ None found = absurd (grind_qf only (e, found))
+      by_opt later (Some o) found = by_mode (eqb o.now.mode 0) refl (eqb (length rest) 0) refl
+        where
+          by_mode : (hn : Bool) → eqb o.now.mode 0 ≡ hn → (he : Bool) → eqb (length rest) 0 ≡ he → taken.walk.node ≡ walk.node
+          by_mode true hn _ _ = later (add_use walk i o None) (j + 1) (grind_qf only (e, found, hn))
+          by_mode false hn true he = ending_node walk i o next taken (grind_qf only (e, found, hn, he))
+          by_mode false hn false he = by_take (take_value walk units i o i (j + 1) (record { now = rest })) refl
+            where
+              by_take : (took : Result Walk Stop) → take_value walk units i o i (j + 1) (record { now = rest }) ≡ took → taken.walk.node ≡ walk.node
+              by_take (Err _) took = absurd (grind_qf only (e, found, hn, he, took))
+              by_take (Ok after) took =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hn, he, took) in
+                  ap (λ (wk : Walk). wk.node) same_w ∙ take_node walk after i o i (j + 1) (record { now = rest }) took
+
+  option_node : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → option_word walk units i w next ≡ Ok taken → taken.walk.node ≡ walk.node
+  unfolding option_word
+  option_node walk i w next taken e =
+      let which : (long_option walk units i w next ≡ Ok taken) ⊎ (cluster walk units i 1 (after_first w.now) next ≡ Ok taken) =
+        grind_qf only e in
+      elim which [
+      | inl is ↦ long_node walk i w next taken is
+      | inr is ↦ cluster_node (after_first w.now) walk i 1 next taken is
+      ]
+
+  step_in_nodes : (nodes : List Node) (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → In walk.node.now nodes → step nodes units walk i w next ≡ Ok taken → In taken.walk.node.now nodes
+  unfolding step dashes subcommand
+  step_in_nodes nodes walk i w next taken here e =
+      by_sub (find_node (walk.node.now.path ++ [ w.now ]) nodes) refl
+    where
+      by_sub : (found : Option (RefValue Node)) → find_node (walk.node.now.path ++ [ w.now ]) nodes ≡ found → In taken.walk.node.now nodes
+      by_sub None found =
+          let which : (taken.walk.node ≡ walk.node) ⊎ (option_word walk units i w next ≡ Ok taken) = grind_qf only (e, found) in
+          elim which [
+          | inl same_n ↦ subst (λ (n : RefValue Node). In n.now nodes) (sym same_n) here
+          | inr opt_ok ↦ subst (λ (n : RefValue Node). In n.now nodes) (sym (option_node walk i w next taken opt_ok)) here
+          ]
+      by_sub (Some next_node) found =
+          let which : (taken.walk.node ≡ walk.node) ⊎ ((taken.walk.node ≡ next_node) ⊎ (option_word walk units i w next ≡ Ok taken)) =
+            grind_qf only (e, found) in
+          elim which [
+          | inl same_n ↦ subst (λ (n : RefValue Node). In n.now nodes) (sym same_n) here
+          | inr more ↦ elim more [
+            | inl is_next ↦ subst (λ (n : RefValue Node). In n.now nodes) (sym is_next) (found_node _ nodes next_node found).0
+            | inr opt_ok ↦ subst (λ (n : RefValue Node). In n.now nodes) (sym (option_node walk i w next taken opt_ok)) here
+            ]
+          ]
+
+-- ---- 4. `read_stage` stays identical on `old_disks` when `binds_disk d reading.arguments ≡ false`.
+
+rule_7_in : (table : Table) → is_bad table ≡ false → (node : Node) → In node table.nodes → rule_7 node ≡ false
+unfolding is_bad
+rule_7_in table good node there = any_none rule_7 table.nodes (grind_qf only good) node there
+
+option_arg_ok : (node : Node) → rule_7 node ≡ false → (o : Opt) → In o node.options → wrong_arg o.arg ≡ false
+unfolding rule_7
+option_arg_ok node seven o there = any_none wrong_option_arg node.options (grind_qf only seven) o there
+
+slot_arg_ok : (node : Node) → rule_7 node ≡ false → (slot : Arg) → In slot node.slots → wrong_arg slot ≡ false
+unfolding rule_7
+slot_arg_ok node seven slot there = any_none wrong_arg node.slots (grind_qf only seven) slot there
+
+item_in : {A : Type 0} (xs : List A) (n : ℕ) (x : A) → get_elem? xs n ≡ Some x → In x xs
+item_in [] _ _ there = absurd (cc only there)
+item_in (_ ∷ _) zero _ there = inl (sym (cc only there))
+item_in (_ ∷ rest) (suc n) x there = inr (item_in rest n x there)
+
+slot_in : (slots : List Arg) (x : ℕ) (slot : Arg) → slot_at slots x ≡ Some (record { now = slot }) → In slot slots
+slot_in slots x slot is = go (get_elem? slots (min x (length slots - 1))) refl
+  where
+    go : (found : Option Arg) → get_elem? slots (min x (length slots - 1)) ≡ found → In slot slots
+    go None found = absurd (grind_qf only (is, found))
+    go (Some other) found =
+        let same_ : other ≡ slot = grind_qf only (is, found) in
+        item_in slots (min x (length slots - 1)) slot (found ∙ ap Some same_)
+
+-- `fits` with `old_disks` instead of `new_disks`, when `v ≠ d` for `DISK` arguments.
+fits_except : (old_disks new_disks : List (List ℕ)) (d : List ℕ) → AddedDisk old_disks new_disks d
+    → (units : Units) (v : List ℕ) (arg : Arg) (stdin : Bool)
+    → wrong_arg arg ≡ false → (arg.kind ≡ DISK → v ≢ d)
+    → fits v arg stdin (record units { disks = record { now = new_disks } }) ≡ true
+    → fits v arg stdin (record units { disks = record { now = old_disks } }) ≡ true
+unfolding fits suffix_of fits_kind is_unit
+fits_except old_disks new_disks d only_d units v arg stdin ok_arg not_d fitting =
+    go (eqb arg.kind DISK) refl
+  where
+    u_old : Units
+    u_old = record units { disks = record { now = old_disks } }
+    u_new : Units
+    u_new = record units { disks = record { now = new_disks } }
+    go : (is_d : Bool) → eqb arg.kind DISK ≡ is_d → fits v arg stdin u_old ≡ true
+    go false hd =
+        by_suf (suffix_of v arg.key_sep arg.key_max) refl
+      where
+        by_suf : (s : Option (RefValue (List ℕ))) → suffix_of v arg.key_sep arg.key_max ≡ s → fits v arg stdin u_old ≡ true
+        by_suf None hs = absurd (grind_qf only (fitting, hs))
+        by_suf (Some s) hs =
+            let fk : fits_kind s.now arg stdin u_new ≡ true = grind_qf only (fitting, hs) in
+            let fk' : fits_kind s.now arg stdin u_old ≡ true = grind_qf only (fk, hd) in
+            grind_qf only (hs, fk')
+    go true hd =
+        let k_disk : arg.kind ≡ DISK = grind only hd in
+        let k_sep : arg.key_sep ≡ 0 = (no_key_on_path_or_disk arg ok_arg).1 k_disk in
+        let e_sep : eqb arg.key_sep 0 ≡ true = grind only k_sep in
+        let in_new : listed v new_disks ≡ true = grind only (fitting, k_disk, e_sep) in
+        let in_old : In v old_disks = elim (only_d v (listed_sound v new_disks in_new)) [
+          | inl old_ ↦ old_
+          | inr eq_d ↦ absurd (not_d k_disk eq_d)
+          ] in
+        let l_old : listed v old_disks ≡ true = in_listed v old_disks in_old in
+        grind only (k_disk, e_sep, l_old)
+
+-- Predicate asserting that no value in `values` is a whole-word `DISK` option value equal to `d`.
+abbrev NoDiskVal : List ℕ → List Value → Type 0
+NoDiskVal d values =
+    (val : Value) → In val values → (role : Role) → val.role ≡ Some role
+    → role.kind ≡ DISK → val.start ≡ 0 → role.key_sep ≡ 0 → val.value.now ≢ d
+
+mod _ (table : Table) (good : is_bad table ≡ false) (old_disks new_disks : List (List ℕ)) (d : List ℕ)
+    (only_d : AddedDisk old_disks new_disks d) (base_units : Units) where
+  abbrev u_old : Units
+  u_old = record base_units { disks = record { now = old_disks } }
+  abbrev u_new : Units
+  u_new = record base_units { disks = record { now = new_disks } }
+
+  take_except : (walk after : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word)
+      → In walk.node.now table.nodes → In o.now walk.node.now.options
+      → NoDiskVal d after.values
+      → take_value walk u_new i o at start v ≡ Ok after
+      → take_value walk u_old i o at start v ≡ Ok after
+  unfolding take_value
+  take_except walk after i o at start v in_nodes in_opts no_d e =
+      go (fits v.now o.now.arg (has walk.node.now.flags STDIN) u_new) refl
+    where
+      ok_arg : wrong_arg o.now.arg ≡ false
+      ok_arg = option_arg_ok walk.node.now (rule_7_in table good walk.node.now in_nodes) o.now in_opts
+      go : (f : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) u_new ≡ f → take_value walk u_old i o at start v ≡ Ok after
+      go false f = absurd (grind_qf only (e, f))
+      go true f =
+          let (in_after, start_zero) = take_adds u_new walk after i o at start v e in
+          let not_d : o.now.arg.kind ≡ DISK → v.now ≢ d = λ is_d.
+            no_d _ in_after _ refl is_d (start_zero is_d) ((no_key_on_path_or_disk o.now.arg ok_arg).1 is_d) in
+          let f_old = fits_except old_disks new_disks d only_d base_units v.now o.now.arg (has walk.node.now.flags STDIN) ok_arg not_d f in
+          grind_qf only (e, f, f_old)
+
+  separate_except : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → In o.now walk.node.now.options
+      → NoDiskVal d taken.walk.values
+      → separate_value walk u_new i o next ≡ Ok taken
+      → separate_value walk u_old i o next ≡ Ok taken
+  unfolding separate_value
+  separate_except walk i o None taken _ _ _ e = absurd (grind_qf only e)
+  separate_except walk i o (Some v) taken in_nodes in_opts no_d e = go (take_value walk u_new i o (i + 1) 0 v) refl
+    where
+      go : (took : Result Walk Stop) → take_value walk u_new i o (i + 1) 0 v ≡ took → separate_value walk u_old i o (Some v) ≡ Ok taken
+      go (Err _) took = absurd (grind_qf only (e, took))
+      go (Ok after) took =
+          let same_w : taken.walk ≡ after = grind_qf only (e, took) in
+          let no_d' : NoDiskVal d after.values = subst (λ (wk : Walk). NoDiskVal d wk.values) same_w no_d in
+          let more = take_except walk after i o (i + 1) 0 v in_nodes in_opts no_d' took in
+          grind_qf only (e, took, more)
+
+  ending_except : (walk : Walk) (i : ℕ) (o : RefValue Opt) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → In o.now walk.node.now.options
+      → NoDiskVal d taken.walk.values
+      → no_attached walk u_new i o next ≡ Ok taken
+      → no_attached walk u_old i o next ≡ Ok taken
+  unfolding no_attached
+  ending_except walk i o next taken in_nodes in_opts no_d e =
+      grind_qf (separate_except walk i o next taken in_nodes in_opts no_d)
+
+  long_except : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → NoDiskVal d taken.walk.values
+      → long_option walk u_new i w next ≡ Ok taken
+      → long_option walk u_old i w next ≡ Ok taken
+  unfolding long_option
+  long_except walk i w next taken in_nodes no_d e =
+      by_opt (find_option (take (equals_sign w.now 0) w.now) walk.node.now.options) refl
+    where
+      at : ℕ
+      at = equals_sign w.now 0
+      by_opt : (found : Option (RefValue Opt)) → find_option (take at w.now) walk.node.now.options ≡ found
+          → long_option walk u_old i w next ≡ Ok taken
+      by_opt None found = absurd (grind_qf only (e, found))
+      by_opt (Some o) found =
+          let in_opts = (found_option (take at w.now) walk.node.now.options o found).0 in
+          by_take in_opts (take_value walk u_new i o i (at + 1) (record { now = drop (at + 1) w.now })) refl
+        where
+          by_take : In o.now walk.node.now.options
+              → (took : Result Walk Stop) → take_value walk u_new i o i (at + 1) (record { now = drop (at + 1) w.now }) ≡ took
+              → long_option walk u_old i w next ≡ Ok taken
+          by_take in_opts (Err _) took = grind_qf (ending_except walk i o next taken in_nodes in_opts no_d)
+          by_take in_opts (Ok after) took =
+              by_whole (eqb at (length w.now)) refl
+            where
+              by_whole : (hw : Bool) → eqb at (length w.now) ≡ hw → long_option walk u_old i w next ≡ Ok taken
+              by_whole true hw = grind_qf (ending_except walk i o next taken in_nodes in_opts no_d)
+              by_whole false hw =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hw, took) in
+                  let no_d' : NoDiskVal d after.values = subst (λ (wk : Walk). NoDiskVal d wk.values) same_w no_d in
+                  let more = take_except walk after i o i (at + 1) (record { now = drop (at + 1) w.now }) in_nodes in_opts no_d' took in
+                  grind_qf only (e, found, hw, took, more)
+
+  cluster_except : (letters : List ℕ) (walk : Walk) (i j : ℕ) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → NoDiskVal d taken.walk.values
+      → cluster walk u_new i j letters next ≡ Ok taken
+      → cluster walk u_old i j letters next ≡ Ok taken
+  cluster_except [] _ _ _ _ _ _ _ e = e
+  cluster_except (c ∷ rest) walk i j next taken in_nodes no_d e =
+      by_opt (λ wk j' in_n. cluster_except rest wk i j' next taken in_n no_d)
+        (find_option [ 45, c ] walk.node.now.options) refl
+    where
+      Later : Type 0
+      Later = (wk : Walk) (j' : ℕ) → In wk.node.now table.nodes
+          → cluster wk u_new i j' rest next ≡ Ok taken → cluster wk u_old i j' rest next ≡ Ok taken
+      by_opt : Later → (found : Option (RefValue Opt)) → find_option [ 45, c ] walk.node.now.options ≡ found
+          → cluster walk u_old i j (c ∷ rest) next ≡ Ok taken
+      by_opt _ None found = absurd (grind_qf only (e, found))
+      by_opt later (Some o) found =
+          let in_opts = (found_option [ 45, c ] walk.node.now.options o found).0 in
+          by_m in_opts (eqb o.now.mode 0) refl (eqb (length rest) 0) refl
+        where
+          by_m : In o.now walk.node.now.options → (hn : Bool) → eqb o.now.mode 0 ≡ hn → (he : Bool) → eqb (length rest) 0 ≡ he
+              → cluster walk u_old i j (c ∷ rest) next ≡ Ok taken
+          by_m _ true hn _ _ =
+              let more = later (add_use walk i o None) (j + 1) in_nodes (grind_qf only (e, found, hn)) in
+              grind_qf only (e, found, hn, more)
+          by_m in_opts false hn true he =
+              let more = ending_except walk i o next taken in_nodes in_opts no_d (grind_qf only (e, found, hn, he)) in
+              grind_qf only (e, found, hn, he, more)
+          by_m in_opts false hn false he = by_take (take_value walk u_new i o i (j + 1) (record { now = rest })) refl
+            where
+              by_take : (took : Result Walk Stop) → take_value walk u_new i o i (j + 1) (record { now = rest }) ≡ took
+                  → cluster walk u_old i j (c ∷ rest) next ≡ Ok taken
+              by_take (Err _) took = absurd (grind_qf only (e, found, hn, he, took))
+              by_take (Ok after) took =
+                  let same_w : taken.walk ≡ after = grind_qf only (e, found, hn, he, took) in
+                  let no_d' : NoDiskVal d after.values = subst (λ (wk : Walk). NoDiskVal d wk.values) same_w no_d in
+                  let more = take_except walk after i o i (j + 1) (record { now = rest }) in_nodes in_opts no_d' took in
+                  grind_qf only (e, found, hn, he, took, more)
+
+  option_except : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → NoDiskVal d taken.walk.values
+      → option_word walk u_new i w next ≡ Ok taken
+      → option_word walk u_old i w next ≡ Ok taken
+  unfolding option_word
+  option_except walk i w next taken in_nodes no_d e =
+      grind_qf (long_except walk i w next taken in_nodes no_d,
+        cluster_except (after_first w.now) walk i 1 next taken in_nodes no_d)
+
+  step_except : (walk : Walk) (i : ℕ) (w : Word) (next : Option Word) (taken : Taken)
+      → In walk.node.now table.nodes → NoDiskVal d taken.walk.values
+      → step table.nodes u_new walk i w next ≡ Ok taken
+      → step table.nodes u_old walk i w next ≡ Ok taken
+  unfolding step
+  step_except walk i w next taken in_nodes no_d e =
+      grind_qf (option_except walk i w next taken in_nodes no_d)
+
+  words_except : (words : List (List ℕ)) (walk : Walk) (i : ℕ) (after : Walk)
+      → In walk.node.now table.nodes → NoDiskVal d after.values
+      → walk_words table.nodes u_new walk i words ≡ Ok after
+      → walk_words table.nodes u_old walk i words ≡ Ok after
+  words_except [] _ _ _ _ _ e = e
+  words_except (w ∷ []) walk i after in_nodes no_d e = go (step table.nodes u_new walk i (record { now = w }) None) refl
+    where
+      go : (stepped : Result Taken Stop) → step table.nodes u_new walk i (record { now = w }) None ≡ stepped
+          → walk_words table.nodes u_old walk i (w ∷ []) ≡ Ok after
+      go (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go (Ok taken) stepped =
+          let same_w : taken.walk ≡ after = grind_qf only (e, stepped) in
+          let no_d' : NoDiskVal d taken.walk.values = subst (λ (wk : Walk). NoDiskVal d wk.values) (sym same_w) no_d in
+          let more = step_except walk i (record { now = w }) None taken in_nodes no_d' stepped in
+          grind_qf only (e, stepped, more)
+  words_except (w ∷ x ∷ rest) walk i after in_nodes no_d e =
+      go (λ wk i' in_n. words_except rest wk i' after in_n no_d)
+        (λ wk i' in_n. words_except (x ∷ rest) wk i' after in_n no_d)
+        (step table.nodes u_new walk i (record { now = w }) (Some (record { now = x }))) refl
+    where
+      go : ((wk : Walk) (i' : ℕ) → In wk.node.now table.nodes → walk_words table.nodes u_new wk i' rest ≡ Ok after
+              → walk_words table.nodes u_old wk i' rest ≡ Ok after)
+          → ((wk : Walk) (i' : ℕ) → In wk.node.now table.nodes → walk_words table.nodes u_new wk i' (x ∷ rest) ≡ Ok after
+              → walk_words table.nodes u_old wk i' (x ∷ rest) ≡ Ok after)
+          → (stepped : Result Taken Stop) → step table.nodes u_new walk i (record { now = w }) (Some (record { now = x })) ≡ stepped
+          → walk_words table.nodes u_old walk i (w ∷ x ∷ rest) ≡ Ok after
+      go _ _ (Err _) stepped = absurd (grind_qf only (e, stepped))
+      go two_later one_later (Ok taken) stepped =
+          let in_next = step_in_nodes u_new table.nodes walk i (record { now = w }) (Some (record { now = x })) taken in_nodes stepped in
+          by_two in_next taken.two refl
+        where
+          by_two : In taken.walk.node.now table.nodes → (two : Bool) → taken.two ≡ two
+              → walk_words table.nodes u_old walk i (w ∷ x ∷ rest) ≡ Ok after
+          by_two in_next true two =
+              let e_rest : walk_words table.nodes u_new taken.walk (i + 2) rest ≡ Ok after = grind_qf only (e, stepped, two) in
+              let no_d_t : NoDiskVal d taken.walk.values =
+                λ val in_t. no_d val (words_grows u_new table.nodes rest taken.walk (i + 2) after e_rest val in_t) in
+              let more = step_except walk i (record { now = w }) (Some (record { now = x })) taken in_nodes no_d_t stepped in
+              let later = two_later taken.walk (i + 2) in_next e_rest in
+              grind_qf only (more, two, later)
+          by_two in_next false two =
+              let e_rest : walk_words table.nodes u_new taken.walk (i + 1) (x ∷ rest) ≡ Ok after = grind_qf only (e, stepped, two) in
+              let no_d_t : NoDiskVal d taken.walk.values =
+                λ val in_t. no_d val (words_grows u_new table.nodes (x ∷ rest) taken.walk (i + 1) after e_rest val in_t) in
+              let more = step_except walk i (record { now = w }) (Some (record { now = x })) taken in_nodes no_d_t stepped in
+              let later = one_later taken.walk (i + 1) in_next e_rest in
+              grind_qf only (more, two, later)
+
+  stage_except : (stage : List (List ℕ)) (after : Walk) → NoDiskVal d after.values
+      → walk_stage table stage u_new ≡ Ok after → walk_stage table stage u_old ≡ Ok after
+  unfolding walk_stage finish
+  stage_except [] _ _ e = absurd (grind_qf only e)
+  stage_except (w ∷ rest) after no_d e = by_dir (dir_allowed table.dirs w (verb_name [] w)) refl
+    where
+      by_words : (node : RefValue Node) → dir_allowed table.dirs w (verb_name [] w) ≡ true
+          → find_node [ verb_name [] w ] table.nodes ≡ Some node
+          → (walked : Result Walk Stop) → walk_words table.nodes u_new (start node) 1 rest ≡ walked
+          → walk_stage table (w ∷ rest) u_old ≡ Ok after
+      by_words _ allowed found (Err _) walked = absurd (grind_qf only (e, allowed, found, walked))
+      by_words node allowed found (Ok walk) walked =
+          let same_w : walk ≡ after = grind_qf only (e, allowed, found, walked) in
+          let no_d' : NoDiskVal d walk.values = subst (λ (wk : Walk). NoDiskVal d wk.values) (sym same_w) no_d in
+          let in_nodes = (found_node [ verb_name [] w ] table.nodes node found).0 in
+          let more = words_except rest (start node) 1 walk in_nodes no_d' walked in
+          grind_qf only (e, allowed, found, walked, more)
+      by_node : dir_allowed table.dirs w (verb_name [] w) ≡ true
+          → (found : Option (RefValue Node)) → find_node [ verb_name [] w ] table.nodes ≡ found
+          → walk_stage table (w ∷ rest) u_old ≡ Ok after
+      by_node allowed None found = absurd (grind_qf only (e, allowed, found))
+      by_node allowed (Some node) found = by_words node allowed found _ refl
+      by_dir : (test : Bool) → dir_allowed table.dirs w (verb_name [] w) ≡ test → walk_stage table (w ∷ rest) u_old ≡ Ok after
+      by_dir false allowed = absurd (grind_qf only (e, allowed))
+      by_dir true allowed = by_node allowed _ refl
+
+  settle_except : (leaf : Node) (values : List Value) (before : List Argument) (x : ℕ) (after : List Argument)
+      → In leaf table.nodes
+      → Each (λ (v : Value). v.role ≡ None → v.start ≡ 0) values
+      → binds_disk d after ≡ false
+      → settle leaf u_new before x values ≡ Ok after
+      → settle leaf u_old before x values ≡ Ok after
+  settle_except _ [] _ _ _ _ _ _ e = e
+  settle_except leaf (v ∷ rest) before x after in_nodes (v_zero, rest_zero) no_d e =
+      go (λ b x'. settle_except leaf rest b x' after in_nodes rest_zero no_d) v.role refl (slot_at leaf.slots x) refl
+    where
+      Later : Type 0
+      Later = (b : List Argument) (x' : ℕ) → settle leaf u_new b x' rest ≡ Ok after → settle leaf u_old b x' rest ≡ Ok after
+      by_fit : Later → v.role ≡ None → (slot : RefValue Arg) → slot_at leaf.slots x ≡ Some slot
+          → (f : Bool) → fits v.value.now slot.now (has leaf.flags STDIN) u_new ≡ f
+          → settle leaf u_old before x (v ∷ rest) ≡ Ok after
+      by_fit _ nr slot found false f = absurd (grind_qf only (e, nr, found, f))
+      by_fit later nr slot found true f =
+          let in_slots = slot_in leaf.slots x slot.now found in
+          let ok_arg = slot_arg_ok leaf (rule_7_in table good leaf in_nodes) slot.now in_slots in
+          let a : Argument = argument v slot.now.kind slot.now.flags true slot.now.key_sep in
+          let e_rest : settle leaf u_new (before ++ [ a ]) (x + 1) rest ≡ Ok after = grind_qf only (e, nr, found, f) in
+          let in_after : In a after = settle_keeps_before leaf u_new rest (before ++ [ a ]) after (x + 1) e_rest a
+            (in_back a before [ a ] (inl refl)) in
+          let not_d : slot.now.kind ≡ DISK → v.value.now ≢ d = λ is_d eq_d.
+            let is_bound : is_disk_bound d a ≡ true =
+              let s_zero : v.start ≡ 0 = v_zero nr in
+              let k_zero : slot.now.key_sep ≡ 0 = (no_key_on_path_or_disk slot.now ok_arg).1 is_d in
+              let sd : same v.value.now d ≡ true = ap (λ s. same s d) eq_d ∙ same_itself d in
+              grind only (is_d, s_zero, k_zero, sd) in
+            absurd (cc only (any_none (is_disk_bound d) after no_d a in_after, is_bound)) in
+          let f_old = fits_except old_disks new_disks d only_d base_units v.value.now slot.now (has leaf.flags STDIN) ok_arg not_d f in
+          let more = later (before ++ [ a ]) (x + 1) e_rest in
+          grind_qf only (nr, found, f_old, more)
+      go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+          → settle leaf u_old before x (v ∷ rest) ≡ Ok after
+      go later (Some role) hr _ _ =
+          let more = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, hr)) in
+          grind_qf only (hr, more)
+      go _ None nr None found = absurd (grind_qf only (e, nr, found))
+      go later None nr (Some slot) found = by_fit later nr slot found _ refl
+
+  operands_except : (walk : Walk) (arguments : List Argument)
+      → In walk.node.now table.nodes
+      → Each (λ (v : Value). v.role ≡ None → v.start ≡ 0) walk.values
+      → binds_disk d arguments ≡ false
+      → operands walk u_new ≡ Ok arguments
+      → operands walk u_old ≡ Ok arguments
+  unfolding operands
+  operands_except walk arguments in_nodes op_zero no_d e =
+      let settled' = operands_settle walk u_new arguments e in
+      let settled = settle_except walk.node.now walk.values [] (cond (fills_first walk.uses) 1 0) arguments in_nodes op_zero no_d settled' in
+      grind_qf only (e, settled, settled')
+
+  words_leaf_in : (ws : List (List ℕ)) (wk after : Walk) (i : ℕ)
+      → In wk.node.now table.nodes → walk_words table.nodes u_new wk i ws ≡ Ok after → In after.node.now table.nodes
+  words_leaf_in [] wk after _ here we =
+      let eq : wk ≡ after = cc only we in subst (λ (w : Walk). In w.node.now table.nodes) eq here
+  words_leaf_in (w ∷ []) wk after i here we = go (step table.nodes u_new wk i (record { now = w }) None) refl
+    where
+      go : (s : Result Taken Stop) → step table.nodes u_new wk i (record { now = w }) None ≡ s → In after.node.now table.nodes
+      go (Err _) s = absurd (grind_qf only (we, s))
+      go (Ok t) s =
+          let eq : t.walk ≡ after = grind_qf only (we, s) in
+          subst (λ (x : Walk). In x.node.now table.nodes) eq
+            (step_in_nodes u_new table.nodes wk i (record { now = w }) None t here s)
+  words_leaf_in (w ∷ x ∷ rest) wk after i here we =
+      go (λ wk' i' h'. words_leaf_in rest wk' after i' h') (λ wk' i' h'. words_leaf_in (x ∷ rest) wk' after i' h')
+        (step table.nodes u_new wk i (record { now = w }) (Some (record { now = x }))) refl
+    where
+      go : ((wk' : Walk) (i' : ℕ) → In wk'.node.now table.nodes → walk_words table.nodes u_new wk' i' rest ≡ Ok after → In after.node.now table.nodes)
+          → ((wk' : Walk) (i' : ℕ) → In wk'.node.now table.nodes → walk_words table.nodes u_new wk' i' (x ∷ rest) ≡ Ok after → In after.node.now table.nodes)
+          → (s : Result Taken Stop) → step table.nodes u_new wk i (record { now = w }) (Some (record { now = x })) ≡ s
+          → In after.node.now table.nodes
+      go _ _ (Err _) s = absurd (grind_qf only (we, s))
+      go r2 r1 (Ok t) s =
+          let hn = step_in_nodes u_new table.nodes wk i (record { now = w }) (Some (record { now = x })) t here s in
+          by_t t.two refl hn
+        where
+          by_t : (two : Bool) → t.two ≡ two → In t.walk.node.now table.nodes → In after.node.now table.nodes
+          by_t true two hn = r2 t.walk (i + 2) hn (grind_qf only (we, s, two))
+          by_t false two hn = r1 t.walk (i + 1) hn (grind_qf only (we, s, two))
+
+  leaf_from_walk : (st : List (List ℕ)) (after : Walk) → walk_stage table st u_new ≡ Ok after → In after.node.now table.nodes
+  unfolding walk_stage finish
+  leaf_from_walk [] _ ws = absurd (grind_qf only ws)
+  leaf_from_walk (w ∷ rest) after ws = by_n (find_node [ verb_name [] w ] table.nodes) refl
+    where
+      by_n : (f : Option (RefValue Node)) → find_node [ verb_name [] w ] table.nodes ≡ f → In after.node.now table.nodes
+      by_n None f = absurd (grind_qf only (ws, f))
+      by_n (Some node) f = by_w (walk_words table.nodes u_new (start node) 1 rest) refl
+        where
+          by_w : (wk : Result Walk Stop) → walk_words table.nodes u_new (start node) 1 rest ≡ wk → In after.node.now table.nodes
+          by_w (Err _) wk = absurd (grind_qf only (ws, f, wk))
+          by_w (Ok w1) wk =
+              let eq : w1 ≡ after = grind_qf only (ws, f, wk) in
+              subst (λ (x : Walk). In x.node.now table.nodes) eq
+                (words_leaf_in rest (start node) w1 1 (found_node _ table.nodes node f).0 wk)
+
+  read_except : (stage : List (List ℕ)) (deferred : List ℕ) (reading : Reading)
+      → binds_disk d reading.arguments ≡ false
+      → read table stage u_new deferred ≡ Ok reading
+      → read table stage u_old deferred ≡ Ok reading
+  unfolding read partners check_deferred
+  read_except stage deferred reading no_d e =
+      let parts = read_parts table stage u_new deferred reading e in
+      let no_d_args : binds_disk d parts.arguments ≡ false = ap (λ (r : Reading). binds_disk d r.arguments) (sym parts.is) ∙ no_d in
+      let settled_raw = operands_settle parts.walk u_new parts.arguments parts.settled in
+      let no_d_val : NoDiskVal d parts.walk.values = λ val in_vals role hr kd ks kk eq_d.
+        let a = argument val role.kind role.flags false role.key_sep in
+        let in_args : In a parts.arguments = settle_has_role parts.walk.node.now u_new parts.walk.values [] parts.arguments
+          (cond (fills_first parts.walk.uses) 1 0) settled_raw val in_vals role hr in
+        let is_b : is_disk_bound d a ≡ true =
+          let sd : same val.value.now d ≡ true = ap (λ s. same s d) eq_d ∙ same_itself d in
+          grind only (kd, ks, kk, sd) in
+        absurd (cc only (any_none (is_disk_bound d) parts.arguments no_d_args a in_args, is_b)) in
+      let sr = stage_reads table u_new stage parts.walk parts.walked in
+      let op_zero : Each (λ (v : Value). v.role ≡ None → v.start ≡ 0) parts.walk.values =
+        subst (Each λ (v : Value). v.role ≡ None → v.start ≡ 0) (sym sr.values) (values_of_operand_start sr.uses) in
+      let leaf_in : In parts.walk.node.now table.nodes = leaf_from_walk stage parts.walk parts.walked in
+      let walked = stage_except stage parts.walk no_d_val parts.walked in
+      let settled = operands_except parts.walk parts.arguments leaf_in op_zero no_d_args parts.settled in
+      let is = parts.is in
+      grind_qf only (walked, settled, parts.deferred_ok, parts.partnered, parts.unexcluded, is)
+
+  pub read_stage_except : (stage : List (List ℕ)) (pos : ℕ) (deferred : List ℕ) (reading : Reading)
+      → binds_disk d reading.arguments ≡ false
+      → read_stage table stage pos u_new deferred ≡ Ok reading
+      → read_stage table stage pos u_old deferred ≡ Ok reading
+  unfolding read_stage
+  read_stage_except stage pos deferred reading no_d e = go (read table stage u_new deferred) refl
+    where
+      go : (result : Result Reading Stop) → read table stage u_new deferred ≡ result
+          → read_stage table stage pos u_old deferred ≡ Ok reading
+      go (Err _) is = absurd (grind_qf only (e, is))
+      go (Ok other) is =
+          let eq : other ≡ reading = by_p (problem pos other) refl in
+          let no_d' : binds_disk d other.arguments ≡ false = ap (λ (r : Reading). binds_disk d r.arguments) eq ∙ no_d in
+          let more = read_except stage deferred other no_d' is in
+          grind_qf only (e, is, more)
+        where
+          by_p : (p : Option Stop) → problem pos other ≡ p → other ≡ reading
+          by_p (Some _) hp = absurd (grind_qf only (e, is, hp))
+          by_p None hp = grind_qf only (e, is, hp)
+
+-- ---- 5. Q5DiskAdd
+
+path_disks : (a : Argument) (walks : Bool) (directory : List ℕ) (server : Server) (disks : List (List ℕ)) (policy : Policy)
+    → path_problem a walks directory (record server { disks = disks }) policy ≡ path_problem a walks directory server policy
+unfolding path_problem place_problem
+path_disks a walks directory server disks policy = refl
+
+paths_disks : (arguments : List Argument) (walks : Bool) (directory : List ℕ) (server : Server) (disks : List (List ℕ)) (policy : Policy)
+    → paths_problem arguments walks directory (record server { disks = disks }) policy ≡ paths_problem arguments walks directory server policy
+paths_disks [] _ _ _ _ _ = refl
+paths_disks (a ∷ rest) walks directory server disks policy =
+    grind_qf only (path_disks a walks directory server disks policy, paths_disks rest walks directory server disks policy)
+
+write_disks : (reading : Reading) (count : ℕ) (directory : List ℕ) (server : Server) (disks : List (List ℕ))
+    → write_problem reading count directory (record server { disks = disks }) ≡ write_problem reading count directory server
+unfolding write_problem
+write_disks reading count directory server disks = refl
+
+directory_disks : (directory : List ℕ) (server : Server) (disks : List (List ℕ)) (policy : Policy)
+    → directory_problem directory (record server { disks = disks }) policy ≡ directory_problem directory server policy
+unfolding directory_problem
+directory_disks directory server disks policy = refl
+
+pub q5_disk_add : Q5DiskAdd
+q5_disk_add question disks d good only_d denied_old possible_new stages staged =
+    elim (find_binder stages (λ _ h. h)) [
+    | inl witness ↦ witness
+    | inr none_binds ↦
+        let same : judge_all new_q stages ≡ judge_all question stages = each_same stages none_binds in
+        let is_old = decide_with question stages staged
+          (sym (directory_disks question.directory question.server disks question.policy) ∙ it_new.no_directory) in
+        let first : (combine (judge_all question stages)).decision ≡ DENY =
+          approve_allows (combine (judge_all question stages)) question (judge_all question stages)
+            (sym (ap (λ (a : Answer). a.decision) (reply_is question stages is_old)) ∙ denied_old) in
+        let second : (combine (judge_all new_q stages)).decision ≡ DENY = ap (λ j. (combine j).decision) same ∙ first in
+        absurd (possible_new (ap (λ (a : Answer). a.decision) (reply_is new_q stages it_new.is)
+          ∙ approve_denies (combine (judge_all new_q stages)) new_q (judge_all new_q stages) second))
+    ]
+  where
+    new_server : Server
+    new_server = record question.server { disks = disks }
+    new_q : Question
+    new_q = record question { server = new_server }
+    it_new : Decided new_q stages
+    it_new = decided new_q possible_new stages staged
+
+    Witness : Type 0
+    Witness =
+        (stage : Stage) × In stage stages × (reading : Reading)
+        × Reads new_q stage reading
+        × (a : Argument) × In a reading.arguments
+        × (a.kind ≡ DISK) × (a.start ≡ 0) × (a.key_sep ≡ 0) × (a.value.now ≡ d)
+        × (get_elem? stage.words a.word ≡ Some d) × (is_disk_arg a.word reading.arguments ≡ true)
+
+    NoBind : Stage → Type 0
+    NoBind stage = (reading : Reading)
+        × Passes question.table question.policy new_server question.directory (length stages) stage reading
+        × (binds_disk d reading.arguments ≡ false)
+
+    mk_witness : (stage : Stage) → In stage stages → (reading : Reading)
+        → Passes question.table question.policy new_server question.directory (length stages) stage reading
+        → binds_disk d reading.arguments ≡ true → Witness
+    mk_witness stage in_st reading passed bound =
+        let (a, (in_a, is_b)) = any_sound (is_disk_bound d) reading.arguments bound in
+        let hk : a.kind ≡ DISK = grind only is_b in
+        let hs : a.start ≡ 0 = grind only is_b in
+        let hks : a.key_sep ≡ 0 = grind only is_b in
+        let hv : a.value.now ≡ d = same_sound a.value.now d (grind_qf only is_b) in
+        let k = kept question.table stage.words stage.pos (units_of new_server question.policy) passed.deferred reading passed.is_read in
+        let (w, (at_w, drop_w)) = at_in reading.arguments k.ends a in_a in
+        let w_is_d : w ≡ d = sym (ap (λ n. drop n w) hs) ∙ sym drop_w ∙ hv in
+        let is_da : is_disk_arg a.word reading.arguments ≡ true =
+          any_true (λ x. eqb x.word a.word && (eqb x.kind DISK && (eqb x.start 0 && eqb x.key_sep 0))) reading.arguments a in_a
+            (grind only (hk, hs, hks)) in
+        (stage, in_st, reading, (passed.deferred, passed.no_net, passed.is_read), a, in_a, hk, hs, hks, hv, at_w ∙ ap Some w_is_d, is_da)
+
+    find_binder : (xs : List Stage) → ((s : Stage) → In s xs → In s stages)
+        → Witness ⊎ ((s : Stage) → In s xs → NoBind s)
+    find_binder [] _ = inr λ _ bot. absurd bot
+    find_binder (s ∷ rest) inside =
+        let (reading, passed, _) = stage_passed new_q possible_new stages staged s (inside s (inl refl)) in
+        go reading passed (binds_disk d reading.arguments) refl (find_binder rest λ s' h. inside s' (inr h))
+      where
+        go : (reading : Reading)
+            → Passes question.table question.policy new_server question.directory (length stages) s reading
+            → (b : Bool) → binds_disk d reading.arguments ≡ b
+            → Witness ⊎ ((s' : Stage) → In s' rest → NoBind s')
+            → Witness ⊎ ((s' : Stage) → In s' (s ∷ rest) → NoBind s')
+        go reading passed true hb _ = inl (mk_witness s (inside s (inl refl)) reading passed hb)
+        go _ _ false _ (inl w) = inl w
+        go reading passed false hb (inr none_rest) = inr λ s' th. elim th [
+          | inl eq ↦ subst NoBind (sym eq) (reading, passed, hb)
+          | inr later ↦ none_rest s' later
+          ]
+
+    one_same : (count : ℕ) (stage : Stage) (reading : Reading)
+        → Passes question.table question.policy new_server question.directory count stage reading
+        → binds_disk d reading.arguments ≡ false
+        → judge_stage question.table question.policy new_server question.directory count stage
+          ≡ judge_stage question.table question.policy question.server question.directory count stage
+    one_same count stage reading passed no_b =
+        let no_def_d : (i : ℕ) → In i passed.deferred → get_elem? stage.words i ≡ Some d → ⊥ = λ i in_def at_d.
+          let da = deferred_bound question.table stage.words stage.pos (units_of new_server question.policy) passed.deferred reading passed.is_read i in_def in
+          let (a, (in_a, is_da)) = any_sound (λ x. eqb x.word i && (eqb x.kind DISK && (eqb x.start 0 && eqb x.key_sep 0))) reading.arguments da in
+          let hw : a.word ≡ i = grind only is_da in
+          let hk : a.kind ≡ DISK = grind only is_da in
+          let hs : a.start ≡ 0 = grind only is_da in
+          let hks : a.key_sep ≡ 0 = grind only is_da in
+          let k = kept question.table stage.words stage.pos (units_of new_server question.policy) passed.deferred reading passed.is_read in
+          let (w, (at_w, drop_w)) = at_in reading.arguments k.ends a in_a in
+          let w_is_d : w ≡ d = cc only (ap (get_elem? stage.words) (sym hw) ∙ at_w, at_d) in
+          let val_is_d : a.value.now ≡ d = drop_w ∙ ap (λ n. drop n w) hs ∙ w_is_d in
+          let sd : same a.value.now d ≡ true = ap (λ s. same s d) val_is_d ∙ same_itself d in
+          let is_b : is_disk_bound d a ≡ true = grind only (hk, hs, hks, sd) in
+          absurd (cc only (any_none (is_disk_bound d) reading.arguments no_b a in_a, is_b)) in
+        let net_old = net_except question.server.disks disks d only_d stage.words question.directory question.policy passed.deferred passed.no_net no_def_d in
+        let read_old = read_stage_except question.table good question.server.disks disks d only_d (units_of question.server question.policy)
+          stage.words stage.pos passed.deferred reading no_b passed.is_read in
+        all_pass question.table question.policy new_server question.directory count stage reading passed
+        ∙ sym (all_pass question.table question.policy question.server question.directory count stage reading (record {
+            deferred = passed.deferred;
+            no_word = passed.no_word;
+            no_net = net_old;
+            is_read = read_old;
+            no_path = sym (paths_disks reading.arguments (recurses reading) question.directory question.server disks question.policy) ∙ passed.no_path;
+            no_write = sym (write_disks reading count question.directory question.server disks) ∙ passed.no_write;
+          }))
+
+    each_same : (xs : List Stage) → ((s : Stage) → In s xs → NoBind s)
+        → judge_stages question.table question.policy new_server question.directory (length stages) xs
+          ≡ judge_stages question.table question.policy question.server question.directory (length stages) xs
+    each_same [] _ = refl
+    each_same (s ∷ rest) so =
+        let (reading, passed, no_b) = so s (inl refl) in
+        ap (λ r. r ∷ judge_stages question.table question.policy new_server question.directory (length stages) rest)
+          (one_same (length stages) s reading passed no_b)
+        ∙ ap (λ list. judge_stage question.table question.policy question.server question.directory (length stages) s ∷ list)
+          (each_same rest λ other there. so other (inr there))

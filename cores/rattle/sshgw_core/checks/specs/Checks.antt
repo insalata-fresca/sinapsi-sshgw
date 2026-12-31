@@ -1,10 +1,12 @@
 -- The checks on a reading (section 7.6). They run in this order, and the first one that fails ends the stage.
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, ltb, max, min, not, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from Rattle.core_kinds.specs use cut_byte
 from Rattle.core_reading.specs use and_then, no_word, read
 from Rattle.core_types.specs use
     FOLLOWS, FOLLOWS_LINKS, FORBIDDEN, FORBIDDEN_EFFECT, NEEDS_SELECTOR, NODE_RECURSES, NODE_SENDS, NO_TARGET,
-    PIPE_STDIN, RECURSES, SELECTOR, SELECTOR_MISSING, SENDS, SENDS_AFTER_PIPE, TARGET, any, has, same
+    PIPE_STDIN, RECURSES, SELECTOR, SELECTOR_MISSING, SENDS, SENDS_AFTER_PIPE, TARGET, VALUES_DIFFER, any, has, same
 from Rattle.core_types.types use Argument, Link, Reading, Stop, Table, Units, Used
 
 -- A check that fails has the class `FORBIDDEN`, which is 3.
@@ -66,20 +68,39 @@ walk_problem pos reading =
         (cond (uses_have FOLLOWS reading.uses) (Some (forbidden FOLLOWS_LINKS no_word))
           (cond target None (Some (forbidden NO_TARGET no_word)))))
 
--- ---- All four
+-- ---- 5. Equal keys (Protocol 4, Kind A)
+
+abbrev pub key_of : (sep : ℕ) → List ℕ → List ℕ
+key_of sep v = elim (cut_byte sep v) [ None ↦ v | Some (key, _) ↦ key.now ]
+
+abbrev pub keys_problem : Option (RefValue (List ℕ)) → List Argument → Option Stop
+keys_problem _ [] = None
+keys_problem first (a ∷ rest) =
+    cond (eqb a.key_sep 0) (keys_problem first rest)
+      (let k = key_of a.key_sep a.value.now in
+       elim first [
+       | None ↦ keys_problem (Some (record { now = k })) rest
+       | Some f ↦ cond (same f.now k) (keys_problem (Some f) rest) (Some (forbidden VALUES_DIFFER a.word))
+       ])
+
+-- ---- All five
 
 unfoldable pub problem : (pos : ℕ) → Reading → Option Stop
 problem pos reading = elim (forbidden_word reading) [
   | Some word ↦ Some (forbidden FORBIDDEN_EFFECT word)
   | None ↦
       cond (chain_has NEEDS_SELECTOR reading.chain && not (uses_have SELECTOR reading.uses)) (Some (forbidden SELECTOR_MISSING no_word))
-        (cond (ltb 0 pos && sends reading) (Some (forbidden SENDS_AFTER_PIPE no_word)) (walk_problem pos reading))
+        (cond (ltb 0 pos && sends reading) (Some (forbidden SENDS_AFTER_PIPE no_word))
+          (elim (walk_problem pos reading) [
+          | Some stop ↦ Some stop
+          | None ↦ keys_problem None reading.arguments
+          ]))
   ]
 
 -- The reading of an understood stage, or a stop
-unfoldable pub read_stage : Table → (stage : List (List ℕ)) → (pos : ℕ) → Units → Result Reading Stop
-read_stage table stage pos units =
-    and_then (read table stage units) λ reading.
+unfoldable pub read_stage : Table → (stage : List (List ℕ)) → (pos : ℕ) → Units → (deferred : List ℕ) → Result Reading Stop
+read_stage table stage pos units deferred =
+    and_then (read table stage units deferred) λ reading.
     elim (problem pos reading) [ None ↦ Ok reading | Some stop ↦ Err stop ]
 
 -- ---- The effect of an understood stage

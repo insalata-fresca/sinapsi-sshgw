@@ -47,7 +47,7 @@ func TestTableCommand(t *testing.T) {
 		run("policy protected relative\n", check, 1)
 		frame := run(good, check, 0)
 		if !check && (len(frame) < 5 || int(binary.BigEndian.Uint32(frame)) != len(frame)-4 ||
-			frame[4] != c.TableOp || c.Core(frame[4:])[0] != c.OK) {
+			frame[4] != 0x30 || c.Core4(frame[4:])[0] != c.OK) {
 			t.Fatal("expected one complete table request")
 		}
 	}

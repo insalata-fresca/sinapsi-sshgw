@@ -199,13 +199,17 @@ mod _ (old new : Server) (p q : Policy) (server : NarrowerServer old new) (polic
 
   pub stage_grows : (table : Table) (directory : List ℕ) (count : ℕ) (stage : Stage) (reading : Reading)
       → Passes table q new directory count stage reading → Passes table p old directory count stage reading
-  stage_grows table directory count stage reading it = record {
-    no_word = none_denied old.words new.words server.words 0 stage.words it.no_word;
-    no_net = net_narrows p q policy.stricter stage.words directory it.no_net;
-    is_read = reading_narrows (units_of old p) (units_of new q) server.units policy.unit_deny table stage.words stage.pos reading it.is_read;
-    no_path = paths_grow reading.arguments (recurses reading) directory it.no_path;
-    no_write = write_grows reading count directory it.no_write;
-  }
+  stage_grows table directory count stage reading it =
+      let (deferred_old, ok_net_old, sub) = net_narrows p q policy.stricter old.disks new.disks server.disks stage.words directory it.deferred it.no_net in
+      record {
+        deferred = deferred_old;
+        no_word = none_denied old.words new.words server.words 0 stage.words it.no_word;
+        no_net = ok_net_old;
+        is_read = reading_narrows (units_of old p) (units_of new q) server.units policy.unit_deny server.disks
+          table stage.words stage.pos deferred_old it.deferred sub reading it.is_read;
+        no_path = paths_grow reading.arguments (recurses reading) directory it.no_path;
+        no_write = write_grows reading count directory it.no_write;
+      }
 
 -- ---- Q5 for `decide`
 

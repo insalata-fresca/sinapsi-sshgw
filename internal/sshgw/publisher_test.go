@@ -22,6 +22,7 @@ func TestPublisherConfigOffline(t *testing.T) {
 		"SSHGW_AUTHZ_NATS_SEED_PATH", "SSHGW_AUTHZ_NATS_NKEY", "SSHGW_AUTHZ_EVENT_SOURCE",
 		"NATS_NKEY", "NATS_NKEY_SEED_PATH", "NATS_CLIENT_NAME", "NATS_URL", "NATS_TLS_DISABLE",
 		"NATS_CONNECT_TIMEOUT_MS", "NATS_TLS_CA_FILE", "CLOUDEVENTS_TYPE_PREFIX",
+		"SSHGW_SUBJECT_PREFIX", "SSHGW_UPLOAD_EMIT_LOG_MARKER",
 	} {
 		t.Setenv(name, "")
 	}
@@ -66,6 +67,17 @@ func TestPublisherConfigOffline(t *testing.T) {
 		disabled  bool
 	}{
 		{name: "valid defaults"},
+		{name: "explicit nats", env: map[string]string{"SSHGW_AUDIT_SINK": "nats"}},
+		{name: "nats requires key", env: map[string]string{"SSHGW_AUDIT_SINK": "nats", "SSHGW_AUTHZ_NATS_NKEY": ""}, wantError: "SSHGW_AUDIT_SINK"},
+		{name: "nats requires seed", env: map[string]string{"SSHGW_AUDIT_SINK": "nats", "SSHGW_AUTHZ_NATS_SEED_PATH": ""}, wantError: "SSHGW_AUDIT_SINK"},
+		{name: "file with credentials", env: map[string]string{"SSHGW_AUDIT_FILE": badFile}, wantError: "conflicts"},
+		{name: "explicit file with credentials", env: map[string]string{"SSHGW_AUDIT_SINK": "file", "SSHGW_AUDIT_FILE": badFile}, wantError: "conflicts"},
+		{name: "file with seed", env: map[string]string{"SSHGW_AUDIT_FILE": badFile, "SSHGW_AUTHZ_NATS_NKEY": ""}, wantError: "conflicts"},
+		{name: "file with key", env: map[string]string{"SSHGW_AUDIT_FILE": badFile, "SSHGW_AUTHZ_NATS_SEED_PATH": ""}, wantError: "conflicts"},
+		{name: "custom audit routing", env: map[string]string{"SSHGW_SUBJECT_PREFIX": "fixture.zone", "SSHGW_UPLOAD_EMIT_LOG_MARKER": "FIXTURE_EMIT_STATUS"}},
+		{name: "invalid subject wildcard", env: map[string]string{"SSHGW_SUBJECT_PREFIX": "fixture.*"}, wantError: "invalid SSHGW_SUBJECT_PREFIX"},
+		{name: "invalid subject token", env: map[string]string{"SSHGW_SUBJECT_PREFIX": "fixture..zone"}, wantError: "invalid SSHGW_SUBJECT_PREFIX"},
+		{name: "invalid log marker", env: map[string]string{"SSHGW_UPLOAD_EMIT_LOG_MARKER": "marker\nforged"}, wantError: "invalid SSHGW_UPLOAD_EMIT_LOG_MARKER"},
 		{name: "valid explicit", env: map[string]string{"NATS_URL": "tls://fixture.invalid:4222", "NATS_CONNECT_TIMEOUT_MS": " 120000 ", "SSHGW_AUTHZ_EVENT_SOURCE": "fixture://audit/", "CLOUDEVENTS_TYPE_PREFIX": "test."}},
 		{name: "unconfigured seed", env: map[string]string{"SSHGW_AUTHZ_NATS_SEED_PATH": "", "NATS_URL": "invalid"}, disabled: true},
 		{name: "unconfigured nkey", env: map[string]string{"SSHGW_AUTHZ_NATS_NKEY": " "}, disabled: true},
@@ -120,7 +132,51 @@ func TestPublisherConfigOffline(t *testing.T) {
 			if c.name == "valid explicit" && (p.source != "fixture://audit/" || p.prefix != "test." || p.timeout != 120*time.Second) {
 				t.Fatal("explicit publisher options differ")
 			}
+			if c.name == "custom audit routing" {
+				checkCustomAuditRouting(t, p)
+			}
 		})
+	}
+}
+
+func checkCustomAuditRouting(t *testing.T, p *Publisher) {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+
+	p.auditEnabled = true
+	p.Emit(DecisionEvent{Verdict: "requiresApproval"})
+	p.enqueue(uploadEvent{target: "fixture", id: "stored", success: true})
+	p.enqueue(uploadEvent{target: "fixture", id: "denied"})
+	intent := writeIntent{writeEvent: writeEvent{target: "fixture", data: object{"phase": "intent"}}, ready: make(chan bool, 1)}
+	p.enqueue(intent)
+	completion := writeCompletion{writeEvent: writeEvent{target: "fixture", data: object{"phase": "completion"}}, ready: make(chan bool, 1)}
+	p.enqueue(completion)
+	p.StopAccepting()
+	p.enqueue(uploadEvent{target: "fixture", id: "dropped", success: true})
+	conn := &auditConnection{}
+	p.run(t.Context(), func(context.Context) (eventConnection, error) { return conn, nil })
+
+	want := []string{
+		"fixture.zone.security.authz.q2.requires-approval.cse",
+		"fixture.zone.config.fixture.file.upload",
+		"fixture.zone.security.authz.q2.deny.upload",
+		"fixture.zone.audit.sshgw.write.fixture",
+		"fixture.zone.audit.sshgw.write.fixture",
+	}
+	if !reflect.DeepEqual(conn.subjects, want) || !reflect.DeepEqual(conn.jetSubjects, want[3:]) || !<-intent.ready || !<-completion.ready {
+		t.Fatalf("published subjects = %v, JetStream subjects = %v", conn.subjects, conn.jetSubjects)
+	}
+	for i, subject := range want[:3] {
+		var data object
+		if err := json.Unmarshal([]byte(conn.payloads[i]), &data); err != nil || data["type"] != "com.example."+subject {
+			t.Fatalf("CloudEvent for %s = %s", subject, conn.payloads[i])
+		}
+	}
+	if !strings.Contains(logs.String(), "FIXTURE_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED target=fixture id=dropped") {
+		t.Fatalf("unexpected log: %q", logs.String())
 	}
 }
 
@@ -128,6 +184,61 @@ type fakeEventConnection struct {
 	commands        []string
 	flushed, closed bool
 	flush           func(context.Context) error
+}
+
+type pendingAuditConnection struct {
+	auditConnection
+	discovering chan time.Duration
+	published   chan string
+}
+
+func (c *pendingAuditConnection) discover(ctx context.Context, _ string) (string, error) {
+	deadline, _ := ctx.Deadline()
+	c.discovering <- time.Until(deadline)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func (c *pendingAuditConnection) Publish(subject string, _ []byte) error {
+	c.published <- subject
+	return nil
+}
+
+func TestPublisherDiscoveryDoesNotBlockDecisionTelemetry(t *testing.T) {
+	p := &Publisher{queue: make(chan brokerEvent, 1), auditEnabled: true, timeout: 3 * time.Second}
+	conn := &pendingAuditConnection{discovering: make(chan time.Duration, 1), published: make(chan string, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		waitForPublisher(t, done)
+	})
+	go func() {
+		defer close(done)
+		p.run(ctx, func(context.Context) (eventConnection, error) { return conn, nil })
+	}()
+	select {
+	case budget := <-conn.discovering:
+		if budget <= 7*time.Second || budget > 8*time.Second {
+			t.Errorf("discovery budget = %s, want 8s", budget)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("discovery did not start before the first event")
+	}
+	p.Emit(DecisionEvent{Verdict: "deny"})
+	select {
+	case subject := <-conn.published:
+		if subject != "sinapsi.security.authz.q2.deny.cse" {
+			t.Fatalf("decision subject = %q", subject)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("decision telemetry waited for discovery")
+	}
+	p.StopAccepting()
+	waitForPublisher(t, done)
+	if !conn.closed || !conn.flushed {
+		t.Fatal("shutdown did not flush and close the connection")
+	}
 }
 
 func (f *fakeEventConnection) Publish(_ string, payload []byte) error {
@@ -159,7 +270,7 @@ func TestPublisherQueueAndDrainOffline(t *testing.T) {
 	p.Emit(DecisionEvent{Command: "closed"})
 	f := &fakeEventConnection{}
 	connects := 0
-	p.run(t.Context(), func() (eventConnection, error) { connects++; return f, nil })
+	p.run(t.Context(), func(context.Context) (eventConnection, error) { connects++; return f, nil })
 	if connects != 1 || !reflect.DeepEqual(f.commands, []string{"first", "second"}) || !f.flushed || !f.closed {
 		t.Fatalf("drain returned %+v, %d connections", f, connects)
 	}
@@ -180,7 +291,7 @@ func TestPublisherDrainCancellationOffline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.run(ctx, func() (eventConnection, error) { return f, nil })
+		p.run(ctx, func(context.Context) (eventConnection, error) { return f, nil })
 	}()
 	select {
 	case <-flushing:
@@ -233,7 +344,10 @@ func TestPublisherCancellationMarksQueuedUploads(t *testing.T) {
 	p.enqueue(uploadEvent{target: "999", id: "last", success: true})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	p.run(ctx, func() (eventConnection, error) { t.Fatal("connected after cancellation"); return nil, nil })
+	p.run(ctx, func(context.Context) (eventConnection, error) {
+		t.Fatal("connected after cancellation")
+		return nil, nil
+	})
 	p.DiscardPending() // A concurrent process shutdown must not double-report.
 	const marker = "UPLOAD_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED"
 	got := logs.String()

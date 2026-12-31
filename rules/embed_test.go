@@ -75,23 +75,35 @@ func TestExampleRows(t *testing.T) {
 			}
 			q := v.Request{Op: v.Decide, Table: snapshot.Table, TableID: snapshot.TableID, Policy: snapshot.Policy, Command: cmd}
 			a, _ := v.Explain(q)
-			whole, err := v.EncodeResponse(v.Decide, v.Response{TableID: q.TableID, Answer: a})
+			whole, err := v.EncodeResponse4(v.Decide, v.Response{TableID: q.TableID, Answer: a})
 			if err != nil {
 				t.Fatal(file, i+1, err)
 			}
 			q.Table = snapshot.Table.RowsFor(cmd)
-			body, err := v.EncodeRequest(q)
+			body, err := v.EncodeRequest4(q)
 			if err != nil {
 				t.Fatal(file, i+1, err)
 			}
-			if !bytes.Equal(whole, v.Core(body)) {
+			if !bytes.Equal(whole, v.Core4(body)) {
 				t.Errorf("%s:%d: selected rows changed the reply", file, i+1)
 			}
-			count++
+			// Compare all answer fields across versions for every row that
+			// protocol 3 can express. File checks gained a tag on the wire.
+			if old, err := v.EncodeRequest(q); err == nil {
+				legacy, err := v.DecodeResponse(v.Decide, v.Core(old))
+				if err != nil {
+					t.Fatal(file, i+1, err)
+				}
+				upgraded, err := v.EncodeResponse4(v.Decide, legacy)
+				if err != nil || !bytes.Equal(upgraded, whole) {
+					t.Errorf("%s:%d: protocol 4 changed a disk-free answer", file, i+1)
+				}
+				count++
+			}
 		}
 	}
 	if count == 0 {
 		t.Fatal("no examples")
 	}
-	t.Logf("%d example replies compared", count)
+	t.Logf("%d disk-free example replies compared across protocol versions", count)
 }

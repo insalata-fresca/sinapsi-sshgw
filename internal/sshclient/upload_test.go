@@ -13,30 +13,34 @@ import (
 	"testing/iotest"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/sshtest"
 	"golang.org/x/crypto/ssh"
 )
 
 // Run the actual fixed command behind an SSH exec-only fixture. Reject
 // subsystem and PTY requests even if the server registry prefers a PTY.
 func TestLoopbackUpload(t *testing.T) {
+	sshtest.NeedTarget(t, false)
 	payload := bytes.Repeat([]byte("line\n\x00\xff"), 12000)
 	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
 	for _, tc := range []struct {
-		name string
-		src  io.Reader
-		ok   bool
+		name  string
+		src   io.Reader
+		phase UploadPhase
 	}{
-		{"create", bytes.NewReader(payload), true},
-		{"overwrite", bytes.NewReader(payload), true},
-		{"empty", strings.NewReader(""), true},
-		{"short", bytes.NewReader(payload[:len(payload)-1]), false},
-		{"long", io.MultiReader(bytes.NewReader(payload), strings.NewReader("x")), false},
-		{"wrongDigest", bytes.NewReader(make([]byte, len(payload))), false},
-		{"interrupted", io.MultiReader(bytes.NewReader(payload), iotest.ErrReader(io.ErrUnexpectedEOF)), false},
-		{"remoteCorruption", bytes.NewReader(payload), false},
-		{"symlink", bytes.NewReader(payload), false},
-		{"linkedParent", bytes.NewReader(payload), false},
+		{"create", bytes.NewReader(payload), UploadCommitted},
+		{"overwrite", bytes.NewReader(payload), UploadCommitted},
+		{"empty", strings.NewReader(""), UploadCommitted},
+		{"short", bytes.NewReader(payload[:len(payload)-1]), UploadNotCommitted},
+		{"long", io.MultiReader(bytes.NewReader(payload), strings.NewReader("x")), UploadNotCommitted},
+		{"wrongDigest", bytes.NewReader(make([]byte, len(payload))), UploadNotCommitted},
+		{"interrupted", io.MultiReader(bytes.NewReader(payload), iotest.ErrReader(io.ErrUnexpectedEOF)), UploadNotCommitted},
+		{"remoteCorruption", bytes.NewReader(payload), UploadUnknown},
+		{"symlink", bytes.NewReader(payload), UploadUnknown},
+		// The script refuses at once, maybe before the last byte is attempted.
+		{"linkedParent", bytes.NewReader(payload), UploadUnknown},
 	} {
+		ok := tc.phase == UploadCommitted
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			dest := filepath.Join(dir, "dest")
@@ -94,11 +98,13 @@ func TestLoopbackUpload(t *testing.T) {
 				sendExit(ch, 0)
 			})
 			entry.Pty = true
-			backup, err := testClient(t, config.Defaults()).Upload(t.Context(), entry, file, tc.src)
-			if (err == nil) != tc.ok {
-				t.Fatalf("upload err=%v", err)
+			result, err := testClient(t, config.Defaults()).Upload(t.Context(), entry, file, tc.src)
+			backup := result.Backup
+			early := tc.name == "linkedParent" && result.Phase == UploadNotCommitted
+			if (err == nil) != ok || result.BackupUnknown || result.Phase != tc.phase && !early {
+				t.Fatalf("upload %+v err=%v", result, err)
 			}
-			if !tc.ok {
+			if !ok {
 				want = prior
 			}
 			got, err := os.ReadFile(dest)
@@ -109,7 +115,7 @@ func TestLoopbackUpload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.ok && tc.name != "create" {
+			if ok && tc.name != "create" {
 				old, err := os.ReadFile(backup)
 				if len(files) != 1 || files[0] != backup || !strings.HasSuffix(backup, ".bak") || err != nil || !bytes.Equal(old, prior) {
 					t.Fatalf("backup %q files=%v err=%v", backup, files, err)
@@ -124,6 +130,7 @@ func TestLoopbackUpload(t *testing.T) {
 // Restrict the PATH-resolved mv to the argument form supported by OpenWrt.
 // Verify the old inode has been backed up before injecting a rename failure.
 func TestUploadBusyBoxPromotion(t *testing.T) {
+	sshtest.NeedTarget(t, false)
 	const wrapper = `#!/bin/sh
 set -eu
 [ "$#" = 4 ] && [ "$1" = -f ] && [ "$2" = -- ] || exit 30
@@ -150,7 +157,7 @@ exec /bin/mv "$@"
 			}
 			const payload = "updated"
 			cmd := exec.Command("sh", "-c", uploadCommand)
-			cmd.Env = append(os.Environ(), "PATH="+dir+":/bin:/usr/bin", "FAIL_MOVE="+tc.fail)
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FAIL_MOVE="+tc.fail)
 			cmd.Stdin = strings.NewReader(fmt.Sprintf("%s\ndest\ntest\n%d\n%x\n%s", dir, len(payload), sha256.Sum256([]byte(payload)), payload))
 			out, err := cmd.Output()
 			if tc.fail == "yes" {

@@ -26,7 +26,7 @@ unfoldable pub run_within : Run → Bool
 run_within run =
     strings_within 4 256 run.words && (strings_within 32 64 run.options && strings_within 32 256 run.args)
 
--- `words`, `units`, `roots`, `writes`: 256 entries, `runs`: 64, `uploads`: 256. One entry or word: 256 bytes.
+-- `words`, `units`, `roots`, `writes`: 256 entries, `runs`: 64, `uploads`, `disks`: 256. One entry or word: 256 bytes.
 -- Words in one entry of `writes`: 4.
 unfoldable pub server_within : Server → Bool
 server_within server =
@@ -34,7 +34,7 @@ server_within server =
     && (strings_within 256 256 server.roots
     && (leb (length server.writes) 256 && (all (strings_within 4 256) server.writes
     && (leb (length server.runs) 64 && (all run_within server.runs
-    && strings_within 256 256 server.uploads))))))
+    && (strings_within 256 256 server.uploads && strings_within 256 256 server.disks)))))))
 
 -- `context` and `directory` of a ticket: 1,024 bytes, `text`: 8,192. In a ticket for an upload `directory` is `content`.
 unfoldable pub ticket_within : Ticket → Bool

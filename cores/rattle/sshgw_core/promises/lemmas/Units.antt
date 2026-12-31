@@ -5,12 +5,12 @@ from RattleGenerated.Prelude use
     ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from RattleOwnership.References use RefValue
 from Rattle.core_checks.specs.Checks use problem, read_stage
-from Rattle.core_checks.specs.Lemmas.Kept use operands_settle, read_parts
-from Rattle.core_kinds.specs.Kinds use fits, is_unit, without_service
+from Rattle.core_checks.specs.Lemmas.Kept use check_deferred_bound, operands_settle, read_parts
+from Rattle.core_kinds.specs.Kinds use fits, fits_kind, is_unit, suffix_of, without_service
 from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operands, settle, slot_at
 from Rattle.core_reading.specs.Options use
     cluster, equals_sign, find_option, is_repeated, long_option, no_attached, separate_value, take_value
-from Rattle.core_reading.specs.Reading use lacks_one, partners, read
+from Rattle.core_reading.specs.Reading use check_deferred, check_deferred_list, excluded_one, is_disk_arg, lacks_one, partners, read
 from Rattle.core_reading.specs.Walk use Word, add_use, and_then, start
 from Rattle.core_reading.specs.Words use
     dashes, dir_allowed, find_node, finish, one_word, option_word, step, subcommand, verb_name, walk_stage, walk_words
@@ -53,10 +53,26 @@ unit_narrows old new names deny v is =
     go false test _ = test
     go true test allowed = absurd (cc only (any_grows old.deny.now new.deny.now (text.key (without_service v)) deny test, allowed))
 
-mod _ (old new : Units) (narrow : (v : List ℕ) → is_unit v new ≡ true → is_unit v old ≡ true) where
+disk_narrows : (old new : Units) → ((x : List ℕ) → In x new.disks.now → In x old.disks.now)
+    → (v : List ℕ) → listed v new.disks.now ≡ true → listed v old.disks.now ≡ true
+disk_narrows old new disks v is = in_listed v old.disks.now (disks v (listed_sound v new.disks.now is))
+
+mod _ (old new : Units) (narrow : (v : List ℕ) → is_unit v new ≡ true → is_unit v old ≡ true)
+    (narrow_disk : (v : List ℕ) → listed v new.disks.now ≡ true → listed v old.disks.now ≡ true) where
+  fits_kind_still : (v : List ℕ) (arg : Arg) (stdin : Bool) → fits_kind v arg stdin new ≡ true → fits_kind v arg stdin old ≡ true
+  unfolding fits_kind
+  fits_kind_still v arg stdin fitting = grind_qf (narrow v, narrow_disk v)
+
   fits_still : (v : List ℕ) (arg : Arg) (stdin : Bool) → fits v arg stdin new ≡ true → fits v arg stdin old ≡ true
   unfolding fits
-  fits_still v arg stdin fitting = grind_qf (narrow v)
+  fits_still v arg stdin fitting = go (suffix_of v arg.key_sep arg.key_max) refl
+    where
+      go : (s : Option (RefValue (List ℕ))) → suffix_of v arg.key_sep arg.key_max ≡ s → fits v arg stdin old ≡ true
+      go None is = absurd (grind_qf only (fitting, is))
+      go (Some s) is =
+          let fk : fits_kind s.now arg stdin new ≡ true = grind_qf only (fitting, is) in
+          let fk' = fits_kind_still s.now arg stdin fk in
+          grind_qf only (is, fk')
 
   take_still : (walk : Walk) (i : ℕ) (o : RefValue Opt) (at start : ℕ) (v : Word) (after : Walk)
       → take_value walk new i o at start v ≡ Ok after → take_value walk old i o at start v ≡ Ok after
@@ -192,12 +208,12 @@ mod _ (old new : Units) (narrow : (v : List ℕ) → is_unit v new ≡ true → 
       by_fit _ no_role slot found false fitting = absurd (grind_qf only (e, no_role, found, fitting))
       by_fit later no_role slot found true fitting =
           let still = fits_still v.value.now slot.now (has leaf.flags STDIN) fitting in
-          let more = later (before ++ [ argument v slot.now.kind slot.now.flags ]) (x + 1) (grind_qf only (e, no_role, found, fitting)) in
+          let more = later (before ++ [ argument v slot.now.kind slot.now.flags true slot.now.key_sep ]) (x + 1) (grind_qf only (e, no_role, found, fitting)) in
           grind_qf only (no_role, found, still, more)
       go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
           → settle leaf old before x (v ∷ rest) ≡ Ok after
       go later (Some role) has_role _ _ =
-          let more = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role)) in grind_qf only (has_role, more)
+          let more = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, has_role)) in grind_qf only (has_role, more)
       go _ None no_role None found = absurd (grind_qf only (e, no_role, found))
       go later None no_role (Some slot) found = by_fit later no_role slot found _ refl
 
@@ -208,26 +224,39 @@ mod _ (old new : Units) (narrow : (v : List ℕ) → is_unit v new ≡ true → 
       let settled' = operands_settle walk new arguments e in
       grind_qf only (e, settled, settled')
 
-  pub read_still : (table : Table) (stage : List (List ℕ)) (reading : Reading)
-      → read table stage new ≡ Ok reading → read table stage old ≡ Ok reading
-  unfolding read partners
-  read_still table stage reading e =
-      let parts = read_parts table stage new reading e in
+  check_deferred_sub : (r : Reading) (d_old d_new : List ℕ) → ((w : ℕ) → In w d_old → In w d_new)
+      → check_deferred_list r d_new ≡ Ok r → check_deferred_list r d_old ≡ Ok r
+  check_deferred_sub _ [] _ _ _ = refl
+  check_deferred_sub r (w ∷ rest) d_new sub ok =
+      let here : is_disk_arg w r.arguments ≡ true = check_deferred_bound r d_new ok w (sub w (inl refl)) in
+      let later = check_deferred_sub r rest d_new (λ x h. sub x (inr h)) ok in
+      grind_qf only (here, later)
+
+  pub read_still : (table : Table) (stage : List (List ℕ)) (d_old d_new : List ℕ) → ((w : ℕ) → In w d_old → In w d_new)
+      → (reading : Reading) → read table stage new d_new ≡ Ok reading → read table stage old d_old ≡ Ok reading
+  unfolding read partners check_deferred
+  read_still table stage d_old d_new sub reading e =
+      let parts = read_parts table stage new d_new reading e in
       let walked = stage_still table stage parts.walk parts.walked in
       let settled = operands_still parts.walk parts.arguments parts.settled in
+      let def_old = check_deferred_sub _ d_old d_new sub parts.deferred_ok in
       let is = parts.is in
-      grind_qf only (walked, settled, parts.partnered, is)
+      grind_qf only (walked, settled, def_old, parts.partnered, parts.unexcluded, is)
 
-  pub read_stage_still : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
-      → read_stage table stage pos new ≡ Ok reading → read_stage table stage pos old ≡ Ok reading
+  pub read_stage_still : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (d_old d_new : List ℕ)
+      → ((w : ℕ) → In w d_old → In w d_new) → (reading : Reading)
+      → read_stage table stage pos new d_new ≡ Ok reading → read_stage table stage pos old d_old ≡ Ok reading
   unfolding read_stage
-  read_stage_still table stage pos reading e = go (read table stage new) refl
+  read_stage_still table stage pos d_old d_new sub reading e = go (read table stage new d_new) refl
     where
-      go : (result : Result Reading Stop) → read table stage new ≡ result → read_stage table stage pos old ≡ Ok reading
+      go : (result : Result Reading Stop) → read table stage new d_new ≡ result → read_stage table stage pos old d_old ≡ Ok reading
       go (Err _) is = absurd (grind_qf only (e, is))
-      go (Ok other) is = let more = read_still table stage other is in grind_qf only (e, is, more)
+      go (Ok other) is = let more = read_still table stage d_old d_new sub other is in grind_qf only (e, is, more)
 
-pub reading_narrows : (old new : Units) → ((x : List ℕ) → In x new.names.now → In x old.names.now) → Within old.deny.now new.deny.now
-    → (table : Table) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
-    → read_stage table stage pos new ≡ Ok reading → read_stage table stage pos old ≡ Ok reading
-reading_narrows old new names deny = read_stage_still old new (unit_narrows old new names deny)
+pub reading_narrows : (old new : Units) → ((x : List ℕ) → In x new.names.now → In x old.names.now)
+    → Within old.deny.now new.deny.now → ((x : List ℕ) → In x new.disks.now → In x old.disks.now)
+    → (table : Table) (stage : List (List ℕ)) (pos : ℕ) (d_old d_new : List ℕ)
+    → ((w : ℕ) → In w d_old → In w d_new) → (reading : Reading)
+    → read_stage table stage pos new d_new ≡ Ok reading → read_stage table stage pos old d_old ≡ Ok reading
+reading_narrows old new names deny disks =
+    read_stage_still old new (unit_narrows old new names deny) (disk_narrows old new disks)

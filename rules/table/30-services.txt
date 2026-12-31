@@ -483,7 +483,7 @@ tool pg_isready
 
 tool pg_lsclusters
   source Debian trixie postgresql-common pg_lsclusters(1), manpages.debian.org
-  trial none: postgresql-common absent
+  trial 2026-12-27, Debian 13 postgresql-common 278+deb13u1 and PostgreSQL 17.12, strace -f: --no-header read fixture cluster config and data-directory metadata and reported the cluster down; missing NSS cache socket, no file writes
   row pg_lsclusters : leaf 0-0
     opt --no-header none
     pass pg_lsclusters --no-header
@@ -519,7 +519,7 @@ tool ffprobe
 
 tool dotnet
   source Microsoft Learn dotnet command, .NET 10, dotnet/core/tools/dotnet
-  trial none: dotnet absent
+  trial 2026-12-27, .NET SDK 10.0.405, strace -f: --list-runtimes enumerated the installed 10.0.16 runtimes; no file writes or socket calls
   row dotnet : leaf 0-0 needs-selector
     opt --list-runtimes none selector
     pass dotnet --list-runtimes
@@ -553,7 +553,7 @@ tool apt-get
 
 tool pip
   source pip stable CLI reference pip_cache, pip.pypa.io
-  trial none: absent from Debian trial image
+  trial 2026-12-27, pip 25.1.1 on Debian 13, strace -f: cache purge unlinked an invented wheel and HTTP cache body under PIP_CACHE_DIR; no socket calls
   row pip : group
     pass pip cache purge
     refuse pip
@@ -566,7 +566,7 @@ tool pip
 
 tool pip3
   source pip stable CLI reference pip_cache, pip.pypa.io
-  trial none: absent from Debian trial image
+  trial 2026-12-27, pip 25.1.1 on Debian 13, strace -f: pip3 cache purge unlinked an invented wheel and HTTP cache body in its own fixture cache; no socket calls
   row pip3 : group
     pass pip3 cache purge
     refuse pip3
@@ -579,7 +579,7 @@ tool pip3
 
 tool npm
   source npm CLI v10 npm-cache, docs.npmjs.com
-  trial none: absent from Debian trial image
+  trial 2026-12-27, npm 10.9.9 on Node.js 22.24.0, strace -f: cache clean --force removed the fixture tarball cache, wrote an npm debug log, checked the Node compile cache and queried interfaces through kernel netlink
   row npm : group
     pass npm cache clean --force
     refuse npm
@@ -593,7 +593,7 @@ tool npm
 
 tool occ
   source Nextcloud Server 32 Administration Manual, occ maintenance commands
-  trial none: absent from Debian trial image
+  trial 2026-12-27, Nextcloud 32.0.15, strace -f: maintenance:repair ran stty, opened the fixture SQLite database read/write, created and removed its WAL and SHM files, updated config.php and created a JavaScript cache directory
   row occ : group
     pass occ maintenance:repair
     refuse occ
@@ -603,20 +603,20 @@ tool occ
 
 tool wp
   source WP-CLI current command reference, developer.wordpress.org/cli/commands/cache/flush/
-  trial none: absent from Debian trial image
+  trial 2026-12-27, WP-CLI 3.0.1 and WordPress 6.9.4, strace -f: cache flush cleared a seeded object-cache entry; WordPress startup updated fixture options over the MariaDB Unix socket and attempted DNS for WP-Cron
   row wp : group
     pass wp cache flush
     refuse wp
   row wp cache : group
     pass wp cache flush
     refuse wp cache
-  row wp cache flush : leaf 0-0 effect=2
+  row wp cache flush : leaf 0-0 sends effect=2
     pass wp cache flush
     refuse wp cache flush demo
 
 tool rm
   source GNU coreutils 9.1 and 9.7 rm(1)
-  trial none: removes files, by the manual only
+  trial 2026-12-27, GNU coreutils 9.7 on Debian 13, strace -f: -f unlinked one fixture file and -rf unlinked fixture contents and their directory; a sibling file remained
   row rm : leaf 1-32 wordstyle effect=2
     slot path(write folder target)
     opt -f none

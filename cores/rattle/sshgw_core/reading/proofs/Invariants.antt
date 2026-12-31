@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use [], cond, length, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, eqb, ◌&&◌
 use Rattle.core_reading.specs as specs
-from Rattle.core_types.specs use FILLS_FIRST, has, same
+from Rattle.core_types.specs use DISK, FILLS_FIRST, has, same
 use Rattle.core_reading.crate.given as given
 
 abbrev pub options-find_option {𝓁} : given.options-find_option-given {𝓁, _}
@@ -68,3 +68,15 @@ operands-has_partner = record { loop-other = λ now. specs.any (λ other. eqb ot
 
 abbrev pub operands-lacks_partner {𝓁} : given.operands-lacks_partner-given {𝓁, _}
 operands-lacks_partner = record { loop-u = λ now. specs.any (specs.lacks_one now.uses.now) now.u-iterator ≡ specs.any (specs.lacks_one now.uses.now) now.uses.now }
+
+abbrev pub operands-is_disk_arg {𝓁} : given.operands-is_disk_arg-given {𝓁, _}
+operands-is_disk_arg = record { loop-a = λ now. specs.is_disk_arg now.w now.a-iterator ≡ specs.is_disk_arg now.w now.arguments.now }
+
+abbrev pub operands-check_deferred {𝓁} : given.operands-check_deferred-given {𝓁, _}
+operands-check_deferred = record { loop-w = λ now. specs.check_deferred_list now.reading now.w-iterator ≡ specs.check_deferred_list now.reading now.deferred.now }
+
+abbrev pub operands-has_excluded_partner {𝓁} : given.operands-has_excluded_partner-given {𝓁, _}
+operands-has_excluded_partner = record { loop-other = λ now. specs.any (λ other. eqb other.node now.u.now.node && same other.name.now now.u.now.excludes.now) now.other-iterator ≡ specs.any (λ other. eqb other.node now.u.now.node && same other.name.now now.u.now.excludes.now) now.uses.now }
+
+abbrev pub operands-has_excluded {𝓁} : given.operands-has_excluded-given {𝓁, _}
+operands-has_excluded = record { loop-u = λ now. specs.any (specs.excluded_one now.uses.now) now.u-iterator ≡ specs.any (specs.excluded_one now.uses.now) now.uses.now }

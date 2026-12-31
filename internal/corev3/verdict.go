@@ -1,6 +1,7 @@
 package corev3
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -33,6 +34,7 @@ type Ticket struct {
 type Check struct {
 	Path   string
 	Folder bool
+	Disk   bool // protocol 4: Path is a disk operand, not the file of a write
 }
 type Answer struct {
 	Decision, Class, Code, Detail byte
@@ -132,10 +134,14 @@ func (x *evaluation) stage(words []string, pos, count int) *reading {
 		}
 	}
 	for i := 1; i < len(words); i++ {
-		if code := x.net(words[i], x.q.Directory); code != 0 {
+		code, deferred := x.net(words[i], x.q.Directory, slices.Contains(x.q.Server.Disks, words[i]))
+		if code != 0 {
 			r.stop(Secret, code, i)
 			r.Decision = Deny
 			return &r
+		}
+		if deferred {
+			r.deferred = append(r.deferred, i)
 		}
 	}
 	r.read()
@@ -147,7 +153,8 @@ func (x *evaluation) stage(words []string, pos, count int) *reading {
 }
 
 // Explain evaluates a validated question without framing. Rows refer to q.Table.
-// Server and net refusals precede reading, so those stages have no row.
+// Server and net refusals precede reading, so those stages have no row. Only a
+// net refusal that was deferred for a listed disk (protocol 4) has one.
 func Explain(q Request) (Answer, []StageResult) {
 	x := evaluation{q: &q, paths: paths{Policy: q.Policy}}
 	if q.Op != Decide {

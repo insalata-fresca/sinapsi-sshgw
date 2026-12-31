@@ -124,7 +124,7 @@ func TestLoopbackHostKeys(t *testing.T) {
 				}
 				return
 			}
-			want := ExecResult{ExitCode: 7, Stdout: "plain stdout", Stderr: "plain stderr"}
+			want := ExecResult{Phase: Exited, ExitCode: 7, Stdout: "plain stdout", Stderr: "plain stderr"}
 			if err != nil || result != want {
 				t.Fatalf("exec = %+v, %v; want %+v", result, err, want)
 			}
@@ -162,7 +162,7 @@ func TestLoopbackCommandOutputCap(t *testing.T) {
 				opts.CommandMaxOutputBytes = capBytes
 				client := testClient(t, opts)
 				result, err := client.Execute(t.Context(), entry, "fixture", nil, "")
-				want := ExecResult{}
+				want := ExecResult{Phase: Exited}
 				captured := strings.Repeat("x", min(capBytes, size))
 				truncated := size > capBytes
 				if stream == "stdout" {
@@ -172,7 +172,7 @@ func TestLoopbackCommandOutputCap(t *testing.T) {
 				}
 				var wantErr error
 				if truncated {
-					want.ExitCode = -1
+					want.Phase, want.ExitCode = OutcomeUnknown, -1
 					want.StdoutTruncated, want.StderrTruncated = true, true
 					wantErr = ErrOutputLimitExceeded
 				}
@@ -209,8 +209,12 @@ func TestLoopbackInterruptedCommand(t *testing.T) {
 			client := testClient(t, config.Defaults())
 			timeout := 300
 			result, err := client.Execute(ctx, entry, "fixture", &timeout, "")
-			if result != (ExecResult{}) {
-				t.Fatalf("failed exec returned partial result %+v", result)
+			want := ExecResult{Phase: OutcomeUnknown, ExitCode: -1, StdoutTruncated: true, StderrTruncated: true}
+			if name == "disconnect" {
+				want.Stdout = "partial"
+			}
+			if result != want {
+				t.Fatalf("exec = %+v; want %+v", result, want)
 			}
 			switch name {
 			case "timeout":
@@ -411,11 +415,12 @@ func TestLoopbackOutputLimitInterruptsBothStreams(t *testing.T) {
 func TestLoopbackSignalExit(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
-		status   int
+		status   int64
 		wantCode int
 	}{
 		{"signal_only", -1, -1},
 		{"signal_and_explicit_status", 143, 143},
+		{"signal_and_signed_minus_one", 1<<32 - 1, -1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			entry := loopbackServer(t, func(_ *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request) {
@@ -429,7 +434,7 @@ func TestLoopbackSignalExit(t *testing.T) {
 				}
 			})
 			result, err := testClient(t, config.Defaults()).Execute(t.Context(), entry, "fixture", nil, "")
-			want := ExecResult{ExitCode: tt.wantCode, ExitSignal: "TERM", Stdout: "before signal"}
+			want := ExecResult{Phase: Exited, ExitCode: tt.wantCode, ExitSignal: "TERM", SignalOnly: tt.status < 0, Stdout: "before signal"}
 			if err != nil || result != want {
 				t.Fatalf("exec = %+v, %v; want %+v", result, err, want)
 			}
@@ -446,16 +451,20 @@ func TestLoopbackDropAfterExitMessage(t *testing.T) {
 				}
 				_, _ = io.WriteString(ch, "first half")
 				if message == "exit_status" {
-					sendExit(ch, 0)
+					sendExit(ch, 9)
 				} else {
 					sendSignal(ch, "TERM")
 				}
 				// Drop TCP without sending SSH channel close.
 				_ = conn.Close()
 			})
+			want := ExecResult{Phase: Exited, ExitCode: 9, Stdout: "first half", StdoutTruncated: true, StderrTruncated: true}
+			if message == "exit_signal" {
+				want.ExitCode, want.ExitSignal, want.SignalOnly = -1, "TERM", true
+			}
 			result, err := testClient(t, config.Defaults()).Execute(t.Context(), entry, "fixture", nil, "")
-			if err == nil || !strings.Contains(err.Error(), "SSH connection lost after command exit") || result != (ExecResult{}) {
-				t.Fatalf("exec = %+v, %v; want zero result and connection-lost error", result, err)
+			if err == nil || !strings.Contains(err.Error(), "SSH connection lost after command exit") || result != want {
+				t.Fatalf("exec = %+v, %v; want %+v and connection-lost error", result, err, want)
 			}
 		})
 	}
@@ -487,10 +496,11 @@ func TestLoopbackCommandCompletionKeepalive(t *testing.T) {
 			timeout := 600
 			result, err := testClient(t, config.Defaults()).Execute(t.Context(), entry, "fixture", &timeout, "")
 			if tt.stall {
-				if !errors.Is(err, context.DeadlineExceeded) || result != (ExecResult{}) {
-					t.Fatalf("exec = %+v, %v; want zero result and operation deadline", result, err)
+				if !errors.Is(err, context.DeadlineExceeded) ||
+					result != (ExecResult{Phase: Exited, Stdout: "complete", StdoutTruncated: true, StderrTruncated: true}) {
+					t.Fatalf("exec = %+v, %v; want the received exit and operation deadline", result, err)
 				}
-			} else if err != nil || result != (ExecResult{Stdout: "complete"}) {
+			} else if err != nil || result != (ExecResult{Phase: Exited, Stdout: "complete"}) {
 				t.Fatalf("exec = %+v, %v; want completed command", result, err)
 			}
 			select {
@@ -521,7 +531,7 @@ func TestLoopbackSignedExitStatus(t *testing.T) {
 				}
 			})
 			result, err := testClient(t, config.Defaults()).Execute(t.Context(), entry, "fixture", nil, "")
-			if err != nil || result != (ExecResult{ExitCode: tt.want}) {
+			if err != nil || result != (ExecResult{Phase: Exited, ExitCode: tt.want}) {
 				t.Fatalf("exec = %+v, %v; want signed exit code %d", result, err, tt.want)
 			}
 		})
@@ -533,13 +543,10 @@ func TestWithSSHResultOnError(t *testing.T) {
 		t.Run(operationErr.Error(), func(t *testing.T) {
 			entry := loopbackServer(t, func(_ *ssh.ServerConn, _ ssh.Channel, _ <-chan *ssh.Request) {})
 			client := testClient(t, config.Defaults())
-			result, err := withSSH(t.Context(), client, entry, 1_000, func(_ *ssh.Client) (string, error) {
+			result, err := withSSH(t.Context(), client, entry, 1_000, func(*connection) (string, error) {
 				return "partial output", operationErr
 			})
-			want := ""
-			if errors.Is(operationErr, ErrOutputLimitExceeded) {
-				want = "partial output"
-			}
+			const want = "partial output"
 			if !errors.Is(err, operationErr) || result != want {
 				t.Fatalf("withSSH = %q, %v; want %q and %v", result, err, want, operationErr)
 			}

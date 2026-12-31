@@ -85,6 +85,12 @@ func pattern(parts []Part, s string) bool {
 	return cur[len(s)]
 }
 func (x *evaluation) fits(v string, a Arg, n *Node) bool {
+	if a.KeySep != 0 {
+		var ok bool
+		if v, ok = a.suffix(v); !ok {
+			return false
+		}
+	}
 	switch a.Kind {
 	case Path:
 		return v != "" && (v != "-" || n.Flags&Stdin != 0)
@@ -128,6 +134,10 @@ func (x *evaluation) fits(v string, a Arg, n *Node) bool {
 			}
 		}
 		return !x.any(x.UnitDeny, u)
+	case Disk:
+		return slices.Contains(x.q.Server.Disks, v)
+	case Range:
+		return a.span(v)
 	}
 	return false
 }

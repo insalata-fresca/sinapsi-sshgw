@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,7 +56,66 @@ func uploadFixture(t *testing.T, cloud *httptest.Server) (*Tools, http.Handler, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveUploads(t, tools, &uploadAudit{})
 	return tools, data, f
+}
+
+// uploadAudits finds the worker of a fixture by its tools.
+var uploadAudits sync.Map
+
+func auditOf(tools *Tools) *uploadAudit {
+	a, _ := uploadAudits.Load(tools)
+	return a.(*uploadAudit)
+}
+
+// uploadAudit is the audit worker of an upload fixture.
+type uploadAudit struct {
+	noAck, noCompletion atomic.Bool
+	configured          chan uploadEvent // the events that end each upload
+	onIntent            func()           // runs before the intent is acknowledged
+	mu                  sync.Mutex
+	records             []object
+}
+
+func (a *uploadAudit) seen() []object {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.records)
+}
+
+// serveUploads gives the tools a new publisher that a answers for.
+func serveUploads(t *testing.T, tools *Tools, a *uploadAudit) {
+	t.Helper()
+	a.configured = make(chan uploadEvent, queueCapacity)
+	p := &Publisher{queue: make(chan brokerEvent, queueCapacity)}
+	if old := tools.uploads.publisher; old != nil {
+		old.StopAccepting()
+	}
+	tools.uploads.publisher = p
+	uploadAudits.Store(tools, a)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range p.queue {
+			if x, ok := e.(uploadEvent); ok {
+				a.configured <- x
+				continue
+			}
+			a.mu.Lock()
+			a.records = append(a.records, e.envelope("", ""))
+			a.mu.Unlock()
+			switch x := e.(type) {
+			case writeIntent:
+				if a.onIntent != nil {
+					a.onIntent()
+				}
+				x.ready <- !a.noAck.Load()
+			case writeCompletion:
+				x.ready <- !a.noCompletion.Load()
+			}
+		}
+	}()
+	t.Cleanup(func() { p.StopAccepting(); <-done; uploadAudits.Delete(tools) })
 }
 
 func uploadArgs(overrides object) string {
@@ -88,9 +148,22 @@ func put(h http.Handler, token, endpoint, body string) int {
 	return w.Code
 }
 
+func putJSON(t *testing.T, h http.Handler, token, body string) (int, object) {
+	t.Helper()
+	r := httptest.NewRequest("PUT", "/upload", io.NopCloser(strings.NewReader(body)))
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var out object
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return w.Code, out
+}
+
 func TestUploadAuthorization(t *testing.T) {
 	tools, _, f := uploadFixture(t, nil)
-	schema := catalog(false, false)[0]["inputSchema"].(object)
+	schema := catalog(false, false, false)[0]["inputSchema"].(object)
 	props := schema["properties"].(object)
 	if schema["additionalProperties"] != false || len(props) != 6 || props["localPath"] != nil || props["sha256"] == nil || props["size"] == nil {
 		t.Fatal("unexpected upload schema")
@@ -138,7 +211,7 @@ func TestUploadTicket(t *testing.T) {
 		if put(h, token, endpoint, sample) != 400 || put(h, token, "/upload", sample) != 401 {
 			t.Fatal(endpoint)
 		}
-		<-tools.uploads.publisher.queue
+		<-auditOf(tools).configured
 	}
 	token := issue(t, tools, nil)
 	var wg sync.WaitGroup
@@ -160,9 +233,10 @@ func TestUploadTicket(t *testing.T) {
 	if wins.Load() != 1 || len(f.calls) != 1 || f.path != dest || f.server != "fixture" {
 		t.Fatal("ticket binding or replay failure")
 	}
-	event := <-tools.uploads.publisher.queue
-	payload, _ := json.Marshal(event.envelope("fixture", "test."))
-	if event.subject() != "sinapsi.config.999.file.upload" || strings.Contains(string(payload), token) || strings.Contains(string(payload), sample) || strings.Contains(string(payload), dest) {
+	event := <-auditOf(tools).configured
+	subject := tools.uploads.publisher.subject(event.subjectSuffix())
+	payload, _ := json.Marshal(event.envelope("fixture", "test."+subject))
+	if subject != "sinapsi.config.999.file.upload" || strings.Contains(string(payload), token) || strings.Contains(string(payload), sample) || strings.Contains(string(payload), dest) {
 		t.Fatal("config audit failure")
 	}
 	for _, body := range []string{sample[1:], sample + "!", strings.Repeat("x", len(sample))} {
@@ -170,7 +244,8 @@ func TestUploadTicket(t *testing.T) {
 		if put(h, token, "/upload", body) != 400 || put(h, token, "/upload", sample) != 401 {
 			t.Fatal("bad stream or replay accepted")
 		}
-		if (<-tools.uploads.publisher.queue).subject() != subjectBase+"deny.upload" {
+		event := <-auditOf(tools).configured
+		if tools.uploads.publisher.subject(event.subjectSuffix()) != "sinapsi.security.authz.q2.deny.upload" {
 			t.Fatal("missing failure audit")
 		}
 	}

@@ -36,10 +36,15 @@ cd "$rattle"
 ${BAZEL:-bazel} ${BAZEL_ROOT:+--output_user_root="$BAZEL_ROOT"} build --jobs="${JOBS:-8}" //sshgw_core/...
 bin=bazel-bin/sshgw_core/program
 
-# The toolchain writes a list of axioms only for a program that has some.
-if [ -e "$bin/core_program.verdict.axioms" ]; then
+# The toolchain writes a list of axioms only for a target that has some.
+[ -d bazel-bin/sshgw_core ] || { echo "bazel-bin/sshgw_core is missing" >&2; exit 5; }
+axioms=$(find bazel-bin/sshgw_core -name '*.verdict.axioms')
+if [ -n "$axioms" ]; then
   echo "the verdict rests on axioms:" >&2
-  cat "$bin/core_program.verdict.axioms" >&2
+  printf '%s\n' "$axioms" | sort | while IFS= read -r f; do
+    echo "--- $f ---" >&2
+    cat "$f" >&2
+  done
   exit 5
 fi
 : > "$out/verdict.axioms"

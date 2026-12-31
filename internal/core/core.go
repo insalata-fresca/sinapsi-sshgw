@@ -1,4 +1,4 @@
-// Package core drives a complete protocol 3 decision engine.
+// Package core drives a complete protocol 4 decision engine.
 package core
 
 import (
@@ -19,7 +19,7 @@ func (GoCore) Exchange(ctx context.Context, b []byte) ([]byte, error) {
 	if expired(ctx) {
 		return nil, ErrTimeout
 	}
-	return p.Core(b), nil
+	return p.Core4(b), nil
 }
 
 var (

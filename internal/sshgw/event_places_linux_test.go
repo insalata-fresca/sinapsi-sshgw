@@ -24,7 +24,7 @@ func TestEventPlaces(t *testing.T) {
 				f := &fakeTransport{}
 				tools := writeTools(t, f, publisher)
 				tools.emit = publisher.Emit
-				tools.decider = fixtureDecider(t, mode, compare, 1000)
+				tools.decider = fixtureDecider(t, mode, compare, noHurry)
 				cmd := "demo --password " + canary
 				count := 1
 				if mode == "normal" {

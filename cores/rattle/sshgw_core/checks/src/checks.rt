@@ -1,5 +1,6 @@
 //! The four checks, in their order.
 
+use core_kinds::cut_byte;
 use core_types::bytes::{has, same};
 use core_types::{
     Argument, FOLLOWS, Link, NEEDS_SELECTOR, NODE_RECURSES, NODE_SENDS, PIPE_STDIN, RECURSES, Reading, SELECTOR,
@@ -14,6 +15,7 @@ const SELECTOR_MISSING: u8 = 0x12;
 const SENDS_AFTER_PIPE: u8 = 0x13;
 const FOLLOWS_LINKS: u8 = 0x14;
 const NO_TARGET: u8 = 0x15;
+const VALUES_DIFFER: u8 = 0x17;
 
 /// The effect that is never allowed
 const NEVER: u8 = 3;
@@ -154,6 +156,36 @@ fn walk_problem(pos: usize, reading: &Reading<'_>) -> Option<Stop>
     if target { None } else { Some(forbidden(NO_TARGET, NO_WORD)) }
 }
 
+fn key_of<'a>(sep: u8, v: &'a [u8]) -> &'a [u8]
+    ensures { result.now ≡ specs.key_of sep v.now }
+{
+    match cut_byte(sep, v) {
+        Some((key, _)) => key,
+        None => v,
+    }
+}
+
+/// All keyed arguments of the stage must carry the same key (section 7.6, Kind A).
+fn keys_problem(arguments: &[Argument<'_>]) -> Option<Stop>
+    ensures { result ≡ specs.keys_problem None arguments.now }
+{
+    let mut first: Option<&[u8]> = None;
+    for a in arguments {
+        if a.key_sep != 0 {
+            let key = key_of(a.key_sep, a.value);
+            match first {
+                None => first = Some(key),
+                Some(k) => {
+                    if !same(k, key) {
+                        return Some(forbidden(VALUES_DIFFER, a.word));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The first check that fails
 fn problem(pos: usize, reading: &Reading<'_>) -> Option<Stop>
     ensures { result ≡ specs.problem pos reading.now }
@@ -167,7 +199,10 @@ fn problem(pos: usize, reading: &Reading<'_>) -> Option<Stop>
     if pos > 0 && sends(reading) {
         return Some(forbidden(SENDS_AFTER_PIPE, NO_WORD));
     }
-    walk_problem(pos, reading)
+    if let Some(stop) = walk_problem(pos, reading) {
+        return Some(stop);
+    }
+    keys_problem(&reading.arguments)
 }
 
 /// Section 7 for a stage whose index in its part is `pos`: its reading if it is understood, or what stops it.
@@ -176,18 +211,19 @@ pub fn read_stage<'a>(
     stage: &'a [Vec<u8>],
     pos: usize,
     units: Units<'_>,
+    deferred: &[usize],
 ) -> Result<Reading<'a>, Stop>
-    ensures value { result ≡ specs.read_stage table.now stage.now pos units }
-    ensures promises { specs.Promised table.now stage.now pos units result }
-    ensures smaller { specs.SameIfSmaller table.now stage.now pos units result }
+    ensures value { result ≡ specs.read_stage table.now stage.now pos units deferred.now }
+    ensures promises { specs.Promised table.now stage.now pos units deferred.now result }
+    ensures smaller { specs.SameIfSmaller table.now stage.now pos units deferred.now result }
 {
-    let result = match core_reading::read(table, stage, units) {
+    let result = match core_reading::read(table, stage, units, deferred) {
         Err(stop) => Err(stop),
         Ok(reading) => match problem(pos, &reading) {
             Some(stop) => Err(stop),
             None => Ok(reading),
         },
     };
-    prove! { result ≡ specs.read_stage table.now stage.now pos units };
+    prove! { result ≡ specs.read_stage table.now stage.now pos units deferred.now };
     result
 }

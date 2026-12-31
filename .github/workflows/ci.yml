@@ -2,20 +2,90 @@ name: Go CI
 
 on:
   push:
+    branches: ['**'] # a tag starts only the release workflow
   pull_request:
 
 permissions:
   contents: read
 
+env:
+  GO_VERSION: '1.25.14' # the version of the pinned Containerfile
+
 jobs:
-  verify:
-    runs-on: ubuntu-latest
+  # Runs on each released platform. A cross-build alone proves no support.
+  platform:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux/amd64, runner: ubuntu-latest }
+          - { target: linux/arm64, runner: ubuntu-24.04-arm }
+          # GitHub retired macos-14 on 2026-11-02. This is its successor on Apple silicon.
+          - { target: darwin/arm64, runner: macos-15 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.25.14'
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Confirm the native platform
+        run: test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = '${{ matrix.target }}'
+      # Some tests run the commands of a Linux target on this machine. They need
+      # GNU tools and a temporary directory that the gateway's rules let them write to.
+      # With CI set they fail instead of being skipped.
+      - name: Let macOS play a Linux target in the loopback tests
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          sudo install -d -o "$(id -un)" /opt/sshgw-tests
+          echo TMPDIR=/opt/sshgw-tests >> "$GITHUB_ENV"
+      - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
       - run: go test -tags stage1oracle ./...
-      - run: go build ./...
+      - name: Run init, doctor, check and MCP with static executables
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir bin
+          go build -trimpath -o bin/ ./cmd/sinapsi-sshgw ./cmd/sshgw-approver
+          python3 scripts/smoke_release.py bin/sinapsi-sshgw bin/sshgw-approver
+      - name: Approve, claim and restart with the Approver
+        run: sh scripts/smoke-approver.sh
+
+  image:
+    name: image ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag sinapsi-sshgw:ci --file Containerfile .
+      - run: scripts/smoke-image.sh sinapsi-sshgw:ci '${{ matrix.arch }}'
+
+  package:
+    name: release archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build all targets offline in the pinned image
+        run: VERSION=ci sh scripts/build-release.sh
+      - name: Run the Linux amd64 archives
+        run: >-
+          python3 scripts/smoke_release.py
+          dist/sinapsi-sshgw-ci-linux-amd64.tar.gz dist/sshgw-approver-ci-linux-amd64.tar.gz

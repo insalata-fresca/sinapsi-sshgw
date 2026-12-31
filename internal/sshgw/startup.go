@@ -33,6 +33,9 @@ func serverTarget(e registry.ServerEntry, r rules.Snapshot) target {
 		p.Deny = slices.Concat(p.Deny, cfg.Deny)
 	}
 	s := v.Server{Only: true, Words: slices.Concat(e.SiteDeniedWords, e.WriteDenyTokens), Roots: e.WriteRoots, Units: e.WriteUnits, Uploads: e.UploadPaths}
+	if len(e.Disks) > 0 {
+		s.Disks = e.Disks
+	}
 	if e.Writable {
 		for _, w := range e.WriteAllow {
 			s.Writes = append(s.Writes, strings.Split(w, " "))
@@ -46,7 +49,7 @@ func serverTarget(e registry.ServerEntry, r rules.Snapshot) target {
 }
 
 func (s target) question(op byte, id [32]byte) v.Request {
-	return v.Request{Op: op, Policy: s.policy, Server: s.server, TableID: id, Context: s.entry.Name + ":" + s.revision}
+	return v.Request{Op: op, Policy: s.policy, Server: s.server, TableID: id, Context: serverContext(s.entry.Name, s.revision)}
 }
 
 // Isolate bad fields with the same protocol encoder, only on an error.
@@ -64,6 +67,7 @@ func diagnose(q v.Request, cause error) error {
 	test("writeRoots", v.Policy{}, v.Server{Roots: s.Roots}, "Use up to 256 clean absolute folders below /, each at most 256 bytes.")
 	test("writeAllow", v.Policy{}, v.Server{Only: true, Writes: s.Writes}, "Use up to 256 paths of 1 to 4 words separated by single spaces.")
 	test("writeRuns", v.Policy{}, v.Server{Runs: s.Runs}, "Use up to 64 entries with effect 1 or 2, 32 options and 32 argument patterns.")
+	test("disks", v.Policy{}, v.Server{Disks: s.Disks}, "Use up to 256 exact whole-disk aliases under /dev/disk/by-id/, at most 256 bytes each.")
 	test("uploadPaths", v.Policy{}, v.Server{Uploads: s.Uploads}, "Use up to 256 nonempty patterns of at most 256 bytes.")
 	if len(problems) == 0 {
 		return fmt.Errorf("readFilePolicy and server lists: %w. Check the core and combined frame size", cause)

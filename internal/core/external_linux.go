@@ -57,10 +57,10 @@ func (e *external) handshake(parent context.Context, image *os.File) (*process, 
 		return nil, err
 	}
 	e.running(1)
-	request, _ := p.EncodeRequest(p.Request{Op: p.Hello, Protocol: 3})
+	request, _ := p.EncodeRequest4(p.Request{Op: p.Hello, Protocol: 4})
 	b, kind := c.frame(ctx, request, false)
-	h, err := p.DecodeResponse(p.Hello, b)
-	want, _ := p.EncodeResponse(p.Hello, e.hello)
+	h, err := p.DecodeResponse4(p.Hello, b)
+	want, _ := p.EncodeResponse4(p.Hello, e.hello)
 	switch {
 	case expired(ctx):
 		kind = timeoutKind(ctx)
@@ -81,7 +81,7 @@ func (e *external) handshake(parent context.Context, image *os.File) (*process, 
 		return nil, parent.Err()
 	}
 	e.failure(p.Hello, kind)
-	return nil, errors.New("SSHGW_CORE_PATH: need protocol 3 with operations 0x20 to 0x24: " + kind)
+	return nil, errors.New("SSHGW_CORE_PATH: need protocol 4 with operations 0x30 to 0x34: " + kind)
 }
 
 func (e *external) running(delta int) {
@@ -194,11 +194,11 @@ func (e *external) batch(ctx context.Context, image *os.File, standby *process, 
 			return true
 		case j := <-incoming:
 			if expired(j.queue) {
-				j.result <- e.queueRefusal(j.ctx, j.body[0])
+				j.result <- e.queueRefusal(j.ctx, p.Operation4(j.body[0]))
 				continue
 			}
 			if j.down != e.down {
-				e.failure(j.body[0], "unavailable")
+				e.failure(p.Operation4(j.body[0]), "unavailable")
 				j.result <- ErrRefused
 				continue
 			}
@@ -227,7 +227,7 @@ func (e *external) decide(parent context.Context, image *os.File, c *process, j 
 	defer cancel()
 	stop := context.AfterFunc(parent, cancel)
 	defer stop()
-	op := j.body[0]
+	op := p.Operation4(j.body[0])
 	if c == nil {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()

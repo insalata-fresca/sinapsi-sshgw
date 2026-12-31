@@ -10,16 +10,16 @@ from Rattle.core_checks.specs.Checks use problem, read_stage
 from Rattle.core_checks.specs.Lemmas.Grammar use found_node, found_option, ok_apart
 from Rattle.core_checks.specs.Lemmas.Kept use operands_settle, read_parts
 from Rattle.core_checks.specs.Lemmas.Lists use any_none
-from Rattle.core_checks.specs.Lemmas.Refusals use read_refuses
+from Rattle.core_checks.specs.Lemmas.Refusals use operands_refuse, partners_refuse, stage_refuses
 from Rattle.core_checks.specs.Promises use IsKnown, SameIfSmaller
 from Rattle.core_kinds.specs.Hostname use hostname
-from Rattle.core_kinds.specs.Kinds use cut_scheme, fits, host_after, is_host, is_url, lower
+from Rattle.core_kinds.specs.Kinds use cut_scheme, fits, fits_kind, host_after, is_host, is_url, lower, suffix_of
 from Rattle.core_kinds.specs.Lemmas.Larger use pattern_more
 from Rattle.core_kinds.specs.Sets use fits_pattern
 from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operand_at, operands, settle, slot_at
 from Rattle.core_reading.specs.Options use
     cluster, equals_sign, find_option, is_repeated, long_option, no_attached, separate_value, take_value
-from Rattle.core_reading.specs.Reading use lacks_one, partners, read
+from Rattle.core_reading.specs.Reading use check_deferred, excluded_one, lacks_one, partners, read
 from Rattle.core_reading.specs.Walk use Word, add_use, and_then, link, one, start
 from Rattle.core_reading.specs.Words use
     dashes, dir_allowed, find_node, finish, in_dir, is_option, one_word, operand, option_word, step, subcommand, too_late,
@@ -72,12 +72,27 @@ host_more v small large is fitting = elim (or_cases (hostname v) (any (host_afte
   | inr later ↦ or_right _ _ (any_more (host_after v) small large is later)
   ]
 
+fits_kind_more : (v : List ℕ) (small large : Arg) (stdin : Bool) (units : Units)
+    → SmallerArg small large → fits_kind v small stdin units ≡ true → fits_kind v large stdin units ≡ true
+unfolding fits_kind
+fits_kind_more v small large stdin units is fitting =
+    grind_qf (is.kind, is.range_sep, is.step, listed_more v small.words large.words is.words,
+      host_more v small.words large.words is.words, url_more v small.words large.words is.words,
+      pattern_more small.parts large.parts v is.parts)
+
 fits_more : (v : List ℕ) (small large : Arg) (stdin : Bool) (units : Units)
     → SmallerArg small large → fits v small stdin units ≡ true → fits v large stdin units ≡ true
 unfolding fits
-fits_more v small large stdin units is fitting =
-    grind_qf (is.kind, listed_more v small.words large.words is.words, host_more v small.words large.words is.words,
-      url_more v small.words large.words is.words, pattern_more small.parts large.parts v is.parts)
+fits_more v small large stdin units is fitting = go (suffix_of v small.key_sep small.key_max) refl
+  where
+    same_suf : suffix_of v large.key_sep large.key_max ≡ suffix_of v small.key_sep small.key_max
+    same_suf = λ j. suffix_of v (is.key_sep j) (is.key_max j)
+
+    go : (suf : Option (RefValue (List ℕ))) → suffix_of v small.key_sep small.key_max ≡ suf → fits v large stdin units ≡ true
+    go None suf = absurd (grind_qf only (fitting, suf))
+    go (Some s) suf =
+        let fk : fits_kind s.now large stdin units ≡ true = fits_kind_more s.now small large stdin units is (grind_qf only (fitting, suf)) in
+        grind_qf only (same_suf, suf, fk)
 
 name_there : (name : List ℕ) (options : List Opt) (o : RefValue Opt)
     → find_option name options ≡ Some o → has_name name options ≡ true
@@ -213,6 +228,7 @@ use_same walk node' i o o' value is = λ j. record (onto node' walk) {
         flags = is.flags j;
         needs = record { now = is.needs j };
         plain = record { now = is.plain j };
+        excludes = record { now = is.excludes j };
         value = value;
       },
     ];
@@ -229,23 +245,28 @@ take_carries : (units : Units) (walk after : Walk) (node' : RefValue Node) (i : 
     → (take_value (onto node' walk) units i o' at start v ≡ Ok (onto node' after)) × (after.node ≡ walk.node)
 unfolding take_value
 take_carries units walk after node' i o o' at start v larger is e =
-    go (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl
+    go (not (not (eqb start 0) && eqb o.now.arg.kind 9)) (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl refl
   where
     role : Arg → Option Role
-    role arg = Some (record { kind = arg.kind; flags = arg.flags })
+    role arg = Some (record { kind = arg.kind; flags = arg.flags; key_sep = arg.key_sep })
 
-    go : (test : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ test
+    go : (ok_start test : Bool) → not (not (eqb start 0) && eqb o.now.arg.kind 9) ≡ ok_start
+        → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ test
         → (take_value (onto node' walk) units i o' at start v ≡ Ok (onto node' after)) × (after.node ≡ walk.node)
-    go false test = absurd (grind_qf only (e, test))
-    go true test =
+    go false _ a _ = absurd (grind_qf only (e, a))
+    go true false a b = absurd (grind_qf only (e, a, b))
+    go true true a b =
+        let ok_start' : not (not (eqb start 0) && eqb o'.now.arg.kind 9) ≡ true =
+          ap (λ k. not (not (eqb start 0) && eqb k 9)) is.arg.kind ∙ a in
         let fitting : fits v.now o'.now.arg (has node'.now.flags STDIN) units ≡ true =
           ap (λ flags. fits v.now o'.now.arg (has flags STDIN) units) larger.is.flags
-          ∙ fits_more v.now o.now.arg o'.now.arg _ units is.arg test in
+          ∙ fits_more v.now o.now.arg o'.now.arg _ units is.arg b in
         let same_walk : after ≡ record (add_use walk i o (Some v)) {
             values = walk.values ++ [ record { word = at; start = start; value = v; role = role o.now.arg } ];
-          } = grind_qf only (e, test) in
+          } = grind_qf only (e, a, b) in
         let same_use = use_same walk node' i o o' (Some v) is in
-        let same_role : role o'.now.arg ≡ role o.now.arg = λ j. Some (record { kind = is.arg.kind j; flags = is.arg.flags j }) in
+        let same_role : role o'.now.arg ≡ role o.now.arg =
+          λ j. Some (record { kind = is.arg.kind j; flags = is.arg.flags j; key_sep = is.arg.key_sep j }) in
         let same_large : record (add_use (onto node' walk) i o' (Some v)) {
             values = walk.values ++ [ record { word = at; start = start; value = v; role = role o'.now.arg } ];
           } ≡ onto node' after =
@@ -253,7 +274,7 @@ take_carries units walk after node' i o o' at start v larger is e =
           ∙ ap (onto node') (sym same_walk) in
         let computed : take_value (onto node' walk) units i o' at start v ≡ Ok (record (add_use (onto node' walk) i o' (Some v)) {
             values = walk.values ++ [ record { word = at; start = start; value = v; role = role o'.now.arg } ];
-          }) = grind_qf only fitting in
+          }) = grind_qf only (ok_start', fitting) in
         (computed ∙ ap Ok same_large, ap (λ (walk : Walk). walk.node) same_walk)
 
 -- What a function of the options gives on the larger row
@@ -706,17 +727,17 @@ settle_same units leaf leaf' (v ∷ rest) before x after is e =
         let fitting' : fits v.value.now arg'.now (has leaf'.flags STDIN) units ≡ true =
           ap (λ flags. fits v.value.now arg'.now (has flags STDIN) units) is.flags
           ∙ fits_more v.value.now arg.now arg'.now _ units smaller_arg fitting in
-        let same_argument : argument v arg'.now.kind arg'.now.flags ≡ argument v arg.now.kind arg.now.flags =
-          λ j. argument v (smaller_arg.kind j) (smaller_arg.flags j) in
-        let more = later (before ++ [ argument v arg.now.kind arg.now.flags ]) (x + 1) (grind_qf only (e, no_role, slot, fitting)) in
-        let more' : settle leaf' units (before ++ [ argument v arg'.now.kind arg'.now.flags ]) (x + 1) rest ≡ Ok after =
+        let same_argument : argument v arg'.now.kind arg'.now.flags true arg'.now.key_sep ≡ argument v arg.now.kind arg.now.flags true arg.now.key_sep =
+          λ j. argument v (smaller_arg.kind j) (smaller_arg.flags j) true (smaller_arg.key_sep j) in
+        let more = later (before ++ [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ]) (x + 1) (grind_qf only (e, no_role, slot, fitting)) in
+        let more' : settle leaf' units (before ++ [ argument v arg'.now.kind arg'.now.flags true arg'.now.key_sep ]) (x + 1) rest ≡ Ok after =
           ap (λ (a : Argument). settle leaf' units (before ++ [ a ]) (x + 1) rest) same_argument ∙ more in
         grind_qf only (no_role, slot', fitting', more')
 
     go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
         → settle leaf' units before x (v ∷ rest) ≡ Ok after
     go later (Some role) has_role _ _ =
-        let more = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role)) in
+        let more = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, has_role)) in
         grind_qf only (has_role, more)
     go _ None no_role None slot = absurd (grind_qf only (e, no_role, slot))
     go later None no_role (Some arg) slot = by_fit later no_role arg slot (fits v.value.now arg.now (has leaf.flags STDIN) units) refl
@@ -743,28 +764,37 @@ operands_same walk node' units arguments larger e =
 
 -- ---- The whole reading
 
-pub read_same : (small large : Table) (stage : List (List ℕ)) (units : Units) (reading : Reading)
+pub read_same : (small large : Table) (stage : List (List ℕ)) (units : Units) (deferred : List ℕ) (reading : Reading)
     → SmallerTable small large → is_bad large ≡ false
-    → read small stage units ≡ Ok reading → read large stage units ≡ Ok reading
+    → read small stage units deferred ≡ Ok reading → read large stage units deferred ≡ Ok reading
 unfolding read partners
-read_same small large stage units reading is good e =
-    let parts = read_parts small stage units reading e in
+read_same small large stage units deferred reading is good e =
+    let parts = read_parts small stage units deferred reading e in
     let more = stage_carries small large stage units parts.walk is (good_parts large good) parts.walked in
     let settled = operands_same parts.walk more.node' units parts.arguments more.larger parts.settled in
     let same_one = parts.is in
-    grind_qf only (more.is_ok, settled, parts.partnered, same_one)
+    grind_qf only (more.is_ok, settled, parts.deferred_ok, parts.partnered, parts.unexcluded, same_one)
 
-pub smaller_allows_less : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units)
-    → SameIfSmaller table stage pos units (read_stage table stage pos units)
-unfolding read_stage
-smaller_allows_less table stage pos units good small is known = go (read small stage units) refl
+pub smaller_allows_less : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ)
+    → SameIfSmaller table stage pos units deferred (read_stage table stage pos units deferred)
+unfolding read_stage read
+smaller_allows_less table stage pos units deferred good small is known =
+    by_walk (walk_stage small stage units) refl
   where
-    go : (result : Result Reading Stop) → read small stage units ≡ result
-        → read_stage table stage pos units ≡ read_stage small stage pos units
-    go (Err stop) result =
-        let refused : read_stage small stage pos units ≡ Err stop = grind_qf only result in
-        absurd (subst IsKnown refused known (read_refuses small stage units stop result))
-    go (Ok reading) result =
-        let same_reading = read_same small table stage units reading is good result in
-        ap (λ result. and_then result λ reading. elim (problem pos reading) [ None ↦ Ok reading | Some stop ↦ Err stop ])
-          (same_reading ∙ sym result)
+    by_operands : (walk : Walk) → walk_stage small stage units ≡ Ok walk
+        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled
+        → read_stage table stage pos units deferred ≡ read_stage small stage pos units deferred
+    by_operands walk walked (Err stop) settled =
+        let refused : read_stage small stage pos units deferred ≡ Err stop = grind_qf only (walked, settled) in
+        absurd (subst IsKnown refused known (operands_refuse walk units stop settled))
+    by_operands walk walked (Ok arguments) settled =
+        let more = stage_carries small table stage units walk is (good_parts table good) walked in
+        let settled' = operands_same walk more.node' units arguments more.larger settled in
+        grind_qf only (walked, settled, more.is_ok, settled')
+
+    by_walk : (walked : Result Walk Stop) → walk_stage small stage units ≡ walked
+        → read_stage table stage pos units deferred ≡ read_stage small stage pos units deferred
+    by_walk (Err stop) walked =
+        let refused : read_stage small stage pos units deferred ≡ Err stop = grind_qf only walked in
+        absurd (subst IsKnown refused known (stage_refuses small stage units stop walked))
+    by_walk (Ok walk) walked = by_operands walk walked (operands walk units) refl

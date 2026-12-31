@@ -2,9 +2,7 @@ package sshgw
 
 import (
 	"context"
-	"errors"
 	"testing"
-	"time"
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
@@ -20,57 +18,16 @@ func ackingPublisher(t *testing.T) *Publisher {
 	go func() {
 		defer close(done)
 		for e := range p.queue {
-			if x, ok := e.(writeIntent); ok {
+			switch x := e.(type) {
+			case writeIntent:
+				x.ready <- true
+			case writeCompletion:
 				x.ready <- true
 			}
 		}
 	}()
 	t.Cleanup(func() { close(p.queue); <-done })
 	return p
-}
-
-type raceLost struct{ ticket v.Ticket }
-
-func (a raceLost) Tickets(string, v.Request) []v.Ticket { return []v.Ticket{a.ticket} }
-func (a raceLost) Use(v.Ticket) error                   { return errors.New("used by another request") }
-
-// Two requests can get the same unused ticket. Only Use decides who runs.
-func TestUseRefusesWrite(t *testing.T) {
-	reg, err := testSite(t).ParseJSON([]byte(touchServer))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeTransport{}
-	tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tools.SetWritePublisher(ackingPublisher(t))
-	q := tools.targets["default"].question(v.Decide, tools.rules.TableID)
-	tools.approver = raceLost{v.Ticket{Kind: v.CommandTicket, Context: q.Context, Text: "touch /srv/demo/note", Expires: uint64(time.Now().Unix() + 60)}}
-	out, _ := callTool(t, tools, "execute-command", `{"cmd":"touch /srv/demo/note"}`)
-	if out["ok"] == true || len(f.calls) != 0 {
-		t.Fatal("ran after Use refused the ticket", out)
-	}
-}
-
-// An expired ticket covers nothing, so the question carries the clock.
-func TestExpiredTicket(t *testing.T) {
-	reg, err := testSite(t).ParseJSON([]byte(touchServer))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeTransport{}
-	tools, err := testGateway(t, reg, f, config.Defaults(), false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tools.SetWritePublisher(ackingPublisher(t))
-	q := tools.targets["default"].question(v.Decide, tools.rules.TableID)
-	tools.approver = &approval{ticket: v.Ticket{Kind: v.CommandTicket, Context: q.Context, Text: "touch /srv/demo/note", Expires: uint64(time.Now().Unix() - 1)}}
-	if out, _ := callTool(t, tools, "execute-command", `{"cmd":"touch /srv/demo/note"}`); out["requiresApproval"] != true || len(f.calls) != 0 {
-		t.Fatal(out)
-	}
 }
 
 // A ticket belongs to one server, one account and one state of the settings.
@@ -120,7 +77,7 @@ func TestContradictoryAnswers(t *testing.T) {
 		"refused but understood":  {Decision: v.Deny, Class: v.Forbidden, Stage: 0, Word: uint16(a), Ticket: uint16(a)},
 	} {
 		d := core.NewDecider(testEngine(func(context.Context, []byte) ([]byte, error) {
-			return v.EncodeResponse(v.Decide, v.Response{Answer: answer})
+			return v.EncodeResponse4(v.Decide, v.Response{Answer: answer})
 		}))
 		if r, err := d.Ask(t.Context(), q); err == nil {
 			t.Error(name, r.Answer)

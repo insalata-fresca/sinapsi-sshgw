@@ -130,6 +130,15 @@ func (c *process) stop(onExit func()) error {
 	_ = unix.Kill(-c.cmd.Process.Pid, unix.SIGKILL)
 	// A process can change groups. Its own PID is reserved until Wait.
 	_ = c.cmd.Process.Kill()
+	select {
+	case <-c.exited:
+		// Wait cannot block here. Reap inline so scheduler or lock delays
+		// cannot turn a clean exit into a refusal.
+		err := c.cmd.Wait()
+		onExit()
+		return err
+	default:
+	}
 	reaped := make(chan error, 1)
 	go func() {
 		<-c.exited
@@ -140,7 +149,7 @@ func (c *process) stop(onExit func()) error {
 	select {
 	case err := <-reaped:
 		return err
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Second):
 		// The reaper still owns Wait if the kernel delays exit.
 		return ErrRefused
 	}
@@ -166,7 +175,7 @@ func (c *process) quiet() bool {
 	return err == nil && quiet
 }
 
-// Protocol 3 has no request ID. After hello send one decision question,
+// Protocol 4 has no request ID. After hello send one decision question,
 // then require EOF and a clean exit. No stream can carry two decisions.
 func (c *process) frame(ctx context.Context, body []byte, final bool) ([]byte, string) {
 	interrupt := context.AfterFunc(ctx, c.closePipes)

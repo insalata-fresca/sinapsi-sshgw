@@ -1,11 +1,11 @@
 -- Stages that write (section 8.4), and what the gateway has to look at on the server
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
 from Rattle.core_checks.specs use effect, recurses
 from Rattle.core_judge.specs.Names use NOTHING, WRITE_IN_DIRECTORY, WRITE_NOT_LISTED, or_else, stop
 from Rattle.core_judge.specs.Paths use paths_problem
 from Rattle.core_judge.types use Check
 from Rattle.core_request.types use Server
-from Rattle.core_types.specs use FOLDER, FORBIDDEN, WRITE, any, has, same
+from Rattle.core_types.specs use DISK, DISK_CHECK, FOLDER, FORBIDDEN, WRITE, any, has, same
 from Rattle.core_types.types use Argument, Link, Reading, Stop
 from Rattle.gate_path.types use Policy
 
@@ -36,8 +36,21 @@ server_problem reading count directory server policy =
     or_else (paths_problem reading.arguments (recurses reading) directory server policy)
       (write_problem reading count directory server)
 
--- `checks`: the arguments with `WRITE`, in word order
-abbrev pub checks_in : List Argument → List Check
-checks_in [] = []
-checks_in (a ∷ rest) =
-    cond (has a.flags WRITE) (record { path = a.value.now; folder = has a.flags FOLDER } ∷ checks_in rest) (checks_in rest)
+-- Whether the last node of the chain has `DISK_CHECK`
+abbrev pub leaf_disk_check : List Link → Bool
+leaf_disk_check [] = false
+leaf_disk_check (leaf ∷ []) = has leaf.flags DISK_CHECK
+leaf_disk_check (_ ∷ next ∷ rest) = leaf_disk_check (next ∷ rest)
+
+abbrev pub stage_disk_check : Reading → Bool
+stage_disk_check reading = leaf_disk_check reading.chain && ltb 0 (effect reading)
+
+-- `checks` for one stage: disk operand (when `DISK_CHECK` and effect > 0) and `WRITE` arguments, in word order
+abbrev pub checks_in : (disk_check : Bool) → List Argument → List Check
+checks_in _ [] = []
+checks_in disk_check (a ∷ rest) =
+    cond (a.operand && (eqb a.kind DISK && disk_check))
+      (record { disk = true; path = a.value.now; folder = false } ∷ checks_in disk_check rest)
+      (cond (has a.flags WRITE)
+        (record { disk = false; path = a.value.now; folder = has a.flags FOLDER } ∷ checks_in disk_check rest)
+        (checks_in disk_check rest))

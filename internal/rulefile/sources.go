@@ -9,9 +9,9 @@ import (
 	c "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
-// ReadSources uses the same scanner and checker for immutable input snapshots.
+// ReadSources checks immutable gateway snapshots with protocol 4.
 func ReadSources(files []string, dataFor func(string) []byte) (Rules, error) {
-	p := parser{lists: map[string]*definition{}, blocks: map[string]*definition{}, tools: map[string]*tool{}}
+	p := parser{v4: true, lists: map[string]*definition{}, blocks: map[string]*definition{}, tools: map[string]*tool{}}
 	if len(files) == 0 {
 		return Rules{}, errors.New("no input files")
 	}

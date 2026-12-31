@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SSH approvals · Sinapsi</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a href="/">Sinapsi <span>/ SSH approvals</span></a>
+{{if not .Login}}<form method="post" action="/"><button class="link" name="logout" value="{{.Logout}}">Sign out</button></form>{{end}}
+</header>
+<main>
+{{if .Login}}
+  <section class="login">
+    <p class="eyebrow">Operator access</p>
+    <h1>Sign in to review</h1>
+    <form method="post">
+      <label for="credential">Operator credential</label>
+      <input type="password" id="credential" name="credential" autocomplete="current-password" required>
+      <button>Sign in</button>
+    </form>
+  </section>
+{{else if .Review}}
+  {{with .Review}}
+  <nav><a href="/">← Inbox</a><a href="/approvals/{{.ID}}">Refresh status</a></nav>
+  <p class="eyebrow">Command review</p>
+  <h1><code>{{quote .Server}}</code></h1>
+  <dl>
+    <dt>Requested by</dt><dd><code>{{quote .Caller}}</code></dd>
+    <dt>Expires</dt><dd>{{utc .Expiry}}{{if .Expired}} · Expired{{end}}</dd>
+    <dt>Consent</dt><dd><strong>{{.Decision}}</strong>{{if .Actor}} by {{.Actor}} · {{utc .DecidedAt}}{{end}}</dd>
+  </dl>
+  {{if .Waiting}}<p class="notice">Approved · waiting for the gateway</p>{{end}}
+  {{if .Uncertain}}<p class="warning">Result unknown. Check the server before retrying.</p>{{end}}
+  <h2>Steps in execution order</h2>
+  <p>Quoted text shows exact spacing. Controls, direction marks and non-ASCII characters appear as escapes.</p>
+  {{range .Steps}}
+    <section>
+      <div class="step"><strong>Step {{.Index}}</strong><span>{{.State}}</span></div>
+      {{if .Command}}<pre><code>{{quote .Command}}</code></pre>{{else}}<p>Command text retired</p>{{end}}
+    </section>
+  {{end}}
+  <details><summary>Request details</summary>
+    <dl>
+      <dt>Approval ID</dt><dd><code>{{.ID}}</code></dd>
+      <dt>Revision</dt><dd><code>{{quote .Revision}}</code></dd>
+      <dt>Rules digest</dt><dd><code>{{.TableID}}</code></dd>
+      <dt>Request digest</dt><dd><code>{{.Digest}}</code></dd>
+    </dl>
+  </details>
+  {{if .CanDecide}}
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="digest" value="{{.Digest}}">
+      <p>Approval permits one claim per step. The requester must still ask the gateway to run each command.</p>
+      <div class="actions">
+        <button type="submit" class="deny" name="decision" value="denied">Deny</button>
+        <button type="submit" name="decision" value="approved">Approve once</button>
+      </div>
+    </form>
+  {{end}}
+  {{end}}
+{{else}}
+  <p class="eyebrow">Operator inbox</p>
+  <h1>Active requests</h1>
+  <p>Pending decisions appear first. <a href="/">Refresh inbox</a></p>
+  {{range .Inbox}}
+    <a class="item" href="/approvals/{{.ID}}">
+      <div class="step"><code>{{quote .Server}}</code><strong>{{.Decision}}</strong></div>
+      <code>{{quote .Caller}}</code><br>Expires {{utc .Expiry}}
+    </a>
+  {{else}}<section>No active requests</section>{{end}}
+{{end}}
+</main>
+</body>
+</html>

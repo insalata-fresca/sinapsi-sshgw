@@ -31,30 +31,37 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 -- Only the reading looks at the table.
 pub judge_same : (table table' : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) (stage : Stage)
-    → read_stage table' stage.words stage.pos (units_of server policy) ≡ read_stage table stage.words stage.pos (units_of server policy)
+    → ((deferred : List ℕ) → read_stage table' stage.words stage.pos (units_of server policy) deferred
+        ≡ read_stage table stage.words stage.pos (units_of server policy) deferred)
     → judge_stage table' policy server directory count stage ≡ judge_stage table policy server directory count stage
 unfolding judge_stage
 judge_same table table' policy server directory count stage same =
-    by_word (first_index (λ w. denied w server.words) 0 stage.words) refl (net stage.words directory policy) refl
-      (read_stage table stage.words stage.pos (units_of server policy)) refl
+    by_word (first_index (λ w. denied w server.words) 0 stage.words) refl (net stage.words directory policy server.disks) refl
   where
-    by_word : (a : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ a
-        → (b : Option (ℕ × ℕ)) → net stage.words directory policy ≡ b
-        → (c : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ c
+    by_read : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → net stage.words directory policy server.disks ≡ Ok deferred
+        → (c : Judged) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ c
         → judge_stage table' policy server directory count stage ≡ judge_stage table policy server directory count stage
-    by_word (Some _) a _ _ _ _ = grind_qf only a
-    by_word None a (Some _) b _ _ = grind_qf only (a, b)
-    by_word None a None b (Err _) c = grind_qf only (a, b, c, same)
-    by_word None a None b (Ok _) c = grind_qf only (a, b, c, same)
+    by_read deferred a b (Err _) c = let s = same deferred in grind_qf only (a, b, c, s)
+    by_read deferred a b (Ok _) c = let s = same deferred in grind_qf only (a, b, c, s)
+
+    by_word : (a : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ a
+        → (b : Result (List ℕ) (ℕ × ℕ)) → net stage.words directory policy server.disks ≡ b
+        → judge_stage table' policy server directory count stage ≡ judge_stage table policy server directory count stage
+    by_word (Some _) a _ _ = grind_qf only a
+    by_word None a (Err _) b = grind_qf only (a, b)
+    by_word None a (Ok deferred) b = by_read deferred a b _ refl
 
 -- A stage without a word is refused whatever the table holds.
-no_words : (table table' : Table) (pos : ℕ) (units : Units) → read_stage table [] pos units ≡ read_stage table' [] pos units
+no_words : (table table' : Table) (pos : ℕ) (units : Units) (deferred : List ℕ)
+    → read_stage table [] pos units deferred ≡ read_stage table' [] pos units deferred
 unfolding read_stage read walk_stage
-no_words table table' pos units = refl
+no_words table table' pos units deferred = refl
 
-empty_unread : (table : Table) (pos : ℕ) (units : Units) (reading : Reading) → read_stage table [] pos units ≡ Ok reading → ⊥
+empty_unread : (table : Table) (pos : ℕ) (units : Units) (deferred : List ℕ) (reading : Reading)
+    → read_stage table [] pos units deferred ≡ Ok reading → ⊥
 unfolding read_stage read walk_stage
-empty_unread table pos units reading is = cc only is
+empty_unread table pos units deferred reading is = cc only is
 
 pub decide_early : (question : Question) (problem : Stop) → directory_problem question.directory question.server question.policy ≡ Some problem
     → decide question ≡ (refusal problem.class problem.code NOTHING, [])
@@ -68,15 +75,16 @@ unfolding decide
 decide_unread question (code, detail) none is = grind_qf only (none, is)
 
 read_without : (is_in : List ℕ → Bool) (question : Question) (stage : Stage) → is_in (verb_of_stage stage) ≡ true
-    → read_stage (rows_of is_in question.table) stage.words stage.pos (units_of question.server question.policy)
-      ≡ read_stage question.table stage.words stage.pos (units_of question.server question.policy)
-read_without is_in question stage there = go stage.words there
+    → (deferred : List ℕ)
+    → read_stage (rows_of is_in question.table) stage.words stage.pos (units_of question.server question.policy) deferred
+      ≡ read_stage question.table stage.words stage.pos (units_of question.server question.policy) deferred
+read_without is_in question stage there deferred = go stage.words there
   where
     go : (words : List (List ℕ)) → is_in (elim words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]) ≡ true
-        → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy)
-          ≡ read_stage question.table words stage.pos (units_of question.server question.policy)
-    go [] _ = no_words (rows_of is_in question.table) question.table stage.pos (units_of question.server question.policy)
-    go (w ∷ rest) there = rows_left_out.same is_in question.table w rest stage.pos (units_of question.server question.policy) there
+        → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy) deferred
+          ≡ read_stage question.table words stage.pos (units_of question.server question.policy) deferred
+    go [] _ = no_words (rows_of is_in question.table) question.table stage.pos (units_of question.server question.policy) deferred
+    go (w ∷ rest) there = rows_left_out.same is_in question.table w rest stage.pos (units_of question.server question.policy) deferred there
 
 pub p4a : P4a
 p4a = record { not_bad = λ is_in question good. rows_left_out.not_bad is_in question.table good; same = same_decision; other = refused }
@@ -113,14 +121,14 @@ p4a = record { not_bad = λ is_in question good. rows_left_out.not_bad is_in que
         → (stage : Stage) → In stage stages → is_in (verb_of_stage stage) ≡ false → (reply (with_rows is_in question)).decision ≡ DENY
     refused is_in question stages staged stage there other = go (eqb (reply (with_rows is_in question)).decision DENY) refl
       where
-        never : (words : List (List ℕ)) (reading : Reading) → is_in (elim words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]) ≡ false
-            → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy) ≡ Ok reading → ⊥
-        never [] reading _ is = empty_unread (rows_of is_in question.table) stage.pos (units_of question.server question.policy) reading is
-        never (w ∷ rest) reading other is =
-            subst IsRefused is (rows_left_out.other is_in question.table w rest stage.pos (units_of question.server question.policy) other)
+        never : (words : List (List ℕ)) (deferred : List ℕ) (reading : Reading) → is_in (elim words [ [] ↦ [] | w ∷ _ ↦ verb_name [] w ]) ≡ false
+            → read_stage (rows_of is_in question.table) words stage.pos (units_of question.server question.policy) deferred ≡ Ok reading → ⊥
+        never [] deferred reading _ is = empty_unread (rows_of is_in question.table) stage.pos (units_of question.server question.policy) deferred reading is
+        never (w ∷ rest) deferred reading other is =
+            subst IsRefused is (rows_left_out.other is_in question.table w rest stage.pos (units_of question.server question.policy) deferred other)
         go : (test : Bool) → eqb (reply (with_rows is_in question)).decision DENY ≡ test → (reply (with_rows is_in question)).decision ≡ DENY
         go true is = grind only is
         go false is =
             let possible : Possible (with_rows is_in question) = λ denied. grind only (is, denied) in
             let (reading, passed, _) = stage_passed (with_rows is_in question) possible stages staged stage there in
-            absurd (never stage.words reading other passed.is_read)
+            absurd (never stage.words passed.deferred reading other passed.is_read)

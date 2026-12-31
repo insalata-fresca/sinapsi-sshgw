@@ -1,8 +1,10 @@
 # Rattle core
 
 The complete decision core of the gateway, written in [Rattle](https://github.com/anthropics/rattle), a language like Rust whose proof
-checker compares the program with a formal specification. It answers every question of [the text of protocol 3](../../spec/core-v3.md), third issue:
-`hello`, `table`, `decide`, `file`, `upload` and `parent`. It reads frames from standard input and writes one answer for each whole frame.
+checker compares the program with a formal specification. It answers every question of [protocol 4](../../spec/core-v4.md)
+(extending [protocol 3](../../spec/core-v3.md), third issue):
+`hello` (`0x10`), `table` (`0x30`), `decide` (`0x31`), `file` (`0x32`), `upload` (`0x33`) and `parent` (`0x34`), and returns
+`UNKNOWN_OPCODE` for protocol 3 operation codes (`0x20` to `0x24`). It reads frames from standard input and writes one answer for each whole frame.
 
 It needs a processor with AVX2 (x86-64-v3) and doesn't check for it.
 
@@ -25,13 +27,13 @@ decision is `APPROVAL` or `ALLOW`. For `decide`:
 
 | Promise | Condition | Where, in `promises/specs` |
 |---|---|---|
-| **P1, P2, P3, P5, Q1, Q10** | the command is possible | `Promises.antt` |
-| **P6, Q4, Q8** | the status is `OK` and the command is possible | `Promises.antt`, `Parts.antt` |
+| **P1, P2, P3, P5, Q1, Q10** | the command is possible. Under protocol 4, **Q1** allows a net candidate to be deferred only when it is the whole word matching an entry of `server.disks` and bound to a whole-word `DISK` argument | `Promises.antt` |
+| **P6, Q4, Q8** | the status is `OK` and the command is possible. Under protocol 4, **Q4** covers both tagged `FILE_PARENT` checks (with `APP`) and tagged `DISK` checks (with `folder = false` and membership in `server.disks`) | `Promises.antt`, `Parts.antt` |
 | **P4.** With a larger table the answer and `checks` stay the same | the status with the larger table is `OK`, and the command is possible with the smaller one. A refusal can change: a verb that is new in the table can make a command possible. What "larger" means: `SmallerTable` in `types/specs/Smaller.antt` | `Promises.antt` |
 | **P4a.** Without the rows of some verbs the answer and `checks` stay the same | the rows of every verb in the command are still there. If those of one verb are missing, the decision is `DENY` | `Rows.antt` |
 | **Q2** | the status is `OK` and the decision is `ALLOW` | `Promises.antt` |
 | **Q3** | a ticket covers the question. Said for the tickets of `decide` and of `upload` | `Promises.antt` |
-| **Q5** | the server and the policy are narrower in the sense of `NarrowerServer` and `NarrowerPolicy`: a `DENY` stays a `DENY`, whatever `runs` holds. For `runs` alone, with everything else the same and in the sense of `FewerRuns`: an `APPROVAL` stays an `APPROVAL` | `Promises.antt` |
+| **Q5** | the server and the policy are narrower in the sense of `NarrowerServer` (including fewer `disks`) and `NarrowerPolicy`: a `DENY` stays a `DENY`, whatever `runs` holds. For adding a single disk (`Q5DiskAdd`): adding only `d` to `server.disks` can turn a `DENY` into a possible command (for a valid table) only if some stage binds `d` as a whole-word `DISK` argument. For `runs` alone, with everything else the same and in the sense of `FewerRuns`: an `APPROVAL` stays an `APPROVAL` | `Promises.antt` |
 | **Q6** | none | `Promises.antt` |
 | **Q9** | said about the reading of one stage: both tables are good, the new one only adds rows or options to the old one (`MoreRows`), the old one has the rows and options that the entry names (`HasEntry`), and the entry covers the reading of the new table. Then the old table reads the stage in the same way | `Entry.antt` |
 

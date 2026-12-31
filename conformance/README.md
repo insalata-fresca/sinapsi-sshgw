@@ -2,6 +2,8 @@
 
 A core is one program that decides whether a command, a file or an upload is allowed. The gateway asks it, and does nothing that it refuses. This page says how to write one and how to check it.
 
+For Protocol 4 vectors and the image-only disk trial, see [Protocol 4 conformance inputs](v4/README.md).
+
 ## What to read
 
 1. [The specification](../spec/core-v3.md). Everything that a core does is in sections 2 to 9 and 11. Section 10 lists what follows from them.

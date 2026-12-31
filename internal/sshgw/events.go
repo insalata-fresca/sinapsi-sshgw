@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,8 +27,17 @@ import (
 	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
-const subjectBase = "sinapsi.security.authz.q2."
-const queueCapacity = 128
+const (
+	defaultSubjectPrefix = "sinapsi"
+	defaultUploadMarker  = "UPLOAD_EMIT_STATUS"
+	authzSubjectSuffix   = "security.authz.q2."
+	queueCapacity        = 128
+)
+
+var (
+	validSubjectPrefix = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+	validUploadMarker  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
 
 type DecisionEvent struct {
 	Answer                                                v.Answer
@@ -41,12 +51,12 @@ type DecisionEvent struct {
 	Original string
 }
 
-func (e DecisionEvent) subject() string {
+func (e DecisionEvent) subjectSuffix() string {
 	verdict := e.Verdict
 	if verdict == "requiresApproval" {
 		verdict = "requires-approval"
 	}
-	return subjectBase + verdict + ".cse"
+	return authzSubjectSuffix + verdict + ".cse"
 }
 
 func (e DecisionEvent) data() object {
@@ -127,9 +137,9 @@ func (e DecisionEvent) fields(data object) {
 	}
 }
 
-func (e DecisionEvent) envelope(source, prefix string) object {
+func (e DecisionEvent) envelope(source, eventType string) object {
 	return object{
-		"specversion": "1.0", "type": prefix + e.subject(), "source": source, "id": uuid(),
+		"specversion": "1.0", "type": eventType, "source": source, "id": uuid(),
 		"time":            time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"),
 		"datacontenttype": "application/json", "data": e.data(),
 	}
@@ -144,8 +154,8 @@ func uuid() string {
 }
 
 type brokerEvent interface {
-	subject() string
-	envelope(source, prefix string) object
+	subjectSuffix() string
+	envelope(source, eventType string) object
 }
 
 type uploadEvent struct {
@@ -154,31 +164,39 @@ type uploadEvent struct {
 	details    object
 }
 
-func (e uploadEvent) subject() string {
+func (e uploadEvent) subjectSuffix() string {
 	if !e.success {
-		return subjectBase + "deny.upload"
+		return authzSubjectSuffix + "deny.upload"
 	}
-	return "sinapsi.config." + e.target + ".file.upload"
+	return "config." + e.target + ".file.upload"
 }
-func (e uploadEvent) envelope(source, prefix string) object {
+func (e uploadEvent) envelope(source, eventType string) object {
 	data := object{"tool": "sshgw.upload", "target": e.target, "success": e.success}
 	for k, val := range e.details {
 		data[k] = val
 	}
-	return object{"specversion": "1.0", "type": prefix + e.subject(), "source": source, "id": e.id,
+	return object{"specversion": "1.0", "type": eventType, "source": source, "id": e.id,
 		"time": time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"), "datacontenttype": "application/json",
 		"data": data}
 }
 
-func dropped(event brokerEvent) {
+func (p *Publisher) dropped(event brokerEvent) {
 	switch e := event.(type) {
 	case writeIntent:
 		e.ready <- false
+	case writeCompletion:
+		logDroppedWrite(e.writeEvent)
+		e.ready <- false
 	case writeEvent:
-		log.Printf("WRITE_AUDIT_BACKFILL_REQUIRED target=%s ts=%s", e.target, e.data["ts"])
-	}
-	if e, ok := event.(uploadEvent); ok && e.success {
-		log.Printf("UPLOAD_EMIT_STATUS=NOT_EMITTED_BACKFILL_REQUIRED target=%s id=%s", e.target, e.id)
+		logDroppedWrite(e)
+	case uploadEvent:
+		if e.success {
+			marker := p.uploadMarker
+			if marker == "" {
+				marker = defaultUploadMarker
+			}
+			log.Printf("%s=NOT_EMITTED_BACKFILL_REQUIRED target=%s id=%s", marker, e.target, e.id)
+		}
 	}
 }
 
@@ -186,13 +204,26 @@ type Publisher struct {
 	mu                  sync.Mutex
 	reserved            int
 	auditEnabled        bool
+	local               *fileAudit
 	discardOnce         sync.Once
 	closed              bool
 	queue               chan brokerEvent
 	url, source, prefix string
+	subjectPrefix       string
+	uploadMarker        string
 	options             []nats.Option
 	key                 nkeys.KeyPair
 	timeout             time.Duration
+	// completionWait overrides defaultCompletionWait when it is positive.
+	completionWait time.Duration
+}
+
+func (p *Publisher) subject(suffix string) string {
+	prefix := p.subjectPrefix
+	if prefix == "" {
+		prefix = defaultSubjectPrefix
+	}
+	return prefix + "." + suffix
 }
 
 func ShadowFromEnvironment() bool {
@@ -202,7 +233,27 @@ func ShadowFromEnvironment() bool {
 // PublisherFromEnvironment validates scoped configuration without connecting.
 func PublisherFromEnvironment() (*Publisher, error) {
 	seedPath, public := os.Getenv("SSHGW_AUTHZ_NATS_SEED_PATH"), os.Getenv("SSHGW_AUTHZ_NATS_NKEY")
+	sink, explicit := os.LookupEnv("SSHGW_AUDIT_SINK")
+	path, file := os.LookupEnv("SSHGW_AUDIT_FILE")
+	if explicit && sink != "nats" && sink != "file" {
+		return nil, errors.New("SSHGW_AUDIT_SINK: expected nats or file")
+	}
+	if file && (seedPath != "" || public != "" || sink == "nats") {
+		return nil, errors.New("SSHGW_AUDIT_FILE conflicts with NATS credentials or SSHGW_AUDIT_SINK=nats")
+	}
+	if file {
+		if err := checkAuditFile(path); err != nil {
+			return nil, err
+		}
+		return &Publisher{queue: make(chan brokerEvent, queueCapacity), local: &fileAudit{path: path}, timeout: 10 * time.Second}, nil
+	}
+	if sink == "file" {
+		return nil, errors.New("SSHGW_AUDIT_SINK=file requires SSHGW_AUDIT_FILE")
+	}
 	if strings.TrimSpace(seedPath) == "" || strings.TrimSpace(public) == "" {
+		if sink == "nats" {
+			return nil, errors.New("SSHGW_AUDIT_SINK=nats requires SSHGW_AUTHZ_NATS_SEED_PATH and SSHGW_AUTHZ_NATS_NKEY")
+		}
 		return nil, nil
 	}
 	if !nkeys.IsValidPublicUserKey(public) {
@@ -248,9 +299,18 @@ func PublisherFromEnvironment() (*Publisher, error) {
 	if strings.TrimSpace(source) == "" || len(source) > 512 || strings.ContainsFunc(source, unicode.IsControl) {
 		return nil, errors.New("invalid SSHGW_AUTHZ_EVENT_SOURCE")
 	}
+	subjectPrefix := envOr("SSHGW_SUBJECT_PREFIX", defaultSubjectPrefix)
+	if len(subjectPrefix) > 128 || !validSubjectPrefix.MatchString(subjectPrefix) {
+		return nil, errors.New("invalid SSHGW_SUBJECT_PREFIX")
+	}
+	uploadMarker := envOr("SSHGW_UPLOAD_EMIT_LOG_MARKER", defaultUploadMarker)
+	if len(uploadMarker) > 128 || !validUploadMarker.MatchString(uploadMarker) {
+		return nil, errors.New("invalid SSHGW_UPLOAD_EMIT_LOG_MARKER")
+	}
 	p := &Publisher{
 		queue: make(chan brokerEvent, queueCapacity), url: broker, source: source,
 		prefix: envOr("CLOUDEVENTS_TYPE_PREFIX", "com.example."), timeout: time.Duration(timeout) * time.Millisecond,
+		subjectPrefix: subjectPrefix, uploadMarker: uploadMarker,
 		options: []nats.Option{
 			nats.Name("sshgw-mcp-authz"), nats.Timeout(time.Duration(timeout) * time.Millisecond),
 			nats.NoReconnect(),
@@ -291,10 +351,17 @@ func PublisherFromEnvironment() (*Publisher, error) {
 func (p *Publisher) Emit(e DecisionEvent) { p.enqueue(e) }
 
 func (p *Publisher) enqueue(e brokerEvent) {
+	// Skip NATS-only telemetry before capacity and shutdown accounting.
+	if p.local != nil {
+		switch e.(type) {
+		case DecisionEvent, uploadEvent:
+			return
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || len(p.queue)+p.reserved >= cap(p.queue) {
-		dropped(e)
+		p.dropped(e)
 		return
 	}
 	p.queue <- e
@@ -318,7 +385,7 @@ func (p *Publisher) DiscardPending() {
 	p.discardOnce.Do(func() {
 		p.StopAccepting()
 		for event := range p.queue {
-			dropped(event)
+			p.dropped(event)
 		}
 	})
 }
@@ -330,13 +397,20 @@ type eventConnection interface {
 	Close()
 }
 
-// Run owns the key and connection. Cancel ctx to stop a pending connection or
-// abandon the drain. The caller calls StopAccepting for a graceful drain.
+// LocalAudit reports whether Run owns a local file that must be closed.
+func (p *Publisher) LocalAudit() bool { return p != nil && p.local != nil }
+
+// Run owns the file or the key and connection. Cancel ctx to abandon the
+// drain. The caller calls StopAccepting for a graceful drain.
 func (p *Publisher) Run(ctx context.Context) {
+	if p.local != nil {
+		p.runFile(ctx)
+		return
+	}
 	defer p.key.Wipe()
-	opts := append([]nats.Option(nil), p.options...)
-	opts = append(opts, nats.SetCustomDialer(publisherDialer{ctx, p.timeout}))
-	p.run(ctx, func() (eventConnection, error) {
+	p.run(ctx, func(ctx context.Context) (eventConnection, error) {
+		opts := append([]nats.Option(nil), p.options...)
+		opts = append(opts, nats.SetCustomDialer(publisherDialer{ctx, p.timeout}))
 		nc, err := nats.Connect(p.url, opts...)
 		if err != nil {
 			return nil, err
@@ -351,33 +425,48 @@ func (p *Publisher) Run(ctx context.Context) {
 	})
 }
 
-func (p *Publisher) run(ctx context.Context, connect func() (eventConnection, error)) {
+func (p *Publisher) run(ctx context.Context, connect func(context.Context) (eventConnection, error)) {
+	ctx, cancel := context.WithCancel(ctx)
 	var nc eventConnection
+	var initial chan eventConnection
+	var discovered chan string
+	var warmDone chan struct{}
 	defer func() {
 		if ctx.Err() != nil {
 			p.DiscardPending()
+		}
+		cancel()
+		if warmDone != nil {
+			// Join the startup worker before Run wipes the NKey signer.
+			<-warmDone
+		}
+		if initial != nil {
+			if unused := <-initial; unused != nil {
+				unused.Close()
+			}
 		}
 		if nc != nil {
 			nc.Close()
 		}
 	}()
-	// Probe at worker startup, independently of HTTP readiness. Fail closed
-	// for this run if discovery fails. Core read telemetry remains usable.
-	var stream string
-	if p.auditEnabled {
-		nc, _ = connect()
-		if js, ok := nc.(auditStream); ok {
-			wait, cancel := context.WithTimeout(ctx, 2*time.Second)
-			name, err := js.discover(wait)
-			cancel()
-			if err == nil {
-				stream = name
+	if p.auditEnabled && ctx.Err() == nil {
+		initial = make(chan eventConnection, 1)
+		discovered = make(chan string, 1)
+		warmDone = make(chan struct{})
+		go func(connection chan<- eventConnection, stream chan<- string) {
+			defer close(warmDone)
+			warm, _ := connect(ctx)
+			// The event loop can publish ordinary telemetry as soon as the
+			// connection opens, while JetStream discovery runs on it.
+			connection <- warm
+			name := p.discoverWriteStream(ctx, warm)
+			if name == "" && ctx.Err() == nil {
+				log.Print("write audit stream unavailable; writes disabled until restart")
 			}
-		}
-		if stream == "" {
-			log.Print("write audit stream unavailable; writes disabled until restart")
-		}
+			stream <- name
+		}(initial, discovered)
 	}
+	var stream string
 	var retryAt time.Time
 	for ctx.Err() == nil {
 		select {
@@ -392,46 +481,57 @@ func (p *Publisher) run(ctx context.Context, connect func() (eventConnection, er
 				}
 				return
 			}
+			if initial != nil {
+				select {
+				case nc = <-initial:
+					initial = nil
+				case <-ctx.Done():
+					p.dropped(event)
+					return
+				}
+			}
 			if nc == nil || nc.IsClosed() {
 				if time.Now().Before(retryAt) {
-					dropped(event)
+					p.dropped(event)
 					continue
 				}
 				var err error
-				nc, err = connect()
+				nc, err = connect(ctx)
 				if err != nil {
-					dropped(event)
+					p.dropped(event)
 					retryAt = time.Now().Add(time.Second)
 					continue
 				}
 			}
-			data, err := json.Marshal(event.envelope(p.source, p.prefix))
+			subject := p.subject(event.subjectSuffix())
+			data, err := json.Marshal(event.envelope(p.source, p.prefix+subject))
 			if err != nil || ctx.Err() != nil {
-				dropped(event)
+				p.dropped(event)
 				continue
 			}
-			switch e := event.(type) {
-			case writeIntent:
-				e.ready <- publishAudit(ctx, nc, stream, e.subject(), data)
-				continue
-			case writeEvent:
-				if e.data["phase"] == "completion" {
-					if !publishAudit(ctx, nc, stream, e.subject(), data) {
-						dropped(e)
+			if auditReply(event) != nil {
+				if discovered != nil {
+					select {
+					case stream = <-discovered:
+						discovered = nil
+					case <-ctx.Done():
+						p.dropped(event)
+						return
 					}
-					continue
 				}
+				p.confirmAudit(event, streamAudit{ctx, nc, stream}, subject, data)
+				continue
 			}
-			if nc.Publish(event.subject(), data) != nil {
-				dropped(event)
+			if nc.Publish(subject, data) != nil {
+				p.dropped(event)
 				continue
 			}
 			upload, _ := event.(uploadEvent)
-			_, write := event.(writeEvent)
-			if upload.success || write {
+			_, isWrite := event.(writeEvent)
+			if upload.success || isWrite {
 				flush, cancel := context.WithTimeout(ctx, 2*time.Second)
 				if nc.FlushWithContext(flush) != nil {
-					dropped(event)
+					p.dropped(event)
 				}
 				cancel()
 			}

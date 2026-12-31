@@ -13,6 +13,8 @@ type argument struct {
 	row  Location
 	v    string
 	kind Arg
+
+	operand bool
 }
 type use struct {
 	node        *Node
@@ -31,6 +33,7 @@ type reading struct {
 	args                                                   []argument
 	effect                                                 byte
 	effectWord                                             int
+	deferred                                               []int // words that need a DISK argument
 	sends, recurse, needs, selector, follows, fill         bool
 }
 
@@ -150,13 +153,14 @@ func (r *reading) options(i int) int {
 				return i + 1
 			}
 		}
-		if !r.fits(value, o.Arg, r.node) {
+		// A disk is always a whole word, never the end of one.
+		if attached && o.Arg.Kind == Disk || !r.fits(value, o.Arg, r.node) {
 			r.unknown(BadArgument, i)
 			return i + 1
 		}
 		u.value = i
 		r.uses = append(r.uses, u)
-		r.args[i] = argument{r.node.Row, value, o.Arg}
+		r.args[i] = argument{row: r.node.Row, v: value, kind: o.Arg}
 		return i + 1
 	}
 	return i + 1
@@ -236,11 +240,24 @@ func (r *reading) read() {
 			r.unknown(BadArgument, i)
 			return
 		}
-		r.args[i] = argument{leaf.Row, r.words[i], a}
+		r.args[i] = argument{row: leaf.Row, v: r.words[i], kind: a, operand: true}
+	}
+	for _, i := range r.deferred {
+		if r.args[i].kind.Kind != Disk {
+			r.stop(Secret, NetRefused, i)
+			return
+		}
 	}
 	for _, u := range r.uses {
 		if u.opt.Needs != "" && !(u.value >= 0 && slices.Contains(u.opt.Plain, r.args[u.value].v)) && !r.seen[binding{u.node, option(u.node, u.opt.Needs)}] {
 			r.unknown(NeedsOption, Absent)
+			r.Row = u.node.Row
+			return
+		}
+	}
+	for _, u := range r.uses {
+		if u.opt.Excludes != "" && r.seen[binding{u.node, option(u.node, u.opt.Excludes)}] {
+			r.unknown(ExcludedOption, Absent)
 			r.Row = u.node.Row
 			return
 		}
@@ -273,6 +290,9 @@ func (r *reading) checks() {
 					return
 				}
 			}
+		}
+		if !r.sameKeys() {
+			return
 		}
 		r.server()
 		if r.Code == 0 && r.effect > 0 {

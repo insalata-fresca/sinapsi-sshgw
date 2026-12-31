@@ -1,7 +1,7 @@
 //! `BAD_POLICY` (section 11.3, with the rules for `safe` of Stage 1, section 5.1) and `BAD_SERVER` (section 8.1).
 
 use crate::{Run, Server};
-use core_types::bytes::{same, starts_with};
+use core_types::bytes::{all_visible, contains, is_digit, same, starts_with};
 use gate_glob::Globs;
 use gate_path::{Policy, clean};
 use gate_text::is_utf8;
@@ -156,6 +156,52 @@ fn all_runs(runs: &[Run]) -> bool
     true
 }
 
+fn strip_trailing_digits(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.strip_trailing_digits bytes.now }
+{
+    let mut n = bytes.len();
+    while n > 0 && is_digit(bytes[n - 1]) {
+        n -= 1;
+    }
+    &bytes[..n]
+}
+
+fn is_disk_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_disk_name name.now }
+{
+    if name.len() == 0
+        || same(name, b".")
+        || same(name, b"..")
+        || !all_visible(name)
+        || contains(b'/', name)
+        || contains(b'*', name)
+        || contains(b'?', name)
+        || contains(b'[', name)
+        || contains(b']', name)
+    {
+        return false;
+    }
+    let base = strip_trailing_digits(name);
+    base.len() == name.len() || !(base.len() >= 5 && same(&base[base.len() - 5..], b"-part"))
+}
+
+fn is_disk(s: &[u8]) -> bool
+    ensures { result ≡ specs.is_disk s.now }
+{
+    s.len() >= 16 && same(&s[..16], b"/dev/disk/by-id/") && is_disk_name(&s[16..])
+}
+
+fn all_disks(disks: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all specs.is_disk disks.now }
+{
+    for d in disks {
+        if !is_disk(d) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn is_bad_server(server: &Server) -> bool
     ensures { result ≡ specs.is_bad_server server.now }
 {
@@ -165,6 +211,7 @@ pub fn is_bad_server(server: &Server) -> bool
         && all_writes(&server.writes)
         && (server.only || server.writes.len() == 0)
         && all_runs(&server.runs)
-        && all_text(&server.uploads);
+        && all_text(&server.uploads)
+        && all_disks(&server.disks);
     !good
 }

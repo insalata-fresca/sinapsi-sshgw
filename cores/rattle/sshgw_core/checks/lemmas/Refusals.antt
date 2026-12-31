@@ -153,14 +153,14 @@ settle_refuses leaf units (v ∷ rest) before x stop e =
     go : ((before : List Argument) (x : ℕ) → settle leaf units before x rest ≡ Err stop → stop.class ≡ 4)
         → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
         → stop.class ≡ 4
-    go later (Some role) has_role _ _ = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role))
+    go later (Some role) has_role _ _ = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, has_role))
     go _ None no_role None slot = grind_qf only (e, no_role, slot)
     go later None no_role (Some arg) slot =
         by_fit (fits v.value.now arg.now (has leaf.flags STDIN) units) refl
       where
         by_fit : (test : Bool) → fits v.value.now arg.now (has leaf.flags STDIN) units ≡ test → stop.class ≡ 4
         by_fit true fitting =
-            later (before ++ [ argument v arg.now.kind arg.now.flags ]) (x + 1) (grind_qf only (e, no_role, slot, fitting))
+            later (before ++ [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ]) (x + 1) (grind_qf only (e, no_role, slot, fitting))
         by_fit false fitting = grind_qf only (e, no_role, slot, fitting)
 
 pub operands_refuse : (walk : Walk) (units : Units) → Refuses (operands walk units)
@@ -168,20 +168,6 @@ unfolding operands
 operands_refuse walk units stop e =
     grind_qf (settle_refuses walk.node.now units walk.values [] (cond (fills_first walk.uses) 1 0) stop)
 
-partners_refuse : (reading : Reading) → Refuses (partners reading)
+pub partners_refuse : (reading : Reading) → Refuses (partners reading)
 unfolding partners
 partners_refuse reading stop e = grind_qf
-
-pub read_refuses : (table : Table) (stage : List (List ℕ)) (units : Units) → Refuses (read table stage units)
-unfolding read
-read_refuses table stage units stop e = by_walk (walk_stage table stage units) refl
-  where
-    by_operands : (walk : Walk) → walk_stage table stage units ≡ Ok walk
-        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled → stop.class ≡ 4
-    by_operands walk walked (Err other) settled = grind_qf (operands_refuse walk units other settled)
-    by_operands walk walked (Ok arguments) settled = 
-        partners_refuse (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) stop (grind_qf only (e, walked, settled))
-
-    by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked → stop.class ≡ 4
-    by_walk (Err other) walked = grind_qf (stage_refuses table stage units other walked)
-    by_walk (Ok walk) walked = by_operands walk walked _ refl

@@ -143,7 +143,7 @@ func TestUserCertificateReload(t *testing.T) {
 			}
 			done <- err
 		}()
-		_, err := withSSH(t.Context(), client, entry, 5000, func(*ssh.Client) (bool, error) { return true, nil })
+		_, err := withSSH(t.Context(), client, entry, 5000, func(*connection) (bool, error) { return true, nil })
 		if err != nil {
 			t.Fatal(err)
 		}

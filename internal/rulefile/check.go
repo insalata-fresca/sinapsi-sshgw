@@ -79,7 +79,11 @@ func (p *parser) finish() {
 		}
 	}
 
-	if _, st := c.TableBody(p.TableID, p.Table); st != c.OK {
+	body := c.TableBody
+	if p.v4 {
+		body = c.TableBody4
+	}
+	if _, st := body(p.TableID, p.Table); st != c.OK {
 		p.bad(p.at, "table exceeds a wire limit or is malformed")
 	}
 	if len(invalid) > 0 {

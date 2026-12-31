@@ -1,4 +1,5 @@
-// Package corev3 implements the stateless version 3 decision protocol.
+// Package corev3 implements the stateless version 3 decision protocol and the
+// messages of version 4, which share its types. See protocol4.go.
 package corev3
 
 import (
@@ -24,6 +25,7 @@ const (
 	PipeStdin
 	Bare
 	Literal
+	DiskCheck // protocol 4
 )
 const (
 	None = iota
@@ -49,6 +51,8 @@ const (
 	Text
 	Pattern
 	Listed
+	Disk  // protocol 4
+	Range // protocol 4
 )
 const (
 	Target = 1 << iota
@@ -89,12 +93,19 @@ type Option struct {
 	Mode, Effect, Flags byte
 	Needs               string
 	Plain               []string
+	Excludes            string // protocol 4
 	Arg                 Arg
 }
 type Arg struct {
 	Kind, Flags byte
 	Words       []string
 	Parts       []Part
+
+	// Protocol 4. A zero separator means that the argument has no key or range.
+	KeySep   byte
+	KeyMax   uint16
+	RangeSep byte
+	Step     uint64
 }
 type Part struct {
 	Repeat byte
@@ -186,7 +197,7 @@ func (a Arg) problem(stdin bool, effect byte) string {
 			}
 		}
 	}
-	return ""
+	return a.problem4()
 }
 func ValidDir(d string) bool {
 	if d == "/" {
@@ -241,6 +252,9 @@ func (t Table) Problems(report func(int, string)) {
 		} else if n.Flags&Bare != 0 || n.Min > n.Max || n.Max > 512 || (n.Max == 0) != (len(n.Slots) == 0) {
 			bad("invalid leaf bounds, slots or flags")
 		}
+		if n.Flags&DiskCheck != 0 && !n.oneDisk() {
+			bad("disk-check needs a leaf with one disk operand")
+		}
 		for j, a := range n.Slots {
 			if s := a.problem(n.Flags&Stdin != 0, n.Effect); s != "" {
 				bad(fmt.Sprintf("slot %d: %s", j, s))
@@ -267,6 +281,9 @@ func (t Table) Problems(report func(int, string)) {
 		for _, o := range n.Options {
 			if o.Needs != "" && (!names[o.Needs] || o.Needs == o.Name) || len(o.Plain) > 0 && (o.Needs == "" || o.Mode == None) {
 				bad(o.Name + ": invalid needs or plain")
+			}
+			if o.Excludes != "" && (!names[o.Excludes] || o.Excludes == o.Name) {
+				bad(o.Name + ": invalid excludes")
 			}
 		}
 	}

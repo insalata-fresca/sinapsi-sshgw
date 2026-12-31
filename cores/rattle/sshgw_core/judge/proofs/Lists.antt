@@ -5,8 +5,8 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.core_judge.specs.Others use folder_of
 from Rattle.core_judge.specs.Runs use each_fits
-from Rattle.core_types.specs use contains
-from Rattle.core_judge.specs.Writes use leaf_path
+from Rattle.core_types.specs use DISK_CHECK, contains, has
+from Rattle.core_judge.specs.Writes use leaf_disk_check, leaf_path
 from Rattle.core_types.types use Argument, Link
 from Rattle.gate_glob.specs use exact
 from native.List use get_elem?, get_or
@@ -55,3 +55,15 @@ leaf_at (_ ∷ y ∷ rest) (suc n) leaf there size = leaf_at (y ∷ rest) n leaf
 pub last_leaf : (chain : List Link) (leaf : Link)
     → 0 < length chain → get_elem? chain (length chain - 1) ≡ Some leaf → leaf_path chain ≡ leaf.path.now
 last_leaf chain leaf some there = leaf_at chain (length chain - 1) leaf there (omega only some)
+
+disk_check_at : (chain : List Link) (n : ℕ) (leaf : Link)
+    → get_elem? chain n ≡ Some leaf → suc n ≡ length chain → leaf_disk_check chain ≡ has leaf.flags DISK_CHECK
+disk_check_at [] _ _ there _ = absurd (cc only there)
+disk_check_at (x ∷ []) zero leaf there _ = grind_qf only there
+disk_check_at (x ∷ []) (suc _) _ _ size = absurd (omega only size)
+disk_check_at (_ ∷ _ ∷ _) zero _ _ size = absurd (omega only size)
+disk_check_at (_ ∷ y ∷ rest) (suc n) leaf there size = disk_check_at (y ∷ rest) n leaf there (omega only size)
+
+pub last_disk_check : (chain : List Link) (leaf : Link)
+    → 0 < length chain → get_elem? chain (length chain - 1) ≡ Some leaf → leaf_disk_check chain ≡ has leaf.flags DISK_CHECK
+last_disk_check chain leaf some there = disk_check_at chain (length chain - 1) leaf there (omega only some)

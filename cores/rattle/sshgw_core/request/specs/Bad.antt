@@ -1,11 +1,14 @@
 -- `BAD_POLICY` (section 11.3) and `BAD_SERVER` (section 8.1)
-from RattleGenerated.Prelude use Bool, List, eqb, leb, length, not, ℕ, ◌&&◌, ◌||◌, ◌∷◌, []
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, cond, drop, eqb, leb, length, not, take, ℕ, ◌&&◌, ◌-◌, ◌||◌, ◌∷◌, []
 from Rattle.core_request.specs.Limits use glob_lists
 from Rattle.core_request.types use Run, Server
-from Rattle.core_types.specs use all, is_empty, same, starts_with
+from Rattle.core_types.specs use all, contains, is_digit, is_empty, is_visible, same, starts_with
 from Rattle.gate_path.specs use clean
 from Rattle.gate_path.types use Policy
 from Rattle.gate_text.specs use is_utf8
+from native.List use get_or
+from text.TextBytes use bytes
 
 -- ---- BAD_POLICY
 
@@ -40,9 +43,42 @@ is_run run =
     not (eqb (length run.words) 0) && (all is_text run.words && ((eqb run.effect 1 || eqb run.effect 2)
     && (all is_text run.options && all is_text run.args)))
 
+-- An entry of `disks` has prefix `/dev/disk/by-id/`, one nonempty visible component, not `.` or `..`,
+-- no `/`, `*`, `?`, `[` or `]`, and does not end in `-part[0-9]+`.
+abbrev pub disk_prefix : List ℕ
+disk_prefix = bytes "/dev/disk/by-id/"
+
+abbrev pub part_suffix : List ℕ
+part_suffix = bytes "-part"
+
+abbrev pub strip_digits_at : List ℕ → ℕ → List ℕ
+strip_digits_at _ zero = []
+strip_digits_at s (suc n) = cond (is_digit (get_or s n 0)) (strip_digits_at s n) (take (suc n) s)
+
+abbrev pub strip_trailing_digits : List ℕ → List ℕ
+strip_trailing_digits s = strip_digits_at s (length s)
+
+unfoldable pub is_disk_name : List ℕ → Bool
+is_disk_name name =
+    let base = strip_trailing_digits name in
+    not (is_empty name)
+    && (not (same name (bytes "."))
+    && (not (same name (bytes ".."))
+    && (all is_visible name
+    && (not (contains 47 name)
+    && (not (contains 42 name)
+    && (not (contains 63 name)
+    && (not (contains 91 name)
+    && (not (contains 93 name)
+    && (eqb (length base) (length name)
+      || not (leb 5 (length base) && same (drop (length base - 5) base) part_suffix))))))))))
+
+unfoldable pub is_disk : List ℕ → Bool
+is_disk s = leb 16 (length s) && (same (take 16 s) disk_prefix && is_disk_name (drop 16 s))
+
 -- With `only` false, `writes` has to be empty.
 unfoldable pub is_bad_server : Server → Bool
 is_bad_server server =
     not (all is_text server.words && (all is_text server.units && (all is_root server.roots
     && (all is_write server.writes && ((server.only || eqb (length server.writes) 0)
-    && (all is_run server.runs && all is_text server.uploads))))))
+    && (all is_run server.runs && (all is_text server.uploads && all is_disk server.disks)))))))

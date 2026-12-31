@@ -1,0 +1,191 @@
+name: Release
+
+# Never runs for a pull request or a branch push. A run on a tag publishes the
+# image and the provenance after approval of the hashes in the run's summary.
+# A manual run on a branch only builds and checks.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image: ${{ steps.version.outputs.image }}
+      digest: ${{ steps.stored.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose the version
+        id: version
+        run: |
+          version=dev-$(git rev-parse --short=12 HEAD)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$GITHUB_REF_NAME
+            printf '%s\n' "$version" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' ||
+              { echo 'the tag is not a version such as v1.2.3 or v1.2.3-rc.1' >&2; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Build all targets twice, offline in the pinned image, and compare
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sh scripts/build-release.sh
+          mv dist first
+          sh scripts/build-release.sh
+          diff -r first dist
+          rm -r first
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image for both platforms and store it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+          provenance: mode=max
+          sbom: true
+          outputs: type=oci,tar=false,dest=${{ runner.temp }}/image
+      - name: Show what an approval covers
+        id: stored
+        env:
+          LAYOUT: ${{ runner.temp }}/image
+          IMAGE: ${{ steps.version.outputs.image }}
+        run: |
+          digest=$(jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("expected one image") end' "$LAYOUT/index.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          { echo '```'; cat dist/SHA256SUMS; echo "$IMAGE@$digest"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+          if-no-files-found: error
+          compression-level: 0
+
+  # Execute exactly what gets published, on each platform.
+  archives:
+    name: archives ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-amd64, runner: ubuntu-latest }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin-arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Run the archives of this platform
+        env:
+          SUFFIX: ${{ needs.build.outputs.version }}-${{ matrix.target }}.tar.gz
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          python3 scripts/smoke_release.py "dist/sinapsi-sshgw-$SUFFIX" "dist/sshgw-approver-$SUFFIX"
+
+  image:
+    name: image ${{ matrix.arch }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: stored
+      - name: Run the stored image of this platform
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          SMOKE_ENGINE: podman
+        run: |
+          test "$(jq -r '.manifests[].digest' stored/index.json)" = "$DIGEST"
+          scripts/smoke-image.sh "$(podman pull --quiet oci:stored)" '${{ matrix.arch }}'
+
+  # The only job that writes anything. It rebuilds nothing.
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, archives, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ needs.build.outputs.image }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: stored
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the image without a name and refuse a version that has another one
+        run: scripts/publish-image.sh stored "$DIGEST" "$IMAGE" "$VERSION"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+          create-storage-record: false # needs one more permission and an organization
+      - name: Name the image
+        run: scripts/publish-image.sh stored "$DIGEST" "$IMAGE" "$VERSION" tag

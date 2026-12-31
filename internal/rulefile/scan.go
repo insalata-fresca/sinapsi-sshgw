@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	c "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
+	"strconv"
 	"strings"
 )
 
@@ -203,7 +204,14 @@ func (l *line) part(repeat byte) c.Part {
 	return p
 }
 func (l *line) arg() c.Arg {
-	a := c.Arg{Kind: l.choice("path number word host url text pattern listed list") + 1}
+	if l.eat("list") {
+		return l.suffix(l.shortList())
+	}
+	kinds := "path number word host url text pattern listed"
+	if l.parser.v4 {
+		kinds += " disk range"
+	}
+	a := c.Arg{Kind: l.choice(kinds+" list") + 1}
 	switch a.Kind {
 	case c.Path:
 		if l.eat("(") {
@@ -235,18 +243,56 @@ func (l *line) arg() c.Arg {
 		l.require("(")
 		l.require("units")
 		l.require(")")
-	case 9:
+	case c.Range:
 		l.require("(")
-		sep := l.atom()
-		p := l.part(c.Once)
-		if len(sep) != 1 || p.Lead != "" {
-			l.fail("list needs a one byte separator and no lead")
+		a.RangeSep = l.separator()
+		a.Step = l.positive(64)
+		l.require(")")
+	}
+	return l.suffix(a)
+}
+
+// shortList reads what follows list, the short form of a pattern.
+func (l *line) shortList() c.Arg {
+	l.require("(")
+	sep := l.atom()
+	p := l.part(c.Once)
+	if len(sep) != 1 || p.Lead != "" {
+		l.fail("list needs a one byte separator and no lead")
+	}
+	q := p
+	q.Repeat = c.Any
+	q.Lead = sep
+	return c.Arg{Kind: c.Pattern, Parts: []c.Part{p, q}}
+}
+
+// separator takes any single byte. Table.Problems checks that it is punctuation.
+func (l *line) separator() byte {
+	s := l.atom()
+	if len(s) != 1 {
+		l.fail("expected a one byte separator")
+		return 0
+	}
+	return s[0]
+}
+func (l *line) positive(bits int) uint64 {
+	s := l.atom()
+	n, err := strconv.ParseUint(s, 10, bits)
+	if err != nil || n == 0 || s[0] == '0' {
+		l.fail("expected a positive number without leading zeros, at most " + strconv.Itoa(bits) + " bits")
+	}
+	return n
+}
+
+// suffix reads what may follow every argument.
+func (l *line) suffix(a c.Arg) c.Arg {
+	if l.parser.v4 && l.eat("key") {
+		l.require("(")
+		a.KeySep = l.separator()
+		if !l.eat(")") {
+			a.KeyMax = uint16(l.positive(16))
+			l.require(")")
 		}
-		q := p
-		q.Repeat = c.Any
-		q.Lead = sep
-		a.Kind = c.Pattern
-		a.Parts = []c.Part{p, q}
 	}
 	if l.eat("dash") {
 		a.Flags |= c.Dash
@@ -287,6 +333,14 @@ func (l *line) option() []c.Option {
 			o.Needs = l.single()
 			if o.Needs == "" {
 				l.fail("empty needs")
+			}
+		case l.parser.v4 && l.eat("excludes"):
+			if o.Excludes != "" {
+				l.fail("duplicate excludes")
+			}
+			o.Excludes = l.single()
+			if o.Excludes == "" {
+				l.fail("empty excludes")
 			}
 		case l.eat("plain"):
 			o.Plain = append(o.Plain, l.list()...)

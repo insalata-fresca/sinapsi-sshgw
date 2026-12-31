@@ -8,7 +8,6 @@ import (
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 )
 
 type ReadResult struct {
@@ -58,9 +57,9 @@ func (c *Client) ReadFile(ctx context.Context, entry registry.ServerEntry, path 
 }
 
 func withSFTP[T any](ctx context.Context, c *Client, entry registry.ServerEntry, run func(*sftp.Client) (T, error)) (T, error) {
-	return withSSH(ctx, c, entry, c.opts.CommandTimeoutMs, func(sshConn *ssh.Client) (T, error) {
+	return withSSH(ctx, c, entry, c.opts.CommandTimeoutMs, func(conn *connection) (T, error) {
 		var zero T
-		client, err := sftp.NewClient(sshConn)
+		client, err := sftp.NewClient(conn.Client)
 		if err != nil {
 			return zero, err
 		}

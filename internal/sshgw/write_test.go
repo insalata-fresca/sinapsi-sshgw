@@ -28,7 +28,7 @@ type auditConnection struct {
 	jetSubjects []string
 }
 
-func (c *auditConnection) discover(context.Context) (string, error) {
+func (c *auditConnection) discover(context.Context, string) (string, error) {
 	if c.mode == "missing" {
 		return "", errors.New("stream absent")
 	}
@@ -79,9 +79,9 @@ type orderedTransport struct {
 	early       bool
 }
 
-func (f *orderedTransport) Execute(ctx context.Context, e registry.ServerEntry, command string, timeout *int, directory string) (sshclient.ExecResult, error) {
+func (f *orderedTransport) ExecuteDispatch(ctx context.Context, e registry.ServerEntry, command string, timeout *int, directory string, d sshclient.Dispatch) (sshclient.ExecResult, error) {
 	f.early = !f.intentAcked.Load()
-	return f.fakeTransport.Execute(ctx, e, command, timeout, directory)
+	return f.fakeTransport.ExecuteDispatch(ctx, e, command, timeout, directory, d)
 }
 
 func TestWriteAudit(t *testing.T) {
@@ -90,7 +90,10 @@ func TestWriteAudit(t *testing.T) {
 	c := &auditConnection{acked: &f.intentAcked}
 	tools := writeTools(t, f, p)
 	done := make(chan struct{})
-	go func() { defer close(done); p.run(t.Context(), func() (eventConnection, error) { return c, nil }) }()
+	go func() {
+		defer close(done)
+		p.run(t.Context(), func(context.Context) (eventConnection, error) { return c, nil })
+	}()
 
 	if tools.servers[0].Readonly || !tools.servers[1].Readonly {
 		t.Fatal("wrong mixed posture")
@@ -162,7 +165,7 @@ func TestWriteFailsClosed(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					p.run(t.Context(), func() (eventConnection, error) {
+					p.run(t.Context(), func(context.Context) (eventConnection, error) {
 						if mode == "connect" {
 							return nil, errors.New("offline")
 						}
@@ -260,7 +263,10 @@ func TestWriteParentVerification(t *testing.T) {
 		tools := writeTools(t, f, p)
 		c := &auditConnection{}
 		done := make(chan struct{})
-		go func() { defer close(done); p.run(t.Context(), func() (eventConnection, error) { return c, nil }) }()
+		go func() {
+			defer close(done)
+			p.run(t.Context(), func(context.Context) (eventConnection, error) { return c, nil })
+		}()
 		for _, cmd := range []string{"echo x | tee /srv/app/files/data", "touch /srv/app/files/file", "tee /srv/app/files/file", "cp /srv/app/files/a /srv/app/files/b"} {
 			out, _ := callTool(t, tools, "execute-command", `{"cmdString":"`+cmd+`"}`)
 			if !strings.Contains(fmt.Sprint(out["error"]), "parent") || len(f.calls) != 0 {
@@ -284,13 +290,14 @@ func TestWriteProtectedListing(t *testing.T) {
 }
 
 func TestWriteStreamCoverage(t *testing.T) {
+	const writeSubject = "sinapsi.audit.sshgw.write."
 	for _, pattern := range []string{"sinapsi.>", "sinapsi.audit.>", writeSubject + ">", "sinapsi.*.sshgw.write.>"} {
-		if !coversWrites(pattern) {
+		if !coversWrites(pattern, writeSubject) {
 			t.Errorf("missing %s", pattern)
 		}
 	}
 	for _, pattern := range []string{"other.>", writeSubject + "app", writeSubject + "app.>", writeSubject + "*", "sinapsi.audit.sshgw.read.>"} {
-		if coversWrites(pattern) {
+		if coversWrites(pattern, writeSubject) {
 			t.Errorf("accepted %s", pattern)
 		}
 	}

@@ -1,88 +1,143 @@
 # Sinapsi SSH Gateway
 
-The gateway exposes four MCP tools over HTTP. Clients select a server by name, run a command, read a file or request a single-use upload ticket. The owner chooses the servers, the rules and the decision core.
+Give an AI agent narrow SSH access that you can review, without giving it a key or a shell.
 
-**Upgrading from v0.3.1?** [Check the changes first](docs/upgrading.md#from-v031-to-v040). On servers with `writable` or `writeDenyTokens`, more files can be read here than with v0.3.1. In v0.4.0, `external` means that the external program decides alone.
+The agent talks MCP to the gateway. The gateway decides about every command with a fixed rule table, holds the SSH credentials and refuses what it does not recognize.
 
-## Check and start
+- **Deterministic.** The same rules, server settings and request always give the same decision. No model takes part in it.
+- **Verifiable.** The [rules](rules/README.md), the [core protocol](spec/core-v4.md) and the [conformance vectors](conformance/v4/README.md) are in this repository. Replay any decision offline.
+- **Independent of the agent.** Enforcement does not rely on prompts, on client-side confirmations or on the agent's cooperation.
+- **Fail closed.** No write starts before its audit intent is stored. If the core, the audit or the approver does not answer, the write does not run.
 
-Build with Go 1.25 or later, or use the gateway executable from a verified archive.
+```text
+  AI agent (Claude Code, Codex, Cursor)
+      |
+      |  MCP over HTTP, Authorization: Bearer
+      v
++-- sinapsi-sshgw ------------------------------+
+|  Authenticated MCP endpoint                   |
+|      |                                        |
+|      v                                        |
+|  Policy core                                  |        +-------------------------+
+|  Go, or optional experimental Rattle          |        |  sshgw-approver         |
+|      |                                        |        |  separate process,      |
+|      |  reads go straight to SSH              | <----> |  login and ledger       |
+|      v                                        |        |  A person approves the  |
+|  Fail-closed write audit                      |        |  exact command, once    |
+|  local JSONL file or NATS JetStream           |        +-------------------------+
++------|----------------------------------------+
+       |
+       |  SSH with a pinned host key
+       v
+  Target server, dedicated account with few rights
+```
+
+## Try it in a sandbox
+
+You need Docker or Podman. The first run downloads and builds for a few minutes, later runs start much sooner.
+
+```sh
+scripts/sandbox.sh
+```
+
+It starts one disposable container with OpenSSH, the gateway and the approver, using keys and tokens generated on the spot. It needs no server, SSH key or message broker and publishes its two ports on `127.0.0.1` only. Then it walks through real MCP calls:
+
+1. `uname -s` runs.
+2. `cat /etc/shadow`, `rm -rf` and an unapproved write are refused before any SSH connection.
+3. A harmless write waits until you approve it in your browser, then runs once.
+4. The write audit shows the matching intent and completion.
+5. An expired approval is refused.
+
+The sandbox then stays up for your own client. Ctrl+C removes it. [What it checks and how to change the ports](docs/sandbox.md).
+
+## Connect a real server, read-only
+
+Use a dedicated account with few rights. Get the server's SHA-256 host key fingerprint from its console or administrator, not from the network, and put it in `HOST_PIN`. Build with Go 1.25 or later, or use the gateway from a [verified release archive](docs/packaging.md#check-a-download).
 
 ```sh
 go build -o sinapsi-sshgw ./cmd/sinapsi-sshgw
-export SSHGW_SITE_FILE=./site.json.example
-export SSHGW_CONFIG_FILE=./servers.json.example
-export SSHGW_REQUIRE_HOST_KEY_PIN=true
-./sinapsi-sshgw check
+gateway="$PWD/sinapsi-sshgw"
+"$gateway" init --dir "$HOME/sshgw" \
+  --alias reports --host reports.example.org --port 22 \
+  --user reader --key "$HOME/.ssh/reports" \
+  --fingerprint "${HOST_PIN:?set HOST_PIN first}" \
+  --read-path /srv/reports/status.txt
 ```
 
-The example names a fictional server. Replace the host, user, key path and fingerprint before use. Choose a dedicated account with few rights and a POSIX shell. Keep private keys outside the repository. Mount them read-only.
-
-`check` starts the selected core and checks the rules and server settings offline. It names the deciding core, then prints each rule file and SHA-256, the combined `tableId` and one line per server. Unknown `SSHGW_*` settings and duplicate fields stop startup and `check`. Exit 1 means a check failed. Review missing host key pins, unconfirmed samples and unchecked patterns even on exit 0. It cannot verify DNS, SSH access, file contents on a server or broker coverage.
-
-Start with `./sinapsi-sshgw`. The default address is `127.0.0.1:9204`. The container sets `LISTEN_ADDR=:9204`. Protect `/mcp` with authentication before giving remote clients access. Run `./sinapsi-sshgw healthcheck` with the same listener settings to check availability. Restart after changing rules or settings.
-
-## Choosing a core
-
-- `SSHGW_CORE=go` is the default. Leave the program path and checksum unset.
-- `SSHGW_CORE=compare` asks Go and the external program the same question. Any difference in the reply refuses the request. The log and event give `question_sha256`, the SHA-256 of the body including the operation byte.
-- `SSHGW_CORE=external` trusts the external program alone. A wrong answer can allow too much. An exam cannot find every mistake.
-
-Both external modes need Linux, an absolute `SSHGW_CORE_PATH` and the program's SHA-256 in `SSHGW_CORE_SHA256`. Verify the download first. For example, with the Rattle program in the current folder:
+`init` creates a private profile with writes, uploads and approvals off and a random token for your MCP client. It leaves an existing directory alone. Check everything and start:
 
 ```sh
-export SSHGW_CORE=compare SSHGW_CORE_PATH="$PWD/sshgw-core-rattle"
-export SSHGW_CORE_SHA256="$(sha256sum "$SSHGW_CORE_PATH" | cut -d ' ' -f 1)"
-./sinapsi-sshgw check
+cd "$HOME/sshgw" && set -a && . ./config.env && set +a &&
+  : "${SSHGW_CLIENT_TOKEN_FILE:?this profile has no client token}" &&
+  "$gateway" doctor --ssh reports && "$gateway"
 ```
 
-The gateway checks the sealed executable and starts a separate process per question with gateway permissions. Only run trusted programs. A child in its own process group or session can survive. `hello` and all five subsequent [protocol 3 operations](spec/core-v3.md#112-operations) are required. There is no fallback.
+`doctor` checks the settings, the host key and the login without running a command. If the fingerprint differs, stop. The [read-only guide](docs/read-only.md) explains each step, common failures and how to undo the setup.
 
-`SSHGW_CORE_TIMEOUT_MS` defaults to 10000 and accepts 100 to 60000. A missing, late or broken reply refuses the question. During recovery `/healthz` returns 503. The gateway attempts at most five restarts per minute. A wait of ten seconds for a core slot ends with `decision core busy`.
+## Connect your MCP client
 
-## Decisions, cores and rules
-
-The release archive includes `rules/00-policy.txt`, `rules/10-text.txt`, `rules/20-system.txt` and `rules/30-services.txt`. Verify the extracted files with `sha256sum -c SHA256SUMS`. The gateway uses its embedded copies unless `SSHGW_RULES` lists replacements.
-
-[The rule guide](rules/README.md) explains the embedded table and `SSHGW_RULES`. The gateway checks both the requested and resolved paths for `read_file`. Set `readFilePolicy.allow` and `readFilePolicy.deny` to lists of path patterns. Protected files stay blocked even with an explicit allowlist.
-
-In [the site file](site.json.example) all three arrays are required. Use `[]` for an empty list.
-
-- `excludedServerNames` blocks labels and numeric IDs, including padded IDs and their CT labels.
-- `excludedAddresses` blocks literal addresses, DNS answers and actual destinations.
-- `deniedWords` combines with each server's `writeDenyTokens` for all questions. Numeric terms match entire digit runs, ignoring leading zeros. Setting `writeDenyTokens` also filters command output.
-
-For user certificates, set `certificate` to the signed public certificate file and `privateKey` to its matching key file. The client rereads both on each connection. Invalid certificates stop authentication.
-
-## Audited writes
-
-The [upgrade guide](docs/upgrading.md#review-read-access-before-switching) shows how to close newly readable folders and replace common commands such as `ps aux`. Some commands, including `top -bn1` and `tail -f`, have no replacement.
-
-Use `writable: true`, `writeUnits`, `writeRoots` and a narrow `writeAllow`. Commands need a matching `writeRuns` entry to run without asking. The public gateway cannot issue approvals. [Example and rollback](docs/upgrading.md#from-v031-to-v040).
-
-Provide an acknowledged JetStream stream covering `sinapsi.audit.sshgw.write.>`. Set `NATS_URL`, `SSHGW_AUTHZ_NATS_SEED_PATH` and `SSHGW_AUTHZ_NATS_NKEY` for a publisher with discovery and publish permissions. After checking each parent on the server, the gateway requires an acknowledged intent, a local journal entry and room for completion. Check the matching completion and investigate `WRITE_AUDIT_BACKFILL_REQUIRED`.
-
-Check decision events as well as the write audit. Some refused writes now appear only in decision events, including `SERVER_WORD`, `NET_REFUSED` and `BAD_ARGUMENT`.
-
-Set `writable` to false to stop command writes. Uploads have a separate listener and policy. Leave uploads disabled unless the listener is protected. Configure a verified host key pin and `uploadEventTarget`. Each `uploadPaths` pattern must start with an explicit folder in `writeRoots` followed by a slash. The core checks the final path again when the ticket is used. The ticket binds one destination, byte count and checksum.
-
-Follow the [complete upload example](docs/upgrading.md#example-upload-configuration) to set `SSHGW_UPLOAD_ADDR`, `SSHGW_UPLOAD_PEP_IP`, `SSHGW_UPLOAD_MAX_BYTES`, `SSHGW_UPLOAD_TTL_SECONDS`, TLS and the publisher. Uploads still need `writeRoots` with `writable` false.
-
-## Limits and tests
-
-The rules are not complete. The core judges text. A permitted command can still reveal a secret. Server files and links can change between a check and use. Keep secrets out of commands, event fields and readable files. Events hide recognized credentials and use fixed reasons. Protect the logs as well as the gateway.
-
-The tests of the SSH client use a loopback fixture. `internal/sshclient/integration.sh` runs the code of the gateway against OpenSSH 10.3 in a container, with the Go core and with both cores compared: commands and `read_file` with BusyBox `ash` and with `bash`, refusals, writes and uploads with `ash`. That test calls the handlers inside one process. It doesn't start the finished program or its listeners, and a stand-in takes the audit records. No other SSH server and no `dash` as login shell were tried.
-
-After the time limit of a command the gateway closes the connection. **The command can go on running on the server.**
+With the token file that `init` sets in `SSHGW_CLIENT_TOKEN_FILE`, the gateway answers only loopback clients that send `Authorization: Bearer <token>`. Export the token in the shell that starts the client. The name must not begin with `SSHGW_`, because the gateway refuses settings it does not know.
 
 ```sh
-go vet ./...
-go test ./...
-go test -tags stage1oracle ./...
-go test ./internal/sshgw -args -compare-core="$PWD/sshgw-core-rattle"
+export SINAPSI_MCP_TOKEN="$(cat "$HOME/sshgw/client-token")"
 ```
 
-The last command needs a trusted protocol 3 program. The published Stage 1 benchmark keeps its original classifier.
+The settings below hold only the name of the variable, never the token.
+
+**Claude Code**
+
+```sh
+claude mcp add-json --scope user sshgw \
+  '{"type":"http","url":"http://127.0.0.1:9204/mcp","headers":{"Authorization":"Bearer ${SINAPSI_MCP_TOKEN}"}}'
+```
+
+**Codex**, in `~/.codex/config.toml`. It sends the variable as `Authorization: Bearer`.
+
+```toml
+[mcp_servers.sshgw]
+url = "http://127.0.0.1:9204/mcp"
+bearer_token_env_var = "SINAPSI_MCP_TOKEN"
+```
+
+**Cursor**, in `~/.cursor/mcp.json`
+
+```json
+{
+  "mcpServers": {
+    "sshgw": {
+      "url": "http://127.0.0.1:9204/mcp",
+      "headers": { "Authorization": "Bearer ${env:SINAPSI_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+Then ask the agent to run `uname -s` on `reports`. Any other client that speaks Streamable HTTP works with the same URL and header.
+
+The token identifies whoever can read it. Never expose the port beyond the host. For remote or multiple clients put an [authenticating proxy](docs/reference.md#audited-writes) in front.
+
+## Allow a write
+
+Writes are off by default. To allow some, name the folders and commands, store the audit in a local file with `SSHGW_AUDIT_FILE` and run the separate [Web Approver](docs/web-approver.md#one-operator-on-one-host). One operator on one host needs no broker and no proxy. For several hosts, send the audit to an [off-host JetStream stream](docs/reference.md#audited-writes).
+
+## Know the limits
+
+The gateway judges the text of a command. A permitted command can still reveal a secret, files can change between a check and their use, and a command can go on running after a timeout. The remote account stays your outer boundary. Read the [threat model](docs/threat-model.md) before you rely on the gateway.
+
+## Documentation
+
+| Page | What it answers |
+| --- | --- |
+| [Sandbox](docs/sandbox.md) | What does the demo prove, and how? |
+| [Read-only setup](docs/read-only.md) | How do I connect the first real server? |
+| [Web Approver](docs/web-approver.md) | How do I approve single writes? |
+| [Reference](docs/reference.md) | What does each setting and result mean? |
+| [Threat model](docs/threat-model.md) | What is guaranteed, and where does it end? |
+| [Comparison](docs/comparison.md) | When is another tool a better fit? |
+| [Rules](rules/README.md) and [policy diff](docs/diff.md) | How do I read, replace and compare rules? |
+| [Rattle core](cores/rattle/README.md) | What does the experimental core prove? |
+| [Upgrading](docs/upgrading.md) | What changes between versions? |
+| [Packaging](docs/packaging.md) | Which platforms are there, and how do I check a download? |
+| [Release archives](docs/package-demo.md) | How do I build and test the packages? |
 
 Released under the MIT License. Lowercase tables under `docs/` and `benchmarks/` derive from Unicode 15 data under the [Unicode License V3](UNICODE-LICENSE.txt).

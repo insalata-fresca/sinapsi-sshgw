@@ -74,17 +74,24 @@ part rest =
       (Some (record { repeat = repeat_of repeat; lead = lead; words = words; class = class; bytes = chars }, rest))
       None
 
--- The kinds are 1 to 8, and an `Arg` has four flags.
+-- The kinds are 1 to 10, and an `Arg` has four flags, plus key and range parameters.
 unfoldable pub arg : Reader Arg
 arg rest =
-    then (small 8 rest) λ kind rest. then (small 15 rest) λ flags rest.
+    then (small 10 rest) λ kind rest. then (small 15 rest) λ flags rest.
     then (strings rest) λ words rest. then (list part rest) λ parts rest.
+    then (byte rest) λ key_sep rest. then (number rest) λ key_max rest.
+    then (byte rest) λ range_sep rest. then (number64 rest) λ step rest.
     cond (eqb kind 0) None
-      (Some (record { kind = kind; flags = flags; words = words; parts = parts }, rest))
+      (Some
+        (record {
+            kind = kind; flags = flags; words = words; parts = parts;
+            key_sep = key_sep; key_max = key_max; range_sep = range_sep; step = step;
+          },
+          rest))
 
 -- What stands in the place of an `Arg` when the mode is `NONE`. Its kind isn't one of section 6.1.
 abbrev pub no_arg : Arg
-no_arg = record { kind = 0; flags = 0; words = []; parts = [] }
+no_arg = record { kind = 0; flags = 0; words = []; parts = []; key_sep = 0; key_max = 0; range_sep = 0; step = 0 }
 
 -- `arg` only when `mode` is not 0
 unfoldable pub option : Reader Opt
@@ -92,16 +99,18 @@ option rest =
     then (string rest) λ name rest. then (small 4 rest) λ mode rest.
     then (small 3 rest) λ effect rest. then (small 63 rest) λ flags rest.
     then (string rest) λ needs rest. then (strings rest) λ plain rest.
+    then (string rest) λ excludes rest.
     then (cond (eqb mode 0) (Some (no_arg, rest)) (arg rest)) λ arg rest.
     Some
       (record {
-          name = name; mode = mode; effect = effect; flags = flags; needs = needs; plain = plain; arg = arg;
+          name = name; mode = mode; effect = effect; flags = flags; needs = needs; plain = plain; excludes = excludes;
+          arg = arg;
         },
         rest)
 
--- Ten of the sixteen bits have a name.
+-- Eleven of the sixteen bits have a name.
 abbrev pub node_flags : Reader ℕ
-node_flags rest = then (number rest) λ flags rest. cond (ltb flags 1024) (Some (flags, rest)) None
+node_flags rest = then (number rest) λ flags rest. cond (ltb flags 2048) (Some (flags, rest)) None
 
 -- A node path has at least one word.
 unfoldable pub node : Reader Node

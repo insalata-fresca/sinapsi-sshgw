@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -33,6 +34,27 @@ func Load() (Snapshot, error) {
 	}
 	return read(strings.Split(value, ":"), "", os.ReadFile)
 }
+
+// LoadDir reads the regular .txt files in a directory in filename order.
+// It takes its inputs from the named directory independently of the environment.
+func LoadDir(dir string) (Snapshot, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	var files []string
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".txt" {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return Snapshot{}, fmt.Errorf("rule source %q must be a regular file", entry.Name())
+		}
+		files = append(files, filepath.Join(dir, entry.Name()))
+	}
+	return read(files, "", os.ReadFile)
+}
+
 func read(files []string, prefix string, load func(string) ([]byte, error)) (Snapshot, error) {
 	var s Snapshot
 	data := make(map[string][]byte)

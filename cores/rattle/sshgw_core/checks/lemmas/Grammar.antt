@@ -64,7 +64,7 @@ abbrev pub value_of : (word start : ℕ) → List ℕ → Option Role → Value
 value_of word start v role = record { word = word; start = start; value = record { now = v }; role = role }
 
 abbrev pub role_of : Arg → Role
-role_of arg = record { kind = arg.kind; flags = arg.flags }
+role_of arg = record { kind = arg.kind; flags = arg.flags; key_sep = arg.key_sep }
 
 abbrev pub values_of : List Use → List Value
 values_of [] = []
@@ -148,12 +148,14 @@ pub took_value : (walk : Walk) (units : Units) (i : ℕ) (o : RefValue Opt) (at 
     → take_value walk units i o at start v ≡ Ok after
     → Fits v.now o.now.arg walk.node.now units × (after ≡ with_value walk i o at start v)
 unfolding take_value
-took_value walk units i o at start v after e = go (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl
+took_value walk units i o at start v after e = go (not (not (eqb start 0) && eqb o.now.arg.kind 9)) (fits v.now o.now.arg (has walk.node.now.flags STDIN) units) refl refl
   where
-    go : (test : Bool) → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ test
+    go : (ok_start test : Bool) → not (not (eqb start 0) && eqb o.now.arg.kind 9) ≡ ok_start
+        → fits v.now o.now.arg (has walk.node.now.flags STDIN) units ≡ test
         → Fits v.now o.now.arg walk.node.now units × (after ≡ with_value walk i o at start v)
-    go true test = (test, grind_qf only (e, test))
-    go false test = absurd (grind_qf only (e, test))
+    go true true a b = (b, grind_qf only (e, a, b))
+    go true false a b = absurd (grind_qf only (e, a, b))
+    go false _ a _ = absurd (grind_qf only (e, a))
 
 uses_option : (walk : Walk) (i : ℕ) (o : RefValue Opt)
     → Extends walk [ an_option (length walk.chain) i o.now None ] (add_use walk i o None)

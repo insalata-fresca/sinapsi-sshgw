@@ -76,28 +76,51 @@ is_refused c directory policy =
   (cond (has_slash c) (path.hidden ([ 47 ] ++ without_dots c) policy) (path.hidden ([ 47, 126, 47 ] ++ c) policy)
     || (not (eqb (length directory) 0) && path.hidden (path.join_path directory c) policy))
 
-abbrev pub some_refused : (w : List ℕ) → (places : List ℕ) → (directory : List ℕ) → Policy → Bool
-some_refused w [] directory policy = false
-some_refused w (at ∷ rest) directory policy =
-  is_refused (drop at w) directory policy || some_refused w rest directory policy
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+same_bytes (x ∷ xs) (y ∷ ys) = eqb x y && same_bytes xs ys
+
+abbrev pub listed_disk : List ℕ → List (List ℕ) → Bool
+listed_disk _ [] = false
+listed_disk w (d ∷ rest) = same_bytes d w || listed_disk w rest
+
+-- Non-deferred candidates: candidate at offset 0 is skipped when `is_disk` is true.
+abbrev pub some_refused_other : (w : List ℕ) → (places : List ℕ) → (directory : List ℕ) → Policy → (is_disk : Bool) → Bool
+some_refused_other w [] directory policy is_disk = false
+some_refused_other w (at ∷ rest) directory policy is_disk =
+  (not (is_disk && eqb at 0) && is_refused (drop at w) directory policy)
+  || some_refused_other w rest directory policy is_disk
+
+-- Deferred candidate: offset 0 when `is_disk` is true.
+abbrev pub deferred_refused : (w : List ℕ) → (places : List ℕ) → (directory : List ℕ) → Policy → (is_disk : Bool) → Bool
+deferred_refused w [] directory policy is_disk = false
+deferred_refused w (at ∷ rest) directory policy is_disk =
+  (is_disk && eqb at 0 && is_refused (drop at w) directory policy)
+  || deferred_refused w rest directory policy is_disk
 
 -- ---- A word and a stage
 
--- 0x30 is NET_LIMIT and 0x31 is NET_REFUSED. 0 lets the word pass.
-abbrev pub net_word : (w directory : List ℕ) → Policy → ℕ
-net_word w directory policy =
-  cond (ltb 64 (length (starts w))) 0x30 (cond (some_refused w (starts w) directory policy) 0x31 0)
+-- 0x30 is NET_LIMIT, 0x31 is NET_REFUSED, 1 defers a listed disk, 0 lets the word pass.
+abbrev pub net_word : (w directory : List ℕ) → Policy → (is_disk : Bool) → ℕ
+net_word w directory policy is_disk =
+  cond (ltb 64 (length (starts w))) 0x30
+    (cond (some_refused_other w (starts w) directory policy is_disk) 0x31
+      (cond (deferred_refused w (starts w) directory policy is_disk) 1 0))
 
--- The code and the index of the first such word. `i` is the index of the first word of the list.
-abbrev pub net_from : (i : ℕ) → (words : List (List ℕ)) → (directory : List ℕ) → Policy → Option (ℕ × ℕ)
-net_from i [] directory policy = None
-net_from i (w ∷ rest) directory policy =
-  cond (eqb (net_word w directory policy) 0) (net_from (i + 1) rest directory policy)
-    (Some (net_word w directory policy, i))
+-- The deferred word indices, or the code and index of the first immediately refused word.
+abbrev pub net_from : (i : ℕ) → (words : List (List ℕ)) → (directory : List ℕ) → Policy → (disks : List (List ℕ)) → List ℕ → Result (List ℕ) (ℕ × ℕ)
+net_from i [] directory policy disks deferred = Ok deferred
+net_from i (w ∷ rest) directory policy disks deferred =
+  let code = net_word w directory policy (listed_disk w disks) in
+  cond (eqb code 0) (net_from (i + 1) rest directory policy disks deferred)
+    (cond (eqb code 1) (net_from (i + 1) rest directory policy disks (deferred ++ [ i ]))
+      (Err (code, i)))
 
 -- The net judges every word of a stage except word 0.
-abbrev pub net : (stage : List (List ℕ)) → (directory : List ℕ) → Policy → Option (ℕ × ℕ)
-net stage directory policy = net_from 1 (drop 1 stage) directory policy
+abbrev pub net : (stage : List (List ℕ)) → (directory : List ℕ) → Policy → (disks : List (List ℕ)) → Result (List ℕ) (ℕ × ℕ)
+net stage directory policy disks = net_from 1 (drop 1 stage) directory policy disks []
 
 -- ---- Load (section 3.3)
 

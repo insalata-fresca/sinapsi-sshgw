@@ -41,7 +41,7 @@ func TestCSharpHTTPContract(t *testing.T) {
 		"duplicate-arguments": true, "duplicate": true,
 		"duplicate-invalid-first": true, "duplicate-invalid-last": true,
 	}
-	// Protocol 3 gives callers a fixed reason and two numeric positions.
+	// Protocol 4 gives callers a fixed reason and two numeric positions.
 	reasons := map[string]string{
 		"02-non-whitelisted-destructive.request.json": "The subcommand is unknown. (stage 0, word 1)",
 		"03-leading-dash.request.json":                "The command is unknown. (stage 0, word 0)",
@@ -107,7 +107,7 @@ func TestCSharpHTTPContract(t *testing.T) {
 				}
 				for i, tool := range expected.Result.Tools {
 					if tool["name"] == "upload" {
-						expected.Result.Tools[i] = catalog(false, false)[0]
+						expected.Result.Tools[i] = catalog(false, false, false)[0]
 					}
 				}
 				c.Response, err = json.Marshal(expected)

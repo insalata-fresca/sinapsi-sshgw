@@ -1,0 +1,39 @@
+# Invented policy for the offline diff fixture.
+verbdirs /usr/bin /bin
+
+tool journalctl
+  source journalctl(1), fixture subset
+  trial none: evaluated by the core alone
+  row journalctl : leaf 0-0
+    opt --lines either number
+    opt --utc none
+    pass journalctl --lines=3
+    refuse journalctl --invented
+
+tool systemctl
+  source systemctl(1), fixture subset
+  trial none: evaluated by the core alone
+  row systemctl : group
+    pass systemctl restart demo.service
+    refuse systemctl
+  row systemctl restart : leaf 1-1 effect=2
+    slot listed(units)
+    pass systemctl restart demo.service
+    refuse systemctl restart
+
+tool curl
+  source curl(1), fixture subset
+  trial none: evaluated by the core alone
+  row curl : leaf 1-1 sends
+    slot url(https)
+    pass curl https://demo.invalid/
+    refuse curl http://192.0.2.33/
+    refuse curl demo.invalid
+
+tool uname
+  source uname(1), fixture subset
+  trial none: evaluated by the core alone
+  row uname : leaf 0-0
+    opt --machine none
+    pass uname --machine
+    refuse uname extra

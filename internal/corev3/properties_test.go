@@ -112,7 +112,7 @@ func TestQuestionProperties(t *testing.T) {
 		if a.Decision != Approval || a.Ticket != Absent {
 			t.Fatal("Q2", cmd)
 		}
-		if strings.HasPrefix(cmd, "put") && !reflect.DeepEqual(a.Checks, []Check{{"/srv/demo/a", true}, {"/srv/demo/a", true}}) {
+		if strings.HasPrefix(cmd, "put") && !reflect.DeepEqual(a.Checks, []Check{{Path: "/srv/demo/a", Folder: true}, {Path: "/srv/demo/a", Folder: true}}) {
 			t.Fatal("Q4", a)
 		}
 		if strings.HasSuffix(cmd, "demo sub") && (a.Stage != 1 || a.Class != 2) {

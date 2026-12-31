@@ -7,7 +7,7 @@ from Rattle.core_kinds.specs use fits
 from Rattle.core_reading.specs.Walk use Word, add_use, and_then, one, unknown
 from Rattle.core_reading.types use Role, Taken, Value, Walk
 from Rattle.core_types.specs use
-    ATTACHED, BAD_ARGUMENT, DASH, MISSING_VALUE, NONE, OPTIONAL, OPTION_LIKE_VALUE, REPEATABLE, REPEATED_OPTION,
+    ATTACHED, BAD_ARGUMENT, DASH, DISK, MISSING_VALUE, NONE, OPTIONAL, OPTION_LIKE_VALUE, REPEATABLE, REPEATED_OPTION,
     SEPARATE, STDIN, UNEXPECTED_VALUE, UNKNOWN_OPTION, VALUE_FORM, any, has, is_empty, same, starts_with
 from Rattle.core_types.types use Arg, Opt, Stop, Units, Used
 
@@ -27,14 +27,14 @@ is_repeated walk o = not (has o.flags REPEATABLE) && was_used (length walk.chain
 unfoldable pub take_value :
     Walk → Units → (i : ℕ) → RefValue Opt → (at start : ℕ) → (v : Word) → Result Walk Stop
 take_value walk units i o at start v =
-    cond (fits v.now o.now.arg (has walk.node.now.flags STDIN) units)
+    cond (not (not (eqb start 0) && eqb o.now.arg.kind DISK) && fits v.now o.now.arg (has walk.node.now.flags STDIN) units)
       (Ok (record (add_use walk i o (Some v)) {
         values = walk.values ++ [
             record {
               word = at;
               start = start;
               value = v;
-              role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags });
+              role = Some (record { kind = o.now.arg.kind; flags = o.now.arg.flags; key_sep = o.now.arg.key_sep });
             },
           ];
       }))

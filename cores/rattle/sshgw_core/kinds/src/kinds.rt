@@ -3,7 +3,7 @@
 use crate::hostname::hostname;
 use crate::pattern::{fits_pattern, strip};
 use core_types::bytes::*;
-use core_types::{Arg, HOST, LISTED, NUMBER, PATH, PATTERN, TEXT, URL, Units, WORD};
+use core_types::{Arg, DISK, HOST, LISTED, NUMBER, PATH, PATTERN, RANGE, TEXT, URL, Units, WORD};
 
 fn is_path(v: &[u8], stdin: bool) -> bool
     ensures { result ≡ specs.is_path v.now stdin }
@@ -139,10 +139,90 @@ fn is_unit(v: &[u8], units: Units<'_>) -> bool
         && !units.deny.any(&gate_text::key(u))
 }
 
-/// `stdin` says whether the node has `STDIN`.
-pub fn fits(v: &[u8], arg: &Arg, stdin: bool, units: Units<'_>) -> bool
-    ensures value { result ≡ specs.fits v.now arg.now stdin units }
-    ensures cut { specs.PatternMeansCut v.now arg.now result }
+/// The index of the first `sep`, or the length if there is none.
+fn find_byte(sep: u8, v: &[u8]) -> usize
+    ensures value { result ≡ specs.find_byte sep v.now 0 }
+    ensures inside { result ≤ length v.now }
+{
+    let mut at = 0;
+    for &c in v {
+        if c == sep {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+/// What stands before and after the first `sep`.
+pub fn cut_byte<'a>(sep: u8, v: &'a [u8]) -> Option<(&'a [u8], &'a [u8])>
+    ensures { result ≡ specs.cut_byte sep v.now }
+{
+    let at = find_byte(sep, v);
+    if at == v.len() {
+        return None;
+    }
+    Some((&v[..at], &v[at + 1..]))
+}
+
+/// Decimal value of 1 to 15 ASCII digits.
+fn parse_decimal(s: &[u8]) -> usize
+    requires { (length s.now ≤ 15) × (specs.all specs.is_digit s.now ≡ true) }
+    ensures { result ≡ specs.parse_decimal 0 s.now }
+{
+    let mut n: usize = 0;
+    for &c in s {
+        n = n * 10 + (c - b'0') as usize;
+    }
+    n
+}
+
+/// A canonical positive ASCII decimal integer of 1 to 15 digits (no leading zero).
+fn canonical(s: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.canonical s.now }
+{
+    if s.len() == 0 || s.len() > 15 || !all_digits(s) || s[0] == b'0' {
+        return None;
+    }
+    Some(parse_decimal(s))
+}
+
+/// Kind C (`RANGE`): two canonical 1..15-digit decimals separated by `sep`, first divisible by `step`, second larger.
+fn is_range(v: &[u8], sep: u8, step: usize) -> bool
+    ensures { result ≡ specs.is_range v.now sep step }
+{
+    if step == 0 {
+        return false;
+    }
+    let Some((first, second)) = cut_byte(sep, v) else { return false };
+    let Some(start) = canonical(first) else { return false };
+    let Some(end) = canonical(second) else { return false };
+    start % step == 0 && end > start
+}
+
+/// Kind A: strip and validate a key when `key_sep != 0`, returning the suffix to check against the kind.
+fn suffix_of<'a>(v: &'a [u8], key_sep: u8, key_max: usize) -> Option<&'a [u8]>
+    ensures { result ≡ specs.suffix_of v.now key_sep key_max }
+{
+    if key_sep == 0 {
+        return Some(v);
+    }
+    let (key, suffix) = cut_byte(key_sep, v)?;
+    if key.len() == 0 {
+        return None;
+    }
+    if key_max != 0 {
+        let n = canonical(key)?;
+        if n > key_max {
+            return None;
+        }
+    }
+    Some(suffix)
+}
+
+fn fits_kind(v: &[u8], arg: &Arg, stdin: bool, units: Units<'_>) -> bool
+    ensures value { result ≡ specs.fits_kind v.now arg.now stdin units }
+    ensures cut { specs.KindPatternMeansCut v.now arg.now result }
 {
     match arg.kind {
         PATH => is_path(v, stdin),
@@ -153,6 +233,17 @@ pub fn fits(v: &[u8], arg: &Arg, stdin: bool, units: Units<'_>) -> bool
         TEXT => true,
         PATTERN => fits_pattern(&arg.parts, v),
         LISTED => is_unit(v, units),
+        DISK => listed(v, units.disks),
+        RANGE => is_range(v, arg.range_sep, arg.step),
         _ => false,
     }
+}
+
+/// `stdin` says whether the node has `STDIN`.
+pub fn fits(v: &[u8], arg: &Arg, stdin: bool, units: Units<'_>) -> bool
+    ensures value { result ≡ specs.fits v.now arg.now stdin units }
+    ensures cut { specs.PatternMeansCut v.now arg.now result }
+{
+    let Some(s) = suffix_of(v, arg.key_sep, arg.key_max) else { return false };
+    fits_kind(s, arg, stdin, units)
 }

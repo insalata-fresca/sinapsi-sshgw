@@ -71,7 +71,8 @@ impl Wire for Server {
         let (writes, rest) = list::<Vec<Vec<u8>>>(rest)?;
         let (runs, rest) = list::<Run>(rest)?;
         let (uploads, rest) = Vec::<Vec<u8>>::read(rest)?;
-        Some((Server { words: Names::new(written), units, roots, only, writes, runs, uploads }, rest))
+        let (disks, rest) = Vec::<Vec<u8>>::read(rest)?;
+        Some((Server { words: Names::new(written), units, roots, only, writes, runs, uploads, disks }, rest))
     }
 }
 

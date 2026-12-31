@@ -14,11 +14,11 @@ use core_request::{File, Hello, Parent, Question, Rows, Upload};
 use encode::{put_all, put_answer, put_checks, put_string, put_u16};
 
 const HELLO: u8 = 0x10;
-const TABLE: u8 = 0x20;
-const DECIDE: u8 = 0x21;
-const FILE: u8 = 0x22;
-const UPLOAD: u8 = 0x23;
-const PARENT: u8 = 0x24;
+const TABLE: u8 = 0x30;
+const DECIDE: u8 = 0x31;
+const FILE: u8 = 0x32;
+const UPLOAD: u8 = 0x33;
+const PARENT: u8 = 0x34;
 
 const OK: u8 = 0x00;
 const MALFORMED: u8 = 0x01;
@@ -53,9 +53,9 @@ fn answer_hello(payload: &[u8]) -> Vec<u8>
         return status(MALFORMED);
     }
     let mut out = status(OK);
-    put_u16(&mut out, 3);
+    put_u16(&mut out, 4);
     put_string(&mut out, b"core-rattle");
-    put_string(&mut out, b"3.0.0");
+    put_string(&mut out, b"4.0.0");
     put_all(&mut out, &[0; 32]);
     put_all(&mut out, &[0, 4, 0, 0]);
     put_string(&mut out, &[TABLE, DECIDE, FILE, UPLOAD, PARENT]);

@@ -6,6 +6,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some, take_next
 from native.List use drop_of_length-le, elements, get_elem?-eq-get_or, get_elem?-eq-none, length-append, lengths
@@ -79,6 +80,18 @@ few all short =
   let room : length all ≤ 65 = omega in
   (take_of_length-le all room, fits)
 
+pub eq_is_same_bytes : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ specs.same_bytes xs ys
+eq_is_same_bytes [] [] = grind
+eq_is_same_bytes [] (_ ∷ _) = grind
+eq_is_same_bytes (_ ∷ _) [] = grind
+eq_is_same_bytes (x ∷ xs) (y ∷ ys) = grind (eq_is_same_bytes xs ys)
+
+pub eqb_is_same_bytes : (xs ys : List ℕ) → list_eq eqb xs ys ≡ specs.same_bytes xs ys
+eqb_is_same_bytes [] [] = grind
+eqb_is_same_bytes [] (_ ∷ _) = grind
+eqb_is_same_bytes (_ ∷ _) [] = grind
+eqb_is_same_bytes (x ∷ xs) (y ∷ ys) = grind (eqb_is_same_bytes xs ys)
+
 pub net_word-loop-at-init {𝓁} : net_word-loop-at-init-goal {𝓁}
 net_word-loop-at-init known =
   let w = known.args.w.now in
@@ -86,7 +99,8 @@ net_word-loop-at-init known =
   let taken = known.starts-places.ensures.value in
   let short : length (take 65 all) ≤ 64 = omega (known.if-len.is, known.len.ensures.value, ap length taken) in
   let same : known.into_iter-2.result ≡ all = known.into_iter-2.ensures.value ∙ taken ∙ (few all short).0 in
-  (ap (λ (l : List ℕ). specs.some_refused w l known.args.directory.now known.args.policy.now) same,
+  (ap (λ (l : List ℕ). specs.some_refused_other w l known.args.directory.now known.args.policy.now known.args.is_disk) same,
+    ap (λ (l : List ℕ). specs.deferred_refused w l known.args.directory.now known.args.policy.now known.args.is_disk) same,
     ap (inside (length w)) (known.into_iter-2.ensures.value ∙ taken) ∙ starts_inside w 65)
 
 pub net_word-loop-here-init {𝓁} : net_word-loop-here-init-goal {𝓁}
@@ -96,11 +110,13 @@ net_word-loop-here-init known =
   let taken = known.starts-places.ensures.value in
   let short : length (take 65 all) ≤ 64 = omega (known.if-len.is, known.len.ensures.value, ap length taken) in
   let same : known.into_iter.result ≡ all = known.into_iter.ensures.value ∙ taken ∙ (few all short).0 in
-  (ap (λ (l : List ℕ). specs.some_refused w l known.args.directory.now known.args.policy.now) same,
+  (ap (λ (l : List ℕ). specs.some_refused_other w l known.args.directory.now known.args.policy.now known.args.is_disk) same,
+    ap (λ (l : List ℕ). specs.deferred_refused w l known.args.directory.now known.args.policy.now known.args.is_disk) same,
     ap (inside (length w)) (known.into_iter.ensures.value ∙ taken) ∙ starts_inside w 65, refl, refl)
 
-passes : (many bad : Bool) → many ≡ false → bad ≡ false → ◌≡◌ {A = ℕ} 0 (cond many 0x30 (cond bad 0x31 0))
-passes many bad one two = grind_qf
+passes : (many bad def : Bool) → many ≡ false → bad ≡ false
+  → ◌≡◌ {A = ℕ} (cond def 1 0) (cond many 0x30 (cond bad 0x31 (cond def 1 0)))
+passes many bad def one two = grind_qf
 
 pub net_word-returns {𝓁} : net_word-returns-goal {𝓁}
 net_word-returns known =
@@ -109,9 +125,16 @@ net_word-returns known =
   let short : length (take 65 all) ≤ 64 =
     omega (known.if-len.is, known.len.ensures.value, ap length known.starts-places.ensures.value) in
   let count = (few all short).1 in
-  let ended : specs.some_refused w all known.args.directory.now known.args.policy.now ≡ false =
+  let ended : specs.some_refused_other w all known.args.directory.now known.args.policy.now known.args.is_disk ≡ false =
     grind only (known.loop-at.invariant.0, known.next-2.ensures.value, known.in-None-next-2.is) in
-  passes (ltb 64 (length all)) (specs.some_refused w all known.args.directory.now known.args.policy.now) (grind only (count)) ended
+  let same_def : known.loop-at.deferred ≡ specs.deferred_refused w all known.args.directory.now known.args.policy.now known.args.is_disk =
+    grind only (known.loop-at.invariant.1, known.next-2.ensures.value, known.in-None-next-2.is) in
+  let ok = passes (ltb 64 (length all)) (specs.some_refused_other w all known.args.directory.now known.args.policy.now known.args.is_disk)
+      (specs.deferred_refused w all known.args.directory.now known.args.policy.now known.args.is_disk) (grind only (count)) ended in
+  elim known.if-deferred-2.branch [
+  | inl way ↦ grind only (way.if-deferred-2.is, way.value-is, same_def, ok)
+  | inr way ↦ grind only (way.if-deferred-2.is, way.value-is, same_def, ok)
+  ]
 
 pub net_word-returns-in-Some {𝓁} : net_word-returns-in-Some-goal {𝓁}
 net_word-returns-in-Some known =
@@ -120,9 +143,16 @@ net_word-returns-in-Some known =
   let short : length (take 65 all) ≤ 64 =
     omega (known.if-len.is, known.len.ensures.value, ap length known.starts-places.ensures.value) in
   let count = (few all short).1 in
-  let ended : specs.some_refused w all known.args.directory.now known.args.policy.now ≡ false =
+  let ended : specs.some_refused_other w all known.args.directory.now known.args.policy.now known.args.is_disk ≡ false =
     grind only (known.loop-here.invariant.0, known.next.ensures.value, known.in-None-next.is) in
-  passes (ltb 64 (length all)) (specs.some_refused w all known.args.directory.now known.args.policy.now) (grind only (count)) ended
+  let same_def : known.loop-here.deferred ≡ specs.deferred_refused w all known.args.directory.now known.args.policy.now known.args.is_disk =
+    grind only (known.loop-here.invariant.1, known.next.ensures.value, known.in-None-next.is) in
+  let ok = passes (ltb 64 (length all)) (specs.some_refused_other w all known.args.directory.now known.args.policy.now known.args.is_disk)
+      (specs.deferred_refused w all known.args.directory.now known.args.policy.now known.args.is_disk) (grind only (count)) ended in
+  elim known.if-deferred.branch [
+  | inl way ↦ grind only (way.if-deferred.is, way.value-is, same_def, ok)
+  | inr way ↦ grind only (way.if-deferred.is, way.value-is, same_def, ok)
+  ]
 
 pub one_left : (c : List ℕ) (i : ℕ) → length c - i < 2 → specs.without_dots (drop i c) ≡ drop i c
 one_left c i short = go (drop i c) (omega (length-drop i c))
@@ -140,5 +170,5 @@ pub home_key : text.key [ 47, 126, 47 ] ≡ [ 47, 126, 47 ]
 unfolding lower
 home_key = refl
 
-pub ruleset default_tactic = (auto, root_key, home_key, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
+pub ruleset default_tactic = (auto, eq_is_same_bytes, eqb_is_same_bytes, root_key, home_key, append-nil, append_assoc, drop_next, drop_of_length-le, get_elem?-eq-get_or,
   places_next, starts_inside, one_left)
