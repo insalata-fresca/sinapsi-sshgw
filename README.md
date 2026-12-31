@@ -52,11 +52,26 @@ The sandbox then stays up for your own client. Ctrl+C removes it. [What it check
 
 ## Connect a real server, read-only
 
-Use a dedicated account with few rights. Get the server's SHA-256 host key fingerprint from its console or administrator, not from the network, and put it in `HOST_PIN`. Build with Go 1.25 or later, or use the gateway from a [verified release archive](docs/packaging.md#check-a-download).
+Use a dedicated account with few rights. Get the server's SHA-256 host key fingerprint from its console or administrator, not from the network, and put it in `HOST_PIN`.
+
+**1. Get the gateway.** Set `platform` to `linux-amd64`, `linux-arm64` or `darwin-arm64`. The checksum finds a damaged download. To see also which workflow built the file, [verify its provenance](docs/packaging.md#check-a-download).
 
 ```sh
-go build -o sinapsi-sshgw ./cmd/sinapsi-sshgw
-gateway="$PWD/sinapsi-sshgw"
+version=v0.6.0
+platform=linux-amd64
+name="sinapsi-sshgw-$version-$platform"
+base="https://github.com/insalata-fresca/sinapsi-sshgw/releases/download/$version"
+curl -fL -O "$base/$name.tar.gz" -O "$base/SHA256SUMS" &&
+  shasum -a 256 --ignore-missing -c SHA256SUMS &&
+  tar -xzf "$name.tar.gz" &&
+  gateway="$PWD/$name/sinapsi-sshgw"
+```
+
+Or build it from this repository with Go 1.25 or later: `go build -o sinapsi-sshgw ./cmd/sinapsi-sshgw && gateway="$PWD/sinapsi-sshgw"`.
+
+**2. Create a profile.**
+
+```sh
 "$gateway" init --dir "$HOME/sshgw" \
   --alias reports --host reports.example.org --port 22 \
   --user reader --key "$HOME/.ssh/reports" \
@@ -64,15 +79,22 @@ gateway="$PWD/sinapsi-sshgw"
   --read-path /srv/reports/status.txt
 ```
 
-`init` creates a private profile with writes, uploads and approvals off and a random token for your MCP client. It leaves an existing directory alone. Check everything and start:
+`init` creates a private profile with writes, uploads and approvals off and a random token for your MCP client. It leaves an existing directory alone.
+
+**3. Check it.** `doctor` checks the settings, the host key and the login without running a command. If the fingerprint differs, stop.
 
 ```sh
 cd "$HOME/sshgw" && set -a && . ./config.env && set +a &&
-  : "${SSHGW_CLIENT_TOKEN_FILE:?this profile has no client token}" &&
-  "$gateway" doctor --ssh reports && "$gateway"
+  "$gateway" doctor --ssh reports
 ```
 
-`doctor` checks the settings, the host key and the login without running a command. If the fingerprint differs, stop. The [read-only guide](docs/read-only.md) explains each step, common failures and how to undo the setup.
+**4. Start it** in the same shell, if `doctor` found no error.
+
+```sh
+: "${SSHGW_CLIENT_TOKEN_FILE:?this profile has no client token}" && "$gateway"
+```
+
+The [read-only guide](docs/read-only.md) explains each step, common failures and how to undo the setup.
 
 ## Connect your MCP client
 
@@ -123,6 +145,8 @@ Writes are off by default. To allow some, name the folders and commands, store t
 ## Know the limits
 
 The gateway judges the text of a command. A permitted command can still reveal a secret, files can change between a check and their use, and a command can go on running after a timeout. The remote account stays your outer boundary. Read the [threat model](docs/threat-model.md) before you rely on the gateway.
+
+This is a pre-release. AI agents wrote and reviewed the code. CI runs the tests on Linux and macOS. The container integration tests target OpenSSH 10.3, the other SSH tests use a Go loopback server: [limits and tests](docs/reference.md#limits-and-tests).
 
 ## Documentation
 

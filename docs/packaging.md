@@ -5,10 +5,10 @@
 | Target | Archives | Image | Evidence so far |
 | --- | --- | --- | --- |
 | `linux/amd64` | yes | yes | Tests, archives and image run on this platform |
-| `linux/arm64` | yes | yes | Cross-built, archives run under emulation only. **No native run yet** |
-| `darwin/arm64` | yes | no | Cross-built, tests compile. **Never executed yet** |
+| `linux/arm64` | yes | yes | Native [CI run](https://github.com/insalata-fresca/sinapsi-sshgw/actions/runs/52938768402) of tests, both programs and the image. Archives not exercised by this run |
+| `darwin/arm64` | yes | no | Native [CI run](https://github.com/insalata-fresca/sinapsi-sshgw/actions/runs/52938768402) of tests and both programs. Archives not exercised by this run |
 
-A cross-build shows that the code compiles, not that it works. Do not call a target supported before the [CI workflow](../.github/workflows/ci.yml) has passed on a runner of that platform for the released commit. It runs the build, `go vet`, the tests, `init`, `doctor`, `check` and MCP calls on `ubuntu-latest`, `ubuntu-24.04-arm` and `macos-15`. GitHub [retired `macos-14`](https://github.com/actions/runner-images/issues/13518) on 2 November 2026. Update this table with a link to the run.
+A cross-build shows that the code compiles, not that it works. Do not call a target supported before the [CI workflow](../.github/workflows/ci.yml) has passed on a runner of that platform for the released commit. It runs the build, `go vet`, the tests, `init`, `doctor`, `check` and MCP calls on `ubuntu-latest`, `ubuntu-24.04-arm` and `macos-15`. GitHub [retired `macos-14`](https://github.com/actions/runner-images/issues/13518) on 2 November 2026. The runs in the table are for the v0.6.0 candidate `a852414d`. The [release workflow](#release-workflow) runs the archives themselves on each platform before it publishes anything. Update this table with each release.
 
 The [Rattle core](../cores/rattle/README.md) needs x86-64 Linux. Other platforms use the built-in Go core.
 

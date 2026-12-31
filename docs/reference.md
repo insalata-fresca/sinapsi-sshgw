@@ -63,7 +63,7 @@ The gateway checks the sealed executable and starts a separate process per quest
 
 `SSHGW_CORE_TIMEOUT_MS` defaults to 10000 and accepts 100 to 60000. A missing, late or broken reply refuses the question. During recovery `/healthz` returns 503. The gateway attempts at most five restarts per minute. A wait of ten seconds for a core slot ends with `decision core busy`.
 
-To upgrade `external` or `compare` from v0.4.0, install a [matching external core](upgrading.md#from-v040-to-v050).
+To upgrade `external` or `compare` from v0.4.0, install a [matching external core](upgrading.md#external-and-compare-mode).
 
 ## Decisions, cores and rules
 
@@ -143,6 +143,8 @@ An approval belongs to the caller that proposed it. With a client token this is 
 | `SSHGW_IDENTITY_ROLE` | The one role that may propose and use approvals |
 
 Set all four or none. An approver without a client token needs them. The peer must remove these headers from the requests of its clients. The settings are checked at start and have no other effect without an approver.
+
+### Results of writes and uploads
 
 A write that passed the decision and the parent checks but did not start answers `outcome: "not_started"`. With an approval, `approval_state` says `unspent`, `refused`, `unknown` or `spent`. The completion record carries the same two fields. Its `outcome` can also be `exited` or `unknown_remote_outcome`: then the command may have run.
 

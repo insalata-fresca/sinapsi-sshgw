@@ -1,6 +1,6 @@
 # First read with a pinned SSH server
 
-Use the Linux executable from a verified release archive. Work on a private machine in a clean shell without inherited gateway, rule or broker settings. Keep the profile and key outside the checkout. These examples assume the extracted archive is the current directory.
+Use the executable for your platform from a verified release archive. Work on a private machine in a clean shell without inherited gateway, rule or broker settings. Keep the profile and key outside the checkout. These examples assume the extracted archive is the current directory.
 
 Use a dedicated SSH account with a POSIX shell and minimal permissions. The remote account limits what a command can see. The file allowlist applies to `read_file`. It does not confine every command to that file. Keep secrets out of readable files and command output.
 
@@ -13,7 +13,7 @@ No message broker is needed here or for the [writes with approval](#next-writes-
 Get the expected SHA-256 host fingerprint from the server console, an administrator or a previously verified key record. A key seen on the network alone does not establish trust. Use the fingerprint of the server's host key, distinct from the account's login key. Put the independently verified value in `HOST_PIN` below. The gateway accepts its usual SHA-256 base64 or hex format.
 
 ```sh
-sha256sum -c SHA256SUMS
+shasum -a 256 -c SHA256SUMS
 gateway="$PWD/sinapsi-sshgw"
 "$gateway" init --dir "$HOME/sshgw" \
   --alias reports --host reports.example.org --port 22 \

@@ -16,9 +16,22 @@ To switch back, stop the gateway, preserve the JSONL history, unset both new set
 
 `SSHGW_CLIENT_TOKEN_FILE` is optional and existing installations need no change. `init` now creates the token and this setting in every new profile. Older profiles stay as they are. It replaces the reverse proxy for one MCP client on the same host. Unset all four `SSHGW_IDENTITY_*` settings, change the listener to `127.0.0.1` or `::1` and give the client the bearer token. The container image listens on all addresses by default, so set `LISTEN_ADDR` there as well. See [client authentication](reference.md#authenticate-a-local-client). To go back, unset `SSHGW_CLIENT_TOKEN_FILE` and `SSHGW_CLIENT_CALLER`, restore the identity settings and restart. After any restart, open approvals have to be proposed again.
 
-## From v0.4.0 to v0.5.0
+## From v0.4.0 to v0.6.0
 
-The gateway requires [protocol 4](../spec/core-v4.md) for both `external` and `compare`. Set `SSHGW_CORE_PATH` and `SSHGW_CORE_SHA256` together for a verified protocol 4 program. The built-in Go core needs no new settings. Run `sinapsi-sshgw check` with the proposed rules and settings. The new wire format takes more space, and the 262144-byte frame limit still applies.
+There is no public v0.5.0. The settings of v0.4.0 stay valid with the built-in Go core, with one exception for upload servers below. Approvals, the local audit file and the client token are new and stay off until you set them. Some behavior changes. Check these points and run `sinapsi-sshgw check` with the new program before you switch.
+
+- **Two commands are stricter.** `logread` and `wp cache flush` now count as commands that send data. They are refused after a pipe, for example in `uname -s | logread`, and `logread` cannot stand before a write in the same request. `logread | grep x` still works. Compare your own commands with the [policy diff](diff.md).
+- **Upload servers need a plain name.** With the upload listener enabled, a server with `uploadPaths` must have a name of 1 to 128 letters, digits, dashes or underscores. A name such as `demo.example` then stops the start. Servers with command writes had this limit before.
+- **Uploads need the write audit.** An upload now starts only after its intent is stored, as command writes already did. If you use uploads without command writes, [choose an audit sink](#choosing-a-write-audit-sink) first. If you keep JetStream, check the [stream and its permissions](reference.md#audited-writes).
+- **Answers to writes can take longer.** The gateway waits up to 12 seconds for the completion record. Set client and proxy timeouts accordingly.
+- **Results of writes and uploads say more.** An answer can carry `completion_audit_unconfirmed` or the outcome `unknown_remote_outcome`. In both cases read the state of the server before you repeat anything. Programs that read these answers need the [current result fields](reference.md#results-of-writes-and-uploads).
+- **Questions to the core take more space.** This also holds for the built-in core. The limit of 262144 bytes for the table and for each question stays, so `check` matters for large custom rules.
+
+### External and compare mode
+
+The gateway requires [protocol 4](../spec/core-v4.md) for both `external` and `compare`. Set `SSHGW_CORE_PATH` and `SSHGW_CORE_SHA256` together for a verified protocol 4 program. The built-in Go core needs no new settings. Run `sinapsi-sshgw check` with the proposed rules and settings.
+
+### Disks and going back
 
 Leave `disks` absent or empty to keep disk access disabled. Each entry must be an exact whole-disk alias under `/dev/disk/by-id/`. The offline check validates the list. Only a live [disk check](../spec/sgdisk-output.md) can verify its target and partition table. Changing the list changes the server revision.
 
