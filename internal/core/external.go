@@ -151,7 +151,7 @@ func timeoutKind(ctx context.Context) string {
 func (e *external) ask(parent context.Context, body []byte, check func([]byte) error) error {
 	queue, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	op := body[0]
+	op := p.Operation4(body[0])
 	e.mu.Lock()
 	down := e.down
 	e.mu.Unlock()

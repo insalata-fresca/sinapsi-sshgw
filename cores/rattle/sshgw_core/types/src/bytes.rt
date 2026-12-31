@@ -66,6 +66,13 @@ pub fn is_visible(c: u8) -> bool
     between(0x21, c, 0x7E)
 }
 
+/// Printable ASCII punctuation: `0x21..0x2F`, `0x3A..0x40`, `0x5B..0x60`, `0x7B..0x7E`.
+pub fn is_punctuation(c: u8) -> bool
+    ensures { result ≡ specs.is_punctuation c }
+{
+    is_visible(c) && !is_alnum(c)
+}
+
 /// `A-Z a-z 0-9 . _ -`
 pub fn is_name_byte(c: u8) -> bool
     ensures { result ≡ specs.is_name_byte c }

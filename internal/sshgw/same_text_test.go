@@ -18,10 +18,10 @@ func TestJudgedTextIsSentText(t *testing.T) {
 	}
 	var asked v.Request
 	d := core.NewDecider(testEngine(func(_ context.Context, b []byte) ([]byte, error) {
-		if q, status := v.DecodeRequest(b); status == v.OK && q.Op == v.Decide {
+		if q, status := v.DecodeRequest4(b); status == v.OK && q.Op == v.Decide {
 			asked = q
 		}
-		return v.Core(b), nil
+		return v.Core4(b), nil
 	}))
 	f := &fakeTransport{}
 	tools, err := NewToolsWithDecider(reg, f, config.Defaults(), false, nil, d)

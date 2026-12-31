@@ -1,6 +1,7 @@
 package sshgw
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -50,4 +51,32 @@ func matchesDenyToken(value, token string) bool {
 		}
 	}
 	return false
+}
+
+// credentialOutput finds a line that names a credential, a key or a file that
+// holds them. It hides too much rather than too little.
+var credentialOutput = regexp.MustCompile(`(?i)passw|passphrase|\bpwd=|(?:private|api|access).?key|secret|token|bearer|authorization|credential|ssh-(?:rsa|ed25519)|/etc/(?:pve/priv|g?shadow)|/dev/k?mem\b|://[^/\s]*:[^/\s]*@`)
+
+var (
+	keyBegins = regexp.MustCompile(`-----? ?BEGIN `)
+	keyEnds   = regexp.MustCompile(`-----? ?END `)
+)
+
+// credentialLines returns the filter for one stream of an approved command. Its
+// lines must come in order: a PEM block goes as a whole, because the lines of
+// a key say nothing about themselves. Without an end the rest goes too.
+func credentialLines(words []string) func(string) bool {
+	inside := false
+	return func(line string) bool {
+		if begin := keyBegins.FindStringIndex(line); begin != nil {
+			inside = true
+			line = line[begin[1]:]
+		} else if !inside {
+			return blocksOutput(words, line) || credentialOutput.MatchString(line)
+		}
+		if keyEnds.MatchString(line) {
+			inside = false
+		}
+		return true
+	}
 }

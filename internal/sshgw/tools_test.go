@@ -34,6 +34,19 @@ func (f *fakeTransport) Execute(_ context.Context, entry registry.ServerEntry, c
 	return f.exec, f.err
 }
 
+func (f *fakeTransport) ExecuteDispatch(ctx context.Context, entry registry.ServerEntry, cmd string, timeout *int, directory string, d sshclient.Dispatch) (sshclient.ExecResult, error) {
+	if d.Before != nil {
+		if err := d.Before(ctx, nil); err != nil {
+			return sshclient.ExecResult{Phase: sshclient.NotStarted, ExitCode: -1}, err
+		}
+	}
+	r, err := f.Execute(ctx, entry, cmd, timeout, directory)
+	if err == nil {
+		r.Phase = sshclient.Exited
+	}
+	return r, err
+}
+
 func (f *fakeTransport) ResolveWriteParent(_ context.Context, _ registry.ServerEntry, file string, _ bool, _ *int) (string, error) {
 	if f.realPath != "" || f.realPathErr != nil {
 		return f.realPath, f.realPathErr
@@ -56,13 +69,16 @@ func (f *fakeTransport) ReadFile(_ context.Context, entry registry.ServerEntry, 
 	return f.read, f.err
 }
 
-func (f *fakeTransport) Upload(ctx context.Context, entry registry.ServerEntry, file sshclient.Upload, src io.Reader) (string, error) {
+func (f *fakeTransport) Upload(ctx context.Context, entry registry.ServerEntry, file sshclient.Upload, src io.Reader) (sshclient.UploadResult, error) {
 	f.calls = append(f.calls, "upload")
 	f.server, f.path = entry.Name, file.Path
 	if f.err != nil {
-		return "", f.err
+		return sshclient.UploadResult{Phase: sshclient.UploadNotStarted}, f.err
 	}
-	return "", file.CopyVerified(ctx, io.Discard, src)
+	if err := file.CopyVerified(ctx, io.Discard, src, func() {}); err != nil {
+		return sshclient.UploadResult{Phase: sshclient.UploadNotCommitted}, err
+	}
+	return sshclient.UploadResult{Phase: sshclient.UploadCommitted}, nil
 }
 
 func testTools(t *testing.T) *Tools {
@@ -168,6 +184,8 @@ func TestSelectorAliases(t *testing.T) {
 	}
 }
 
+const listArgs = `{"cmdString":"ls"}`
+
 func TestAuthorizationFailure(t *testing.T) {
 	for _, crash := range []bool{true, false} {
 		fake := &fakeTransport{}
@@ -220,6 +238,7 @@ func TestToolErrors(t *testing.T) {
 		{"not found", "read_file", `{"connectionName":"default","remotePath":"/fixture/log"}`, fakeTransport{read: sshclient.ReadResult{NotFound: true}}, object{"ok": false, "error": "file not found: /fixture/log"}, false},
 		{"command timeout", "execute-command", `{"cmdString":"ls"}`, fakeTransport{err: context.DeadlineExceeded}, object{"error": "An error occurred invoking 'execute-command'."}, true},
 		{"read timeout", "read_file", `{"connectionName":"default","remotePath":"/fixture/log"}`, fakeTransport{err: context.DeadlineExceeded}, object{"error": "An error occurred invoking 'read_file'."}, true},
+		{"connection lost after exit", "execute-command", `{"cmdString":"ls"}`, fakeTransport{exec: sshclient.ExecResult{Phase: sshclient.Exited, Stdout: "partial", StdoutTruncated: true, StderrTruncated: true}, err: context.DeadlineExceeded}, object{"error": "An error occurred invoking 'execute-command'."}, true},
 		{"signal only", "execute-command", `{"cmdString":"ls"}`, fakeTransport{exec: sshclient.ExecResult{ExitCode: -1, ExitSignal: "TERM"}}, object{"ok": false, "exitCode": float64(-1), "stdout": "", "stderr": nil}, false},
 		{"output cap", "execute-command", `{"cmdString":"ls"}`, fakeTransport{exec: sshclient.ExecResult{ExitCode: -1, Stdout: "partial", StdoutTruncated: true, StderrTruncated: true}, err: sshclient.ErrOutputLimitExceeded}, object{"ok": false, "error": "command output limit exceeded; output is incomplete", "stdout_truncated": true, "stderr_truncated": true, "stdout": "partial", "stderr": nil}, true},
 	} {

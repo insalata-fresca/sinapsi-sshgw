@@ -15,6 +15,18 @@ import (
 	"github.com/insalata-fresca/sinapsi-sshgw/rules"
 )
 
+// AuditSummary describes the configuration without opening the sink.
+func (p *Publisher) AuditSummary() string {
+	switch {
+	case p == nil:
+		return "audit: none"
+	case p.local != nil:
+		return "audit: file (" + p.local.path + ")"
+	default:
+		return "audit: nats (jetstream)"
+	}
+}
+
 const patternNotice = "not checked, it is a pattern"
 
 // writePrefixes is only for diagnostics. An effect can come from the row,
@@ -55,6 +67,9 @@ func (s target) summary(ctx context.Context, w io.Writer, hasPublisher, pinned b
 	if s.entry.Writable || s.entry.WriteDenyTokens != nil {
 		parts = append(parts, "more files can be read here than with v0.3.1, see docs/upgrading.md")
 	}
+	if len(s.server.Disks) > 0 {
+		parts = append(parts, fmt.Sprintf("disks=%d (device identity checked at write time)", len(s.server.Disks)))
+	}
 	if len(s.server.Writes) > 0 {
 		parts = append(parts, fmt.Sprintf("writeAllow=%q needs approval (unavailable) except matching writeRuns", s.entry.WriteAllow))
 	} else if len(s.server.Uploads) == 0 && len(s.server.Runs) == 0 {
@@ -79,6 +94,8 @@ func (s target) summary(ctx context.Context, w io.Writer, hasPublisher, pinned b
 		switch {
 		case a.Decision == v.Allow && a.Code == v.RunsUnasked:
 			return a, fmt.Sprintf("runs without asking (entry %d)", a.Detail), nil
+		case a.Decision == v.Approval && q.Op == v.Upload:
+			return a, uploadReason, nil
 		case a.Decision == v.Approval:
 			return a, approvalReason, nil
 		case a.Decision == v.Allow:

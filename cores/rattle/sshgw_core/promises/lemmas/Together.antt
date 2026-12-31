@@ -411,7 +411,8 @@ q8 question accepted possible = (by_part, once)
                 let count : length stages ≡ 1 → length middle ≡ 1 = λ one. omega only (one, long, some) in
                 (reading,
                   all_pass question.table question.policy question.server question.directory (length middle) stage reading (record {
-                    no_word = passed.no_word; no_net = passed.no_net; is_read = passed.is_read; no_path = passed.no_path;
+                    deferred = passed.deferred; no_word = passed.no_word; no_net = passed.no_net; is_read = passed.is_read;
+                    no_path = passed.no_path;
                     no_write = write_count reading (length stages) (length middle) question.directory question.server count passed.no_write;
                   }),
                   all_pass question.table question.policy question.server question.directory (length stages) stage reading passed)
@@ -461,7 +462,7 @@ q8 question accepted possible = (by_part, once)
                 let (words, in_segments, at) = first_stage it.segments it.some in
                 let stage : Stage = record { words = words; pos = 0 } in
                 let (reading, passed, _) = stage_passed question possible stages staged stage (in_list stages _ stage (inside 0 stage at)) in
-                let read = (kept question.table words 0 (units_of question.server question.policy) reading passed.is_read).is_read in
+                let read = (kept question.table words 0 (units_of question.server question.policy) passed.deferred reading passed.is_read).is_read in
                 let two = any_none rule_2 question.table.nodes (good_words question.table accepted.good_table) read.node read.in_table in
                 let (some, visible) = good_name read.node read.name two read.has_name in
                 let (b, in_name, low, high) = visible_byte read.name some visible in

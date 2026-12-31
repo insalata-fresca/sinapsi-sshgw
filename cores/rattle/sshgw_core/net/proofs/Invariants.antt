@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from Rattle.gate_net.crate.given use
-    add_load-given, all_letters-given, dots-given, first_slash-given, has_slash-given, net-given, net_word-given, starts-given
+    add_load-given, all_letters-given, dots-given, first_slash-given, has_slash-given, listed_disk-given, net-given, net_word-given, starts-given
 use Rattle.gate_net.specs as specs
 use Rattle.gate_text.specs as text
 
@@ -42,15 +42,22 @@ abbrev pub inside : (n : ℕ) → List ℕ → Bool
 inside n [] = true
 inside n (at ∷ rest) = ltb at n && inside n rest
 
+abbrev pub listed_disk {𝓁} : listed_disk-given {𝓁, _}
+listed_disk = record { loop-d = λ now. specs.listed_disk now.w.now now.d-iterator ≡ specs.listed_disk now.w.now now.disks.now }
+
 abbrev pub net_word {𝓁} : net_word-given {𝓁, _}
 net_word = record {
   loop-at = λ now.
-    (specs.some_refused now.w.now now.at-iterator now.directory.now now.policy.now
-      ≡ specs.some_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now)
+    (specs.some_refused_other now.w.now now.at-iterator now.directory.now now.policy.now now.is_disk
+      ≡ specs.some_refused_other now.w.now (specs.starts now.w.now) now.directory.now now.policy.now now.is_disk)
+    × ((now.deferred || specs.deferred_refused now.w.now now.at-iterator now.directory.now now.policy.now now.is_disk)
+      ≡ specs.deferred_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now now.is_disk)
     × (inside (length now.w.now) now.at-iterator ≡ true);
   loop-here = λ now.
-    (specs.some_refused now.w.now now.here-iterator now.directory.now now.policy.now
-      ≡ specs.some_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now)
+    (specs.some_refused_other now.w.now now.here-iterator now.directory.now now.policy.now now.is_disk
+      ≡ specs.some_refused_other now.w.now (specs.starts now.w.now) now.directory.now now.policy.now now.is_disk)
+    × ((now.deferred || specs.deferred_refused now.w.now now.here-iterator now.directory.now now.policy.now now.is_disk)
+      ≡ specs.deferred_refused now.w.now (specs.starts now.w.now) now.directory.now now.policy.now now.is_disk)
     × (inside (length now.w.now) now.here-iterator ≡ true)
     × (now.place.byte ≡ length (text.encode (take now.place.scalar now.scalars)))
     × (now.place.unit ≡ length (text.units (take now.place.scalar now.scalars)));
@@ -59,8 +66,8 @@ net_word = record {
 
 abbrev pub net {𝓁} : net-given {𝓁, _}
 net = record {
-  loop-i = λ now. specs.net_from now.i (drop now.i now.stage.now) now.directory.now now.policy.now
-    ≡ specs.net now.stage.now now.directory.now now.policy.now;
+  loop-i = λ now. specs.net_from now.i (drop now.i now.stage.now) now.directory.now now.policy.now now.disks.now now.deferred
+    ≡ specs.net now.stage.now now.directory.now now.policy.now now.disks.now;
   loop-i-measure = λ now. length now.stage - now.i;
 }
 

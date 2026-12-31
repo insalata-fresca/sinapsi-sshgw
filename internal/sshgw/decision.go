@@ -2,6 +2,7 @@ package sshgw
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -12,15 +13,13 @@ import (
 	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
 )
 
-// Approver owns the durable ticket ledger. Tickets must return a snapshot.
-// Use must atomically reject an expired or already consumed ticket and mark
-// a successful one used before returning. The public gateway has no approver.
-type Approver interface {
-	Tickets(server string, question v.Request) []v.Ticket
-	Use(ticket v.Ticket) error
-}
-
 const approvalReason = "This write needs approval and this gateway has no way to give it."
+
+// uploadPaths is a standing permission, not a limit on what could be approved.
+const uploadReason = "No standing permission covers this upload and uploads cannot be approved."
+
+// proposeReason answers when an approver is present.
+const proposeReason = "This write needs approval. Request it with propose_batch."
 
 var reasons = [256]string{
 	v.Understood:         "The request is understood.",
@@ -45,6 +44,8 @@ var reasons = [256]string{
 	v.FollowsLinks:       "The walk would follow links.",
 	v.NoTarget:           "The walk needs a target.",
 	v.NeedsOption:        "A required companion option is missing.",
+	v.ValuesDiffer:       "Values that must agree are different.",
+	v.ExcludedOption:     "Two options exclude each other.",
 	v.InvalidUTF8:        "The text is not valid UTF-8.",
 	v.Blank:              "The command is blank.",
 	v.ControlCharacter:   "The command contains a control character.",
@@ -74,6 +75,20 @@ type decision struct {
 	v.Answer
 	err error
 	q   v.Request
+	// unlisted marks an upload that no entry permits. The core would ask for
+	// an approval, the gateway refuses.
+	unlisted bool
+	// proposable marks a command that propose_batch can take.
+	proposable bool
+	// step is the approved step that the caller named. mismatch marks an answer
+	// that does not rest on it.
+	step     *approvedStep
+	mismatch bool
+}
+
+// noDecision stands for a question that the core did not answer.
+func noDecision(err error, q v.Request) decision {
+	return decision{Answer: v.Answer{Stage: v.Absent, Word: v.Absent, Ticket: v.Absent, Class: v.Unknown}, err: err, q: q}
 }
 
 // Only write-specific refusals identify a write attempt. An ordinary
@@ -93,9 +108,18 @@ func (d decision) reason() string {
 	if d.err != nil {
 		return d.err.Error()
 	}
+	if d.mismatch {
+		return fmt.Sprintf("%s (%s)", errApprovalMismatch, v.CodeName(d.Code))
+	}
 	reason := reasons[d.Code]
 	if d.Decision == v.Approval {
 		reason = approvalReason
+		if d.proposable {
+			reason = proposeReason
+		}
+	}
+	if d.unlisted {
+		reason = uploadReason
 	}
 	return fmt.Sprintf("%s (stage %d, word %d)", reason, d.Stage, d.Word)
 }
@@ -105,28 +129,51 @@ func (d decision) refusal() any { return d.refusalWithPrefix("") }
 func (d decision) refusalWithPrefix(prefix string) any {
 	msg := prefix + d.reason()
 	if d.err != nil {
-		return failure(msg)
+		f := failureOf(d.err, msg)
+		// A lookup cannot claim the step. Report that this attempt never
+		// started, without guessing about any earlier use of the same ID.
+		if d.err == errApproverUnclear || d.err == errApprovalExpired {
+			f.Outcome = outcomeNotStarted
+		}
+		return f
 	}
-	return coreFailure{Error: msg, Stage: d.Stage, Word: d.Word, RequiresApproval: d.Decision == v.Approval}
+	f := coreFailure{Error: msg, Stage: d.Stage, Word: d.Word, RequiresApproval: d.Decision == v.Approval}
+	if d.Decision == v.Approval && d.proposable {
+		f.Code = statusRequired
+	}
+	if d.mismatch {
+		f.Code, f.ApprovalState = codeApprovalMismatch, approvalUnspent
+	}
+	return f
 }
 
+// failureOf adds the code of a refused approval.
+func failureOf(err error, msg string) toolFailure {
+	f := failure(msg)
+	var refused *approvalError
+	if errors.As(err, &refused) {
+		f.Code = refused.code
+	}
+	return f
+}
+
+// ask never adds a ticket. Only a request that names an approval carries one.
 func (t *Tools) ask(ctx context.Context, s target, q v.Request) decision {
 	if q.Op == v.Decide || q.Op == v.Upload {
 		q.Now = uint64(time.Now().Unix())
-		if t.approver != nil {
-			q.Tickets = slices.Clone(t.approver.Tickets(s.entry.Name, q))
-		}
 	}
 	r, err := t.decider.Ask(ctx, q)
-	d := decision{r.Answer, err, q}
+	d := decision{Answer: r.Answer, err: err, q: q}
 	switch {
 	case err != nil:
-		d.Answer = v.Answer{Stage: v.Absent, Word: v.Absent, Ticket: v.Absent, Class: v.Unknown}
+		d = noDecision(err, q)
 		log.Printf("gateway refusal server=%q reason=%s", s.entry.Name, err)
 	case r.Decision == v.Deny:
 		log.Printf("core refusal server=%q code=%s stage=%d word=%d", s.entry.Name, v.CodeName(r.Code), r.Stage, r.Word)
 	case r.Decision == v.Approval:
-		logApproval(s, q, r.Answer)
+		// An approved command has no working folder.
+		d.proposable = t.approver != nil && q.Op == v.Decide && q.Directory == ""
+		logApproval(s, q, r.Answer, d.proposable)
 	}
 	return d
 }
@@ -134,7 +181,11 @@ func (t *Tools) ask(ctx context.Context, s target, q v.Request) decision {
 // Diagnostics never grant permission. Ask the frozen interpreter which row
 // was reached. For a matching effect, probe with unrestricted argument text
 // (zero or one repeating pattern) to separate conditions 3 and 4.
-func logApproval(s target, q v.Request, a v.Answer) {
+func logApproval(s target, q v.Request, a v.Answer, proposable bool) {
+	state := "unavailable"
+	if proposable {
+		state = "required"
+	}
 	row := "upload"
 	var failures []string
 	if q.Op == v.Decide {
@@ -168,7 +219,7 @@ func logApproval(s target, q v.Request, a v.Answer) {
 	if len(failures) > 0 {
 		message = "entry does not fit: " + strings.Join(failures, ", ")
 	}
-	log.Printf("approval unavailable server=%q revision=%s row=%q effect=%d %s", s.entry.Name, s.revision, row, a.Class, message)
+	log.Printf("approval %s server=%q revision=%s row=%q effect=%d %s", state, s.entry.Name, s.revision, row, a.Class, message)
 }
 
 func (t *Tools) event(s target, d decision, command, correlation, tool string) DecisionEvent {
@@ -185,7 +236,9 @@ func (t *Tools) event(s target, d decision, command, correlation, tool string) D
 	return e
 }
 
-func (t *Tools) authorizeWrite(s target, d decision, data object) error {
+// permission records what allows a write: a standing permission or the approved
+// step. Nothing is used yet.
+func (t *Tools) permission(s target, d decision, data object) error {
 	if d.Code == v.RunsUnasked {
 		if d.q.Op == v.Upload {
 			data["permission"] = s.entry.UploadPaths[d.Detail]
@@ -194,14 +247,12 @@ func (t *Tools) authorizeWrite(s target, d decision, data object) error {
 		}
 		return nil
 	}
-	if t.approver == nil || int(d.Ticket) >= len(d.q.Tickets) {
-		return core.ErrRefused
-	}
-	ticket := d.q.Tickets[d.Ticket]
-	if err := t.approver.Use(ticket); err != nil {
+	if t.approver == nil || d.step == nil {
 		return core.ErrRefused
 	}
 	data["permission"] = "ticket"
 	data["ticket"] = d.Ticket
+	data["approval_id"], data["seq_index"] = d.step.grant.ApprovalID, d.step.grant.Step
+	data["proposal_id"], data["request_digest"] = d.step.grant.ProposalID, d.step.grant.RequestDigest
 	return nil
 }

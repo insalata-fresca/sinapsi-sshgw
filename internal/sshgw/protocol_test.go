@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,8 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/approver"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	v "github.com/insalata-fresca/sinapsi-sshgw/internal/corev3"
@@ -26,24 +25,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-type approval struct {
-	ticket v.Ticket
-	used   atomic.Bool
-}
-
-func (a *approval) Tickets(_ string, _ v.Request) []v.Ticket {
-	ticket := a.ticket
-	ticket.Used = a.used.Load()
-	return []v.Ticket{ticket}
-}
-func (a *approval) Use(ticket v.Ticket) error {
-	if a.ticket != ticket || !a.used.CompareAndSwap(false, true) {
-		return errors.New("unavailable")
-	}
-	return nil
-}
-
 func TestWriteLoopback(t *testing.T) {
+	sshtest.NeedTarget(t, true)
 	for _, scenario := range []string{"read", "deny", "approval", "mismatch", "unasked", "ticket", "folder", "directory target", "missing", "resolved elsewhere", "two checks"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
@@ -89,7 +72,7 @@ func TestWriteLoopback(t *testing.T) {
 			}
 			var checked, executed atomic.Int32
 			var intent atomic.Bool
-			a := &approval{}
+			a := newContractApprover()
 			entry := sshtest.Loopback(t, registry.ServerEntry{}, 5, nil, func(_ *ssh.ServerConn, ch ssh.Channel, reqs <-chan *ssh.Request) {
 				req := <-reqs
 				var msg struct{ Command string }
@@ -112,7 +95,7 @@ func TestWriteLoopback(t *testing.T) {
 					_, _ = ch.Write(out)
 				} else {
 					executed.Add(1)
-					if msg.Command != v.Run(folder, command) || scenario != "read" && !intent.Load() || scenario == "ticket" && !a.used.Load() {
+					if msg.Command != v.Run(folder, command) || scenario != "read" && !intent.Load() || scenario == "ticket" && a.used.Load() != 1 {
 						t.Error("wrong command or order")
 					}
 				}
@@ -142,8 +125,9 @@ func TestWriteLoopback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if scenario == "ticket" {
-				a.ticket = v.Ticket{Kind: v.CommandTicket, Context: tools.targets["demo"].question(v.Decide, tools.rules.TableID).Context, Text: command, Expires: uint64(time.Now().Unix() + 60)}
-				tools.approver = a
+				if err := tools.EnableApprovals(a, testIdentity); err != nil {
+					t.Fatal(err)
+				}
 			}
 			pub := &Publisher{queue: make(chan brokerEvent, 8)}
 			tools.SetWritePublisher(pub)
@@ -153,19 +137,27 @@ func TestWriteLoopback(t *testing.T) {
 				defer close(done)
 				for e := range pub.queue {
 					records = append(records, e.envelope("", ""))
-					if x, ok := e.(writeIntent); ok {
+					switch x := e.(type) {
+					case writeIntent:
 						intent.Store(true)
+						x.ready <- true
+					case writeCompletion:
 						x.ready <- true
 					}
 				}
 			}()
 			args := fmt.Sprintf(`{"server":"demo","cmd":%q,"directory":%q}`, command, folder)
-			out, bad := callTool(t, tools, "execute-command", args)
+			var out object
+			var bad bool
 			if scenario == "ticket" {
-				replay, _ := callTool(t, tools, "execute-command", args)
-				if replay["requiresApproval"] != true {
-					t.Error("ticket reused", replay)
+				named := approvedArgs(approve(t, tools, a, testCaller, "demo", command), 0, command)
+				named["server"] = "demo"
+				out = callApproved(t, tools, named)
+				if replay := callApproved(t, tools, named); replay["code"] != "step_used" {
+					t.Error("approval reused", replay)
 				}
+			} else {
+				out, bad = callTool(t, tools, "execute-command", args)
 			}
 			close(pub.queue)
 			<-done
@@ -236,7 +228,7 @@ func TestFileAndUploadRecheck(t *testing.T) {
 	tools, h, f := uploadFixture(t, nil)
 	var uploads, files atomic.Int32
 	tools.decider = core.NewDecider(testEngine(func(_ context.Context, b []byte) ([]byte, error) {
-		q, status := v.DecodeRequest(b)
+		q, status := v.DecodeRequest4(b)
 		if status != v.OK {
 			return nil, io.ErrUnexpectedEOF
 		}
@@ -251,7 +243,7 @@ func TestFileAndUploadRecheck(t *testing.T) {
 				return nil, io.ErrUnexpectedEOF
 			}
 		}
-		return v.Core(b), nil
+		return v.Core4(b), nil
 	}))
 	out, _ := callTool(t, tools, "read_file", `{"connectionName":"fixture","remotePath":"/srv/demo/report"}`)
 	if out["ok"] != true || files.Load() != 2 {
@@ -262,43 +254,80 @@ func TestFileAndUploadRecheck(t *testing.T) {
 	}
 }
 
-func TestUploadApprovalConsumedOnce(t *testing.T) {
-	tools, h, f := uploadFixture(t, nil)
-	s := tools.targets["fixture"]
-	const target = "/tmp/note.txt"
-	q := s.question(v.Upload, tools.rules.TableID)
-	a := &approval{ticket: v.Ticket{
-		Kind: v.UploadTicket, Context: q.Context, Text: target,
-		Directory: fmt.Sprintf("%d:%x", len(sample), sha256.Sum256([]byte(sample))),
-		Expires:   uint64(time.Now().Add(time.Minute).Unix()),
-	}}
-	tools.approver = a
-	first := issue(t, tools, object{"remotePath": target})
-	second := issue(t, tools, object{"remotePath": target})
-	if a.used.Load() {
-		t.Fatal("an approval is consumed at redemption")
-	}
-	if code := put(h, first, "/upload", sample); code != 200 || !a.used.Load() {
-		t.Fatal(code)
-	}
-	audit := (<-tools.uploads.publisher.queue).(uploadEvent)
-	if !audit.success || audit.details["permission"] != "ticket" {
-		t.Fatal(audit)
-	}
-	if code := put(h, second, "/upload", sample); code != 403 || len(f.calls) != 1 {
-		t.Fatal(code, f.calls)
+// uploadApprover counts how often it is asked for anything.
+type uploadApprover struct{ asked atomic.Int32 }
+
+func (a *uploadApprover) Open(context.Context, approver.Proposal) (approver.Opened, error) {
+	a.asked.Add(1)
+	return approver.Opened{}, nil
+}
+
+func (a *uploadApprover) Lookup(context.Context, string, int, string) (approver.Grant, error) {
+	a.asked.Add(1)
+	return approver.Grant{}, nil
+}
+
+func (a *uploadApprover) Use(context.Context, approver.Grant, string) (approver.Receipt, error) {
+	a.asked.Add(1)
+	return approver.Receipt{}, nil
+}
+
+func (a *uploadApprover) Finish(context.Context, approver.Receipt, approver.Outcome) error {
+	a.asked.Add(1)
+	return nil
+}
+
+// The core answers APPROVAL for a path that uploadPaths does not list. The
+// gateway refuses it and asks no approver: the list is the ceiling.
+func TestUnlistedUploadNeverOpensApproval(t *testing.T) {
+	const unlisted = "/tmp/note.txt"
+	for _, stage := range []string{"request", "redemption"} {
+		for _, approved := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/approver %v", stage, approved), func(t *testing.T) {
+				tools, h, f := uploadFixture(t, nil)
+				var events []DecisionEvent
+				tools.emit = func(e DecisionEvent) { events = append(events, e) }
+				s := tools.targets["fixture"]
+				token := ""
+				if stage == "redemption" {
+					// Listed when the transfer ticket is issued, not any more when it is used.
+					s.server.Uploads = []string{unlisted}
+					tools.targets["fixture"] = s
+					token = issue(t, tools, object{"remotePath": unlisted})
+					s.server.Uploads = []string{"/tmp/other"}
+					tools.targets["fixture"] = s
+				}
+				q := s.question(v.Upload, tools.rules.TableID)
+				q.Path, q.Content = unlisted, fmt.Sprintf("%d:%x", len(sample), sha256.Sum256([]byte(sample)))
+				if r, err := tools.decider.Ask(t.Context(), q); err != nil || r.Decision != v.Approval {
+					t.Fatal("the core does not ask for this path", r, err)
+				}
+				a := &uploadApprover{}
+				if approved {
+					tools.approver = a
+				}
+				if stage == "request" {
+					out, _ := callTool(t, tools, "upload", uploadArgs(object{"remotePath": unlisted}))
+					if out["ok"] != false || out["ticket"] != nil || out["requiresApproval"] != nil || !strings.Contains(fmt.Sprint(out["error"]), uploadReason) {
+						t.Error(out)
+					}
+				} else if code, out := putJSON(t, h, token, sample); code != 403 || out["outcome"] != outcomeNotStarted || !strings.Contains(fmt.Sprint(out["error"]), uploadReason) {
+					t.Error(code, out)
+				}
+				if len(events) != 1 || events[0].Verdict != "deny" || a.asked.Load() != 0 || len(f.calls) != 0 || len(auditOf(tools).seen()) != 0 {
+					t.Error(events, a.asked.Load(), f.calls)
+				}
+			})
+		}
 	}
 }
 
 func TestUploadRequiresCheckedServer(t *testing.T) {
 	tools, _, f := uploadFixture(t, nil)
-	q := tools.targets["default"].question(v.Upload, tools.rules.TableID)
-	a := &approval{ticket: v.Ticket{Kind: v.UploadTicket, Context: q.Context, Text: dest,
-		Directory: fmt.Sprintf("%d:%x", len(sample), sha256.Sum256([]byte(sample))),
-		Expires:   uint64(time.Now().Add(time.Minute).Unix())}}
+	a := &uploadApprover{}
 	tools.approver = a
 	out, _ := callTool(t, tools, "upload", uploadArgs(object{"server": "default"}))
-	if out["ticket"] != nil || a.used.Load() || len(f.calls) > 0 {
+	if out["ticket"] != nil || a.asked.Load() != 0 || len(f.calls) > 0 {
 		t.Fatal(out)
 	}
 	s := tools.targets["fixture"]

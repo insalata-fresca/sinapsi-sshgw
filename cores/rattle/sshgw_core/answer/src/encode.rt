@@ -38,8 +38,14 @@ pub fn put_answer(out: &mut Vec<u8>, answer: &Answer)
 fn put_check(out: &mut Vec<u8>, check: &Check)
     ensures { out.new ≡ out.old ++ specs.check_bytes check.now }
 {
-    put_string(out, &check.path);
-    out.push(if check.folder { 1 } else { 0 });
+    if check.disk {
+        out.push(1);
+        put_string(out, &check.path);
+    } else {
+        out.push(0);
+        put_string(out, &check.path);
+        out.push(if check.folder { 1 } else { 0 });
+    }
 }
 
 /// `list(check)`

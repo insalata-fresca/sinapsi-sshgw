@@ -2,17 +2,21 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌⊎◌
-from Rattle.core_checks.specs.Checks use problem, read_stage, recurses, walk_problem
-from Rattle.core_checks.specs.Lemmas.Refusals use read_refuses
+from RattleOwnership.References use RefValue
+from Rattle.core_checks.specs.Checks use key_of, keys_problem, problem, read_stage, recurses, walk_problem
+from Rattle.core_checks.specs.Lemmas.Refusals use operands_refuse, partners_refuse, stage_refuses
 from Rattle.core_judge.specs.Names use first_index
 from Rattle.core_judge.specs.Paths use full_path, is_judged, path_problem, paths_problem, place_problem
 from Rattle.core_judge.specs.Stages use judge_stage, judge_stages, units_of
 from Rattle.core_judge.specs.Writes use server_problem, write_problem
 from Rattle.core_promises.specs.Lemmas.Verdict use IsRefusal, Judged
-from Rattle.core_reading.specs.Reading use read
+from Rattle.core_reading.specs.Operands use operands
+from Rattle.core_reading.specs.Reading use check_deferred, check_deferred_list, partners, read
+from Rattle.core_reading.specs.Words use walk_stage
+from Rattle.core_reading.types use Walk
 from Rattle.core_request.types use Server
 from Rattle.core_types.specs.Lists use In
-from Rattle.core_types.types use Argument, Reading, Stop, Table
+from Rattle.core_types.types use Argument, Reading, Stop, Table, Units
 from Rattle.gate_net.specs.Net use net
 from Rattle.gate_path.specs.Names use denied
 from Rattle.gate_path.specs.Eval use eval
@@ -23,9 +27,10 @@ from std.Path use ap, sym, ◌∙◌
 
 mod _ (table : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) where
   pub record Passes (stage : Stage) (reading : Reading) : Type 0 where
+    pub deferred : List ℕ
     pub no_word : first_index (λ w. denied w server.words) 0 stage.words ≡ None
-    pub no_net : net stage.words directory policy ≡ None
-    pub is_read : read_stage table stage.words stage.pos (units_of server policy) ≡ Ok reading
+    pub no_net : net stage.words directory policy server.disks ≡ Ok deferred
+    pub is_read : read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Ok reading
     pub no_path : paths_problem reading.arguments (recurses reading) directory server policy ≡ None
     pub no_write : write_problem reading count directory server ≡ None
 
@@ -34,36 +39,38 @@ mod _ (table : Table) (policy : Policy) (server : Server) (directory : List ℕ)
   unfolding judge_stage
   passes stage reading e = by_word (first_index (λ w. denied w server.words) 0 stage.words) refl
     where
-      by_write : (no_word : first_index (λ w. denied w server.words) 0 stage.words ≡ None)
-          → (no_net : net stage.words directory policy ≡ None)
-          → (other : Reading) → read_stage table stage.words stage.pos (units_of server policy) ≡ Ok other
+      by_write : (deferred : List ℕ) → (no_word : first_index (λ w. denied w server.words) 0 stage.words ≡ None)
+          → (no_net : net stage.words directory policy server.disks ≡ Ok deferred)
+          → (other : Reading) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Ok other
           → paths_problem other.arguments (recurses other) directory server policy ≡ None
           → (found : Option Stop) → write_problem other count directory server ≡ found → Passes stage reading
-      by_write no_word no_net other is paths (Some _) found = absurd (grind_qf only (e, no_word, no_net, is, paths, found))
-      by_write no_word no_net other is paths None found =
+      by_write _ no_word no_net other is paths (Some _) found = absurd (grind_qf only (e, no_word, no_net, is, paths, found))
+      by_write deferred no_word no_net other is paths None found =
           let same : other ≡ reading = grind_qf only (e, no_word, no_net, is, paths, found) in
           record {
-            no_word = no_word; no_net = no_net; is_read = is ∙ ap Ok same;
+            deferred = deferred; no_word = no_word; no_net = no_net; is_read = is ∙ ap Ok same;
             no_path = ap (λ (r : Reading). paths_problem r.arguments (recurses r) directory server policy) (sym same) ∙ paths;
             no_write = ap (λ (r : Reading). write_problem r count directory server) (sym same) ∙ found;
           }
 
-      by_path : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-          → (other : Reading) → read_stage table stage.words stage.pos (units_of server policy) ≡ Ok other
+      by_path : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+          → net stage.words directory policy server.disks ≡ Ok deferred
+          → (other : Reading) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Ok other
           → (found : Option Stop) → paths_problem other.arguments (recurses other) directory server policy ≡ found
           → Passes stage reading
-      by_path no_word no_net other is (Some _) found = absurd (grind_qf only (e, no_word, no_net, is, found))
-      by_path no_word no_net other is None found = by_write no_word no_net other is found _ refl
+      by_path _ no_word no_net other is (Some _) found = absurd (grind_qf only (e, no_word, no_net, is, found))
+      by_path deferred no_word no_net other is None found = by_write deferred no_word no_net other is found _ refl
 
-      by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-          → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result → Passes stage reading
-      by_read no_word no_net (Err _) is = absurd (grind_qf only (e, no_word, no_net, is))
-      by_read no_word no_net (Ok other) is = by_path no_word no_net other is _ refl
+      by_read : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+          → net stage.words directory policy server.disks ≡ Ok deferred
+          → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ result → Passes stage reading
+      by_read _ no_word no_net (Err _) is = absurd (grind_qf only (e, no_word, no_net, is))
+      by_read deferred no_word no_net (Ok other) is = by_path deferred no_word no_net other is _ refl
 
       by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
-          → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found → Passes stage reading
-      by_net no_word (Some _) found = absurd (grind_qf only (e, no_word, found))
-      by_net no_word None found = by_read no_word found _ refl
+          → (found : Result (List ℕ) (ℕ × ℕ)) → net stage.words directory policy server.disks ≡ found → Passes stage reading
+      by_net no_word (Err _) found = absurd (grind_qf only (e, no_word, found))
+      by_net no_word (Ok deferred) found = by_read deferred no_word found _ refl
 
       by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found → Passes stage reading
       by_word (Some _) found = absurd (grind_qf only (e, found))
@@ -109,30 +116,88 @@ write_class : (reading : Reading) (count : ℕ) (directory : List ℕ) (server :
 unfolding write_problem
 write_class reading count directory server p e = grind_qf
 
-read_class : (table : Table) (stage : Stage) (server : Server) (policy : Policy) (p : Stop)
-    → read_stage table stage.words stage.pos (units_of server policy) ≡ Err p → IsRefusal p.class
-unfolding read_stage problem walk_problem
-read_class table stage server policy p e =
-    go (read table stage.words (units_of server policy)) refl
+keys_class : (first : Option (RefValue (List ℕ))) (args : List Argument) (p : Stop)
+    → keys_problem first args ≡ Some p → p.class ≡ 3
+keys_class _ [] _ e = absurd (cc only e)
+keys_class None (a ∷ rest) p e =
+    grind_qf (keys_class None rest p, keys_class (Some (record { now = key_of a.key_sep a.value.now })) rest p)
+keys_class (Some f) (a ∷ rest) p e =
+    grind_qf (keys_class (Some f) rest p)
+
+check_deferred_class : (reading : Reading) (deferred : List ℕ) (p : Stop)
+    → check_deferred_list reading deferred ≡ Err p → p.class ≡ 5
+check_deferred_class _ [] _ e = absurd (cc only e)
+check_deferred_class reading (_ ∷ rest) p e =
+    grind_qf (check_deferred_class reading rest p)
+
+read_body_class : (table : Table) (words : List (List ℕ)) (units : Units) (deferred : List ℕ) (p : Stop)
+    → read table words units deferred ≡ Err p → IsRefusal p.class
+unfolding read check_deferred
+read_body_class table words units deferred p e = by_walk (walk_stage table words units) refl
   where
-    go : (result : Judged) → read table stage.words (units_of server policy) ≡ result → IsRefusal p.class
+    by_def : (walk : Walk) (arguments : List Argument)
+        → walk_stage table words units ≡ Ok walk → operands walk units ≡ Ok arguments
+        → (checked : Judged)
+        → check_deferred_list (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred ≡ checked
+        → IsRefusal p.class
+    by_def walk arguments walked settled (Err other) def =
+        let same : other ≡ p = grind_qf only (e, walked, settled, def) in
+        inr (inr (ap (λ (s : Stop). s.class) (sym same) ∙ check_deferred_class _ deferred other def))
+    by_def walk arguments walked settled (Ok r) def =
+        inr (inl (partners_refuse r p (grind_qf only (e, walked, settled, def))))
+
+    by_ops : (walk : Walk) → walk_stage table words units ≡ Ok walk
+        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled → IsRefusal p.class
+    by_ops walk walked (Err other) settled =
+        let same : other ≡ p = grind_qf only (e, walked, settled) in
+        inr (inl (ap (λ (s : Stop). s.class) (sym same) ∙ operands_refuse walk units other settled))
+    by_ops walk walked (Ok arguments) settled = by_def walk arguments walked settled _ refl
+
+    by_walk : (walked : Result Walk Stop) → walk_stage table words units ≡ walked → IsRefusal p.class
+    by_walk (Err other) walked =
+        let same : other ≡ p = grind_qf only (e, walked) in
+        inr (inl (ap (λ (s : Stop). s.class) (sym same) ∙ stage_refuses table words units other walked))
+    by_walk (Ok walk) walked = by_ops walk walked _ refl
+
+read_class : (table : Table) (stage : Stage) (server : Server) (policy : Policy) (deferred : List ℕ) (p : Stop)
+    → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Err p → IsRefusal p.class
+unfolding read_stage problem walk_problem
+read_class table stage server policy deferred p e =
+    go (read table stage.words (units_of server policy) deferred) refl
+  where
+    go : (result : Judged) → read table stage.words (units_of server policy) deferred ≡ result → IsRefusal p.class
     go (Err other) is =
         let same : other ≡ p = grind_qf only (e, is) in
-        inr (inl (ap (λ (s : Stop). s.class) (sym same) ∙ read_refuses table stage.words (units_of server policy) other is))
-    go (Ok reading) is = inl (grind_qf only (e, is))
+        let c = read_body_class table stage.words (units_of server policy) deferred other is in
+        elim c [
+        | inl c3 ↦ inl (ap (λ (s : Stop). s.class) (sym same) ∙ c3)
+        | inr c45 ↦ elim c45 [
+          | inl c4 ↦ inr (inl (ap (λ (s : Stop). s.class) (sym same) ∙ c4))
+          | inr c5 ↦ inr (inr (ap (λ (s : Stop). s.class) (sym same) ∙ c5))
+          ]
+        ]
+    go (Ok reading) is =
+        by_keys (keys_problem None reading.arguments) refl
+      where
+        by_keys : (k : Option Stop) → keys_problem None reading.arguments ≡ k → IsRefusal p.class
+        by_keys None hk = inl (grind_qf only (e, is, hk))
+        by_keys (Some kp) hk =
+            let kc : kp.class ≡ 3 = keys_class None reading.arguments kp hk in
+            inl (grind_qf only (e, is, hk, kc))
 
 pub refusal_class : (table : Table) (policy : Policy) (server : Server) (directory : List ℕ) (count : ℕ) (stage : Stage) (p : Stop)
     → judge_stage table policy server directory count stage ≡ Err p → IsRefusal p.class
 unfolding judge_stage
 refusal_class table policy server directory count stage p e = by_word _ refl
   where
-    by_limits : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-        → (reading : Reading) → read_stage table stage.words stage.pos (units_of server policy) ≡ Ok reading
+    by_limits : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → net stage.words directory policy server.disks ≡ Ok deferred
+        → (reading : Reading) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Ok reading
         → (first : Option Stop) → paths_problem reading.arguments (recurses reading) directory server policy ≡ first
         → IsRefusal p.class
-    by_limits no_word no_net reading is (Some other) first =
+    by_limits _ no_word no_net reading is (Some other) first =
         paths_class reading.arguments (recurses reading) directory server policy p (grind_qf only (e, no_word, no_net, is, first))
-    by_limits no_word no_net reading is None first =
+    by_limits _ no_word no_net reading is None first =
         write_class reading count directory server p
           (go (write_problem reading count directory server) refl)
       where
@@ -140,15 +205,16 @@ refusal_class table policy server directory count stage p e = by_word _ refl
             → write_problem reading count directory server ≡ Some p
         go found is_found = grind_qf only (e, no_word, no_net, is, first, is_found)
 
-    by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-        → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result → IsRefusal p.class
-    by_read no_word no_net (Err _) is = read_class table stage server policy p (grind_qf only (e, no_word, no_net, is))
-    by_read no_word no_net (Ok reading) is = by_limits no_word no_net reading is _ refl
+    by_read : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → net stage.words directory policy server.disks ≡ Ok deferred
+        → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ result → IsRefusal p.class
+    by_read deferred no_word no_net (Err _) is = read_class table stage server policy deferred p (grind_qf only (e, no_word, no_net, is))
+    by_read deferred no_word no_net (Ok reading) is = by_limits deferred no_word no_net reading is _ refl
 
     by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
-        → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found → IsRefusal p.class
-    by_net no_word (Some _) found = inr (inr (grind_qf only (e, no_word, found)))
-    by_net no_word None found = by_read no_word found _ refl
+        → (found : Result (List ℕ) (ℕ × ℕ)) → net stage.words directory policy server.disks ≡ found → IsRefusal p.class
+    by_net no_word (Err _) found = inr (inr (grind_qf only (e, no_word, found)))
+    by_net no_word (Ok deferred) found = by_read deferred no_word found _ refl
 
     by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found → IsRefusal p.class
     by_word (Some _) found = inl (grind_qf only (e, found))

@@ -142,14 +142,18 @@ impl Wire for Arg {
     ghost reads = { specs.arg };
 
     fn read(rest: &[u8]) -> Option<(Arg, &[u8])> {
-        let (kind, rest) = small(8, rest)?;
+        let (kind, rest) = small(10, rest)?;
         let (flags, rest) = small(15, rest)?;
         let (words, rest) = Vec::<Vec<u8>>::read(rest)?;
         let (parts, rest) = list::<Part>(rest)?;
+        let (key_sep, rest) = byte(rest)?;
+        let (key_max, rest) = number(rest)?;
+        let (range_sep, rest) = byte(rest)?;
+        let (step, rest) = number64(rest)?;
         if kind == 0 {
             return None;
         }
-        Some((Arg { kind, flags: flags as u16, words, parts }, rest))
+        Some((Arg { kind, flags: flags as u16, words, parts, key_sep, key_max, range_sep, step }, rest))
     }
 }
 
@@ -157,7 +161,7 @@ impl Wire for Arg {
 fn no_arg() -> Arg
     ensures { result ≡ specs.no_arg }
 {
-    Arg { kind: 0, flags: 0, words: Vec::new(), parts: Vec::new() }
+    Arg { kind: 0, flags: 0, words: Vec::new(), parts: Vec::new(), key_sep: 0, key_max: 0, range_sep: 0, step: 0 }
 }
 
 impl Wire for Opt {
@@ -170,17 +174,18 @@ impl Wire for Opt {
         let (flags, rest) = small(63, rest)?;
         let (needs, rest) = Vec::<u8>::read(rest)?;
         let (plain, rest) = Vec::<Vec<u8>>::read(rest)?;
+        let (excludes, rest) = Vec::<u8>::read(rest)?;
         let (arg, rest) = if mode == 0 { (no_arg(), rest) } else { Arg::read(rest)? };
-        Some((Opt { name, mode, effect, flags: flags as u16, needs, plain, arg }, rest))
+        Some((Opt { name, mode, effect, flags: flags as u16, needs, plain, excludes, arg }, rest))
     }
 }
 
-/// The flags of a node: ten bits have a name.
+/// The flags of a node: eleven bits have a name.
 fn node_flags(rest: &[u8]) -> Option<(u16, &[u8])>
     ensures { result ≡ specs.node_flags rest }
 {
     let (flags, rest) = number(rest)?;
-    if flags < 1024 { Some((flags as u16, rest)) } else { None }
+    if flags < 2048 { Some((flags as u16, rest)) } else { None }
 }
 
 impl Wire for Node {

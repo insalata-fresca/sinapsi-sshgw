@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ◌≡◌
+from RattleGenerated.Prelude use length, ◌≡◌, ◌≤◌
 use Rattle.core_request.specs as specs
 use Rattle.core_request.crate.given as given
 
@@ -37,3 +37,12 @@ bad-all_writes = record { loop-entry = λ now. specs.all specs.is_write now.entr
 
 abbrev pub bad-all_runs {𝓁} : given.bad-all_runs-given {𝓁, _}
 bad-all_runs = record { loop-run = λ now. specs.all specs.is_run now.run-iterator ≡ specs.all specs.is_run now.runs.now }
+
+abbrev pub bad-strip_trailing_digits {𝓁} : given.bad-strip_trailing_digits-given {𝓁, _}
+bad-strip_trailing_digits = record {
+  loop-n = λ now. (now.n ≤ length now.bytes.now) × (specs.strip_digits_at now.bytes.now now.n ≡ specs.strip_digits_at now.bytes.now (length now.bytes.now));
+  loop-n-measure = λ now. now.n;
+}
+
+abbrev pub bad-all_disks {𝓁} : given.bad-all_disks-given {𝓁, _}
+bad-all_disks = record { loop-d = λ now. specs.all specs.is_disk now.d-iterator ≡ specs.all specs.is_disk now.disks.now }

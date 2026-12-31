@@ -17,7 +17,7 @@ func (s statusError) Error() string {
 // EncodeRequest enforces both field limits and the frame size. On a limit
 // error, measure the independent sections to distinguish an oversized frame.
 func Encode(q p.Request) ([]byte, error) {
-	body, err := p.EncodeRequest(q)
+	body, err := p.EncodeRequest4(q)
 	if err == nil {
 		return body, nil
 	}
@@ -34,7 +34,7 @@ func Encode(q p.Request) ([]byte, error) {
 func size(q p.Request) int {
 	n := 33
 	if q.Op == p.TableOp || q.Op == p.Decide {
-		b, _ := p.TableBody(q.TableID, q.Table)
+		b, _ := p.TableBody4(q.TableID, q.Table)
 		n = len(b)
 	}
 	if q.Op == p.TableOp {
@@ -64,6 +64,7 @@ func size(q p.Request) int {
 		add(r.Args)
 	}
 	add(s.Uploads)
+	add(s.Disks)
 	if q.Op == p.Decide || q.Op == p.Upload {
 		n += 12 + len(q.Context)
 		for _, t := range q.Tickets {
@@ -84,7 +85,7 @@ func size(q p.Request) int {
 }
 
 func validateBody(body, b []byte) error {
-	q, status := p.DecodeRequest(body)
+	q, status := p.DecodeRequest4(body)
 	if status != p.OK {
 		return ErrRefused
 	}
@@ -93,13 +94,13 @@ func validateBody(body, b []byte) error {
 }
 
 // Check the wire and references to the question. The selected engine alone
-// judges policy. Protocol 3 binds the table, but has no question nonce.
+// judges policy. Protocol 4 binds the table, but has no question nonce.
 func validate(q p.Request, b []byte) (p.Response, error) {
 	bad := func() (p.Response, error) { return p.Response{}, ErrRefused }
 	if len(b) == 0 || len(b) > p.MaxFrame {
 		return bad()
 	}
-	r, err := p.DecodeResponse(q.Op, b)
+	r, err := p.DecodeResponse4(q.Op, b)
 	if err != nil {
 		return bad()
 	}
@@ -131,7 +132,14 @@ func validate(q p.Request, b []byte) (p.Response, error) {
 			return bad()
 		}
 		for _, check := range r.Checks {
-			if r.Stage == p.Absent || check.Path == "" || !slices.ContainsFunc(stages[r.Stage], func(word string) bool { return strings.HasSuffix(word, check.Path) }) {
+			if r.Stage == p.Absent || check.Path == "" {
+				return bad()
+			}
+			if check.Disk {
+				if !slices.Contains(q.Server.Disks, check.Path) || !slices.Contains(stages[r.Stage], check.Path) {
+					return bad()
+				}
+			} else if !slices.ContainsFunc(stages[r.Stage], func(word string) bool { return strings.HasSuffix(word, check.Path) }) {
 				return bad()
 			}
 		}

@@ -1,0 +1,728 @@
+{
+  "defaults": {
+    "operation": "decide",
+    "table": "partition",
+    "policy": "protected-dev",
+    "server": "listed",
+    "context": "example-account",
+    "now": 1,
+    "directory": "",
+    "tickets": []
+  },
+  "tables": {
+    "partition": {
+      "verbDirs": [
+        "/usr/bin"
+      ],
+      "nodes": [
+        {
+          "path": [
+            "sgdisk"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "DISK"
+            }
+          ],
+          "options": [
+            {
+              "name": "--print",
+              "mode": "NONE",
+              "flags": [
+                "SELECTOR"
+              ],
+              "excludes": "--delete"
+            },
+            {
+              "name": "--delete",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "excludes": "--new",
+              "arg": {
+                "kind": "PATTERN",
+                "parts": [
+                  {
+                    "repeat": "ONCE",
+                    "chars": "123456789"
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "--new",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "needs": "--typecode",
+              "excludes": "--print",
+              "arg": {
+                "kind": "RANGE",
+                "keySep": ":",
+                "keyMax": 999,
+                "rangeSep": ":",
+                "step": 2048
+              }
+            },
+            {
+              "name": "--typecode",
+              "mode": "ATTACHED",
+              "needs": "--new",
+              "arg": {
+                "kind": "WORD",
+                "keySep": ":",
+                "keyMax": 999,
+                "words": [
+                  "BF01",
+                  "EF00",
+                  "EF02"
+                ]
+              }
+            }
+          ],
+          "flags": [
+            "NEEDS_SELECTOR",
+            "DISK_CHECK"
+          ]
+        }
+      ]
+    },
+    "partition-and-cat": {
+      "verbDirs": [
+        "/usr/bin"
+      ],
+      "nodes": [
+        {
+          "path": [
+            "sgdisk"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "DISK"
+            }
+          ],
+          "options": [
+            {
+              "name": "--print",
+              "mode": "NONE",
+              "flags": [
+                "SELECTOR"
+              ],
+              "excludes": "--delete"
+            },
+            {
+              "name": "--delete",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "excludes": "--new",
+              "arg": {
+                "kind": "PATTERN",
+                "parts": [
+                  {
+                    "repeat": "ONCE",
+                    "chars": "123456789"
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "--new",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "needs": "--typecode",
+              "excludes": "--print",
+              "arg": {
+                "kind": "RANGE",
+                "keySep": ":",
+                "keyMax": 999,
+                "rangeSep": ":",
+                "step": 2048
+              }
+            },
+            {
+              "name": "--typecode",
+              "mode": "ATTACHED",
+              "needs": "--new",
+              "arg": {
+                "kind": "WORD",
+                "keySep": ":",
+                "keyMax": 999,
+                "words": [
+                  "BF01",
+                  "EF00",
+                  "EF02"
+                ]
+              }
+            }
+          ],
+          "flags": [
+            "NEEDS_SELECTOR",
+            "DISK_CHECK"
+          ]
+        },
+        {
+          "path": [
+            "cat"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "PATH"
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "cat": {
+      "nodes": [
+        {
+          "path": [
+            "cat"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "PATH"
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "keys": {
+      "nodes": [
+        {
+          "path": [
+            "keys"
+          ],
+          "kind": "LEAF",
+          "min": 2,
+          "max": 3,
+          "slots": [
+            {
+              "kind": "WORD",
+              "keySep": ":",
+              "words": [
+                "alpha:tail"
+              ]
+            },
+            {
+              "kind": "WORD",
+              "keySep": ",",
+              "words": [
+                "beta",
+                "gamma"
+              ]
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "span": {
+      "nodes": [
+        {
+          "path": [
+            "span"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "RANGE",
+              "rangeSep": ",",
+              "step": 3
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "inspect": {
+      "nodes": [
+        {
+          "path": [
+            "inspect"
+          ],
+          "kind": "LEAF",
+          "min": 0,
+          "max": 0,
+          "slots": [],
+          "options": [
+            {
+              "name": "--disk",
+              "mode": "EITHER",
+              "flags": [
+                "SELECTOR"
+              ],
+              "arg": {
+                "kind": "DISK"
+              }
+            }
+          ],
+          "flags": [
+            "NEEDS_SELECTOR"
+          ]
+        }
+      ]
+    },
+    "record": {
+      "nodes": [
+        {
+          "path": [
+            "record"
+          ],
+          "kind": "LEAF",
+          "min": 2,
+          "max": 2,
+          "slots": [
+            {
+              "kind": "DISK"
+            },
+            {
+              "kind": "TEXT"
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "combined": {
+      "nodes": [
+        {
+          "path": [
+            "combined"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "DISK"
+            }
+          ],
+          "options": [
+            {
+              "name": "--file",
+              "mode": "SEPARATE",
+              "effect": 1,
+              "arg": {
+                "kind": "PATH",
+                "flags": [
+                  "WRITE"
+                ]
+              }
+            }
+          ],
+          "flags": [
+            "DISK_CHECK",
+            "INTERLEAVE"
+          ]
+        }
+      ]
+    },
+    "bad-excludes": {
+      "nodes": [
+        {
+          "path": [
+            "sgdisk"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "DISK"
+            }
+          ],
+          "options": [
+            {
+              "name": "--print",
+              "mode": "NONE",
+              "flags": [
+                "SELECTOR"
+              ],
+              "excludes": "--missing"
+            },
+            {
+              "name": "--delete",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "excludes": "--new",
+              "arg": {
+                "kind": "PATTERN",
+                "parts": [
+                  {
+                    "repeat": "ONCE",
+                    "chars": "123456789"
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  },
+                  {
+                    "repeat": "MAYBE",
+                    "class": [
+                      "DIGIT"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "--new",
+              "mode": "ATTACHED",
+              "flags": [
+                "SELECTOR"
+              ],
+              "effect": 2,
+              "needs": "--typecode",
+              "excludes": "--print",
+              "arg": {
+                "kind": "RANGE",
+                "keySep": ":",
+                "keyMax": 999,
+                "rangeSep": ":",
+                "step": 2048
+              }
+            },
+            {
+              "name": "--typecode",
+              "mode": "ATTACHED",
+              "needs": "--new",
+              "arg": {
+                "kind": "WORD",
+                "keySep": ":",
+                "keyMax": 999,
+                "words": [
+                  "BF01",
+                  "EF00",
+                  "EF02"
+                ]
+              }
+            }
+          ],
+          "flags": [
+            "NEEDS_SELECTOR",
+            "DISK_CHECK"
+          ]
+        }
+      ]
+    },
+    "bad-step": {
+      "nodes": [
+        {
+          "path": [
+            "span"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "RANGE",
+              "rangeSep": ",",
+              "step": 0
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "bad-key-max": {
+      "nodes": [
+        {
+          "path": [
+            "keys"
+          ],
+          "kind": "LEAF",
+          "min": 2,
+          "max": 3,
+          "slots": [
+            {
+              "kind": "WORD",
+              "keySep": "",
+              "words": [
+                "alpha:tail"
+              ],
+              "keyMax": 10
+            },
+            {
+              "kind": "WORD",
+              "keySep": ",",
+              "words": [
+                "beta",
+                "gamma"
+              ]
+            }
+          ],
+          "options": [],
+          "flags": []
+        }
+      ]
+    },
+    "bad-disk-check": {
+      "nodes": [
+        {
+          "path": [
+            "wrong"
+          ],
+          "kind": "LEAF",
+          "min": 1,
+          "max": 1,
+          "slots": [
+            {
+              "kind": "PATH"
+            }
+          ],
+          "options": [],
+          "flags": [
+            "DISK_CHECK"
+          ]
+        }
+      ]
+    }
+  },
+  "policies": {
+    "protected-dev": {
+      "protected": [
+        "/dev/**"
+      ],
+      "safe": [
+        "/dev/null",
+        "/dev/stdin",
+        "/dev/stdout",
+        "/dev/stderr"
+      ]
+    },
+    "demo-files": {
+      "protected": [
+        "/dev/**"
+      ],
+      "safe": [
+        "/dev/null",
+        "/dev/stdin",
+        "/dev/stdout",
+        "/dev/stderr"
+      ],
+      "writable": [
+        "/demo/**"
+      ]
+    }
+  },
+  "servers": {
+    "listed": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a"
+      ]
+    },
+    "empty": {},
+    "blocked-word": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a"
+      ],
+      "words": [
+        "example-disk-a"
+      ]
+    },
+    "write-disabled": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a"
+      ],
+      "only": true
+    },
+    "partition-entry": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a-part1"
+      ]
+    },
+    "glob-entry": {
+      "disks": [
+        "/dev/disk/by-id/example-*"
+      ]
+    },
+    "kernel-entry": {
+      "disks": [
+        "/dev/sda"
+      ]
+    },
+    "unclean-entry": {
+      "disks": [
+        "/dev/disk/by-id/./example-disk-a"
+      ]
+    },
+    "files": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a"
+      ],
+      "roots": [
+        "/demo"
+      ]
+    },
+    "standing": {
+      "disks": [
+        "/dev/disk/by-id/example-disk-a"
+      ],
+      "runs": [
+        {
+          "words": [
+            "sgdisk"
+          ],
+          "effect": 2,
+          "options": [
+            "--new",
+            "--typecode"
+          ],
+          "args": [
+            "1:2048:4095",
+            "1:BF01",
+            "/dev/disk/by-id/example-disk-a"
+          ]
+        }
+      ]
+    }
+  },
+  "vectors": [
+    {"id": "print-read-only", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["ALLOW", "READ", "UNDERSTOOD", 0, 65535, 65535, 65535, []]}},
+    {"id": "delete-needs-approval-and-disk-check", "command": "sgdisk --delete=1 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["APPROVAL", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "create-bf01", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["APPROVAL", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "create-ef00-reversed-options", "command": "sgdisk --typecode=1:EF00 --new=1:2048:4095 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["APPROVAL", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "create-ef02-999-and-end-need-not-align", "command": "sgdisk --new=999:2048:2049 --typecode=999:EF02 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["APPROVAL", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "largest-positive-fifteen-digit-end", "command": "sgdisk --new=1:999999999997952:999999999999999 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["APPROVAL", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "ticketed-write-keeps-disk-check", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "tickets": [{"kind": "COMMAND", "context": "example-account", "directory": "", "text": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expires": 2, "used": false}], "expect": {"status": "OK", "answer": ["ALLOW", "IRREVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 0, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "standing-approval-keeps-raw-keyed-arguments-and-check", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "server": "standing", "expect": {"status": "OK", "answer": ["ALLOW", "IRREVERSIBLE", "RUNS_UNASKED", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "ticket-does-not-bypass-mismatched-keys", "command": "sgdisk --new=1:2048:4095 --typecode=2:BF01 /dev/disk/by-id/example-disk-a", "tickets": [{"kind": "COMMAND", "context": "example-account", "directory": "", "text": "sgdisk --new=1:2048:4095 --typecode=2:BF01 /dev/disk/by-id/example-disk-a", "expires": 2, "used": false}], "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "VALUES_DIFFER", 0, 0, 2, 65535, []]}},
+    {"id": "keys-mismatch-reversed", "command": "sgdisk --typecode=2:BF01 --new=1:2048:4095 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "VALUES_DIFFER", 0, 0, 2, 65535, []]}},
+    {"id": "no-selector", "command": "sgdisk /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "SELECTOR_MISSING", 0, 0, 65535, 65535, []]}},
+    {"id": "no-typecode", "command": "sgdisk --new=1:2048:4095 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "NEEDS_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "no-new", "command": "sgdisk --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "NEEDS_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "repeat-new", "command": "sgdisk --new=1:2048:4095 --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "REPEATED_OPTION", 0, 0, 2, 65535, []]}},
+    {"id": "repeat-typecode", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "REPEATED_OPTION", 0, 0, 3, 65535, []]}},
+    {"id": "repeat-delete", "command": "sgdisk --delete=1 --delete=1 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "REPEATED_OPTION", 0, 0, 2, 65535, []]}},
+    {"id": "repeat-print", "command": "sgdisk --print --print /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "REPEATED_OPTION", 0, 0, 2, 65535, []]}},
+    {"id": "exclude-print-delete", "command": "sgdisk --print --delete=1 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "EXCLUDED_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "exclude-delete-print-reversed", "command": "sgdisk --delete=1 --print /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "EXCLUDED_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "exclude-create-delete", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 --delete=2 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "EXCLUDED_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "exclude-print-create", "command": "sgdisk --print --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "EXCLUDED_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "needs-before-excludes", "command": "sgdisk --print --new=1:2048:4095 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "NEEDS_OPTION", 0, 0, 65535, 65535, []]}},
+    {"id": "wrong-type-code", "command": "sgdisk --new=1:2048:4095 --typecode=1:8300 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 2, 65535, []]}},
+    {"id": "lowercase-type-code", "command": "sgdisk --new=1:2048:4095 --typecode=1:bf01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 2, 65535, []]}},
+    {"id": "typecode-zero-padded-number", "command": "sgdisk --new=1:2048:4095 --typecode=01:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 2, 65535, []]}},
+    {"id": "typecode-number-too-high", "command": "sgdisk --new=1:2048:4095 --typecode=1000:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 2, 65535, []]}},
+    {"id": "delete-zero", "command": "sgdisk --delete=0 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "delete-outside-decimal-range", "command": "sgdisk --delete=1000 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "attached-value-required", "command": "sgdisk --new 1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "MISSING_VALUE", 0, 0, 1, 65535, []]}},
+    {"id": "zero-partition-number", "command": "sgdisk --new=0:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "leading-zero-number", "command": "sgdisk --new=01:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "number-above-999", "command": "sgdisk --new=1000:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "empty-key", "command": "sgdisk --new=:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "missing-separator", "command": "sgdisk --new=1 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "zero-start", "command": "sgdisk --new=1:0:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "zero-end", "command": "sgdisk --new=1:2048:0 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "unaligned-start", "command": "sgdisk --new=1:2049:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "equal-end", "command": "sgdisk --new=1:2048:2048 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "descending-end", "command": "sgdisk --new=1:4096:2048 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "leading-zero-start", "command": "sgdisk --new=1:02048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "leading-zero-end", "command": "sgdisk --new=1:2048:04095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "signed-start", "command": "sgdisk --new=1:+2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "signed-end", "command": "sgdisk --new=1:2048:+4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "sixteen-digit-start", "command": "sgdisk --new=1:1000000000000000:1000000000000010 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "sixteen-digit-end", "command": "sgdisk --new=1:2048:1000000000000000 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "size-suffix", "command": "sgdisk --new=1:2048:4095s --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "extra-range-field", "command": "sgdisk --new=1:2048:4095:8191 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "unlisted-whole-disk", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-b", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 3, 65535, []]}},
+    {"id": "empty-disk-list", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "empty", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "kernel-path-is-not-an-alias", "command": "sgdisk --print /dev/sda", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "partition-alias-is-not-the-whole-disk", "command": "sgdisk --print /dev/disk/by-id/example-disk-a-part1", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "disk-match-is-case-sensitive", "command": "sgdisk --print /dev/disk/by-id/EXAMPLE-DISK-A", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "disk-match-does-not-clean", "command": "sgdisk --print /dev/disk/by-id/./example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "listed-raw-path-remains-protected", "command": "cat /dev/disk/by-id/example-disk-a", "table": "cat", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 1, 65535, []]}},
+    {"id": "listed-path-in-attached-value-remains-protected", "command": "inspect --disk=/dev/disk/by-id/example-disk-a", "table": "inspect", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 1, 65535, []]}},
+    {"id": "disk-in-separate-value", "command": "inspect --disk /dev/disk/by-id/example-disk-a", "table": "inspect", "expect": {"status": "OK", "answer": ["ALLOW", "READ", "UNDERSTOOD", 0, 65535, 65535, 65535, []]}},
+    {"id": "disk-use-at-different-word-is-insufficient", "command": "record /dev/disk/by-id/example-disk-a /dev/disk/by-id/example-disk-a", "table": "record", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 0, 2, 65535, []]}},
+    {"id": "server-word-still-denies-listed-disk", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "blocked-word", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "SERVER_WORD", 0, 0, 2, 65535, []]}},
+    {"id": "write-list-still-applies", "command": "sgdisk --new=1:2048:4095 --typecode=1:BF01 /dev/disk/by-id/example-disk-a", "server": "write-disabled", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "WRITE_NOT_LISTED", 0, 0, 65535, 65535, []]}},
+    {"id": "deferred-net-refusal-wins-across-stages", "command": "sgdisk /dev/disk/by-id/example-disk-a ; cat /dev/disk/by-id/example-disk-a", "table": "partition-and-cat", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "NET_REFUSED", 0, 1, 1, 65535, []]}},
+    {"id": "listed-disk-does-not-break-safe-streams", "command": "cat /dev/null", "table": "cat", "expect": {"status": "OK", "answer": ["ALLOW", "READ", "UNDERSTOOD", 0, 65535, 65535, 65535, []]}},
+    {"id": "listed-disk-does-not-bypass-directory", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "directory": "/dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "DIRECTORY_REFUSED", 0, 65535, 65535, 65535, []]}},
+    {"id": "checks-follow-word-order-file-first", "command": "combined --file /demo/output /dev/disk/by-id/example-disk-a", "table": "combined", "policy": "demo-files", "server": "files", "expect": {"status": "OK", "answer": ["APPROVAL", "REVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["FILE_PARENT", "/demo/output", false], ["DISK", "/dev/disk/by-id/example-disk-a"]]]}},
+    {"id": "checks-follow-word-order-disk-first", "command": "combined /dev/disk/by-id/example-disk-a --file /demo/output", "table": "combined", "policy": "demo-files", "server": "files", "expect": {"status": "OK", "answer": ["APPROVAL", "REVERSIBLE", "UNDERSTOOD", 0, 0, 65535, 65535, [["DISK", "/dev/disk/by-id/example-disk-a"], ["FILE_PARENT", "/demo/output", false]]]}},
+    {"id": "keys-are-generic-and-stage-local", "command": "keys a:alpha:tail a,beta a,gamma ; keys b:alpha:tail b,beta", "table": "keys", "expect": {"status": "OK", "answer": ["ALLOW", "READ", "UNDERSTOOD", 0, 65535, 65535, 65535, []]}},
+    {"id": "keys-compare-all-marked-arguments-byte-for-byte", "command": "keys a:alpha:tail a,beta A,gamma", "table": "keys", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "VALUES_DIFFER", 0, 0, 3, 65535, []]}},
+    {"id": "range-is-generic", "command": "span 3,4", "table": "span", "expect": {"status": "OK", "answer": ["ALLOW", "READ", "UNDERSTOOD", 0, 65535, 65535, 65535, []]}},
+    {"id": "range-honors-configured-step", "command": "span 4,5", "table": "span", "expect": {"status": "OK", "answer": ["DENY", "UNKNOWN", "BAD_ARGUMENT", 0, 0, 1, 65535, []]}},
+    {"id": "bad-server-partition-entry", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "partition-entry", "expect": {"status": "BAD_SERVER"}},
+    {"id": "bad-server-kernel-entry", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "kernel-entry", "expect": {"status": "BAD_SERVER"}},
+    {"id": "bad-server-glob-entry", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "glob-entry", "expect": {"status": "BAD_SERVER"}},
+    {"id": "bad-server-unclean-entry", "command": "sgdisk --print /dev/disk/by-id/example-disk-a", "server": "unclean-entry", "expect": {"status": "BAD_SERVER"}},
+    {"id": "bad-excludes", "operation": "table", "table": "bad-excludes", "expect": {"status": "BAD_TABLE"}},
+    {"id": "bad-step", "operation": "table", "table": "bad-step", "expect": {"status": "BAD_TABLE"}},
+    {"id": "bad-key-max", "operation": "table", "table": "bad-key-max", "expect": {"status": "BAD_TABLE"}},
+    {"id": "bad-disk-check", "operation": "table", "table": "bad-disk-check", "expect": {"status": "BAD_TABLE"}},
+    {"id": "valid-partition-table", "operation": "table", "expect": {"status": "OK", "nodes": 1}},
+    {"id": "file-operation-has-no-disk-exception", "operation": "file", "path": "/dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "SECRET", "PATH_REFUSED", 5, 65535, 65535, 65535], "canonical": ""}},
+    {"id": "upload-operation-has-no-disk-exception", "operation": "upload", "path": "/dev/disk/by-id/example-disk-a", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "UPLOAD_REFUSED", 0, 65535, 65535, 65535]}},
+    {"id": "parent-operation-has-no-disk-exception", "operation": "parent", "file": "/dev/disk/by-id/example-disk-a", "parent": "/dev/disk/by-id", "expect": {"status": "OK", "answer": ["DENY", "FORBIDDEN", "PARENT_REFUSED", 0, 65535, 65535, 65535]}},
+    {"id": "hello-uses-v3-layout-but-advertises-v4", "requestHex": "1000030000000000000000000000000000000000000000000000000000000000000000", "expect": {"status": "OK", "hello": [4, 262144, [48, 49, 50, 51, 52]]}},
+    {"id": "v3-opcode-not-reused", "requestHex": "21", "expect": {"status": "UNKNOWN_OPCODE"}},
+    {"id": "v4-decide-requires-payload", "requestHex": "31", "expect": {"status": "MALFORMED"}},
+    {"id": "hello-rejects-short-payload", "requestHex": "100004", "expect": {"status": "MALFORMED"}}
+  ]
+}

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const latestProtocol = "2025-11-25"
@@ -21,8 +23,22 @@ type object = map[string]any
 
 func Handler(tools *Tools) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
-		serveMCP(w, r, tools)
+	// One pattern for all methods: no request passes beside the authentication.
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		caller, status := tools.authenticate(r)
+		if status != http.StatusOK {
+			if status == http.StatusUnauthorized {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="sshgw"`)
+			}
+			writeJSON(w, status, object{"error": strings.ToLower(http.StatusText(status))})
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		serveMCP(w, r, tools, caller)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		if tools == nil {
@@ -49,7 +65,9 @@ func Handler(tools *Tools) http.Handler {
 	})
 }
 
-func serveMCP(w http.ResponseWriter, r *http.Request, tools *Tools) {
+// serveMCP answers an admitted request. The caller is empty if nobody vouches for one.
+func serveMCP(w http.ResponseWriter, r *http.Request, tools *Tools, caller string) {
+	arrived := time.Now()
 	var id json.RawMessage
 	sendError := func(status, code int, message string) {
 		writeJSON(w, status, object{
@@ -151,7 +169,7 @@ func serveMCP(w http.ResponseWriter, r *http.Request, tools *Tools) {
 	case "ping":
 		send(object{})
 	case "tools/list":
-		send(object{"tools": catalog(tools != nil && tools.emit != nil, tools != nil && tools.hasWritableServer())})
+		send(object{"tools": catalog(tools != nil && tools.emit != nil, tools != nil && tools.hasWritableServer(), tools != nil && tools.approver != nil)})
 	case "tools/call":
 		params, err := callParams(req["params"])
 		var name string
@@ -164,7 +182,7 @@ func serveMCP(w http.ResponseWriter, r *http.Request, tools *Tools) {
 			return
 		}
 		for _, def := range toolDefinitions {
-			if def.name != name {
+			if def.name != name || name == proposeTool && (tools == nil || tools.approver == nil) {
 				continue
 			}
 			a, err := def.bind(params["arguments"])
@@ -176,6 +194,8 @@ func serveMCP(w http.ResponseWriter, r *http.Request, tools *Tools) {
 				send(invocationError(name))
 				return
 			}
+			a.arrived = arrived
+			a.identity = caller
 			a.callerHint = callerHint(params["_meta"])
 			invokeTool(r, tools, name, a, send)
 			return
@@ -213,6 +233,11 @@ func toolResult(r *http.Request, t *Tools, name string, a arguments) (result obj
 			Count   int          `json:"count"`
 		}{t.servers, len(t.servers)}, false), nil
 	}
+	correlation := strings.Join(r.Header.Values("X-Request-Id"), ",")
+	if t.requestCarriesToken(a, correlation) {
+		log.Printf("gateway refusal reason=%q", errCarriesToken)
+		return toolContent(failureOf(errCarriesToken, errCarriesToken.text), false), nil
+	}
 	ctx := r.Context()
 	admit := func() error {
 		var err error
@@ -226,7 +251,9 @@ func toolResult(r *http.Request, t *Tools, name string, a arguments) (result obj
 	var err error
 	switch name {
 	case "execute-command":
-		value, err = t.execute(ctx, a, strings.Join(r.Header.Values("X-Request-Id"), ","), peerIP(r.RemoteAddr), admit)
+		value, err = t.execute(ctx, a, correlation, peerIP(r.RemoteAddr), admit)
+	case proposeTool:
+		value = t.propose(ctx, a, correlation)
 	case "read_file":
 		value, err = t.readFile(ctx, a, admit)
 	case "upload":
@@ -234,6 +261,16 @@ func toolResult(r *http.Request, t *Tools, name string, a arguments) (result obj
 	}
 	if errors.Is(err, errBusy) {
 		return toolContent("SSH gateway busy: no command slot before the deadline", true), nil
+	}
+	unconfirmed := ""
+	if errors.Is(err, errCompletionUnconfirmed) {
+		unconfirmed += " " + errCompletionUnconfirmed.Error() + ": the command may have run and its audit record is not confirmed."
+	}
+	if errors.Is(err, errApprovalUnconfirmed) {
+		unconfirmed += " " + errApprovalUnconfirmed.Error() + ": the command may have run and the approver did not confirm its result."
+	}
+	if unconfirmed != "" {
+		return toolContent("An error occurred invoking '"+name+"'."+unconfirmed, true), release
 	}
 	if err != nil {
 		return invocationError(name), release
@@ -245,7 +282,7 @@ func toolResult(r *http.Request, t *Tools, name string, a arguments) (result obj
 	return result, release
 }
 
-func writeJSON(w http.ResponseWriter, status int, value object) {
+func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

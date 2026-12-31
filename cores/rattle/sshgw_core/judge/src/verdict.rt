@@ -5,9 +5,10 @@ use crate::server::directory_problem;
 use crate::stages::{class_of, does_send, judge_stages};
 use crate::tickets::first_ticket;
 use crate::*;
+use core_checks::effect;
 use core_request::{Question, Run, Ticket};
 use core_types::bytes::has;
-use core_types::{FOLDER, Reading, WRITE};
+use core_types::{DISK, DISK_CHECK, FOLDER, Link, Reading, WRITE};
 use gate_split::read_command;
 
 const COMMAND: u8 = 1;
@@ -199,15 +200,27 @@ fn approve(answer: Answer, question: &Question, judged: &[Result<Reading<'_>, St
 
 // ---- 8.4: `checks`
 
+fn leaf_disk_check(chain: &[Link<'_>]) -> bool
+    ensures { result ≡ specs.leaf_disk_check chain.now }
+{
+    match chain.last() {
+        None => false,
+        Some(leaf) => has(leaf.flags, DISK_CHECK),
+    }
+}
+
 fn checks_of(judged: &[Result<Reading<'_>, Stop>]) -> Vec<Check>
     ensures { result ≡ specs.checks_of judged.now }
 {
     let mut checks = Vec::new();
     for stage in judged {
         if let Ok(reading) = stage {
+            let disk_check = leaf_disk_check(&reading.chain) && effect(reading) > 0;
             for a in &reading.arguments {
-                if has(a.flags, WRITE) {
-                    checks.push(Check { path: a.value.to_vec(), folder: has(a.flags, FOLDER) });
+                if a.operand && a.kind == DISK && disk_check {
+                    checks.push(Check { disk: true, path: a.value.to_vec(), folder: false });
+                } else if has(a.flags, WRITE) {
+                    checks.push(Check { disk: false, path: a.value.to_vec(), folder: has(a.flags, FOLDER) });
                 }
             }
         }

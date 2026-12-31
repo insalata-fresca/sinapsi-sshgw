@@ -57,13 +57,13 @@ has_none _ = false
 abbrev pub name : List ℕ
 name = bytes "core-rattle"
 abbrev pub version : List ℕ
-version = bytes "3.0.0"
+version = bytes "4.0.0"
 
--- Protocol 3, whatever the request says, 32 zero bytes, `maxFrame`, and the operations `20 21 22 23 24`
+-- Protocol 4, whatever the request says, 32 zero bytes, `maxFrame`, and the operations `30 31 32 33 34`
 unfoldable pub answer_hello : (payload : Rest) → List ℕ
 answer_hello = respond hello no_limit has_none has_none has_none λ _.
-    u16 3 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144
-    ++ u16 5 ++ [ 0x20, 0x21, 0x22, 0x23, 0x24 ]
+    u16 4 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144
+    ++ u16 5 ++ [ 0x30, 0x31, 0x32, 0x33, 0x34 ]
 
 unfoldable pub answer_table : (payload : Rest) → List ℕ
 answer_table = respond rows rows_within (λ asked. is_bad asked.table) has_none has_none λ asked.
@@ -89,15 +89,15 @@ answer_parent = respond parent parent_within
     has_none (λ asked. is_bad_policy asked.policy) (λ asked. is_bad_server asked.server) λ asked.
     asked.id ++ answer_bytes (parent_answer asked)
 
--- The operations of section 11.2. For any other one the rest of the body is ignored. A body without a byte is no frame.
+-- The operations of section 11.2 (protocol 4). For any other one the rest of the body is ignored. A body without a byte is no frame.
 abbrev pub operation : (op : ℕ) → (payload : Rest) → List ℕ
 operation op payload =
     cond (eqb op 0x10) (answer_hello payload)
-      (cond (eqb op 0x20) (answer_table payload)
-        (cond (eqb op 0x21) (answer_decide payload)
-          (cond (eqb op 0x22) (answer_file payload)
-            (cond (eqb op 0x23) (answer_upload payload)
-              (cond (eqb op 0x24) (answer_parent payload) [ UNKNOWN_OPCODE ])))))
+      (cond (eqb op 0x30) (answer_table payload)
+        (cond (eqb op 0x31) (answer_decide payload)
+          (cond (eqb op 0x32) (answer_file payload)
+            (cond (eqb op 0x33) (answer_upload payload)
+              (cond (eqb op 0x34) (answer_parent payload) [ UNKNOWN_OPCODE ])))))
 
 abbrev pub answer : (body : List ℕ) → List ℕ
 answer [] = [ UNKNOWN_OPCODE ]

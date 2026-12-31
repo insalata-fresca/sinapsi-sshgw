@@ -1,4 +1,6 @@
-FROM docker.io/library/golang:1.25.14-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS source
+# Compile on the build machine for the target platform. Go needs no emulation,
+# and the final stage only copies files.
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.25.14-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -10,7 +12,8 @@ RUN go vet ./... && go test ./...
 FROM source AS build
 ARG VERSION=dev
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-X main.version=${VERSION} -X main.commit=${COMMIT}" \
     -o /out/sinapsi-sshgw ./cmd/sinapsi-sshgw
 

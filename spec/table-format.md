@@ -1,6 +1,6 @@
 # The rule file
 
-One text file holds the table, the pattern lists of the policy, and for each row its source and its examples. `cmd/table` reads it, checks it, runs the examples and writes one frame with the operation `table` of [the protocol](core-v3.md). With `-check` it only checks and is silent when all is well. The text may be spread over several files, which are read as one in the order in which they are named.
+One text file holds the table, the pattern lists of the policy, and for each row its source and its examples. `cmd/table` reads it, checks it, runs the examples and writes one frame with the operation `table` of [protocol 4](core-v4.md). With `-check` it only checks and is silent when all is well. The text may be spread over several files, which are read as one in the order in which they are named.
 
 ## 1. Form
 

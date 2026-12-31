@@ -27,9 +27,11 @@ import (
 const maxTickets = 1024
 
 type ticket struct {
-	server  string
-	file    sshclient.Upload
-	source  string
+	server string
+	file   sshclient.Upload
+	source string
+	// hint is the unverified caller named when the ticket was issued.
+	hint    string
 	expires time.Time
 	expiry  *time.Timer
 }
@@ -52,8 +54,9 @@ type uploads struct {
 
 var eventTarget = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// EnableUploads is called before serving MCP. The returned listener handler
-// exposes no control-plane methods, even to an authenticated data caller.
+// EnableUploads is called before the publisher runs and before serving MCP.
+// The returned listener handler exposes no control-plane methods, even to an
+// authenticated data caller.
 func (t *Tools) EnableUploads(o config.UploadOptions, p *Publisher) (http.Handler, error) {
 	if p == nil || !o.Peer.IsValid() || o.Limit < 1 || o.Limit > config.MaxUploadBytes || o.TTL < 1 || o.TTL > 300 {
 		return nil, errors.New("uploads require a publisher, policy peer and bounded limits")
@@ -67,6 +70,10 @@ func (t *Tools) EnableUploads(o config.UploadOptions, p *Publisher) (http.Handle
 		pins, err := hostkey.New(e.HostKeyFingerprints, true)
 		if err != nil || !pins.HasPin() || !eventTarget.MatchString(e.UploadEventTarget) {
 			return nil, fmt.Errorf("server %q uploadPaths: supply a verified hostKeyFingerprint and a valid uploadEventTarget", e.Name)
+		}
+		// The write audit names the server in its subject.
+		if !eventTarget.MatchString(e.Name) {
+			return nil, fmt.Errorf("server %q uploadPaths: invalid write audit subject token. Use a name with 1 to 128 letters, digits, dashes or underscores", e.Name)
 		}
 		checked[e.Name] = true
 	}
@@ -84,6 +91,7 @@ func (t *Tools) EnableUploads(o config.UploadOptions, p *Publisher) (http.Handle
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
+	p.auditEnabled = t.needsAuditStream()
 	return http.HandlerFunc(t.redeem), nil
 }
 
@@ -149,7 +157,7 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 	if answer.Decision != protocol.Allow {
 		return answer.refusal()
 	}
-	v := ticket{server: name, file: file}
+	v := ticket{server: name, file: file, hint: a.callerHint}
 	if raw := a.text["opencloudUrl"]; raw != nil {
 		if !cloudAllowed(*raw, u.opts.CloudHost) {
 			return failure("invalid OpenCloud source")
@@ -163,10 +171,15 @@ func (t *Tools) issueUpload(r *http.Request, a arguments) any {
 	return object{"ok": true, "ticket": token, "expiresIn": u.opts.TTL}
 }
 
+// checkUpload answers Allow only for a path that uploadPaths lists. The core
+// would let other paths ask for an approval. Here that is a refusal.
 func (t *Tools) checkUpload(ctx context.Context, s target, file sshclient.Upload) decision {
 	q := s.question(protocol.Upload, t.rules.TableID)
 	q.Path, q.Content = file.Path, fmt.Sprintf("%d:%s", file.Size, file.SHA256)
 	d := t.ask(ctx, s, q)
+	if d.err == nil && (d.Decision == protocol.Approval || d.Decision == protocol.Allow && d.Code != protocol.RunsUnasked) {
+		d.Decision, d.unlisted = protocol.Deny, true
+	}
 	if d.Decision != protocol.Allow && t.emit != nil {
 		t.emit(t.event(s, d, "", "", "sshgw.upload"))
 	}
@@ -211,6 +224,95 @@ func validDataRequest(r *http.Request) bool {
 	return true
 }
 
+// Two outcomes that only an upload has, next to those of a write.
+const (
+	outcomeNotCommitted = "not_committed"
+	outcomeCommitted    = "committed"
+)
+
+func uploadOutcome(p sshclient.UploadPhase) string {
+	switch p {
+	case sshclient.UploadNotStarted:
+		return outcomeNotStarted
+	case sshclient.UploadNotCommitted:
+		return outcomeNotCommitted
+	case sshclient.UploadCommitted:
+		return outcomeCommitted
+	}
+	return outcomeUnknown
+}
+
+var errUploadAudit = errors.New("write audit unavailable")
+
+// uploadFailure is a fixed text. A transport error may name the address.
+func uploadFailure(p sshclient.UploadPhase, err error) string {
+	switch {
+	case errors.Is(err, errUploadAudit):
+		return errUploadAudit.Error()
+	case p == sshclient.UploadUnknown:
+		return "the file may be in place. Do not repeat the upload. Read the file on the server first"
+	case p == sshclient.UploadNotCommitted && errors.Is(err, sshclient.ErrInvalidStream):
+		return "upload length or digest mismatch. The destination is unchanged. A temporary file may remain"
+	case p == sshclient.UploadNotCommitted:
+		return "upload stopped before its last byte. The destination is unchanged. A temporary file may remain"
+	case errors.Is(err, sshclient.ErrInvalidStream):
+		return sshclient.ErrInvalidStream.Error()
+	}
+	return startRefusal(err)
+}
+
+type uploadOutput struct {
+	OK            bool    `json:"ok"`
+	Error         string  `json:"error,omitempty"`
+	Outcome       string  `json:"outcome"`
+	ID            string  `json:"id"`
+	BytesSent     *int    `json:"bytes_sent,omitempty"`
+	Backup        *string `json:"backup,omitempty"`
+	BackupUnknown bool    `json:"backup_unknown,omitempty"`
+	auditFlag
+}
+
+func newUploadRecord(s target, v ticket, peer, id string, e DecisionEvent) writeEvent {
+	start := time.Now()
+	data := object{
+		"tool": "sshgw.upload", "id": id, "rules_sha256": e.TableID, "revision": s.revision,
+		"ts": start.UTC().Format(time.RFC3339Nano), "peer": peer, "caller": peer, "target": s.entry.Name,
+		"path": v.file.Path, "size": v.file.Size, "sha256": v.file.SHA256,
+	}
+	e.fields(data)
+	if v.hint != "" {
+		data["caller_hint"] = v.hint
+		data["caller_hint_trust"] = "unverified"
+	}
+	return writeEvent{start, s.entry.Name, data}
+}
+
+// storeAndUpload connects only after the intent is acknowledged. It reports
+// whether the completion of an upload with a stored intent is confirmed.
+func (t *Tools) storeAndUpload(ctx context.Context, s target, file sshclient.Upload, src io.Reader, record writeEvent) (r sshclient.UploadResult, confirmed bool, err error) {
+	p := t.uploads.publisher
+	if !p.beginWrite(ctx, record) {
+		record.data["outcome"] = outcomeNotStarted
+		p.finishWrite(record, false, errUploadAudit.Error())
+		return sshclient.UploadResult{Phase: sshclient.UploadNotStarted}, true, errUploadAudit
+	}
+	record.data["phase"] = "completion"
+	record.data["decision"] = "allow"
+	record.data["outcome"] = outcomeUnknown
+	defer func() { confirmed = p.finishWrite(record, true, "") }()
+	r, err = t.ssh.Upload(ctx, s.entry, file, src)
+	record.data["outcome"] = uploadOutcome(r.Phase)
+	if r.Phase != sshclient.UploadCommitted {
+		record.data["reason"] = uploadFailure(r.Phase, err)
+		return r, false, err
+	}
+	record.data["backup"] = r.Backup
+	if r.BackupUnknown {
+		record.data["backup_unknown"] = true
+	}
+	return r, false, nil
+}
+
 func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth := r.Header.Values("Authorization")
@@ -225,15 +327,19 @@ func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := t.targets[v.server].entry
-	audit := uploadEvent{target: e.UploadEventTarget, id: uuid()}
+	audit := uploadEvent{target: e.UploadEventTarget, id: uuid(), details: object{"outcome": outcomeNotStarted}}
 	defer func() {
 		if !audit.success {
-			log.Printf("upload failed target=%s id=%s", audit.target, audit.id)
+			log.Printf("upload failed target=%s id=%s outcome=%s", audit.target, audit.id, audit.details["outcome"])
 		}
 		u.publisher.enqueue(audit)
 	}()
+	// Until the SSH client reports a phase, nothing has started.
+	refuse := func(status int, msg string) {
+		writeJSON(w, status, uploadOutput{Error: msg, Outcome: outcomeNotStarted, ID: audit.id})
+	}
 	if !validDataRequest(r) {
-		w.WriteHeader(http.StatusBadRequest)
+		refuse(http.StatusBadRequest, "invalid upload request")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(t.opts.CommandTimeoutMs)*time.Millisecond)
@@ -245,66 +351,79 @@ func (t *Tools) redeem(w http.ResponseWriter, r *http.Request) {
 		expected = 0
 	}
 	if r.ContentLength >= 0 && r.ContentLength != expected {
-		w.WriteHeader(http.StatusBadRequest)
+		refuse(http.StatusBadRequest, "the body does not have the announced length")
 		return
 	}
 	release, err := t.admit(ctx, nil)
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		refuse(http.StatusServiceUnavailable, "no upload slot before the deadline")
 		return
 	}
 	defer release()
 	unlock := u.reserve(destination{strings.ToLower(e.Host), v.file.Path, e.Port})
 	if unlock == nil {
-		w.WriteHeader(http.StatusConflict)
+		refuse(http.StatusConflict, "another upload to this destination is running")
 		return
 	}
 	defer unlock()
 	s := t.targets[v.server]
 	answer := t.checkUpload(ctx, s, v.file)
-	audit.details = object{"revision": s.revision}
-	t.event(s, answer, "", "", "sshgw.upload").fields(audit.details)
+	audit.details["revision"] = s.revision
+	event := t.event(s, answer, "", "", "sshgw.upload")
+	event.fields(audit.details)
 	if answer.Decision != protocol.Allow {
-		w.WriteHeader(http.StatusForbidden)
+		refuse(http.StatusForbidden, answer.reason())
 		return
 	}
 	var src io.Reader = r.Body
 	if v.source != "" {
 		if n, err := io.Copy(io.Discard, io.LimitReader(r.Body, 1)); n != 0 || err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+			refuse(http.StatusBadRequest, "the body must be empty for an OpenCloud source")
 			return
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.source, nil)
 		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+			refuse(http.StatusBadRequest, "invalid OpenCloud source")
 			return
 		}
 		res, err := u.client.Do(req)
 		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
+			refuse(http.StatusBadGateway, "OpenCloud source unavailable")
 			return
 		}
 		defer res.Body.Close()
 		if res.StatusCode != http.StatusOK || len(res.Header.Values("Content-Encoding")) != 0 || (res.ContentLength >= 0 && res.ContentLength != int64(v.file.Size)) {
-			w.WriteHeader(http.StatusBadGateway)
+			refuse(http.StatusBadGateway, "unexpected answer from the OpenCloud source")
 			return
 		}
 		src = res.Body
 	}
-	if t.authorizeWrite(s, answer, audit.details) != nil {
-		log.Printf("gateway refusal server=%q reason=approval ticket unavailable", s.entry.Name)
-		w.WriteHeader(http.StatusForbidden)
+	if err := t.permission(s, answer, audit.details); err != nil {
+		refuse(http.StatusForbidden, uploadReason)
 		return
 	}
-	backup, err := t.ssh.Upload(ctx, e, v.file, src)
-	if errors.Is(err, sshclient.ErrInvalidStream) {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
+	record := newUploadRecord(s, v, peerIP(r.RemoteAddr), audit.id, event)
+	record.data["permission"] = audit.details["permission"]
+	audit.details["outcome"] = outcomeUnknown
+	result, confirmed, err := t.storeAndUpload(ctx, s, v.file, src, record)
+	out := uploadOutput{Outcome: uploadOutcome(result.Phase), ID: audit.id, auditFlag: auditFlag{CompletionAuditUnconfirmed: !confirmed}}
+	audit.details["outcome"] = out.Outcome
+	if result.Phase != sshclient.UploadCommitted {
+		out.Error = uploadFailure(result.Phase, err)
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, errUploadAudit):
+			status = http.StatusServiceUnavailable
+		case errors.Is(err, sshclient.ErrInvalidStream):
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, out)
 		return
 	}
 	audit.success = true
-	writeJSON(w, http.StatusOK, object{"ok": true, "bytes_sent": v.file.Size, "backup": backup, "id": audit.id})
+	out.OK, out.BytesSent, out.Backup, out.BackupUnknown = true, &v.file.Size, &result.Backup, result.BackupUnknown
+	if result.BackupUnknown {
+		out.Backup = nil
+	}
+	writeJSON(w, http.StatusOK, out)
 }

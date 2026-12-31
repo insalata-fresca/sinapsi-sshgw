@@ -23,10 +23,10 @@ part_within part = words_within part.words && leb (length part.bytes) 32
 unfoldable pub arg_within : Arg → Bool
 arg_within arg = words_within arg.words && (leb (length arg.parts) 8 && all part_within arg.parts)
 
--- An option name and `needs`: 64 bytes
+-- An option name, `needs` and `excludes`: 64 bytes
 unfoldable pub option_within : Opt → Bool
 option_within o =
-    leb (length o.name) 64 && (leb (length o.needs) 64 && (words_within o.plain && arg_within o.arg))
+    leb (length o.name) 64 && (leb (length o.needs) 64 && (leb (length o.excludes) 64 && (words_within o.plain && arg_within o.arg)))
 
 -- Words in one node path: 4, each of 64 bytes. Slots of a node: 4. Options of one node: 256.
 unfoldable pub node_within : Node → Bool

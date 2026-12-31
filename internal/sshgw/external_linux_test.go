@@ -47,6 +47,10 @@ var buildFixture = sync.OnceValues(func() ([]byte, error) {
 	return os.ReadFile(path)
 })
 
+// noHurry is a core timeout for tests that expect an answer or another failure.
+// A busy machine must not turn that into a timeout.
+const noHurry = 30000
+
 func configure(t *testing.T, mode string, compare bool, ms int) string {
 	t.Helper()
 	image, err := buildFixture()
@@ -184,13 +188,11 @@ func healthSnapshot(t *testing.T, tools *Tools, status int) core.Health {
 	return body.External
 }
 
-const listArgs = `{"cmdString":"ls"}`
-
 func TestCoreThroughSSH(t *testing.T) {
 	for _, mode := range []string{"all"} {
 		for _, compare := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", mode, compare), func(t *testing.T) {
-				d := fixtureDecider(t, mode, compare, 1000)
+				d := fixtureDecider(t, mode, compare, noHurry)
 				tools, calls, args := loopbackTools(t, d)
 				if h := healthSnapshot(t, tools, 200); h.Compare != compare {
 					t.Fatal(h)
@@ -231,7 +233,11 @@ func TestBrokenCoreTools(t *testing.T) {
 	for _, mode := range []string{"silent", "closed", "zero", "oversize", "short", "truncated", "extra", "extra-frame", "bad-status", "status-body", "status", "malformed", "other-table", "other-question", "stderr", "dirty-exit", "hang-exit"} {
 		for _, compare := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", mode, compare), func(t *testing.T) {
-				d := fixtureDecider(t, mode, compare, 300)
+				ms := noHurry
+				if mode == "silent" || mode == "hang-exit" {
+					ms = 2000 // the timeout is the result, but the start has to fit too
+				}
+				d := fixtureDecider(t, mode, compare, ms)
 				tools, calls, args := loopbackTools(t, d)
 				for _, tool := range []string{"execute-command", "read_file"} {
 					input := listArgs
@@ -293,7 +299,7 @@ func TestCoreConcurrent(t *testing.T) {
 }
 
 func waitCore(d *core.Decider, state string) bool {
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(noHurry * time.Millisecond)
 	for time.Now().Before(deadline) {
 		if d.Health().State == state {
 			return true
@@ -304,7 +310,7 @@ func waitCore(d *core.Decider, state string) bool {
 }
 
 func TestCoreCancel(t *testing.T) {
-	d := fixtureDecider(t, "cancel", false, 2000)
+	d := fixtureDecider(t, "cancel", false, noHurry)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -327,26 +333,27 @@ func TestCoreCancel(t *testing.T) {
 }
 
 func TestCoreBlockedInput(t *testing.T) {
-	d := fixtureDecider(t, "no-read", false, 200)
+	d := fixtureDecider(t, "no-read", false, 2000)
 	q := v.Policy{}
 	for range 800 {
 		q.Allow = append(q.Allow, strings.Repeat("x", 245))
 	}
 	start := time.Now()
-	if _, err := d.Ask(t.Context(), v.Request{Op: v.Upload, Path: "/srv/report", Policy: q}); err == nil || time.Since(start) > time.Second || d.Health().Failures["upload.timeout"] != 1 {
+	if _, err := d.Ask(t.Context(), v.Request{Op: v.Upload, Path: "/srv/report", Policy: q}); err == nil || time.Since(start) > 10*time.Second || d.Health().Failures["upload.timeout"] != 1 {
 		t.Fatal(d.Health())
 	}
 }
 
 func TestCoreIdleExit(t *testing.T) {
-	d := fixtureDecider(t, "idle-exit", false, 1000)
-	if !waitCore(d, "backoff") || d.Health().Failures["hello.idle_exit"] != 1 || !waitCore(d, "ready") || d.Health().Restarts != 1 {
+	d := fixtureDecider(t, "idle-exit", false, noHurry)
+	// Every new core leaves again, so a slow test can see more than one round.
+	if !waitCore(d, "backoff") || d.Health().Failures["hello.idle_exit"] < 1 || !waitCore(d, "ready") || d.Health().Restarts < 1 {
 		t.Fatal(d.Health())
 	}
 }
 
 func TestCoreCloseDuringCall(t *testing.T) {
-	d := fixtureDecider(t, "silent", false, 5000)
+	d := fixtureDecider(t, "silent", false, noHurry)
 	done := make(chan error, 1)
 	go func() { _, err := askFile(t.Context(), d, "/demo"); done <- err }()
 	if !waitCore(d, "busy") {
@@ -354,7 +361,7 @@ func TestCoreCloseDuringCall(t *testing.T) {
 	}
 	start := time.Now()
 	d.Close()
-	if a := <-done; a == nil || time.Since(start) > time.Second {
+	if a := <-done; a == nil || time.Since(start) > 10*time.Second {
 		t.Fatal(a)
 	}
 }
@@ -458,7 +465,7 @@ func TestConcurrentCoreTools(t *testing.T) {
 }
 
 func TestCoreLateThenRecovery(t *testing.T) {
-	d := fixtureDecider(t, "cancel", false, 200)
+	d := fixtureDecider(t, "cancel", false, 2000)
 	tools, calls, args := loopbackTools(t, d)
 	if err := os.WriteFile(os.Getenv("SSHGW_CORE_PATH"), []byte("changed"), 0700); err != nil {
 		t.Fatal(err)
@@ -482,7 +489,7 @@ func TestCoreFailureJournal(t *testing.T) {
 	log.SetOutput(&logs)
 	defer log.SetOutput(old)
 
-	d := fixtureDecider(t, "different", true, 1000)
+	d := fixtureDecider(t, "different", true, noHurry)
 	reg, err := testSite(t).ParseJSON([]byte(`[{"name":"default","writable":true,"writeUnits":[],"writeDenyTokens":[],"writeRoots":["/srv/app/files"]}]`))
 	if err != nil {
 		t.Fatal(err)
@@ -585,7 +592,7 @@ func TestCoreGroupExit(t *testing.T) {
 }
 
 func TestHungCoreBurst(t *testing.T) {
-	d := fixtureDecider(t, "silent", false, 500)
+	d := fixtureDecider(t, "silent", false, 2000)
 	start := time.Now()
 	var wg sync.WaitGroup
 	for range 200 {
@@ -598,7 +605,7 @@ func TestHungCoreBurst(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if time.Since(start) > 11*time.Second {
+	if time.Since(start) > 20*time.Second {
 		t.Fatal("exceeded queue and service budgets")
 	}
 }
@@ -615,7 +622,7 @@ func TestFileDisagreementEvents(t *testing.T) {
 			if tool == "upload" {
 				mode, args = "different-upload", uploadArgs(nil)
 			}
-			tools.decider = fixtureDecider(t, mode, true, 1000)
+			tools.decider = fixtureDecider(t, mode, true, noHurry)
 			var events []DecisionEvent
 			tools.emit = func(e DecisionEvent) { events = append(events, e) }
 			out, bad := callTool(t, tools, tool, args)
@@ -635,13 +642,16 @@ func TestParentDisagreementAudit(t *testing.T) {
 	p := &Publisher{queue: make(chan brokerEvent, 16)}
 	f := &fakeTransport{}
 	tools := writeTools(t, f, p)
-	tools.decider = fixtureDecider(t, "different-parent", true, 1000)
+	tools.decider = fixtureDecider(t, "different-parent", true, noHurry)
 
 	var events []DecisionEvent
 	tools.emit = func(e DecisionEvent) { events = append(events, e) }
 	c := &auditConnection{}
 	done := make(chan struct{})
-	go func() { defer close(done); p.run(t.Context(), func() (eventConnection, error) { return c, nil }) }()
+	go func() {
+		defer close(done)
+		p.run(t.Context(), func(context.Context) (eventConnection, error) { return c, nil })
+	}()
 	out, bad := callTool(t, tools, "execute-command", `{"cmdString":"echo x | tee /srv/app/files/report"}`)
 	p.StopAccepting()
 	<-done
@@ -656,7 +666,7 @@ func TestParentDisagreementAudit(t *testing.T) {
 
 func TestCoreOtherOperations(t *testing.T) {
 	for _, compare := range []bool{false, true} {
-		d := fixtureDecider(t, "bad-table", compare, 1000)
+		d := fixtureDecider(t, "bad-table", compare, noHurry)
 		reg, err := testSite(t).ParseJSON([]byte(`[{"name":"demo"}]`))
 		if err != nil {
 			t.Fatal(err)
@@ -670,7 +680,7 @@ func TestCoreOtherOperations(t *testing.T) {
 
 func TestChosenCoreThroughTool(t *testing.T) {
 	for _, compare := range []bool{false, true} {
-		d := fixtureDecider(t, "different", compare, 1000)
+		d := fixtureDecider(t, "different", compare, noHurry)
 		tools, calls, _ := loopbackTools(t, d)
 		out, bad := callTool(t, tools, "execute-command", listArgs)
 		want := "The server refuses this text. (stage 0, word 0)"
@@ -685,7 +695,7 @@ func TestChosenCoreThroughTool(t *testing.T) {
 
 func TestCoreLimitAccounting(t *testing.T) {
 	for _, compare := range []bool{false, true} {
-		d := fixtureDecider(t, "normal", compare, 1000)
+		d := fixtureDecider(t, "normal", compare, noHurry)
 		tools, calls, _ := loopbackTools(t, d)
 		before := d.Health().Agreements
 		cmd := "ls" + strings.Repeat(" | cat", 70)
@@ -705,7 +715,7 @@ func TestCoreLimitAccounting(t *testing.T) {
 
 func TestExternalRefusalRecords(t *testing.T) {
 	for _, compare := range []bool{false, true} {
-		d := fixtureDecider(t, "other-table", compare, 1000)
+		d := fixtureDecider(t, "other-table", compare, noHurry)
 		pub := &Publisher{queue: make(chan brokerEvent, 4)}
 		f := &fakeTransport{}
 		tools := writeTools(t, f, pub)

@@ -35,6 +35,7 @@ pub record HasEntry (table : Table) (run : Run) : Type 0 where
 -- Q9. A stage that the entry covers and that is understood with the larger table is understood in the same way with the
 -- old one. So a stage that only the larger table understands isn't covered.
 abbrev pub Q9 : Type 0
-Q9 = (few more : Table) (run : Run) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (reading : Reading)
+Q9 = (few more : Table) (run : Run) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (deferred : List ℕ) (reading : Reading)
     → is_bad few ≡ false → is_bad more ≡ false → MoreRows few more → HasEntry few run
-    → covers run reading ≡ true → read_stage more stage pos units ≡ Ok reading → read_stage few stage pos units ≡ Ok reading
+    → covers run reading ≡ true → read_stage more stage pos units deferred ≡ Ok reading
+    → read_stage few stage pos units deferred ≡ Ok reading

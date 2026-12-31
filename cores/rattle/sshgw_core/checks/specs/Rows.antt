@@ -29,9 +29,9 @@ pub record RowsLeftOut : Type 0 where
   -- If `T` isn't bad, `T'` isn't bad.
   pub not_bad : (is_in : List ℕ → Bool) (table : Table) → is_bad table ≡ false → is_bad (rows_of is_in table) ≡ false
   -- A stage whose verb name is in the set gives the same with both.
-  pub same : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
+  pub same : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ)
       → is_in (verb_name [] w) ≡ true
-      → read_stage (rows_of is_in table) (w ∷ rest) pos units ≡ read_stage table (w ∷ rest) pos units
+      → read_stage (rows_of is_in table) (w ∷ rest) pos units deferred ≡ read_stage table (w ∷ rest) pos units deferred
   -- Any other stage is refused with `T'`.
-  pub other : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
-      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)
+  pub other : (is_in : List ℕ → Bool) (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ)
+      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units deferred)

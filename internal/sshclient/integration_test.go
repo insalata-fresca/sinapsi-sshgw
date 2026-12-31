@@ -61,7 +61,7 @@ func TestOpenSSH(t *testing.T) {
 	t.Run("exec", func(t *testing.T) {
 		result, err := client.Execute(t.Context(), entry,
 			"test ! -t 0 && test ! -t 1 && printf plain; printf err >&2; exit 7", nil, "")
-		want := ExecResult{ExitCode: 7, Stdout: "plain", Stderr: "err"}
+		want := ExecResult{Phase: Exited, ExitCode: 7, Stdout: "plain", Stderr: "err"}
 		if err != nil || result != want {
 			t.Fatalf("exec = %+v, %v; want %+v", result, err, want)
 		}

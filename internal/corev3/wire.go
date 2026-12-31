@@ -24,6 +24,7 @@ const (
 // a later malformed field takes precedence. Allocate only as items arrive.
 type codec struct {
 	read                  bool
+	v4                    bool // protocol 4, otherwise 3
 	buf                   []byte
 	malformed, limit      bool
 	options, words, globs int
@@ -118,7 +119,11 @@ func (d *codec) wordList(a *[]string) {
 	}
 }
 func (d *codec) arg(a *Arg) {
-	d.u8(&a.Kind, 8)
+	last := byte(Listed)
+	if d.v4 {
+		last = Range
+	}
+	d.u8(&a.Kind, last)
 	if a.Kind == 0 {
 		d.malformed = true
 	}
@@ -134,6 +139,21 @@ func (d *codec) arg(a *Arg) {
 		d.u8(&p.Class, 7)
 		d.str(&p.Chars, 32)
 	})
+	if d.v4 {
+		d.u8(&a.KeySep, 255)
+		d.u16(&a.KeyMax)
+		d.u8(&a.RangeSep, 255)
+		d.u64(&a.Step)
+	} else {
+		d.only4(a.KeySep != 0 || a.KeyMax != 0 || a.RangeSep != 0 || a.Step != 0)
+	}
+}
+
+// only4 refuses to write a protocol 3 message that would silently lose a protocol 4 field.
+func (d *codec) only4(used bool) {
+	if used {
+		d.malformed = true
+	}
 }
 func (d *codec) table(t *Table) {
 	d.strings(&t.VerbDirs, 8, 256)
@@ -145,7 +165,11 @@ func (d *codec) table(t *Table) {
 		d.u8(&n.Kind, 1)
 		d.u8(&n.Effect, 3)
 		d.u16(&n.Flags)
-		if n.Flags > 1023 {
+		known := uint16(DiskCheck - 1)
+		if d.v4 {
+			known |= DiskCheck
+		}
+		if n.Flags > known {
 			d.malformed = true
 		}
 		d.u16(&n.Min)
@@ -162,6 +186,11 @@ func (d *codec) table(t *Table) {
 			d.u8(&o.Flags, 63)
 			d.str(&o.Needs, 64)
 			d.wordList(&o.Plain)
+			if d.v4 {
+				d.str(&o.Excludes, 64)
+			} else {
+				d.only4(o.Excludes != "")
+			}
 			if o.Mode != None {
 				d.arg(&o.Arg)
 			}
@@ -190,8 +219,10 @@ func (d *codec) status() byte {
 	}
 	return OK
 }
-func TableBody(id [32]byte, t Table) ([]byte, byte) {
-	d := codec{buf: []byte{TableOp}}
+func TableBody(id [32]byte, t Table) ([]byte, byte) { return tableBody(codec{}, id, t) }
+func tableBody(d codec, id [32]byte, t Table) ([]byte, byte) {
+	op := byte(TableOp)
+	d.op(&op)
 	d.raw(id[:])
 	d.table(&t)
 	return d.buf, d.status()

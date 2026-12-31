@@ -47,12 +47,18 @@ func (e *HostKeyRejectedError) Error() string {
 }
 
 func (c *Client) Execute(ctx context.Context, entry registry.ServerEntry, command string, timeoutMs *int, directory string) (ExecResult, error) {
-	return c.execute(ctx, entry, corev3.Run(directory, command), timeoutMs)
+	return c.ExecuteDispatch(ctx, entry, command, timeoutMs, directory, Dispatch{})
+}
+
+// ExecuteDispatch is Execute with a start limit and a last check before the
+// command is sent. ExecResult.Phase is set on every return, also with an error.
+func (c *Client) ExecuteDispatch(ctx context.Context, entry registry.ServerEntry, command string, timeoutMs *int, directory string, d Dispatch) (ExecResult, error) {
+	return c.execute(ctx, entry, corev3.Run(directory, command), timeoutMs, d)
 }
 
 // ResolveRealPath returns an empty string when readlink cannot resolve the path.
 func (c *Client) ResolveRealPath(ctx context.Context, entry registry.ServerEntry, path string) (string, error) {
-	result, err := c.execute(ctx, entry, "readlink -f -- "+shellSingleQuote(path), nil)
+	result, err := c.execute(ctx, entry, "readlink -f -- "+shellSingleQuote(path), nil, Dispatch{})
 	if err != nil || result.ExitCode != 0 {
 		return "", err
 	}
@@ -70,7 +76,7 @@ func (c *Client) ResolveWriteParent(ctx context.Context, entry registry.ServerEn
 		check = ""
 	}
 	cmd := "set -- " + shellSingleQuote(target) + " " + shellSingleQuote(path.Dir(target)) + `; test ! -L "$1" && ` + check + `test -d "$2" && realpath -e -- "$2"`
-	result, err := c.execute(ctx, entry, cmd, timeout)
+	result, err := c.execute(ctx, entry, cmd, timeout, Dispatch{})
 	if err != nil || result.ExitCode != 0 || result.StdoutTruncated || result.StderrTruncated {
 		return "", errors.New("cannot verify file mutation parent")
 	}
@@ -135,7 +141,21 @@ func userCertSigner(entry registry.ServerEntry, signer ssh.Signer) (ssh.Signer, 
 	return bound, nil
 }
 
-func withSSH[T any](ctx context.Context, c *Client, entry registry.ServerEntry, timeoutMs int, run func(*ssh.Client) (T, error)) (T, error) {
+// connection lets an operation replace the deadline withSSH gave it.
+type connection struct {
+	*ssh.Client
+	raw      net.Conn
+	deadline time.Time
+}
+
+func (c *connection) setDeadline(deadline time.Time) error {
+	c.deadline = deadline
+	return c.raw.SetDeadline(deadline)
+}
+
+// withSSH returns whatever run returned, also next to an error: run alone
+// knows which part of its result is still valid.
+func withSSH[T any](ctx context.Context, c *Client, entry registry.ServerEntry, timeoutMs int, run func(*connection) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -205,20 +225,16 @@ func withSSH[T any](ctx context.Context, c *Client, entry registry.ServerEntry, 
 		_ = client.Wait()
 	}()
 
-	operationDeadline := deadlineFor(ctx, timeoutMs)
-	if err := raw.SetDeadline(operationDeadline); err != nil {
-		return zero, deadlineError(ctx, operationDeadline, err)
+	operation := &connection{Client: client, raw: raw}
+	if err := operation.setDeadline(deadlineFor(ctx, timeoutMs)); err != nil {
+		return zero, deadlineError(ctx, operation.deadline, err)
 	}
-	result, err := run(client)
+	result, err := run(operation)
 	if errors.Is(err, ErrOutputLimitExceeded) {
 		// The operation already closed its connection and reported why.
 		return result, err
 	}
-	err = deadlineError(ctx, operationDeadline, err)
-	if err != nil {
-		return zero, err
-	}
-	return result, nil
+	return result, deadlineError(ctx, operation.deadline, err)
 }
 
 // SSH.NET 2024.2.0 preference order for plain host keys:
@@ -244,7 +260,7 @@ func deadlineError(ctx context.Context, deadline time.Time, err error) error {
 		return ctx.Err()
 	}
 	var networkErr net.Error
-	if !time.Now().Before(deadline) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+	if (!deadline.IsZero() && !time.Now().Before(deadline)) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
 		return context.DeadlineExceeded
 	}
 	return err

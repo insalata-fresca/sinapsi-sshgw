@@ -3,7 +3,7 @@
 use crate::*;
 use core_kinds::fits;
 use core_types::bytes::{has, same, starts_with};
-use core_types::{ATTACHED, DASH, NONE, OPTIONAL, REPEATABLE, SEPARATE, STDIN, Units};
+use core_types::{ATTACHED, DASH, DISK, NONE, OPTIONAL, REPEATABLE, SEPARATE, STDIN, Units};
 
 /// The option with this name.
 fn find_option<'a>(options: &'a [Opt], name: &[u8]) -> Option<&'a Opt>
@@ -47,11 +47,11 @@ fn take_value<'a>(
 ) -> Result<Walk<'a>, Stop>
     ensures { result ≡ specs.take_value walk units i o at start v }
 {
-    if !fits(v, &o.arg, has(walk.node.flags, STDIN), units) {
+    if (start != 0 && o.arg.kind == DISK) || !fits(v, &o.arg, has(walk.node.flags, STDIN), units) {
         return Err(unknown(BAD_ARGUMENT, 0, at));
     }
     let mut walk = add_use(walk, i, o, Some(v));
-    let role = Some(Role { kind: o.arg.kind, flags: o.arg.flags });
+    let role = Some(Role { kind: o.arg.kind, flags: o.arg.flags, key_sep: o.arg.key_sep });
     walk.values.push(Value { word: at, start, value: v, role });
     Ok(walk)
 }

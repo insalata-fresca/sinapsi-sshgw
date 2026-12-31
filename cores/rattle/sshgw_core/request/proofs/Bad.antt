@@ -2,13 +2,69 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Bad ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, inl, inr, length, take, true, ℕ, ◌-◌, ◌<◌, ◌≡◌
 use Rattle.core_request.crate.needs as needs
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core_request.specs.Bad use is_bad_policy, is_bad_server
+from Rattle.core_request.specs.Bad use is_bad_policy, is_bad_server, is_disk, is_disk_name, strip_digits_at
+from Rattle.core_types.specs use is_digit
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from std.Path use ap, sym, ◌∙◌
+
+strip_suc : (s : List ℕ) (m v : ℕ) → get_elem? s m ≡ Some v
+  → (is_digit v ≡ true → strip_digits_at s (suc m) ≡ strip_digits_at s m)
+    × (is_digit v ≡ false → strip_digits_at s (suc m) ≡ take (suc m) s)
+strip_suc s m v at =
+  let eq : get_or s m 0 ≡ v = grind (get_elem?-eq-get_or, at_bound) in
+  (λ h. grind_qf only (eq, h), λ h. grind_qf only (eq, h))
+
+strip_step_yes : (s : List ℕ) (n v : ℕ) → 0 < n → get_elem? s (n - 1) ≡ Some v → is_digit v ≡ true
+  → strip_digits_at s n ≡ strip_digits_at s (n - 1)
+strip_step_yes _ zero _ lt _ _ = absurd omega
+strip_step_yes s (suc m) v _ at hy =
+  let eq : suc m - 1 ≡ m = omega in
+  let at' : get_elem? s m ≡ Some v = ap (get_elem? s) (sym eq) ∙ at in
+  (strip_suc s m v at').0 hy ∙ ap (strip_digits_at s) (sym eq)
+
+strip_step_no : (s : List ℕ) (n v : ℕ) → 0 < n → get_elem? s (n - 1) ≡ Some v → is_digit v ≡ false
+  → strip_digits_at s n ≡ take n s
+strip_step_no _ zero _ lt _ _ = absurd omega
+strip_step_no s (suc m) v _ at hn =
+  let eq : suc m - 1 ≡ m = omega in
+  let at' : get_elem? s m ≡ Some v = ap (get_elem? s) (sym eq) ∙ at in
+  (strip_suc s m v at').1 hn
+
+pub bad-strip_trailing_digits-loop-n-preserved {𝓁} : needs.bad-strip_trailing_digits-loop-n-preserved-goal {𝓁}
+bad-strip_trailing_digits-loop-n-preserved known =
+  let step = strip_step_yes known.args.bytes.now known.loop-n.n known.element-bytes.value
+        known.if-n-gt0.is known.element-bytes.is (sym known.is_digit.ensures.value ∙ known.if-is_digit.is) in
+  (omega (known.loop-n.invariant.0, known.n.is),
+   ap (strip_digits_at known.args.bytes.now) known.n.is ∙ sym step ∙ known.loop-n.invariant.1)
+
+pub bad-strip_trailing_digits-returns {𝓁} : needs.bad-strip_trailing_digits-returns-goal {𝓁}
+bad-strip_trailing_digits-returns known =
+  elim known.not-then-n-gt0.branch [
+  | inl way ↦
+      let z : known.loop-n.n ≡ 0 = omega way.if-n-gt0.is in
+      grind (auto, z, known.loop-n.invariant.1)
+  | inr way ↦
+      let step = strip_step_no known.args.bytes.now known.loop-n.n way.element-bytes.value
+            way.if-n-gt0.is way.element-bytes.is (sym way.is_digit.ensures.value ∙ way.if-is_digit.is) in
+      grind (auto, step, known.loop-n.invariant.1)
+  ]
 
 pub bad-is_bad_policy {𝓁} : needs.bad-is_bad_policy-needs {𝓁}
 unfolding is_bad_policy
 bad-is_bad_policy = grind_qf
+
+pub bad-is_disk_name {𝓁} : needs.bad-is_disk_name-needs {𝓁}
+unfolding is_disk_name
+bad-is_disk_name = grind_qf
+
+pub bad-is_disk {𝓁} : needs.bad-is_disk-needs {𝓁}
+unfolding is_disk
+bad-is_disk = grind_qf
 
 pub bad-is_bad_server {𝓁} : needs.bad-is_bad_server-needs {𝓁}
 unfolding is_bad_server

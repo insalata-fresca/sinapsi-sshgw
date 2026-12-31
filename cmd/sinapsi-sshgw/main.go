@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/insalata-fresca/sinapsi-sshgw/internal/approver"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/core"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
@@ -29,29 +30,43 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "diff" {
+		os.Exit(runDiff(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func run() error {
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		r, err := rules.Load()
-		if err != nil {
-			return err
+	var command, alias string
+	if len(os.Args) > 1 {
+		command = os.Args[1]
+		switch {
+		case command == "init":
+			return runInit(os.Args[2:], os.Stdin, os.Stdout)
+		case command == "doctor":
+			var err error
+			alias, err = doctorArgs(os.Args[2:])
+			if err != nil {
+				return err
+			}
+		case len(os.Args) == 2 && command == "version":
+			r, err := rules.Load()
+			if err != nil {
+				return err
+			}
+			fmt.Printf("sinapsi-sshgw %s commit=%s rules_sha256=%s\n", version, commit, r.ID())
+			return nil
+		case len(os.Args) != 2 || command != "check" && command != "healthcheck":
+			return errors.New("usage: sinapsi-sshgw [init|doctor|check|diff|healthcheck|version]")
 		}
-		fmt.Printf("sinapsi-sshgw %s commit=%s rules_sha256=%s\n", version, commit, r.ID())
-		return nil
 	}
 	addr, err := listenAddress()
 	if err != nil {
 		return err
 	}
-	check := len(os.Args) == 2 && os.Args[1] == "check"
-	if len(os.Args) > 1 && !check {
-		if len(os.Args) != 2 || os.Args[1] != "healthcheck" {
-			return errors.New("usage: sinapsi-sshgw [check|healthcheck|version]")
-		}
+	if command == "healthcheck" {
 		return healthcheck(addr)
 	}
 
@@ -102,6 +117,26 @@ func run() error {
 	if err != nil {
 		problems = append(problems, err)
 	}
+	auth, err := config.ClientFromEnvironment()
+	if err == nil {
+		err = auth.CheckListener(addr)
+	}
+	if err != nil {
+		problems = append(problems, err)
+	}
+	approval, err := config.ApproverFromEnvironment()
+	if err != nil {
+		problems = append(problems, err)
+	}
+	var approvals *approver.HTTP
+	if approval.HTTP {
+		if approvals, err = approver.NewHTTP(approval.URL, approval.TokenFile); err == nil {
+			err = auth.CheckApprover(approvals)
+		}
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
 	if len(problems) > 0 {
 		return errors.Join(problems...)
 	}
@@ -113,6 +148,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	fmt.Println(publisher.AuditSummary())
+	if auth.Enabled() {
+		if err := tools.EnableClient(auth); err != nil {
+			return err
+		}
+		fmt.Printf("client: bearer token, caller %q\n", auth.Caller())
+	}
+	if approvals != nil {
+		if err := tools.EnableApprovals(approvals, approval.Identity); err != nil {
+			return err
+		}
+		fmt.Println("approver: http")
+	} else {
+		fmt.Println("approver: none")
+	}
 	var data *http.Server
 	if upload.Address != "" {
 		handler, err := tools.EnableUploads(upload, publisher)
@@ -120,11 +170,15 @@ func run() error {
 			return err
 		}
 		timeout := time.Duration(opts.CommandTimeoutMs) * time.Millisecond
+		// The answer also waits up to 12 seconds for its completion record.
 		data = &http.Server{Handler: handler, TLSConfig: upload.TLS, ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: timeout, WriteTimeout: timeout + 10*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+			ReadTimeout: timeout, WriteTimeout: timeout + 20*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	}
 
-	if check {
+	if command == "doctor" {
+		return diagnose(reg, client, alias)
+	}
+	if command == "check" {
 		return nil
 	}
 	if err := reg.Resolve(); err != nil {
@@ -149,17 +203,7 @@ func run() error {
 			defer close(publishDone)
 			publisher.Run(publishCtx)
 		}()
-		defer func() {
-			publisher.StopAccepting()
-			timer := time.NewTimer(2 * time.Second)
-			defer timer.Stop()
-			select {
-			case <-publishDone:
-			case <-timer.C:
-				cancel()
-				publisher.DiscardPending()
-			}
-		}()
+		defer stopPublisher(publisher, cancel, publishDone)
 	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -208,6 +252,27 @@ func run() error {
 		return nil
 	}
 	return err
+}
+
+func stopPublisher(publisher *sshgw.Publisher, cancel context.CancelFunc, done <-chan struct{}) {
+	publisher.StopAccepting()
+	limit := 2 * time.Second
+	if publisher.LocalAudit() {
+		// Only the worker can sync and close the file. A stalled filesystem
+		// can block that worker even after cancellation.
+		limit = 12 * time.Second
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		if publisher.LocalAudit() {
+			log.Print("SSHGW_AUDIT_FILE: shutdown timed out, final audit records may be missing")
+		}
+		cancel()
+		publisher.DiscardPending()
+	}
 }
 
 func listenAddress() (string, error) {

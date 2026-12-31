@@ -34,21 +34,21 @@ slot_at slots x = elim (get_elem? slots (min x (length slots - 1))) [
   | Some arg ↦ Some (record { now = arg })
   ]
 
-abbrev pub argument : Value → (kind flags : ℕ) → Argument
-argument v kind flags =
-    record { word = v.word; start = v.start; value = v.value; kind = kind; flags = flags }
+abbrev pub argument : Value → (kind flags : ℕ) → (operand : Bool) → (key_sep : ℕ) → Argument
+argument v kind flags operand key_sep =
+    record { word = v.word; start = v.start; value = v.value; kind = kind; flags = flags; operand = operand; key_sep = key_sep }
 
 -- The arguments: all option values and all operands, in word order, after those in `before`. The next operand belongs
 -- to slot number `x`.
 abbrev pub settle : (leaf : Node) → Units → (before : List Argument) → (x : ℕ) → List Value → Result (List Argument) Stop
 settle _ _ before _ [] = Ok before
 settle leaf units before x (v ∷ rest) = elim v.role [
-  | Some role ↦ settle leaf units (before ++ [ argument v role.kind role.flags ]) x rest
+  | Some role ↦ settle leaf units (before ++ [ argument v role.kind role.flags false role.key_sep ]) x rest
   | None ↦ elim (slot_at leaf.slots x) [
     | None ↦ Err (unknown BAD_ARGUMENT 0 v.word)
     | Some slot ↦
         cond (fits v.value.now slot.now (has leaf.flags STDIN) units)
-          (settle leaf units (before ++ [ argument v slot.now.kind slot.now.flags ]) (x + 1) rest)
+          (settle leaf units (before ++ [ argument v slot.now.kind slot.now.flags true slot.now.key_sep ]) (x + 1) rest)
           (Err (unknown BAD_ARGUMENT 0 v.word))
     ]
   ]

@@ -63,12 +63,12 @@ p4 question small accepted smaller possible =
           ≡ judge_stage question.table question.policy question.server question.directory count stage
     one_same count stage reading it =
         let units = units_of question.server question.policy in
-        let known : IsKnown (read_stage small stage.words stage.pos units) = subst IsKnown (sym it.is_read) tt in
-        let larger : read_stage question.table stage.words stage.pos units ≡ Ok reading =
-          smaller_allows_less question.table stage.words stage.pos units accepted.good_table small smaller known ∙ it.is_read in
+        let known : IsKnown (read_stage small stage.words stage.pos units it.deferred) = subst IsKnown (sym it.is_read) tt in
+        let larger : read_stage question.table stage.words stage.pos units it.deferred ≡ Ok reading =
+          smaller_allows_less question.table stage.words stage.pos units it.deferred accepted.good_table small smaller known ∙ it.is_read in
         all_pass small question.policy question.server question.directory count stage reading it
         ∙ sym (all_pass question.table question.policy question.server question.directory count stage reading
-          (record { no_word = it.no_word; no_net = it.no_net; is_read = larger; no_path = it.no_path; no_write = it.no_write }))
+          (record { deferred = it.deferred; no_word = it.no_word; no_net = it.no_net; is_read = larger; no_path = it.no_path; no_write = it.no_write }))
 
     each_same : (count : ℕ) (stages : List Stage)
         → ((stage : Stage) → In stage stages

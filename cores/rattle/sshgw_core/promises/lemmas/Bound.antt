@@ -5,9 +5,9 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from RattleOwnership.References use RefValue
 from Rattle.core_checks.specs.Checks use
-    earlier, forbidden_node, forbidden_use, forbidden_word, problem, read_stage, recurses, walk_problem
+    earlier, forbidden_node, forbidden_use, forbidden_word, key_of, keys_problem, problem, read_stage, recurses, walk_problem
 from Rattle.core_checks.specs.Lemmas.Grammar use stage_reads, values_of
-from Rattle.core_checks.specs.Lemmas.Kept use kept, read_parts, understood_parts
+from Rattle.core_checks.specs.Lemmas.Kept use kept, operands_settle, read_parts, understood_parts
 from Rattle.core_checks.specs.Lemmas.Lists use each_both, each_so
 from Rattle.core_checks.specs.Promises use
     Cluster, IsEnd, Kept, Use, Words, a_node, a_value, an_operand, an_option, links_of, options_of
@@ -35,18 +35,18 @@ from Rattle.core_reading.specs.Operands use
     argument, count_operands, fills_first, is_operand, operand_at, operands, settle, slot_at
 from Rattle.core_reading.specs.Options use
     cluster, equals_sign, find_option, long_option, no_attached, separate_value, take_value
-from Rattle.core_reading.specs.Reading use partners, read
+from Rattle.core_reading.specs.Reading use check_deferred, check_deferred_list, is_disk_arg, partners, read
 from Rattle.core_reading.specs.Walk use Word, add_use, and_then, no_word, start
 from Rattle.core_reading.specs.Words use
     dashes, dir_allowed, find_node, finish, one_word, option_word, step, subcommand, verb_name, walk_stage, walk_words
 from Rattle.core_reading.types use Role, Taken, Value, Walk
 from Rattle.core_request.types use Question, Server
-from Rattle.core_types.specs.Bytes use after_first, has
+from Rattle.core_types.specs.Bytes use after_first, has, same
 from Rattle.core_types.specs.Lists use Each, In
 from Rattle.core_types.specs.Names use FORBIDDEN, STDIN, UNKNOWN
 from Rattle.core_types.types use Arg, Argument, Link, Node, Opt, Reading, Stop, Table, Units, Used
 from Rattle.core_kinds.specs.Kinds use fits
-from Rattle.gate_net.specs.Net use net, net_from, net_word
+from Rattle.gate_net.specs.Net use listed_disk, net, net_from, net_word
 from Rattle.gate_path.specs.Eval use eval
 from Rattle.gate_path.specs.Names use denied
 from Rattle.gate_path.types use Policy
@@ -331,13 +331,39 @@ settle_word leaf units (v ∷ rest) before x stop (here, below) e =
     Later : Type 0
     Later = (before : List Argument) (x : ℕ) → settle leaf units before x rest ≡ Err stop → Fits_two stop.word
     go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot → Fits_two stop.word
-    go later (Some role) has_role _ _ = later (before ++ [ argument v role.kind role.flags ]) x (grind_qf only (e, has_role))
+    go later (Some role) has_role _ _ = later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x (grind_qf only (e, has_role))
     go _ None no_role None slot = let same : stop.word ≡ v.word = grind_qf only (e, no_role, slot) in omega only (same, here)
     go later None no_role (Some arg) slot = by_fit (fits v.value.now arg.now (has leaf.flags STDIN) units) refl
       where
         by_fit : (test : Bool) → fits v.value.now arg.now (has leaf.flags STDIN) units ≡ test → Fits_two stop.word
-        by_fit true test = later (before ++ [ argument v arg.now.kind arg.now.flags ]) (x + 1) (grind_qf only (e, no_role, slot, test))
+        by_fit true test = later (before ++ [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ]) (x + 1) (grind_qf only (e, no_role, slot, test))
         by_fit false test = let same : stop.word ≡ v.word = grind_qf only (e, no_role, slot, test) in omega only (same, here)
+
+settle_arg_words : (leaf : Node) (units : Units) (values : List Value) (before after : List Argument) (x : ℕ)
+    → Each (λ (a : Argument). a.word ≤ 65535) before → Each (λ (v : Value). v.word ≤ 65535) values
+    → settle leaf units before x values ≡ Ok after → Each (λ (a : Argument). a.word ≤ 65535) after
+settle_arg_words _ _ [] before after _ fits_b _ e = subst (Each λ (a : Argument). a.word ≤ 65535) (cc only e) fits_b
+settle_arg_words leaf units (v ∷ rest) before after x fits_b (here, below) e =
+    go (λ before x fb. settle_arg_words leaf units rest before after x fb below) v.role refl (slot_at leaf.slots x) refl
+  where
+    Later : Type 0
+    Later = (before : List Argument) (x : ℕ) → Each (λ (a : Argument). a.word ≤ 65535) before
+        → settle leaf units before x rest ≡ Ok after → Each (λ (a : Argument). a.word ≤ 65535) after
+    go : Later → (role : Option Role) → v.role ≡ role → (slot : Option (RefValue Arg)) → slot_at leaf.slots x ≡ slot
+        → Each (λ (a : Argument). a.word ≤ 65535) after
+    go later (Some role) has_role _ _ =
+        later (before ++ [ argument v role.kind role.flags false role.key_sep ]) x
+          (each_both before [ argument v role.kind role.flags false role.key_sep ] fits_b (here, tt))
+          (grind_qf only (e, has_role))
+    go _ None no_role None slot = absurd (grind_qf only (e, no_role, slot))
+    go later None no_role (Some arg) slot = by_fit (fits v.value.now arg.now (has leaf.flags STDIN) units) refl
+      where
+        by_fit : (test : Bool) → fits v.value.now arg.now (has leaf.flags STDIN) units ≡ test → Each (λ (a : Argument). a.word ≤ 65535) after
+        by_fit false test = absurd (grind_qf only (e, no_role, slot, test))
+        by_fit true test =
+            later (before ++ [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ]) (x + 1)
+              (each_both before [ argument v arg.now.kind arg.now.flags true arg.now.key_sep ] fits_b (here, tt))
+              (grind_qf only (e, no_role, slot, test))
 
 operand_word_ : (values : List Value) (n : ℕ) → Each (λ (v : Value). v.word ≤ 65535) values → Fits_two (operand_at n values)
 operand_word_ [] _ _ = omega
@@ -385,23 +411,65 @@ use_found (u ∷ rest) found (here, below) fits_ = use_found rest _ below (go (e
     go true None _ = here
     go true (Some other) fits_ = let less : min u.word other ≤ other = grind in omega only (less, fits_)
 
+keys_word : (first : Option (RefValue (List ℕ))) (args : List Argument) (stop : Stop)
+    → Each (λ (a : Argument). a.word ≤ 65535) args → keys_problem first args ≡ Some stop → Fits_two stop.word
+keys_word _ [] _ _ e = absurd (cc only e)
+keys_word None (a ∷ rest) stop (_, below) e =
+    go (eqb a.key_sep 0) refl (keys_word None rest stop below) (keys_word (Some (record { now = key_of a.key_sep a.value.now })) rest stop below)
+  where
+    go : (test : Bool) → eqb a.key_sep 0 ≡ test
+        → (keys_problem None rest ≡ Some stop → Fits_two stop.word)
+        → (keys_problem (Some (record { now = key_of a.key_sep a.value.now })) rest ≡ Some stop → Fits_two stop.word)
+        → Fits_two stop.word
+    go true is l1 _ = l1 (grind_qf only (e, is))
+    go false is _ l2 = l2 (grind_qf only (e, is))
+keys_word (Some f) (a ∷ rest) stop (here, below) e =
+    go (eqb a.key_sep 0) refl (same f.now (key_of a.key_sep a.value.now)) refl (keys_word (Some f) rest stop below)
+  where
+    go : (z : Bool) → eqb a.key_sep 0 ≡ z → (s : Bool) → same f.now (key_of a.key_sep a.value.now) ≡ s
+        → (keys_problem (Some f) rest ≡ Some stop → Fits_two stop.word) → Fits_two stop.word
+    go true z _ _ later = later (grind_qf only (e, z))
+    go false z true s later = later (grind_qf only (e, z, s))
+    go false z false s _ = let w : stop.word ≡ a.word = grind_qf only (e, z, s) in omega only (w, here)
+
 problem_word : (pos : ℕ) (reading : Reading) (stop : Stop) → Each (λ (l : Link). l.word ≤ 65535) reading.chain
-    → Each (λ (u : Used). u.word ≤ 65535) reading.uses → problem pos reading ≡ Some stop → Fits_two stop.word
+    → Each (λ (u : Used). u.word ≤ 65535) reading.uses → Each (λ (a : Argument). a.word ≤ 65535) reading.arguments
+    → problem pos reading ≡ Some stop → Fits_two stop.word
 unfolding problem walk_problem forbidden_word
-problem_word pos reading stop links options e =
-    go (forbidden_use (forbidden_node None reading.chain) reading.uses) refl (use_found reading.uses _ options (node_found reading.chain None links tt))
+problem_word pos reading stop links options args e =
+    go (forbidden_use (forbidden_node None reading.chain) reading.uses) refl (keys_problem None reading.arguments) refl
+      (use_found reading.uses _ options (node_found reading.chain None links tt))
   where
     go : (found : Option ℕ) → forbidden_use (forbidden_node None reading.chain) reading.uses ≡ found
+        → (kp : Option Stop) → keys_problem None reading.arguments ≡ kp
         → Found_fits (forbidden_use (forbidden_node None reading.chain) reading.uses) → Fits_two stop.word
-    go (Some word) found fits_ =
+    go (Some word) found _ _ fits_ =
         let same : stop.word ≡ word = grind_qf only (e, found) in
         let bound : word ≤ 65535 = subst Found_fits found fits_ in omega only (same, bound)
-    go None found _ = let same : stop.word ≡ 65535 = grind_qf only (e, found) in omega only same
+    go None found None hk _ = let same : stop.word ≡ 65535 = grind_qf only (e, found, hk) in omega only same
+    go None found (Some kstop) hk _ =
+        let which : (stop.word ≡ 65535) ⊎ (stop.word ≡ kstop.word) = grind_qf only (e, found, hk) in
+        elim which [
+        | inl same ↦ omega only same
+        | inr same ↦ omega only (same, keys_word None reading.arguments kstop args hk)
+        ]
 
-read_word : (table : Table) (stage : List (List ℕ)) (units : Units) (stop : Stop) → length stage ≤ 65535
-    → read table stage units ≡ Err stop → Fits_two stop.word
-unfolding read partners
-read_word table stage units stop few e = by_walk (walk_stage table stage units) refl
+check_deferred_word : (reading : Reading) (deferred : List ℕ) (stop : Stop)
+    → Each (λ w. w ≤ 65535) deferred → check_deferred_list reading deferred ≡ Err stop → Fits_two stop.word
+check_deferred_word _ [] _ _ e = absurd (cc only e)
+check_deferred_word reading (w ∷ rest) stop (here, below) e =
+    go (is_disk_arg w reading.arguments) refl (check_deferred_word reading rest stop below)
+  where
+    go : (b : Bool) → is_disk_arg w reading.arguments ≡ b
+        → (check_deferred_list reading rest ≡ Err stop → Fits_two stop.word) → Fits_two stop.word
+    go true is later = later (grind_qf only (e, is))
+    go false is _ = let eq : stop.word ≡ w = grind_qf only (e, is) in omega only (eq, here)
+
+read_word : (table : Table) (stage : List (List ℕ)) (units : Units) (deferred : List ℕ) (stop : Stop)
+    → length stage ≤ 65535 → Each (λ w. w ≤ 65535) deferred
+    → read table stage units deferred ≡ Err stop → Fits_two stop.word
+unfolding read partners check_deferred
+read_word table stage units deferred stop few def_fits e = by_walk (walk_stage table stage units) refl
   where
     by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked → Fits_two stop.word
     by_walk (Err other) walked =
@@ -409,28 +477,43 @@ read_word table stage units stop few e = by_walk (walk_stage table stage units) 
         subst (λ (s : Stop). Fits_two s.word) same (stage_word table stage units other few walked)
     by_walk (Ok walk) walked = by_operands (operands walk units) refl
       where
+        by_def : (arguments : List Argument) → operands walk units ≡ Ok arguments
+            → (checked : Judged)
+            → check_deferred_list (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred ≡ checked
+            → Fits_two stop.word
+        by_def arguments settled (Err other) def =
+            let same : other ≡ stop = grind_qf only (e, walked, settled, def) in
+            subst (λ (s : Stop). Fits_two s.word) same (check_deferred_word _ deferred other def_fits def)
+        by_def arguments settled (Ok _) def =
+            let same : stop.word ≡ 65535 = grind_qf only (e, walked, settled, def) in omega only same
         by_operands : (settled : Result (List Argument) Stop) → operands walk units ≡ settled → Fits_two stop.word
         by_operands (Err other) settled =
             let same : other ≡ stop = grind_qf only (e, walked, settled) in
             subst (λ (s : Stop). Fits_two s.word) same (operands_word walk units other (walk_fits table units stage walk few walked).of_values settled)
-        by_operands (Ok _) settled = let same : stop.word ≡ 65535 = grind_qf only (e, walked, settled) in omega only same
+        by_operands (Ok arguments) settled = by_def arguments settled _ refl
 
-read_stage_word : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (stop : Stop) → length stage ≤ 65535
-    → read_stage table stage pos units ≡ Err stop → Fits_two stop.word
+read_stage_word : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ) (stop : Stop)
+    → length stage ≤ 65535 → Each (λ w. w ≤ 65535) deferred
+    → read_stage table stage pos units deferred ≡ Err stop → Fits_two stop.word
 unfolding read_stage
-read_stage_word table stage pos units stop few e = go (read table stage units) refl
+read_stage_word table stage pos units deferred stop few def_fits e = go (read table stage units deferred) refl
   where
-    go : (result : Result Reading Stop) → read table stage units ≡ result → Fits_two stop.word
+    go : (result : Result Reading Stop) → read table stage units deferred ≡ result → Fits_two stop.word
     go (Err other) is =
         let same : other ≡ stop = grind_qf only (e, is) in
-        subst (λ (s : Stop). Fits_two s.word) same (read_word table stage units other few is)
+        subst (λ (s : Stop). Fits_two s.word) same (read_word table stage units deferred other few def_fits is)
     go (Ok reading) is =
         let found : problem pos reading ≡ Some stop = by (problem pos reading) refl in
-        let parts = read_parts table stage units reading is in
+        let parts = read_parts table stage units deferred reading is in
         let words = walk_fits table units stage parts.walk few parts.walked in
+        let arg_words = settle_arg_words parts.walk.node.now units parts.walk.values [] parts.arguments
+          (cond (fills_first parts.walk.uses) 1 0) tt words.of_values
+          (operands_settle parts.walk units parts.arguments parts.settled) in
         problem_word pos reading stop
           (subst (Each λ (l : Link). l.word ≤ 65535) (ap (λ (r : Reading). r.chain) (sym parts.is)) words.of_links)
-          (subst (Each λ (u : Used). u.word ≤ 65535) (ap (λ (r : Reading). r.uses) (sym parts.is)) words.of_options) found
+          (subst (Each λ (u : Used). u.word ≤ 65535) (ap (λ (r : Reading). r.uses) (sym parts.is)) words.of_options)
+          (subst (Each λ (a : Argument). a.word ≤ 65535) (ap (λ (r : Reading). r.arguments) (sym parts.is)) arg_words)
+          found
       where
         by : (found : Option Stop) → problem pos reading ≡ found → problem pos reading ≡ Some stop
         by None found = absurd (grind_qf only (e, is, found))
@@ -441,21 +524,55 @@ read_stage_word table stage pos units stop few e = go (read table stage units) r
 
 -- ---- A stage
 
-net_index : (words : List (List ℕ)) (i : ℕ) (directory : List ℕ) (policy : Policy) (code word : ℕ)
-    → net_from i words directory policy ≡ Some (code, word) → word < i + length words
-net_index [] _ _ _ _ _ e = absurd (cc only e)
-net_index (w ∷ rest) i directory policy code word e =
-    go (eqb (net_word w directory policy) 0) refl (net_index rest (i + 1) directory policy code word)
+net_index : (words : List (List ℕ)) (i : ℕ) (directory : List ℕ) (policy : Policy) (disks : List (List ℕ)) (acc : List ℕ) (code word : ℕ)
+    → net_from i words directory policy disks acc ≡ Err (code, word) → word < i + length words
+net_index [] _ _ _ _ _ _ _ e = absurd (cc only e)
+net_index (w ∷ rest) i directory policy disks acc code word e =
+    go (eqb (net_word w directory policy (listed_disk w disks)) 0) refl
+       (eqb (net_word w directory policy (listed_disk w disks)) 1) refl
+       (λ a. net_index rest (i + 1) directory policy disks a code word)
   where
-    go : (test : Bool) → eqb (net_word w directory policy) 0 ≡ test
-        → (net_from (i + 1) rest directory policy ≡ Some (code, word) → word < i + 1 + length rest) → word < i + length (w ∷ rest)
-    go true is later = omega only (later (grind_qf only (e, is)))
-    go false is _ = let same : i ≡ word = grind_qf only (e, is) in omega only same
+    go : (t0 : Bool) → eqb (net_word w directory policy (listed_disk w disks)) 0 ≡ t0
+        → (t1 : Bool) → eqb (net_word w directory policy (listed_disk w disks)) 1 ≡ t1
+        → ((a : List ℕ) → net_from (i + 1) rest directory policy disks a ≡ Err (code, word) → word < i + 1 + length rest)
+        → word < i + length (w ∷ rest)
+    go true h0 _ _ later = omega only (later acc (grind_qf only (e, h0)))
+    go false h0 true h1 later = omega only (later (acc ++ [ i ]) (grind_qf only (e, h0, h1)))
+    go false h0 false h1 _ = let same : i ≡ word = grind_qf only (e, h0, h1) in omega only same
 
-net_bound : (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) (code word : ℕ)
-    → net words directory policy ≡ Some (code, word) → word < 1 + length words
-net_bound [] directory policy code word e = absurd (cc only e)
-net_bound (_ ∷ rest) directory policy code word e = omega only (net_index rest 1 directory policy code word e)
+net_bound : (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) (disks : List (List ℕ)) (code word : ℕ)
+    → net words directory policy disks ≡ Err (code, word) → word < 1 + length words
+net_bound [] _ _ _ _ _ e = absurd (cc only e)
+net_bound (_ ∷ rest) directory policy disks code word e = omega only (net_index rest 1 directory policy disks [] code word e)
+
+net_deferred_index : (words : List (List ℕ)) (i : ℕ) (directory : List ℕ) (policy : Policy) (disks : List (List ℕ)) (acc out : List ℕ)
+    → Each (λ w. w < i + length words) acc
+    → net_from i words directory policy disks acc ≡ Ok out → Each (λ w. w < i + length words) out
+net_deferred_index [] _ _ _ _ acc out acc_b e = subst (Each λ w. w < _) (cc only e) acc_b
+net_deferred_index (w ∷ rest) i directory policy disks acc out acc_b e =
+    let eq_len : i + length (w ∷ rest) ≡ i + 1 + length rest = omega in
+    let acc_b' : Each (λ n. n < i + 1 + length rest) acc = subst (λ m. Each (λ n. n < m) acc) eq_len acc_b in
+    let res = go (eqb (net_word w directory policy (listed_disk w disks)) 0) refl
+                 (eqb (net_word w directory policy (listed_disk w disks)) 1) refl acc_b'
+                 (λ a ab. net_deferred_index rest (i + 1) directory policy disks a out ab) in
+    subst (λ m. Each (λ n. n < m) out) (sym eq_len) res
+  where
+    go : (t0 : Bool) → eqb (net_word w directory policy (listed_disk w disks)) 0 ≡ t0
+        → (t1 : Bool) → eqb (net_word w directory policy (listed_disk w disks)) 1 ≡ t1
+        → Each (λ n. n < i + 1 + length rest) acc
+        → ((a : List ℕ) → Each (λ n. n < i + 1 + length rest) a → net_from (i + 1) rest directory policy disks a ≡ Ok out
+            → Each (λ n. n < i + 1 + length rest) out)
+        → Each (λ n. n < i + 1 + length rest) out
+    go true h0 _ _ ab later = later acc ab (grind_qf only (e, h0))
+    go false h0 true h1 ab later = later (acc ++ [ i ]) (each_both acc [ i ] ab (omega, tt)) (grind_qf only (e, h0, h1))
+    go false h0 false h1 _ _ = absurd (grind_qf only (e, h0, h1))
+
+net_deferred_bound : (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) (disks : List (List ℕ)) (deferred : List ℕ)
+    → net words directory policy disks ≡ Ok deferred → Each (λ w. w < 1 + length words) deferred
+net_deferred_bound [] _ _ _ deferred e =
+    let eq : [] ≡ deferred = cc only e in subst (Each λ w. w < 1) eq tt
+net_deferred_bound (_ ∷ rest) directory policy disks deferred e =
+    each_so deferred (λ _ h. omega only h) (net_deferred_index rest 1 directory policy disks [] deferred tt e)
 
 place_word : (a : Argument) (c : List ℕ) (walks : Bool) (server : Server) (policy : Policy) (stop : Stop)
     → place_problem a c walks server policy ≡ Some stop → stop.word ≡ a.word
@@ -497,10 +614,11 @@ judge_word table policy server directory count stage stop few e = by_word (first
   where
     units : Units
     units = units_of server policy
-    by_limits : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-        → (reading : Reading) → read_stage table stage.words stage.pos (units_of server policy) ≡ Ok reading → Fits_two stop.word
-    by_limits a b reading c =
-        let it = kept table stage.words stage.pos (units_of server policy) reading c in
+    by_limits : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → net stage.words directory policy server.disks ≡ Ok deferred
+        → (reading : Reading) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ Ok reading → Fits_two stop.word
+    by_limits deferred a b reading c =
+        let it = kept table stage.words stage.pos (units_of server policy) deferred reading c in
         let words : Each (λ (a : Argument). a.word ≤ 65535) reading.arguments = each_so reading.arguments inside it.ends in
         let which : (paths_problem reading.arguments (recurses reading) directory server policy ≡ Some stop)
             ⊎ (write_problem reading count directory server ≡ Some stop) =
@@ -526,18 +644,21 @@ judge_word table policy server directory count stage stop few e = by_word (first
             some_ s = Some s
         by None p None w = absurd (grind_qf only (e, a, b, c, p, w))
 
-    by_read : first_index (λ w. denied w server.words) 0 stage.words ≡ None → net stage.words directory policy ≡ None
-        → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) ≡ result → Fits_two stop.word
-    by_read a b (Err other) c =
+    by_read : (deferred : List ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ None
+        → net stage.words directory policy server.disks ≡ Ok deferred
+        → (result : Judged) → read_stage table stage.words stage.pos (units_of server policy) deferred ≡ result → Fits_two stop.word
+    by_read deferred a b (Err other) c =
         let same : other ≡ stop = grind_qf only (e, a, b, c) in
-        subst (λ (s : Stop). Fits_two s.word) same (read_stage_word table stage.words stage.pos (units_of server policy) other (omega only few) c)
-    by_read a b (Ok reading) c = by_limits a b reading c
+        let def_fits : Each (λ w. w ≤ 65535) deferred =
+          each_so deferred (λ _ h. omega only (h, few)) (net_deferred_bound stage.words directory policy server.disks deferred b) in
+        subst (λ (s : Stop). Fits_two s.word) same (read_stage_word table stage.words stage.pos (units_of server policy) deferred other (omega only few) def_fits c)
+    by_read deferred a b (Ok reading) c = by_limits deferred a b reading c
 
     by_net : first_index (λ w. denied w server.words) 0 stage.words ≡ None
-        → (found : Option (ℕ × ℕ)) → net stage.words directory policy ≡ found → Fits_two stop.word
-    by_net a (Some (code, word)) b =
-        let same : stop.word ≡ word = grind_qf only (e, a, b) in omega only (same, net_bound stage.words directory policy code word b, few)
-    by_net a None b = by_read a b _ refl
+        → (found : Result (List ℕ) (ℕ × ℕ)) → net stage.words directory policy server.disks ≡ found → Fits_two stop.word
+    by_net a (Err (code, word)) b =
+        let same : stop.word ≡ word = grind_qf only (e, a, b) in omega only (same, net_bound stage.words directory policy server.disks code word b, few)
+    by_net a (Ok deferred) b = by_read deferred a b _ refl
 
     by_word : (found : Option ℕ) → first_index (λ w. denied w server.words) 0 stage.words ≡ found → Fits_two stop.word
     by_word (Some word) a =

@@ -19,6 +19,9 @@ const (
 	DefaultMaxConcurrentCommands = 16
 	MaxConcurrentCommands        = 64
 
+	DefaultApprovedStartWindowMs = 20_000
+	MaxApprovedStartWindowMs     = 120_000
+
 	DefaultReadFileDefaultMaxBytes = 262_144
 	MaxReadFileDefaultMaxBytes     = 16_777_216
 	DefaultReadFileHardMaxBytes    = 2_097_152
@@ -32,6 +35,7 @@ const (
 	defaultCapEnv    = "SSHGW_READFILE_DEFAULT_MAX_BYTES"
 	hardCapEnv       = "SSHGW_READFILE_HARD_MAX_BYTES"
 	requirePinEnv    = "SSHGW_REQUIRE_HOST_KEY_PIN"
+	startWindowEnv   = "SSHGW_APPROVED_START_WINDOW_MS"
 )
 
 type Options struct {
@@ -43,6 +47,9 @@ type Options struct {
 	ReadFileDefaultMaxBytes int
 	ReadFileHardMaxBytes    int
 	RequireHostKeyPin       bool
+	// ApprovedStartWindowMs limits, from the arrival of the request, how late
+	// an approved command may still start.
+	ApprovedStartWindowMs int
 }
 
 func Defaults() Options {
@@ -54,6 +61,7 @@ func Defaults() Options {
 		MaxConcurrentCommands:   DefaultMaxConcurrentCommands,
 		ReadFileDefaultMaxBytes: DefaultReadFileDefaultMaxBytes,
 		ReadFileHardMaxBytes:    DefaultReadFileHardMaxBytes,
+		ApprovedStartWindowMs:   DefaultApprovedStartWindowMs,
 	}
 }
 
@@ -115,6 +123,7 @@ func (o *Options) numericOptions() []numericOption {
 		{commandEnv, &o.CommandTimeoutMs, MaxCommandTimeoutMs},
 		{commandOutputEnv, &o.CommandMaxOutputBytes, MaxCommandMaxOutputBytes},
 		{concurrentEnv, &o.MaxConcurrentCommands, MaxConcurrentCommands},
+		{startWindowEnv, &o.ApprovedStartWindowMs, MaxApprovedStartWindowMs},
 	}
 }
 

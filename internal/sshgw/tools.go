@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
 	"strconv"
 	"strings"
 	"time"
@@ -23,10 +22,13 @@ import (
 
 type Transport interface {
 	Execute(context.Context, registry.ServerEntry, string, *int, string) (sshclient.ExecResult, error)
+	// ExecuteDispatch runs a write. It calls Dispatch.Before once, on an open
+	// channel, and sends nothing if that fails.
+	ExecuteDispatch(context.Context, registry.ServerEntry, string, *int, string, sshclient.Dispatch) (sshclient.ExecResult, error)
 	ResolveWriteParent(context.Context, registry.ServerEntry, string, bool, *int) (string, error)
 	ResolveRealPath(context.Context, registry.ServerEntry, string) (string, error)
 	ReadFile(context.Context, registry.ServerEntry, string, *int) (sshclient.ReadResult, error)
-	Upload(context.Context, registry.ServerEntry, sshclient.Upload, io.Reader) (string, error)
+	Upload(context.Context, registry.ServerEntry, sshclient.Upload, io.Reader) (sshclient.UploadResult, error)
 }
 
 // CoreNames reports the selected engine for each operation.
@@ -43,6 +45,9 @@ type Tools struct {
 	emit      func(DecisionEvent)
 	rules     rules.Snapshot
 	approver  Approver
+	identity  config.Identity
+	client    config.Client
+	proposals proposalStore
 	opts      config.Options
 	slots     chan struct{}
 	decider   *core.Decider
@@ -105,7 +110,12 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 	q := s.question(v.Decide, t.rules.TableID)
 	q.Command, q.Directory = *cmd, stringValue(args.text["directory"])
 	q.Table = t.rules.Table.RowsFor(*cmd)
-	d := t.ask(ctx, s, q)
+	var d decision
+	if args.namesApproval() {
+		d = t.askApproved(ctx, s, args, q)
+	} else {
+		d = t.ask(ctx, s, q)
+	}
 	if d.Decision == v.Allow && d.Class != v.Read {
 		return t.executeWrite(ctx, s, args, caller, correlation, d, admit)
 	}
@@ -132,10 +142,17 @@ func (t *Tools) execute(ctx context.Context, args arguments, correlation, caller
 const decisionUnavailable = "[decision unavailable]"
 
 func filterLines(text string, words []string) string {
+	return dropLines(text, func(line string) bool { return blocksOutput(words, line) })
+}
+
+func dropLines(text string, drop func(line string) bool) string {
 	var result strings.Builder
 	count := 0
 	for line := range strings.SplitAfterSeq(text, "\n") {
-		if blocksOutput(words, strings.TrimRight(line, "\r\n")) {
+		if line == "" {
+			continue // the end of a text with a final newline
+		}
+		if drop(strings.TrimRight(line, "\r\n")) {
 			count++
 			continue
 		}
@@ -152,18 +169,63 @@ func filterLines(text string, words []string) string {
 }
 
 func (target target) commandResult(r sshclient.ExecResult, err error) (any, error) {
+	return outputResult(target.filterCommand(r), err)
+}
+
+func (target target) filterCommand(r sshclient.ExecResult) sshclient.ExecResult {
 	if target.entry.WriteDenyTokens != nil {
 		policy := target.server.Words
 		r.Stdout = filterLines(r.Stdout, policy)
 		r.Stderr = filterLines(r.Stderr, policy)
 	}
-	if errors.Is(err, sshclient.ErrOutputLimitExceeded) || r.StdoutTruncated || r.StderrTruncated {
-		return outputFailure{false, "command output limit exceeded; output is incomplete", r.StdoutTruncated, r.StderrTruncated, r.Stdout, sanitized(r.Stderr)}, nil
+	return r
+}
+
+// A write with no exit must not read like a failed invocation that is safe
+// to repeat. Keep the transport error private and report only what is known.
+func (target target) writeResult(r sshclient.ExecResult, err error, approved bool) (any, error) {
+	if approved {
+		r.Stdout = dropLines(r.Stdout, credentialLines(target.server.Words))
+		r.Stderr = dropLines(r.Stderr, credentialLines(target.server.Words))
+	} else {
+		r = target.filterCommand(r)
 	}
-	if err != nil {
+	if r.Phase == sshclient.Exited && r.ExitSignal != "" {
+		f := outputFailure{Outcome: outcomeExited, ExitSignal: r.ExitSignal, Error: "command ended by signal",
+			StdoutTruncated: r.StdoutTruncated, StderrTruncated: r.StderrTruncated, Stdout: r.Stdout, Stderr: sanitized(r.Stderr)}
+		if !r.SignalOnly {
+			f.ExitCode = &r.ExitCode
+		}
+		return f, nil
+	}
+	if err != nil && !errors.Is(err, sshclient.ErrOutputLimitExceeded) && r.Phase == sshclient.Exited {
+		return outputFailure{Outcome: outcomeExited, Error: "connection lost after the command ended; output is incomplete", ExitCode: &r.ExitCode,
+			StdoutTruncated: true, StderrTruncated: true, Stdout: r.Stdout, Stderr: sanitized(r.Stderr)}, nil
+	}
+	result, err := outputResult(r, err)
+	if err != nil && r.Phase == sshclient.OutcomeUnknown {
+		return outputFailure{Outcome: outcomeUnknown, Error: "the command may have run. Check the server before repeating it",
+			StdoutTruncated: true, StderrTruncated: true}, nil
+	}
+	if f, ok := result.(outputFailure); ok {
+		if r.Phase == sshclient.Exited {
+			f.ExitCode = &r.ExitCode
+		} else {
+			f.Outcome = outcomeUnknown
+		}
+		return f, err
+	}
+	return result, err
+}
+
+func outputResult(r sshclient.ExecResult, err error) (any, error) {
+	if err != nil && !errors.Is(err, sshclient.ErrOutputLimitExceeded) {
 		return transportFailure(err)
 	}
-	return execOutput{r.ExitCode == 0, r.ExitCode, r.Stdout, sanitized(r.Stderr)}, nil
+	if err != nil || r.StdoutTruncated || r.StderrTruncated {
+		return outputFailure{Error: "command output limit exceeded; output is incomplete", StdoutTruncated: r.StdoutTruncated, StderrTruncated: r.StderrTruncated, Stdout: r.Stdout, Stderr: sanitized(r.Stderr)}, nil
+	}
+	return execOutput{r.ExitCode == 0, r.ExitCode, r.Stdout, sanitized(r.Stderr), auditFlag{}}, nil
 }
 
 func (t *Tools) readFile(ctx context.Context, args arguments, admit func() error) (any, error) {
@@ -267,9 +329,16 @@ func sanitized(s string) *string {
 type toolFailure struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
+	// Code is set when the approval named in the request cannot be used.
+	Code string `json:"code,omitempty"`
+	// Outcome also covers a failed lookup before the decision. Only report
+	// approval state when the gateway knows what happened to the step.
+	Outcome       string `json:"outcome,omitempty"`
+	ApprovalState string `json:"approval_state,omitempty"`
+	auditFlag
 }
 
-func failure(message string) toolFailure { return toolFailure{false, message} }
+func failure(message string) toolFailure { return toolFailure{Error: message} }
 
 func unknownServer(name string) toolFailure { return failure("unknown server '" + name + "'") }
 
@@ -279,6 +348,17 @@ type coreFailure struct {
 	Stage            uint16 `json:"stage"`
 	Word             uint16 `json:"word"`
 	RequiresApproval bool   `json:"requiresApproval,omitempty"`
+	Code             string `json:"code,omitempty"`
+	ApprovalState    string `json:"approval_state,omitempty"`
+	auditFlag
+}
+
+// auditFlag stands next to a result. A flag appears only when the completion
+// record of a write was not acknowledged in time, or when the approver did not
+// confirm how an approved step ended. Either one halts the batch.
+type auditFlag struct {
+	CompletionAuditUnconfirmed bool `json:"completion_audit_unconfirmed,omitempty"`
+	ApprovalResultUnconfirmed  bool `json:"approval_result_unconfirmed,omitempty"`
 }
 
 type execOutput struct {
@@ -286,15 +366,20 @@ type execOutput struct {
 	ExitCode int     `json:"exitCode"`
 	Stdout   string  `json:"stdout"`
 	Stderr   *string `json:"stderr"`
+	auditFlag
 }
 
 type outputFailure struct {
 	OK              bool    `json:"ok"`
 	Error           string  `json:"error"`
+	ExitCode        *int    `json:"exitCode,omitempty"` // if the server sent a status
+	ExitSignal      string  `json:"exitSignal,omitempty"`
+	Outcome         string  `json:"outcome,omitempty"`
 	StdoutTruncated bool    `json:"stdout_truncated"`
 	StderrTruncated bool    `json:"stderr_truncated"`
 	Stdout          string  `json:"stdout"`
 	Stderr          *string `json:"stderr"`
+	auditFlag
 }
 
 type readOutput struct {

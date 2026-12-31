@@ -1,6 +1,6 @@
 //! The verb and the walk through the words (sections 7.1 and 7.2).
 
-use crate::operands::{operands, partners};
+use crate::operands::{check_deferred, operands, partners};
 use crate::options::{cluster, long_option};
 use crate::*;
 use core_types::bytes::*;
@@ -216,11 +216,12 @@ fn walk_stage<'a>(table: &'a Table, stage: &'a [Vec<u8>], units: Units<'_>) -> R
     finish(walk)
 }
 
-/// Sections 7.1 to 7.5: a reading, or what stops it. A stage has at least one word: without one, `UNKNOWN_VERB`.
-pub fn read<'a>(table: &'a Table, stage: &'a [Vec<u8>], units: Units<'_>) -> Result<Reading<'a>, Stop>
-    ensures { result ≡ specs.read table.now stage.now units }
+/// Sections 7.1 to 7.5 (with deferred net check before 7.5): a reading, or what stops it.
+pub fn read<'a>(table: &'a Table, stage: &'a [Vec<u8>], units: Units<'_>, deferred: &[usize]) -> Result<Reading<'a>, Stop>
+    ensures { result ≡ specs.read table.now stage.now units deferred.now }
 {
     let walk = walk_stage(table, stage, units)?;
     let arguments = operands(&walk, units)?;
-    partners(Reading { chain: walk.chain, uses: walk.uses, arguments })
+    let reading = check_deferred(Reading { chain: walk.chain, uses: walk.uses, arguments }, deferred)?;
+    partners(reading)
 }

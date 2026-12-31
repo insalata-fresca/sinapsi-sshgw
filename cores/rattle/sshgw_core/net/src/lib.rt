@@ -263,13 +263,31 @@ fn is_refused_folded(c: &[u8], key: &[u16], directory: &[u8], folder: &Folder, p
     is_hidden_below(folder, c, key, policy)
 }
 
-/// 0 lets the word pass, 0x30 is `NET_LIMIT` and 0x31 is `NET_REFUSED`. The word is folded once, for all candidates.
-fn net_word(w: &[u8], directory: &[u8], folder: &Option<Folder>, policy: &Policy) -> u8
+fn same_bytes(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    a == b
+}
+
+fn listed_disk(w: &[u8], disks: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.listed_disk w.now disks.now }
+{
+    for d in disks {
+        if same_bytes(d, w) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 0 lets the word pass, 1 defers a listed disk, 0x30 is `NET_LIMIT` and 0x31 is `NET_REFUSED`.
+/// The word is folded once, for all candidates.
+fn net_word(w: &[u8], directory: &[u8], folder: &Option<Folder>, policy: &Policy, is_disk: bool) -> u8
     requires {
         (it : types.Folder) → folder.now ≡ Some it →
           (it.path ≡ directory.now ++ [ 47 ]) × (is_text it.path ≡ true) × (it.key ≡ key_of it.path)
     }
-    ensures { result ≡ specs.net_word w.now directory.now policy.now }
+    ensures { result ≡ specs.net_word w.now directory.now policy.now is_disk }
 {
     let places = starts(w);
     if 64 < places.len() {
@@ -279,6 +297,7 @@ fn net_word(w: &[u8], directory: &[u8], folder: &Option<Folder>, policy: &Policy
         if let Some(scalars) = decode(w) {
             let key = fold(&scalars);
             let mut place = Place { scalar: 0, byte: 0, unit: 0 };
+            let mut deferred = false;
             for &here in &places {
                 place = next_place(w, &scalars, place, here);
                 let c = w.split_at(here).1;
@@ -289,34 +308,46 @@ fn net_word(w: &[u8], directory: &[u8], folder: &Option<Folder>, policy: &Policy
                     is_refused(c, directory, policy)
                 };
                 if bad {
-                    return 0x31;
+                    if is_disk && here == 0 {
+                        deferred = true;
+                    } else {
+                        return 0x31;
+                    }
                 }
             }
-            return 0;
+            return if deferred { 1 } else { 0 };
         }
     }
+    let mut deferred = false;
     for &at in &places {
         if is_refused(w.split_at(at).1, directory, policy) {
-            return 0x31;
+            if is_disk && at == 0 {
+                deferred = true;
+            } else {
+                return 0x31;
+            }
         }
     }
-    0
+    if deferred { 1 } else { 0 }
 }
 
-/// The code and the index of the first word that the net refuses.
-pub fn net(stage: &[Vec<u8>], directory: &[u8], policy: &Policy) -> Option<(u8, usize)>
-    ensures { result ≡ specs.net stage.now directory.now policy.now }
+/// The deferred word indices, or the code and the index of the first word that the net refuses immediately.
+pub fn net(stage: &[Vec<u8>], directory: &[u8], policy: &Policy, disks: &[Vec<u8>]) -> Result<Vec<usize>, (u8, usize)>
+    ensures { result ≡ specs.net stage.now directory.now policy.now disks.now }
 {
     let folder = read_folder(directory);
+    let mut deferred: Vec<usize> = Vec::new();
     let mut i: usize = 1;
     while i < stage.len() {
-        let code = net_word(&stage[i], directory, &folder, policy);
-        if code != 0 {
-            return Some((code, i));
+        let code = net_word(&stage[i], directory, &folder, policy, listed_disk(&stage[i], disks));
+        if code == 1 {
+            deferred.push(i);
+        } else if code != 0 {
+            return Err((code, i));
         }
         i += 1;
     }
-    None
+    Ok(deferred)
 }
 
 /// Adds a word's load. There is no sum if it is above 32,768.

@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
     ◌∷◌, ◌≡◌, ◌⊎◌
 from RattleOwnership.References use RefValue
 from Rattle.core_bad.specs.Rules use
-    has_path, is_bad, rule_10, rule_11, rule_12, rule_2, rule_3, rule_4, rule_5, rule_6, rule_7, rule_8, rule_9, same_path_twice
+    has_path, is_bad, rule_10, rule_11, rule_12, rule_13, rule_2, rule_3, rule_4, rule_5, rule_6, rule_7, rule_8, rule_9, same_path_twice
 from Rattle.core_checks.specs.Checks use read_stage
 from Rattle.core_checks.specs.Lemmas.Grammar use StepRead, found_node, one_step
 from Rattle.core_checks.specs.Rows use IsRefused, RowsLeftOut, chosen_nodes, rows_of, verb_of
@@ -58,7 +58,8 @@ mod _ (is_in : List ℕ → Bool) where
         any_chosen rule_9 table.nodes,
         any_chosen rule_10 table.nodes,
         any_chosen rule_11 table.nodes,
-        any_chosen rule_12 table.nodes)
+        any_chosen rule_12 table.nodes,
+        any_chosen rule_13 table.nodes)
 
   -- A path whose first word is in the set finds the same node.
   find_same : (path : List (List ℕ)) (nodes : List Node) → is_in (first_word path) ≡ true
@@ -161,27 +162,27 @@ mod _ (is_in : List ℕ → Bool) where
           let words = words_same table.nodes units (verb_name [] w) rest (start node) 1 there ([], named) in
           grind_qf only (found_same, found, words)
 
-  other_refused : (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units)
-      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)
+  other_refused : (table : Table) (w : List ℕ) (rest : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ)
+      → is_in (verb_name [] w) ≡ false → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units deferred)
   unfolding read_stage read walk_stage
-  other_refused table w rest pos units other =
+  other_refused table w rest pos units deferred other =
       let none = find_none [ verb_name [] w ] table.nodes other in
       go none (dir_allowed table.dirs w (verb_name [] w)) refl
     where
       go : find_node [ verb_name [] w ] (chosen_nodes is_in table.nodes) ≡ None
           → (allowed : Bool) → dir_allowed table.dirs w (verb_name [] w) ≡ allowed
-          → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units)
+          → IsRefused (read_stage (rows_of is_in table) (w ∷ rest) pos units deferred)
       go none true allowed =
-          let stopped : Err (unknown UNKNOWN_VERB 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units = grind_qf only (none, allowed) in
+          let stopped : Err (unknown UNKNOWN_VERB 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units deferred = grind_qf only (none, allowed) in
           subst IsRefused stopped refl
       go none false allowed =
-          let stopped : Err (unknown VERB_DIRECTORY 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units = grind_qf only (none, allowed) in
+          let stopped : Err (unknown VERB_DIRECTORY 0 0) ≡ read_stage (rows_of is_in table) (w ∷ rest) pos units deferred = grind_qf only (none, allowed) in
           subst IsRefused stopped refl
 
 pub rows_left_out : RowsLeftOut
 unfolding read_stage read
 rows_left_out = record {
   not_bad = still_good;
-  same = λ is_in table w rest pos units there. grind_qf only (stage_same is_in table w rest units there);
+  same = λ is_in table w rest pos units deferred there. grind_qf only (stage_same is_in table w rest units there);
   other = other_refused;
 }

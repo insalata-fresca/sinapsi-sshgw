@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use drop, length, true, [], ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use drop, length, true, [], ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
 use Rattle.core_kinds.specs as specs
 use Rattle.core_kinds.crate.given as given
 
@@ -102,3 +102,17 @@ kinds-authority = record { loop-c = λ now. now.out ++ specs.authority now.c-ite
 
 abbrev pub kinds-all_unit_bytes {𝓁} : given.kinds-all_unit_bytes-given {𝓁, _}
 kinds-all_unit_bytes = record { loop-c = λ now. specs.all specs.is_unit_byte now.c-iterator ≡ specs.all specs.is_unit_byte now.bytes.now }
+
+abbrev pub kinds-find_byte {𝓁} : given.kinds-find_byte-given {𝓁, _}
+kinds-find_byte = record {
+  loop-c = λ now. (specs.find_byte now.sep now.c-iterator now.at ≡ specs.find_byte now.sep now.v.now 0) × (now.at + length now.c-iterator ≡ length now.v.now);
+}
+
+abbrev pub kinds-parse_decimal {𝓁} : given.kinds-parse_decimal-given {𝓁, _}
+kinds-parse_decimal = record {
+  loop-c = λ now.
+      (specs.parse_decimal now.n now.c-iterator ≡ specs.parse_decimal 0 now.s.now)
+      × (specs.all specs.is_digit now.c-iterator ≡ true)
+      × (length now.c-iterator ≤ 15)
+      × (now.n < 10 ^ (15 - length now.c-iterator));
+}

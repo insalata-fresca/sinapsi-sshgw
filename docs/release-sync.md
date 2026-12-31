@@ -1,0 +1,22 @@
+# Syncing releases from Forgejo to GitHub
+
+Develop and review product changes on private Forgejo. Publish releases through a reviewed branch based on current public GitHub `main`. Use this process for each release and any public maintenance update. Preserve both histories and record which revisions were compared.
+
+## Prepare a public candidate
+
+1. Record the last synchronized pair of Forgejo and GitHub commit SHAs, the reviewed internal source SHA and the current public base SHA. Compare both sides against their recorded baselines so changes on either side are visible.
+2. Start a candidate from the public base in a clean local checkout. Transfer only explicitly reviewed product paths and deletions as a patch or as new public commits. Exclude private workflow files, agent instructions and private operational material. Do not merge private history, push private refs, force-push or mirror the private repository.
+3. Preserve public-only work, including `benchmarks/commands-round1/`. Check its entire subtree against the public base and require any intentional change there to receive its own review. Reconcile public fixes to shared paths through a Forgejo review or resolve both sides in the release review. If public `main` advances, rebuild the candidate on the new base and repeat the checks.
+4. Verify public ancestry with `git merge-base --is-ancestor <public-base> <candidate>`. Compare modes, types and blob IDs for all shared product paths against the reviewed source, and account for every addition, deletion and difference. Keep the public-only inventory with the private release record. The existing Forgejo parity job checks whole product trees after excluding internal administration files. It cannot accept a public-only subtree. In that case, review the scoped tree comparison and the public-only inventory explicitly.
+
+## Screen the exact publication
+
+Run the private-name denylist gate in private CI against the candidate with its tracked paths, blob bytes and symlink targets. Keep the list in private CI settings. Fail on an absent list, a match or an unreadable entry. The existing Forgejo scanner checks a supplied tree ref, so make the exact candidate available to it privately before publishing. Scan every newly reachable commit tree and review commit messages and metadata, tag annotations, release notes and extracted archive contents separately. The tree scanner covers only the supplied tree. Review for credentials, private addresses and other sensitive material beyond the literal denylist. Keep denied terms and findings private.
+
+Build from the clean candidate commit using the [pinned release build](package-demo.md). Use the same version and commit in two clean builds of all targets with the pinned image and locked module inputs. Compare both `SHA256SUMS` files and the archives byte for byte. Verify the checksum sidecars, extracted file manifests and reported binary commit, then run the loopback package smoke test against those exact artifacts. If shipping the optional Rattle package, verify its pinned executable and accompanying notices and reproduce that package as well. Keep the archives and checksums together.
+
+## Publish with human authorization
+
+A human maintainer approves the exact candidate SHA, public base, tag, release notes and artifact hashes before any public push, tag or upload. A change to any of those inputs requires fresh checks and approval. Preparation and private CI do not confer publish authority.
+
+After authorization, publish the reviewed candidate through the public review path. Check that public history still includes the recorded base and that the final release commit is the verified candidate. If the public merge process creates a different commit, rebuild and obtain approval for that SHA and its artifacts before tagging. Tag the verified public commit and check that the public downloads match the approved hashes. Pushing a version tag starts the [release workflow](packaging.md#release-workflow), which publishes the image and the provenance. Set up its approval first. In the run, the maintainer approves the image digest, which exists only from there, and only if the `SHA256SUMS` shown with it equals the approved list. Record the internal source, public base and final public SHA, tag, hashes and checks for the next synchronization. Before publication, discard the candidate to back out. After publication, correct errors through a reviewed forward change and a new release version, preserving public commit history.

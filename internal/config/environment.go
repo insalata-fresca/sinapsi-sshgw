@@ -16,10 +16,15 @@ func CheckEnvironment(env []string) error {
 			continue
 		}
 		switch name {
-		case configFileEnv, connectEnv, commandEnv, commandOutputEnv, concurrentEnv, defaultCapEnv, hardCapEnv, requirePinEnv,
+		case configFileEnv, connectEnv, commandEnv, commandOutputEnv, concurrentEnv, defaultCapEnv, hardCapEnv, requirePinEnv, startWindowEnv,
+			identityPeerEnv, identityCallerHeaderEnv, identityRoleHeaderEnv, identityRoleEnv,
+			approverEnv, approverURLEnv, approverTokenFileEnv,
+			clientTokenFileEnv, clientCallerEnv,
 			"SSHGW_SITE_FILE", "SSHGW_MCP_HOST", "SSHGW_MCP_PORT", "SSHGW_RULES",
 			"SSHGW_CORE", "SSHGW_CORE_PATH", "SSHGW_CORE_SHA256", "SSHGW_CORE_TIMEOUT_MS", "SSHGW_CORE_COMPARE",
 			"SSHGW_AUTHZ_NATS_SEED_PATH", "SSHGW_AUTHZ_NATS_NKEY", "SSHGW_AUTHZ_EVENT_SOURCE",
+			"SSHGW_AUDIT_FILE", "SSHGW_AUDIT_SINK",
+			"SSHGW_SUBJECT_PREFIX", "SSHGW_UPLOAD_EMIT_LOG_MARKER",
 			"SSHGW_UPLOAD_ADDR", "SSHGW_UPLOAD_PEP_IP", "SSHGW_UPLOAD_MAX_BYTES", "SSHGW_UPLOAD_TTL_SECONDS",
 			"SSHGW_UPLOAD_TLS_CERT", "SSHGW_UPLOAD_TLS_KEY", "SSHGW_UPLOAD_CLIENT_CA",
 			"SSHGW_OPENCLOUD_HOST", "SSHGW_OPENCLOUD_CA":

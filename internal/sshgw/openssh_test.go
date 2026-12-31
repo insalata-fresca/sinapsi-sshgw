@@ -84,7 +84,7 @@ type liveRecord struct {
 	onIntent func()
 }
 
-func (r *liveRecord) discover(context.Context) (string, error) { return "fixture", nil }
+func (r *liveRecord) discover(context.Context, string) (string, error) { return "fixture", nil }
 
 func (r *liveRecord) publish(_ context.Context, stream, _ string, payload []byte) (*nats.PubAck, error) {
 	var event struct{ Phase string }
@@ -318,7 +318,7 @@ func liveStart(t *testing.T, shells []string, host string, port int) (liveGatewa
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		publisher.run(context.Background(), func() (eventConnection, error) { return record, nil })
+		publisher.run(context.Background(), func(context.Context) (eventConnection, error) { return record, nil })
 	}()
 	t.Cleanup(func() { publisher.StopAccepting(); <-done })
 	return liveGateway{tools, upload, record}, decider
@@ -608,9 +608,27 @@ func (g liveGateway) uploads(t *testing.T) {
 			t.Errorf("%d logins, commands %q", a.logins, a.commands)
 		}
 	}
+	t.Run("intent_not_stored", func(t *testing.T) {
+		g.record.refuse = true
+		defer func() { g.record.refuse = false }()
+		code, body, a := g.send(t, dest, "first\n", "first\n")
+		if code != http.StatusServiceUnavailable || body["outcome"] != outcomeNotStarted {
+			t.Error(code, body)
+		}
+		liveNothing(t, a)
+		liveAbsent(t, dest)
+	})
+	t.Run("empty_file", func(t *testing.T) {
+		code, body, a := g.send(t, dir+"/empty.txt", "", "")
+		if code != http.StatusOK || body["outcome"] != outcomeCommitted {
+			t.Error(code, body)
+		}
+		arrived(t, a)
+		liveContent(t, dir+"/empty.txt", "")
+	})
 	t.Run("new_file", func(t *testing.T) {
 		code, body, a := g.send(t, dest, "first\n", "first\n")
-		if code != http.StatusOK || body["backup"] != "" {
+		if code != http.StatusOK || body["backup"] != "" || body["outcome"] != outcomeCommitted {
 			t.Fatal(code, body)
 		}
 		arrived(t, a)
@@ -628,9 +646,9 @@ func (g liveGateway) uploads(t *testing.T) {
 	})
 	t.Run("wrong_checksum", func(t *testing.T) {
 		backups := liveNames(t, dir, ".sshgw-*.bak")
-		code, _, a := g.send(t, dest, "third\n", "THIRD\n")
-		if code != http.StatusBadRequest {
-			t.Error(code)
+		code, body, a := g.send(t, dest, "third\n", "THIRD\n")
+		if code != http.StatusBadRequest || body["outcome"] != outcomeNotCommitted {
+			t.Error(code, body)
 		}
 		arrived(t, a)
 		liveContent(t, dest, "second\n")

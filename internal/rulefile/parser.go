@@ -41,6 +41,7 @@ type tool struct {
 }
 type parser struct {
 	Rules
+	v4             bool // the forms of protocol 4 are allowed
 	at             c.Location
 	problems       []error
 	lists, blocks  map[string]*definition
@@ -55,8 +56,14 @@ type parser struct {
 func (p *parser) bad(at c.Location, msg string) {
 	p.problems = append(p.problems, fmt.Errorf("%s:%d: %s", at.File, at.Line, msg))
 }
-func Read(files ...string) (Rules, error) {
-	p := parser{lists: map[string]*definition{}, blocks: map[string]*definition{}, tools: map[string]*tool{}}
+
+// Read retains protocol 3 for the standalone conformance exam.
+func Read(files ...string) (Rules, error) { return readFiles(false, files) }
+
+func Read4(files ...string) (Rules, error) { return readFiles(true, files) }
+
+func readFiles(v4 bool, files []string) (Rules, error) {
+	p := parser{v4: v4, lists: map[string]*definition{}, blocks: map[string]*definition{}, tools: map[string]*tool{}}
 	if len(files) == 0 {
 		return Rules{}, errors.New("no input files")
 	}
@@ -258,6 +265,8 @@ func (p *parser) statement(s string) {
 			if !l.effect(&r.Effect) {
 				if l.eat("literal") {
 					r.Flags |= c.Literal
+				} else if p.v4 && l.eat("disk-check") {
+					r.Flags |= c.DiskCheck
 				} else {
 					r.Flags |= 1 << l.choice("dashdash interleave wordstyle stdin sends recurses needs-selector pipe-stdin")
 				}

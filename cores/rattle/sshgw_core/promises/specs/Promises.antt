@@ -2,18 +2,20 @@
 -- `question` is any question. Where a promise needs that the status is `OK`, it asks for `Accepted question`.
 from RattleGenerated.Prelude use
     Bool, List, None, Ok, Option, Result, Some, [], cond, drop, false, leb, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core_bad.specs.Rules use is_bad
 from Rattle.core_checks.specs use effect, is_target, read_stage, reads_pipe, recurses, sends, uses_have
 from Rattle.core_checks.specs.Promises use HasTarget, Kept
 from Rattle.core_judge.specs use
     ALLOW, APPROVAL, COMMAND, DENY, NOTHING, READ, RUNS_UNASKED, UNDERSTOOD, checks_in, class_of, covers, does_send, is_judged, judge_all,
-    path_problem, ticket_covers, units_of, writes
+    path_problem, stage_disk_check, ticket_covers, units_of, writes
 from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
+from Rattle.core_reading.specs.Reading use is_disk_arg
 from Rattle.core_request.types use Question, Run, Server, Ticket
-from Rattle.core_types.specs use Each, FOLLOWS, In, SmallerTable, WRITE, has, starts_with
+from Rattle.core_types.specs use DISK, Each, FOLLOWS, In, SmallerTable, WRITE, has, starts_with
 from Rattle.core_types.types use Argument, Reading, Stop, Table
 from Rattle.core_judge.types use Check
 use Rattle.gate_glob.specs as glob
-from Rattle.gate_net.specs use IsCandidate, is_refused
+from Rattle.gate_net.specs use IsCandidate, is_refused, net
 from Rattle.gate_path.specs use Stricter, Within, app, eval
 from Rattle.gate_path.types use Policy
 from Rattle.gate_split.types use Stage
@@ -25,7 +27,8 @@ from native.List use get_elem?
 -- The reading of one stage of the command
 abbrev pub Reads : Question → Stage → Reading → Type 0
 Reads question stage reading =
-    read_stage question.table stage.words stage.pos (units_of question.server question.policy) ≡ Ok reading
+    (deferred : List ℕ) × (net stage.words question.directory question.policy question.server.disks ≡ Ok deferred)
+      × (read_stage question.table stage.words stage.pos (units_of question.server question.policy) deferred ≡ Ok reading)
 
 -- P1, P2 and P5, and P6 as far as it needs no path. If a command is possible, each stage is understood: it has a reading.
 -- `Kept` in `checks/specs/Promises.antt` says for that reading that each word is a node, an option, a value, an operand
@@ -65,11 +68,14 @@ P6 = (question : Question) → Accepted question → Possible question → (stag
 
 -- ---- The whole answer
 
--- Q1. Protected stays protected: no candidate in any word but the verbs is refused by the judgement of section 5.
+-- Q1. Protected stays protected: every candidate in any word but the verb either passes the judgement of section 5,
+-- or is the whole word matching a listed disk and bound as a `DISK` argument of the stage's reading.
 abbrev pub Q1 : Type 0
 Q1 = (question : Question) → Possible question → (stages : List Stage) → HasStages question stages
-    → (stage : Stage) → In stage stages → (w c : List ℕ) → In w (drop 1 stage.words) → IsCandidate c w
-    → is_refused c question.directory question.policy ≡ false
+    → (stage : Stage) → In stage stages → (i : ℕ) (w c : List ℕ) → 0 < i → get_elem? stage.words i ≡ Some w → IsCandidate c w
+    → (is_refused c question.directory question.policy ≡ false)
+      ⊎ ((c ≡ w) × In w question.server.disks
+        × ((reading : Reading) × Reads question stage reading × (is_disk_arg i reading.arguments ≡ true)))
 
 -- Stage `k` writes, and no other one does.
 abbrev pub OnlyWriter : Question → List Stage → (k : ℕ) → Reading → Type 0
@@ -111,22 +117,29 @@ Q3 = (kind : ℕ) (context directory text : List ℕ) (now : ℕ) (t : Ticket)
       × ((kind' : ℕ) (context' directory' text' : List ℕ) (now' : ℕ) → ticket_covers kind' context' directory' text' now' t ≡ true
         → (context ≡ context') × (directory ≡ directory') × (text ≡ text'))
 
--- Q4. Every written file is reported. `checks` holds exactly the arguments with `WRITE` of the one stage that writes, in
--- word order, or nothing if none writes. No other stage has such an argument. Each file satisfies `APP`.
+-- Q4. Every written file and applicable disk is reported. `checks` holds exactly the file checks (`WRITE`) and disk
+-- checks (`DISK` operand when `DISK_CHECK` and effect > 0) of the one stage that writes, in word order, or nothing if
+-- none writes. No other stage has such checks. Each file check satisfies `APP`; each disk check has `folder = false`
+-- and names a listed disk.
 abbrev pub Q4 : Type 0
 Q4 = (question : Question) → Accepted question → Possible question → (stages : List Stage) → HasStages question stages
     → (((checks question ≡ []) × Each (λ r. writes (class_of r) ≡ false) (judge_all question stages))
-        ⊎ ((k : ℕ) × (reading : Reading) × OnlyWriter question stages k reading × (checks question ≡ checks_in reading.arguments)))
-      × ((r : Reading) → In (Ok r) (judge_all question stages) → writes (effect r) ≡ false → checks_in r.arguments ≡ [])
-      × Each (λ (check : Check). app check.path question.server.roots question.policy ≡ true) (checks question)
+        ⊎ ((k : ℕ) × (reading : Reading) × OnlyWriter question stages k reading
+          × (checks question ≡ checks_in (stage_disk_check reading) reading.arguments)))
+      × ((r : Reading) → In (Ok r) (judge_all question stages) → writes (effect r) ≡ false
+        → checks_in (stage_disk_check r) r.arguments ≡ [])
+      × Each (λ (check : Check). (check.disk ≡ false → app check.path question.server.roots question.policy ≡ true)
+        × (check.disk ≡ true → (check.folder ≡ false) × In check.path question.server.disks)) (checks question)
 
 -- Q5. The server can only narrow. `new` differs from `old` in the lists alone. More entries: `words`, `protected`,
--- `globalDeny`, `deny`, `noWrite`, `noUpload`, `unitDeny`. Fewer entries: `units`, `roots`, `writable`, `walk`, `writeWalk`,
--- `safe`, `globalAllowOverride`, `writes` while `only` is true, and `allow` as long as one is left. `only` may be set.
+-- `globalDeny`, `deny`, `noWrite`, `noUpload`, `unitDeny`. Fewer entries: `units`, `roots`, `disks`, `writable`,
+-- `walk`, `writeWalk`, `safe`, `globalAllowOverride`, `writes` while `only` is true, and `allow` as long as one is left.
+-- `only` may be set.
 pub record NarrowerServer (old new : Server) : Type 0 where
   pub words : Within old.words new.words
   pub units : Within new.units old.units
   pub roots : Within new.roots old.roots
+  pub disks : Within new.disks old.disks
   pub writes : old.only ≡ true
       → (new.only ≡ true) × ((entry : List (List ℕ)) → In entry new.writes → In entry old.writes)
 
@@ -153,6 +166,24 @@ abbrev pub Q5Runs : Type 0
 Q5Runs = (question : Question) (runs : List Run) → FewerRuns question.server.runs runs
     → (reply question).decision ≡ APPROVAL
     → (reply (record question { server = record question.server { runs = runs } })).decision ≡ APPROVAL
+
+-- `new` adds at most the single disk `d` to `old`.
+abbrev pub AddedDisk : (old new : List (List ℕ)) (d : List ℕ) → Type 0
+AddedDisk old new d = (x : List ℕ) → In x new → In x old ⊎ (x ≡ d)
+
+-- Q5 for adding a disk (protocol 4): adding only `d` to `server.disks` can change `DENY` into a possible
+-- command (for a valid table) only if some stage of the command binds `d` as a whole-word `DISK` argument.
+abbrev pub Q5DiskAdd : Type 0
+Q5DiskAdd = (question : Question) (disks : List (List ℕ)) (d : List ℕ)
+    → is_bad question.table ≡ false → AddedDisk question.server.disks disks d
+    → (reply question).decision ≡ DENY
+    → Possible (record question { server = record question.server { disks = disks } })
+    → (stages : List Stage) → HasStages question stages
+    → (stage : Stage) × In stage stages × (reading : Reading)
+      × Reads (record question { server = record question.server { disks = disks } }) stage reading
+      × (a : Argument) × In a reading.arguments
+      × (a.kind ≡ DISK) × (a.start ≡ 0) × (a.key_sep ≡ 0) × (a.value.now ≡ d)
+      × (get_elem? stage.words a.word ≡ Some d) × (is_disk_arg a.word reading.arguments ≡ true)
 
 -- Q6. One refusal is enough: with a stage of the class `FORBIDDEN`, `UNKNOWN` or `SECRET` the decision is `DENY`.
 abbrev pub Q6 : Type 0

@@ -2,8 +2,8 @@
 
 use core_types::bytes::*;
 use core_types::{
-    Arg, BARE, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, Node, Opt, PATH, PATTERN, Part, STDIN,
-    TARGET, TEXT, Table, URL, WORD, WORD_STYLE, WRITE,
+    Arg, BARE, DISK, DISK_CHECK, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, NUMBER, Node, Opt, PATH,
+    PATTERN, Part, RANGE, STDIN, TARGET, TEXT, Table, URL, WORD, WORD_STYLE, WRITE,
 };
 
 /// A loop that asks each item of a list.
@@ -238,6 +238,12 @@ fn wrong_arg(arg: &Arg) -> bool
         || listed(&[], &arg.words)
         || arg.parts.len() != 0 && arg.kind != PATTERN
         || arg.kind == PATTERN && arg.parts.len() == 0
+        || arg.key_sep == 0 && arg.key_max != 0
+        || arg.key_sep != 0
+            && (!is_punctuation(arg.key_sep)
+                || arg.kind != NUMBER && arg.kind != WORD && arg.kind != TEXT && arg.kind != PATTERN && arg.kind != RANGE)
+        || arg.kind != RANGE && (arg.range_sep != 0 || arg.step != 0)
+        || arg.kind == RANGE && (!is_punctuation(arg.range_sep) || arg.step < 1 || arg.step > 999_999_999_999_999)
 }
 
 fn wrong_option_arg(o: &Opt) -> bool
@@ -315,6 +321,7 @@ fn wrong_needs(options: &[Opt], o: &Opt) -> bool
 {
     o.needs.len() != 0 && (same(&o.needs, &o.name) || !has_name(options, &o.needs))
         || o.plain.len() != 0 && (o.needs.len() == 0 || o.mode == NONE)
+        || o.excludes.len() != 0 && (same(&o.excludes, &o.name) || !has_name(options, &o.excludes))
 }
 
 fn rule_9(node: &Node) -> bool
@@ -402,6 +409,24 @@ fn rule_12(node: &Node) -> bool
     }
 }
 
+// ---- Rule 13: `DISK_CHECK`
+
+fn one_disk_slot(slots: &[Arg]) -> bool
+    ensures { result ≡ specs.one_disk_slot slots.now }
+{
+    match slots.split_first() {
+        Some((first, rest)) => rest.len() == 0 && first.kind == DISK,
+        None => false,
+    }
+}
+
+fn rule_13(node: &Node) -> bool
+    ensures { result ≡ specs.rule_13 node.now }
+{
+    has(node.flags, DISK_CHECK)
+        && !(node.kind == LEAF && node.min == 1 && node.max == 1 && one_disk_slot(&node.slots))
+}
+
 // ---- The whole table
 
 any_of!(any_2, Node, rule_2, specs::rule_2);
@@ -415,6 +440,7 @@ any_of!(any_9, Node, rule_9, specs::rule_9);
 any_of!(any_10, Node, rule_10, specs::rule_10);
 any_of!(any_11, Node, rule_11, specs::rule_11);
 any_of!(any_12, Node, rule_12, specs::rule_12);
+any_of!(any_13, Node, rule_13, specs::rule_13);
 
 pub fn is_bad(table: &Table) -> bool
     ensures { result ≡ specs.is_bad table.now }
@@ -433,4 +459,5 @@ pub fn is_bad(table: &Table) -> bool
         || any_10(nodes)
         || any_11(nodes)
         || any_12(nodes)
+        || any_13(nodes)
 }

@@ -7,7 +7,7 @@ from Rattle.core_bad.specs.Rules use is_bad, option_writes, rule_10, rule_7, wri
 from Rattle.core_bad.specs.Rules use writes as arg_writes
 from Rattle.core_checks.specs.Checks use effect, is_target, read_stage, recurses
 from Rattle.core_checks.specs.Lemmas.Kept use kept
-from Rattle.core_checks.specs.Lemmas.Lists use any_none, each_both
+from Rattle.core_checks.specs.Lemmas.Lists use any_none, each_both, listed_sound
 from Rattle.core_checks.specs.Promises use
     Fits, Kept, Use, a_node, an_option, links_of, node_effects, option_effects, options_of
 from Rattle.core_checks.specs.Lemmas.Lists use in_back, in_front
@@ -17,11 +17,11 @@ from Rattle.core_judge.specs.Decide use checks_of, decide_stages, judge_all
 from Rattle.core_judge.specs.Names use ALLOW, DENY
 from Rattle.core_judge.specs.Paths use full_path, is_judged, may_walk, path_problem, paths_problem, place_problem
 from Rattle.core_judge.specs.Stages use class_of, units_of
-from Rattle.core_judge.specs.Writes use checks_in
+from Rattle.core_judge.specs.Writes use checks_in, stage_disk_check
 from Rattle.core_judge.types use Answer, Check
-from Rattle.core_kinds.specs.Kinds use fits, is_path
+from Rattle.core_kinds.specs.Kinds use fits, fits_kind, is_path, suffix_of
 from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
-from Rattle.core_promises.specs.Promises use OnlyWriter, P6, Q4
+from Rattle.core_promises.specs.Promises use OnlyWriter, P6, Q4, Reads
 from Rattle.core_promises.specs.Lemmas.Allowed use each_from, in_list, index_of, is_reading, read_class
 from Rattle.core_promises.specs.Lemmas.Decided use Decided, decided, each_in, over_stages, reply_is, stage_passed
 from Rattle.core_promises.specs.Lemmas.Rows use Fine, Row, at_in, effect_small, from_rows, node_effect, option_effect
@@ -29,10 +29,10 @@ from Rattle.core_promises.specs.Lemmas.Stages use Passes
 from Rattle.core_promises.specs.Lemmas.Verdict use Judged, writers_are, writers_have
 from Rattle.core_promises.specs.Lemmas.Whole use each_path, only_writer, same_reading
 from Rattle.core_request.types use Question
-from Rattle.core_types.specs.Bytes use any, has, same, starts_with
+from Rattle.core_types.specs.Bytes use any, has, listed, same, starts_with
 from Rattle.core_types.specs.Lemmas.Bytes use and_both
 from Rattle.core_types.specs.Lists use Each, In
-from Rattle.core_types.specs.Names use FOLDER, PATH, STDIN, TARGET, WRITE
+from Rattle.core_types.specs.Names use DISK, FOLDER, PATH, STDIN, TARGET, WRITE
 from Rattle.core_types.types use Arg, Argument, Node, Opt, Reading, Stop, Table, Units
 use Rattle.gate_glob.specs as glob
 from Rattle.gate_path.specs.Eval use eval
@@ -62,12 +62,35 @@ wrong_unless_path arg good = (λ flag. go (eqb arg.kind PATH) refl (inl flag), �
     go false is (inl flag) = absurd (grind_qf only (good, is, flag))
     go false is (inr flag) = absurd (grind_qf only (good, is, flag))
 
--- `-` fits a `PATH` only with `STDIN`.
+-- `PATH` and `DISK` never carry a key separator in a valid table.
+pub no_key_on_path_or_disk : (arg : Arg) → wrong_arg arg ≡ false
+    → (arg.kind ≡ PATH → arg.key_sep ≡ 0) × (arg.kind ≡ DISK → arg.key_sep ≡ 0)
+unfolding wrong_arg
+no_key_on_path_or_disk arg good =
+    (λ is. go (eqb arg.key_sep 0) refl (inl is), λ is. go (eqb arg.key_sep 0) refl (inr is))
+  where
+    go : (test : Bool) → eqb arg.key_sep 0 ≡ test → (arg.kind ≡ PATH) ⊎ (arg.kind ≡ DISK) → arg.key_sep ≡ 0
+    go true is _ = grind only is
+    go false is (inl k) = absurd (grind only (good, is, k))
+    go false is (inr k) = absurd (grind only (good, is, k))
+
+-- `-` fits a `PATH` (without key) only with `STDIN`.
 dash_needs_stdin : (v : List ℕ) (arg : Arg) (stdin : Bool) (units : Units)
-    → fits v arg stdin units ≡ true → arg.kind ≡ PATH → same v [ 45 ] ≡ true → stdin ≡ true
-unfolding fits
-dash_needs_stdin v arg stdin units fitting is dash =
-    let test : eqb arg.kind PATH ≡ true = grind only is in grind_qf only (fitting, test, dash)
+    → fits v arg stdin units ≡ true → arg.kind ≡ PATH → arg.key_sep ≡ 0 → same v [ 45 ] ≡ true → stdin ≡ true
+unfolding fits suffix_of fits_kind
+dash_needs_stdin v arg stdin units fitting is no_sep dash =
+    let k_path : eqb arg.kind PATH ≡ true = grind only is in
+    let k_sep : eqb arg.key_sep 0 ≡ true = grind only no_sep in
+    grind_qf only (fitting, k_path, k_sep, dash)
+
+-- A `DISK` value (without key) is listed in `units.disks`.
+disk_fits_listed : (v : List ℕ) (arg : Arg) (stdin : Bool) (units : Units)
+    → fits v arg stdin units ≡ true → arg.kind ≡ DISK → arg.key_sep ≡ 0 → In v units.disks.now
+unfolding fits suffix_of fits_kind
+disk_fits_listed v arg stdin units fitting is no_sep =
+    let k_sep : eqb arg.key_sep 0 ≡ true = grind only no_sep in
+    let in_disks : listed v units.disks.now ≡ true = grind only (fitting, is, k_sep) in
+    listed_sound v units.disks.now in_disks
 
 pub any_true : {A : Type 0} (test : A → Bool) (xs : List A) (x : A) → In x xs → test x ≡ true → any test xs ≡ true
 any_true _ [] _ there _ = absurd there
@@ -123,6 +146,19 @@ mod _ (table : Table) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (rea
         ] in
       kind ∙ (wrong_unless_path arg fine).0 (ap (λ f. has f TARGET) (sym flags) ∙ flag)
 
+  -- A `DISK` argument names a listed disk.
+  pub disk_listed : (a : Argument) → In a reading.arguments → a.kind ≡ DISK → In a.value.now units.disks.now
+  disk_listed a there is_disk =
+      let (arg, node, in_nodes, kind, _, fitting, source) = at_in reading.arguments rows a there in
+      let seven = any_none rule_7 table.nodes (good_rules table good).0 node in_nodes in
+      let (_, slots, options) = rule_7_parts node seven in
+      let fine : wrong_arg arg ≡ false = elim source [
+        | inl (in_slots, _) ↦ any_none wrong_arg node.slots slots arg in_slots
+        | inr (o, in_options, is, _) ↦ ap wrong_arg is ∙ any_none wrong_option_arg node.options options o in_options
+        ] in
+      let arg_disk : arg.kind ≡ DISK = sym kind ∙ is_disk in
+      disk_fits_listed a.value.now arg (has node.flags STDIN) units fitting arg_disk ((no_key_on_path_or_disk arg fine).1 arg_disk)
+
   -- What is written is a path other than `-`, and then the stage has an effect.
   pub written : (a : Argument) → In a reading.arguments → has a.flags WRITE ≡ true
       → (is_judged a ≡ true) × (effect reading ≢ 0)
@@ -136,29 +172,32 @@ mod _ (table : Table) (units : Units) (stage : List (List ℕ)) (pos : ℕ) (rea
       elim source [
       | inl (in_slots, (word, named)) ↦
           let some : any arg_writes node.slots ≡ true = any_true arg_writes node.slots arg in_slots writes_too in
-          let is_path : arg.kind ≡ PATH = (wrong_unless_path arg (any_none wrong_arg node.slots slots arg in_slots)).1 writes_too in
+          let fine : wrong_arg arg ≡ false = any_none wrong_arg node.slots slots arg in_slots in
+          let is_path : arg.kind ≡ PATH = (wrong_unless_path arg fine).1 writes_too in
+          let no_sep : arg.key_sep ≡ 0 = (no_key_on_path_or_disk arg fine).0 is_path in
           let no_stdin_here = no_stdin _ _ _ stdin (inl some) in
           let has_effect : node.effect ≢ 0 = λ none. grind_qf only (no_slot, some, none) in
-          (judged a arg node kind is_path fitting no_stdin_here,
+          (judged a arg node kind is_path no_sep fitting no_stdin_here,
             λ none. has_effect (omega only (none, node_at_most word node named)))
       | inr (o, in_options, is, (number, word, value, used)) ↦
           let writes_there : option_writes o ≡ true = ap arg_writes (sym is) ∙ writes_too in
           let some : any option_writes node.options ≡ true = any_true option_writes node.options o in_options writes_there in
           let fine : wrong_arg arg ≡ false = ap wrong_arg is ∙ any_none wrong_option_arg node.options options o in_options in
           let is_path : arg.kind ≡ PATH = (wrong_unless_path arg fine).1 writes_too in
+          let no_sep : arg.key_sep ≡ 0 = (no_key_on_path_or_disk arg fine).0 is_path in
           let no_stdin_here = no_stdin _ _ _ stdin (inr some) in
           let without = any_none writes_without_effect node.options no_option o in_options in
           let has_effect : o.effect ≢ 0 = λ none. grind_qf only (without, writes_there, none) in
-          (judged a arg node kind is_path fitting no_stdin_here,
+          (judged a arg node kind is_path no_sep fitting no_stdin_here,
             λ none. has_effect (omega only (none, option_at_most number word o value used)))
       ]
     where
-      judged : (a : Argument) (arg : Arg) (node : Node) → a.kind ≡ arg.kind → arg.kind ≡ PATH → Fits a.value.now arg node units
-          → has node.flags STDIN ≡ false → is_judged a ≡ true
-      judged a arg node kind is_path fitting none = go (same a.value.now [ 45 ]) refl
+      judged : (a : Argument) (arg : Arg) (node : Node) → a.kind ≡ arg.kind → arg.kind ≡ PATH → arg.key_sep ≡ 0
+          → Fits a.value.now arg node units → has node.flags STDIN ≡ false → is_judged a ≡ true
+      judged a arg node kind is_path no_sep fitting none = go (same a.value.now [ 45 ]) refl
         where
           go : (dash : Bool) → same a.value.now [ 45 ] ≡ dash → is_judged a ≡ true
-          go true dash = absurd (not_stdin (dash_needs_stdin a.value.now arg (has node.flags STDIN) units fitting is_path dash) none)
+          go true dash = absurd (not_stdin (dash_needs_stdin a.value.now arg (has node.flags STDIN) units fitting is_path no_sep dash) none)
           go false dash = let test : eqb a.kind PATH ≡ true = grind only (kind, is_path) in grind_qf only (test, dash)
 
 -- ---- Section 8.3 for one argument that passed
@@ -199,16 +238,17 @@ write_passed a walks directory server policy none flag = go (app a.value.now ser
 
 target_passed : (question : Question) → Accepted question → Possible question → (stages : List Stage) → HasStages question stages
     → (stage : Stage) → In stage stages → (reading : Reading)
-    → read_stage question.table stage.words stage.pos (units_of question.server question.policy) ≡ Ok reading
+    → Reads question stage reading
     → recurses reading ≡ true → (a : Argument) → In a reading.arguments → is_target a ≡ true
     → (starts_with 47 a.value.now ≡ true)
       × (glob.any (cond (has a.flags WRITE) question.policy.write_walk question.policy.walk)
         (text.key (eval a.value.now question.policy).1) ≡ true)
-target_passed question accepted possible stages staged stage there reading is walks a in_arguments target =
+target_passed question accepted possible stages staged stage there reading (d, net_ok, is) walks a in_arguments target =
     let units = units_of question.server question.policy in
-    let it = kept question.table stage.words stage.pos units reading is in
+    let it = kept question.table stage.words stage.pos units d reading is in
     let (other, passed, _) = stage_passed question possible stages staged stage there in
-    let same_one : other ≡ reading = same_reading passed.is_read is in
+    let same_d : passed.deferred ≡ d = cc only (passed.no_net, net_ok) in
+    let same_one : other ≡ reading = same_reading (ap (read_stage question.table stage.words stage.pos units) (sym same_d) ∙ passed.is_read) is in
     let (flag, not_dash) = and_both (has a.flags TARGET) (not (same a.value.now [ 45 ])) target in
     let is_path = target_is_path question.table units stage.words stage.pos reading accepted.good_table it a in_arguments flag in
     let kind : eqb a.kind PATH ≡ true = grind only is_path in
@@ -220,61 +260,83 @@ target_passed question accepted possible stages staged stage there reading is wa
       (ap (λ walks. path_problem a walks question.directory question.server question.policy) (sym walks) ∙ none) flag
 
 pub p6 : P6
-p6 question accepted possible stages staged stage there reading is walks =
-    elim ((kept question.table stage.words stage.pos (units_of question.server question.policy) reading is).walks walks) [
+p6 question accepted possible stages staged stage there reading (d, net_ok, is) walks =
+    elim ((kept question.table stage.words stage.pos (units_of question.server question.policy) d reading is).walks walks) [
     | inl (piped, (reads, none)) ↦ inl (reads, piped, none)
     | inr (follows, some) ↦
-        inr (follows, some, target_passed question accepted possible stages staged stage there reading is walks)
+        inr (follows, some, target_passed question accepted possible stages staged stage there reading (d, net_ok, is) walks)
     ]
 
 -- ---- Q4
 
-checks_none : (arguments : List Argument) → ((a : Argument) → In a arguments → has a.flags WRITE ≡ true → ⊥) → checks_in arguments ≡ []
+checks_none : (arguments : List Argument) → ((a : Argument) → In a arguments → has a.flags WRITE ≡ true → ⊥) → checks_in false arguments ≡ []
 checks_none [] _ = refl
 checks_none (a ∷ rest) never = go (has a.flags WRITE) refl (checks_none rest λ b there. never b (inr there))
   where
-    go : (test : Bool) → has a.flags WRITE ≡ test → checks_in rest ≡ [] → checks_in (a ∷ rest) ≡ []
+    go : (test : Bool) → has a.flags WRITE ≡ test → checks_in false rest ≡ [] → checks_in false (a ∷ rest) ≡ []
     go true flag _ = absurd (never a (inl refl) flag)
     go false flag later = grind_qf only (flag, later)
 
-checks_all : (judged : List Judged) → ((j : ℕ) (r : Reading) → get_elem? judged j ≡ Some (Ok r) → checks_in r.arguments ≡ []) → checks_of judged ≡ []
+checks_all : (judged : List Judged) → ((j : ℕ) (r : Reading) → get_elem? judged j ≡ Some (Ok r) → checks_in (stage_disk_check r) r.arguments ≡ [])
+    → checks_of judged ≡ []
 checks_all [] _ = refl
 checks_all (Err p ∷ rest) none = checks_all rest λ j r at. none (suc j) r at
 checks_all (Ok r ∷ rest) none = ap (◌++ checks_of rest) (none 0 r refl) ∙ checks_all rest λ j r at. none (suc j) r at
 
 -- Only stage `k` gives checks.
 checks_at : (judged : List Judged) (k : ℕ) (reading : Reading) → get_elem? judged k ≡ Some (Ok reading)
-    → ((j : ℕ) (r : Reading) → get_elem? judged j ≡ Some (Ok r) → j ≢ k → checks_in r.arguments ≡ [])
-    → checks_of judged ≡ checks_in reading.arguments
+    → ((j : ℕ) (r : Reading) → get_elem? judged j ≡ Some (Ok r) → j ≢ k → checks_in (stage_disk_check r) r.arguments ≡ [])
+    → checks_of judged ≡ checks_in (stage_disk_check reading) reading.arguments
 checks_at [] _ _ at _ = absurd (cc only at)
 checks_at (Err p ∷ rest) zero reading at _ = absurd (cc only at)
 checks_at (Ok r ∷ rest) zero reading at others =
     let same : r ≡ reading = cc only at in
-    ap (checks_in r.arguments ++◌) (checks_all rest λ j other at_j. others (suc j) other at_j (λ is. absurd (omega only is)))
-    ∙ append-nil (checks_in r.arguments) ∙ ap (λ (r : Reading). checks_in r.arguments) same
+    ap (checks_in (stage_disk_check r) r.arguments ++◌) (checks_all rest λ j other at_j. others (suc j) other at_j (λ is. absurd (omega only is)))
+    ∙ append-nil (checks_in (stage_disk_check r) r.arguments) ∙ ap (λ (r : Reading). checks_in (stage_disk_check r) r.arguments) same
 checks_at (Err p ∷ rest) (suc k) reading at others =
     checks_at rest k reading at λ j r at_j other. others (suc j) r at_j (λ is. other (omega only is))
 checks_at (Ok r ∷ rest) (suc k) reading at others =
     ap (◌++ checks_of rest) (others 0 r refl (λ is. absurd (omega only is)))
     ∙ checks_at rest k reading at λ j r at_j other. others (suc j) r at_j (λ is. other (omega only is))
 
--- `APP` for each file that is reported
-apps_in : (arguments : List Argument) (roots : List (List ℕ)) (policy : Policy)
-    → ((a : Argument) → In a arguments → has a.flags WRITE ≡ true → app a.value.now roots policy ≡ true)
-    → Each (λ (check : Check). app check.path roots policy ≡ true) (checks_in arguments)
-apps_in [] _ _ _ = tt
-apps_in (a ∷ rest) roots policy so = go (has a.flags WRITE) refl (apps_in rest roots policy λ b there. so b (inr there))
+-- `APP` for each file check, and listed disk + `folder = false` for each disk check
+abbrev CheckGood : Server → Policy → Check → Type 0
+CheckGood server policy check =
+    (check.disk ≡ false → app check.path server.roots policy ≡ true)
+    × (check.disk ≡ true → (check.folder ≡ false) × In check.path server.disks)
+
+checks_good_in : (disk_check : Bool) (arguments : List Argument) (server : Server) (policy : Policy)
+    → ((a : Argument) → In a arguments → has a.flags WRITE ≡ true → app a.value.now server.roots policy ≡ true)
+    → ((a : Argument) → In a arguments → a.kind ≡ DISK → In a.value.now server.disks)
+    → Each (CheckGood server policy) (checks_in disk_check arguments)
+checks_good_in _ [] _ _ _ _ = tt
+checks_good_in disk_check (a ∷ rest) server policy so_file so_disk =
+    go (a.operand && (eqb a.kind DISK && disk_check)) refl (has a.flags WRITE) refl
+      (checks_good_in disk_check rest server policy (λ b there. so_file b (inr there)) (λ b there. so_disk b (inr there)))
   where
-    Fits_app : List Check → Type 0
-    Fits_app = Each λ (check : Check). app check.path roots policy ≡ true
-    go : (test : Bool) → has a.flags WRITE ≡ test → Each (λ (check : Check). app check.path roots policy ≡ true) (checks_in rest)
-        → Each (λ (check : Check). app check.path roots policy ≡ true) (checks_in (a ∷ rest))
-    go true flag later =
-        subst Fits_app (sym (ap (λ b. cond b (record { path = a.value.now; folder = has a.flags FOLDER } ∷ checks_in rest) (checks_in rest)) flag))
-          (so a (inl refl) flag, later)
-    go false flag later =
-        subst Fits_app (sym (ap (λ b. cond b (record { path = a.value.now; folder = has a.flags FOLDER } ∷ checks_in rest) (checks_in rest)) flag))
-          later
+    Fits_good : List Check → Type 0
+    Fits_good = Each (CheckGood server policy)
+    go : (is_dc : Bool) → (a.operand && (eqb a.kind DISK && disk_check)) ≡ is_dc
+        → (is_w : Bool) → has a.flags WRITE ≡ is_w
+        → Each (CheckGood server policy) (checks_in disk_check rest)
+        → Each (CheckGood server policy) (checks_in disk_check (a ∷ rest))
+    go true dc _ _ later =
+        let eq_k : eqb a.kind DISK ≡ true = grind_qf only dc in
+        let is_d : a.kind ≡ DISK = grind only eq_k in
+        let one : Check = record { disk = true; path = a.value.now; folder = false } in
+        let here : CheckGood server policy one =
+          (λ f. absurd (cc only f), λ _. (refl, so_disk a (inl refl) is_d)) in
+        let eq : checks_in disk_check (a ∷ rest) ≡ one ∷ checks_in disk_check rest = grind_qf only dc in
+        subst Fits_good (sym eq) (here, later)
+    go false dc true w later =
+        let one : Check = record { disk = false; path = a.value.now; folder = has a.flags FOLDER } in
+        let here : CheckGood server policy one =
+          (λ _. so_file a (inl refl) w, λ t. absurd (cc only t)) in
+        let eq : checks_in disk_check (a ∷ rest) ≡ one ∷ checks_in disk_check rest = grind_qf only (dc, w) in
+        subst Fits_good (sym eq) (here, later)
+    go false dc false w later =
+        let eq : checks_in disk_check (a ∷ rest) ≡ checks_in disk_check rest = grind_qf only (dc, w) in
+        subst Fits_good (sym eq) later
 
 pub q4 : Q4
 q4 question accepted possible stages staged = (by_writers (writers 0 judged) refl, silent, apps)
@@ -308,22 +370,33 @@ q4 question accepted possible stages staged = (by_writers (writers 0 judged) ref
     written_there r there =
         let (stage, passed) = from_list r there in
         written question.table units stage.words stage.pos r accepted.good_table
-          (kept question.table stage.words stage.pos units r passed.is_read)
+          (kept question.table stage.words stage.pos units passed.deferred r passed.is_read)
+
+    disk_there : (r : Reading) → In (Ok r) (judge_all question stages) → (a : Argument) → In a r.arguments → a.kind ≡ DISK
+        → In a.value.now question.server.disks
+    disk_there r there =
+        let (stage, passed) = from_list r there in
+        disk_listed question.table units stage.words stage.pos r accepted.good_table
+          (kept question.table stage.words stage.pos units passed.deferred r passed.is_read)
 
     small : (r : Reading) → In (Ok r) (judge_all question stages) → effect r ≤ 3
     small r there =
         let (stage, passed) = from_list r there in
         effect_small question.table units stage.words stage.pos r accepted.effects
-          (kept question.table stage.words stage.pos units r passed.is_read)
+          (kept question.table stage.words stage.pos units passed.deferred r passed.is_read)
 
-    silent : (r : Reading) → In (Ok r) (judge_all question stages) → writes (effect r) ≡ false → checks_in r.arguments ≡ []
-    silent r there none = checks_none r.arguments λ a in_arguments flag.
-        let (_, some) = written_there r there a in_arguments flag in
-        some (read_class (effect r) (small r there) (each_in judged it.fine (Ok r) there) none)
+    silent : (r : Reading) → In (Ok r) (judge_all question stages) → writes (effect r) ≡ false
+        → checks_in (stage_disk_check r) r.arguments ≡ []
+    silent r there none =
+        let is_read : effect r ≡ 0 = read_class (effect r) (small r there) (each_in judged it.fine (Ok r) there) none in
+        let no_dc : stage_disk_check r ≡ false = grind only is_read in
+        ap (λ dc. checks_in dc r.arguments) no_dc ∙ checks_none r.arguments λ a in_arguments flag.
+          let (_, some) = written_there r there a in_arguments flag in some is_read
 
     by_writers : (list : List ℕ) → writers 0 (judge_all question stages) ≡ list
         → ((checks question ≡ []) × Each (λ r. writes (class_of r) ≡ false) (judge_all question stages))
-          ⊎ ((k : ℕ) × (reading : Reading) × OnlyWriter question stages k reading × (checks question ≡ checks_in reading.arguments))
+          ⊎ ((k : ℕ) × (reading : Reading) × OnlyWriter question stages k reading
+            × (checks question ≡ checks_in (stage_disk_check reading) reading.arguments))
     by_writers [] none =
         let quiet : (r : Judged) → In r judged → writes (class_of r) ≡ false = λ r there.
           let (n, at) = index_of judged r there in not_there r n at (writes (class_of r)) refl in
@@ -349,19 +422,21 @@ q4 question accepted possible stages staged = (by_writers (writers 0 judged) ref
         not_true true never = absurd (never refl)
         not_true false _ = refl
 
-    apps : Each (λ (check : Check). app check.path question.server.roots question.policy ≡ true) (checks question)
-    apps = subst (Each (λ (check : Check). app check.path question.server.roots question.policy ≡ true)) (sym is_checks) (over judged λ _ there. there)
+    apps : Each (CheckGood question.server question.policy) (checks question)
+    apps = subst (Each (CheckGood question.server question.policy)) (sym is_checks) (over judged λ _ there. there)
       where
         over : (list : List Judged) → ((r : Judged) → In r list → In r (judge_all question stages))
-            → Each (λ (check : Check). app check.path question.server.roots question.policy ≡ true) (checks_of list)
+            → Each (CheckGood question.server question.policy) (checks_of list)
         over [] _ = tt
         over (Err _ ∷ rest) inside = over rest λ r there. inside r (inr there)
         over (Ok r ∷ rest) inside =
             let here = inside (Ok r) (inl refl) in
             let (stage, passed) = from_list r here in
-            each_both (checks_in r.arguments) (checks_of rest)
-              (apps_in r.arguments question.server.roots question.policy λ a in_arguments flag.
-                write_passed a (recurses r) question.directory question.server question.policy
-                  (each_path r.arguments (recurses r) question.directory question.server question.policy passed.no_path a in_arguments
-                    (written_there r here a in_arguments flag).0) flag)
+            each_both (checks_in (stage_disk_check r) r.arguments) (checks_of rest)
+              (checks_good_in (stage_disk_check r) r.arguments question.server question.policy
+                (λ a in_arguments flag.
+                  write_passed a (recurses r) question.directory question.server question.policy
+                    (each_path r.arguments (recurses r) question.directory question.server question.policy passed.no_path a in_arguments
+                      (written_there r here a in_arguments flag).0) flag)
+                (disk_there r here))
               (over rest λ r there. inside r (inr there))

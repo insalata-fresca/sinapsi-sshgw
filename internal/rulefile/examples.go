@@ -15,6 +15,9 @@ func (p *parser) examples() {
 			q.Server.Roots = []string{"/srv/demo"}
 			q.Server.Units = []string{"demo.service"}
 		}
+		if p.v4 {
+			q.Server.Disks = []string{"/dev/disk/by-id/example-disk-a"}
+		}
 		reached := func(s c.StageResult) bool {
 			return slices.ContainsFunc(s.Chain, func(n *c.Node) bool { return n.Row == r.Row })
 		}

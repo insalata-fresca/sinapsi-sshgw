@@ -50,10 +50,14 @@ func main() {
 	}
 	f.Close()
 	mode := strings.TrimSpace(string(trailer[:]))
-	b := p.Core(read())
-	h, _ := p.DecodeResponse(p.Hello, b)
+	hello := read()
+	if q, status := p.DecodeRequest4(hello); status != p.OK || q.Op != p.Hello || q.Protocol != 4 {
+		os.Exit(2)
+	}
+	b := p.Core4(hello)
+	h, _ := p.DecodeResponse4(p.Hello, b)
 	h.Name = "fixture"
-	b, _ = p.EncodeResponse(p.Hello, h)
+	b, _ = p.EncodeResponse4(p.Hello, h)
 	if strings.HasPrefix(mode, "leave-") {
 		group, err := syscall.Getpgid(os.Getppid())
 		if err != nil || syscall.Setpgid(0, group) != nil {
@@ -62,7 +66,7 @@ func main() {
 	}
 	switch mode {
 	case "protocol":
-		b[2] = 2
+		b = p.Core(hello)
 	case "rules":
 		b[len(b)-12] ^= 1
 	case "leave-start":
@@ -99,9 +103,9 @@ func main() {
 		time.Sleep(time.Minute)
 	}
 	q := read()
-	op := q[0]
-	b = p.Core(q)
-	request, _ := p.DecodeRequest(q)
+	b = p.Core4(q)
+	request, _ := p.DecodeRequest4(q)
+	op := request.Op
 	if (op == p.TableOp || op == p.File && request.Path == "/") && mode != "bad-table" && mode != "no-read" {
 		os.Stdout.Write(frame(b))
 		return
@@ -142,7 +146,7 @@ func main() {
 	case "other-table", "bad-table":
 		b[1] ^= 1
 	case "other-question":
-		b = p.Core(mustEncode(p.Request{Op: p.File, TableID: request.TableID, Path: "/different"}))
+		b = p.Core4(mustEncode(p.Request{Op: p.File, TableID: request.TableID, Path: "/different"}))
 	case "different", "different-upload", "different-parent":
 		if mode == "different" || mode == "different-upload" && op == p.Upload || mode == "different-parent" && op == p.Parent {
 			r := p.Response{TableID: request.TableID, Answer: p.Answer{Decision: p.Deny, Class: p.Forbidden, Code: p.ServerWord, Stage: p.Absent, Word: p.Absent, Ticket: p.Absent}}
@@ -150,18 +154,18 @@ func main() {
 				r.Stage = 0
 				r.Word = 0
 			}
-			b, _ = p.EncodeResponse(op, r)
+			b, _ = p.EncodeResponse4(op, r)
 		}
 	case "no-checks":
-		r, _ := p.DecodeResponse(op, b)
+		r, _ := p.DecodeResponse4(op, b)
 		r.Checks = nil
-		b, _ = p.EncodeResponse(op, r)
+		b, _ = p.EncodeResponse4(op, r)
 	case "stderr":
 		os.Stderr.Write(bytes.Repeat([]byte("fixture-private"), 20000))
 		b = []byte{99}
 	case "cancel":
 		if request.Path == "/first" {
-			time.Sleep(time.Second)
+			time.Sleep(time.Minute)
 		}
 	}
 	os.Stdout.Write(frame(b))
@@ -177,7 +181,7 @@ func main() {
 }
 
 func mustEncode(q p.Request) []byte {
-	b, err := p.EncodeRequest(q)
+	b, err := p.EncodeRequest4(q)
 	if err != nil {
 		panic(err)
 	}

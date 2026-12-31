@@ -16,10 +16,27 @@ import (
 
 var ErrOutputLimitExceeded = errors.New("SSH command output limit exceeded")
 
-// ExecResult carries the captured command output. After ErrOutputLimitExceeded,
-// the command result is incomplete and ExitCode does not describe how the remote
-// command ended. Both streams are considered incomplete unless their own EOF
-// was reached before the abort, as indicated by their truncation flags.
+// ErrExecRefused means the server answered the exec request with a refusal.
+var ErrExecRefused = errors.New("SSH server refused exec")
+
+// Phase says how far a command got. The zero value is the cautious answer.
+type Phase uint8
+
+const (
+	// OutcomeUnknown means the exec request may have reached the server and
+	// no exit was received. The command must not be repeated blindly.
+	OutcomeUnknown Phase = iota
+	// NotStarted means the exec request was never sent or explicitly refused.
+	NotStarted
+	// Exited means the server reported an exit status or an exit signal.
+	Exited
+)
+
+// ExecResult carries what is known about a command, also next to an error.
+// After an error a Phase of Exited still describes how the command ended, but
+// its output may be incomplete. Both streams are then marked truncated. After
+// ErrOutputLimitExceeded a stream is only complete if its own EOF was reached
+// before the abort.
 //
 // A command retains at most two streams of CommandMaxOutputBytes each, 16 MiB
 // by default and 128 MiB at the hard limit. During growth, each new allocation
@@ -27,42 +44,78 @@ var ErrOutputLimitExceeded = errors.New("SSH command output limit exceeded")
 // capture buffers plus allocator rounding, copy buffers and SSH flow-control
 // windows.
 type ExecResult struct {
-	// ExitCode is -1 after an output-limit abort or a signal without an exit-status.
-	ExitCode        int
-	ExitSignal      string
+	Phase Phase
+	// ExitCode is -1 unless an exit status was received. A signal alone has none.
+	ExitCode   int
+	ExitSignal string
+	// A real exit-status of 0xffffffff also decodes to -1.
+	SignalOnly      bool
 	Stdout          string
 	Stderr          string
 	StdoutTruncated bool
 	StderrTruncated bool
 }
 
-func (c *Client) execute(ctx context.Context, entry registry.ServerEntry, command string, timeoutMs *int) (ExecResult, error) {
+func (c *Client) execute(ctx context.Context, entry registry.ServerEntry, command string, timeoutMs *int, d Dispatch) (ExecResult, error) {
 	timeout := c.opts.CommandTimeoutMs
 	if timeoutMs != nil {
 		timeout = min(max(*timeoutMs, 1), config.MaxCommandTimeoutMs)
 	}
-	return withSSH(ctx, c, entry, timeout, func(client *ssh.Client) (ExecResult, error) {
-		return runCommand(client, command, c.opts.CommandMaxOutputBytes)
+	s, stop := newStart(ctx, d)
+	defer stop()
+	if err := s.check(); err != nil {
+		return ExecResult{Phase: NotStarted, ExitCode: -1}, err
+	}
+	// Opening the channel is still setup. The command's timeout starts at dispatch.
+	result, err := withSSH(s.ctx, c, entry, c.opts.ConnectTimeoutMs, func(conn *connection) (ExecResult, error) {
+		result, err := runCommand(conn, command, c.opts.CommandMaxOutputBytes, timeout, s)
+		if d.After != nil && s.dispatched() && result.Phase != NotStarted {
+			// Preserve the mutation's deadline before applying the read budget.
+			err = deadlineError(s.ctx, conn.deadline, err)
+			d.After(diskReader(s.ctx, conn, c.opts.CommandMaxOutputBytes))
+		}
+		return result, err
 	})
+	if !s.dispatched() {
+		return ExecResult{Phase: NotStarted, ExitCode: -1}, s.explain(err)
+	}
+	return result, err
 }
 
-func runCommand(client *ssh.Client, command string, limit int) (ExecResult, error) {
+func runCommand(conn *connection, command string, limit, timeoutMs int, s *start) (ExecResult, error) {
 	// Read the exit requests directly. ssh.Session.Wait synthesizes a numeric
 	// exit status for a signal-only exit, losing whether the peer sent a code.
-	channel, requests, err := client.OpenChannel("session", nil)
+	channel, requests, err := conn.OpenChannel("session", nil)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	defer channel.Close()
-	ok, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{command}))
-	if err != nil {
+	if err := s.before(conn, diskReader(s.ctx, conn, limit)); err != nil {
 		return ExecResult{}, err
 	}
-	if !ok {
-		return ExecResult{}, errors.New("SSH server refused exec")
-	}
-	if err := channel.CloseWrite(); err != nil && !errors.Is(err, io.EOF) {
+	if err := conn.setDeadline(deadlineFor(s.ctx, timeoutMs)); err != nil {
 		return ExecResult{}, err
+	}
+	if err := s.dispatch(); err != nil {
+		return ExecResult{}, err
+	}
+	return sendCommand(conn, channel, requests, command, limit)
+}
+
+func sendCommand(conn *connection, channel ssh.Channel, requests <-chan *ssh.Request, command string, limit int) (ExecResult, error) {
+	// Point of no return. Only an explicit refusal proves the command did not
+	// run: after any error the server may still have received the request.
+	ok, sendErr := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{command}))
+	if sendErr == nil && !ok {
+		return ExecResult{Phase: NotStarted, ExitCode: -1}, ErrExecRefused
+	}
+	if sendErr != nil {
+		// Still collect what arrived before the reply was lost.
+		sendErr = fmt.Errorf("SSH exec reply lost: %w", sendErr)
+		_ = conn.Close()
+	} else if err := channel.CloseWrite(); err != nil && !errors.Is(err, io.EOF) {
+		// The exit may already be here. The deadline bounds the wait for it.
+		sendErr = err
 	}
 
 	// Closing this call's connection wakes both readers without waiting for
@@ -70,7 +123,7 @@ func runCommand(client *ssh.Client, command string, limit int) (ExecResult, erro
 	var overflow atomic.Bool
 	abort := sync.OnceFunc(func() {
 		overflow.Store(true)
-		_ = client.Close()
+		_ = conn.Close()
 	})
 	stdout := cappedOutput{limit: limit, abort: abort}
 	stderr := cappedOutput{limit: limit, abort: abort}
@@ -84,43 +137,45 @@ func runCommand(client *ssh.Client, command string, limit int) (ExecResult, erro
 		defer readers.Done()
 		stderr.capture(channel.Stderr(), &overflow)
 	}()
-	exit, err := readExit(requests)
+	result, err := readExit(requests)
 	var missing *ssh.ExitMissingError
 	if err != nil && !errors.As(err, &missing) {
-		_ = client.Close()
+		_ = conn.Close()
 	}
 	readers.Wait()
 
+	result.Stdout, result.Stderr = stdout.text(), stderr.text()
 	if overflow.Load() {
-		return ExecResult{
-			ExitCode: -1, Stdout: stdout.text(), Stderr: stderr.text(),
-			StdoutTruncated: !stdout.eof, StderrTruncated: !stderr.eof,
-		}, ErrOutputLimitExceeded
+		result.StdoutTruncated, result.StderrTruncated = !stdout.eof, !stderr.eof
+		return result, ErrOutputLimitExceeded
 	}
-	if err := errors.Join(err, stdout.err, stderr.err); err != nil {
-		return ExecResult{}, err
+	err = errors.Join(sendErr, err, stdout.err, stderr.err)
+	if err == nil {
+		// Both a channel close and a transport loss end the request and data
+		// streams. Any global reply proves the peer is still on the connection.
+		if _, _, lost := conn.SendRequest("keepalive@openssh.com", true, nil); lost != nil {
+			err = fmt.Errorf("SSH connection lost after command exit: %w", lost)
+		}
 	}
-	// Both a channel close and a transport loss end the request and data
-	// streams. Any global reply proves the peer is still on the connection.
-	if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
-		return ExecResult{}, fmt.Errorf("SSH connection lost after command exit: %w", err)
+	if err != nil {
+		result.StdoutTruncated, result.StderrTruncated = true, true
 	}
-	exit.Stdout, exit.Stderr = stdout.text(), stderr.text()
-	return exit, nil
+	return result, err
 }
 
+// readExit returns the exit received so far, also next to an error.
 func readExit(requests <-chan *ssh.Request) (ExecResult, error) {
 	result := ExecResult{ExitCode: -1}
-	haveStatus := false
+	var statusReceived bool
 	for request := range requests {
 		switch request.Type {
 		case "exit-status":
 			var payload struct{ Status uint32 }
 			if err := ssh.Unmarshal(request.Payload, &payload); err != nil {
-				return ExecResult{}, fmt.Errorf("decode SSH exit status: %w", err)
+				return result, fmt.Errorf("decode SSH exit status: %w", err)
 			}
-			result.ExitCode = int(int32(payload.Status))
-			haveStatus = true
+			result.ExitCode, result.Phase = int(int32(payload.Status)), Exited
+			statusReceived, result.SignalOnly = true, false
 		case "exit-signal":
 			var payload struct {
 				Signal       string
@@ -129,16 +184,19 @@ func readExit(requests <-chan *ssh.Request) (ExecResult, error) {
 				Language     string
 			}
 			if err := ssh.Unmarshal(request.Payload, &payload); err != nil {
-				return ExecResult{}, fmt.Errorf("decode SSH exit signal: %w", err)
+				return result, fmt.Errorf("decode SSH exit signal: %w", err)
 			}
-			result.ExitSignal = payload.Signal
+			if payload.Signal != "" {
+				result.ExitSignal, result.Phase = payload.Signal, Exited
+				result.SignalOnly = !statusReceived
+			}
 		}
 		if request.WantReply {
 			_ = request.Reply(false, nil)
 		}
 	}
-	if !haveStatus && result.ExitSignal == "" {
-		return ExecResult{}, &ssh.ExitMissingError{}
+	if result.Phase != Exited {
+		return result, &ssh.ExitMissingError{}
 	}
 	return result, nil
 }

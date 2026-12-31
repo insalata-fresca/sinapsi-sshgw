@@ -26,7 +26,7 @@ from Rattle.core_judge.specs.Directory use directory_problem
 from Rattle.core_judge.specs.Names use DENY
 from Rattle.core_judge.specs.Others use file_answer, holds_control, parent_answer, upload_answer
 from Rattle.core_judge.specs.Stages use units_of
-from Rattle.core_judge.specs.Writes use checks_in
+from Rattle.core_judge.specs.Writes use checks_in, stage_disk_check
 from Rattle.core_judge.types use Answer, Check
 from Rattle.core_promises.specs.Asked use Accepted, HasStages, Possible, checks, reply
 from Rattle.core_promises.specs.Size use ChecksFit, EveryAnswerFits
@@ -43,7 +43,7 @@ use Rattle.core_request.specs.Wire as request
 from Rattle.core_request.types use File, Hello, Parent, Question, Rows, Upload
 from Rattle.core_types.specs.Bytes use has
 from Rattle.core_types.specs.Lists use Each, In
-from Rattle.core_types.specs.Names use FOLDER, WRITE
+from Rattle.core_types.specs.Names use DISK, FOLDER, WRITE
 from Rattle.core_types.types use Argument, Reading, Stop
 from Rattle.gate_lex.specs use Segments, lex
 from Rattle.gate_path.specs.Eval use canonical, eval, has_wildcard, is_parent, is_skipped, join, resolve, split
@@ -67,12 +67,12 @@ weight_is_length : (xs : List ℕ) → bytes_weight one_each xs ≡ length xs
 weight_is_length [] = refl
 weight_is_length (_ ∷ xs) = omega only (weight_is_length xs)
 
--- Each word with three bytes more: the length of its string and the flag
+-- Each word with four bytes more: the tag, the length of its string and the flag
 abbrev room : List (List ℕ) → ℕ
 room [] = 0
-room (w ∷ rest) = length w + 3 + room rest
+room (w ∷ rest) = length w + 4 + room rest
 
-room_is : (words : List (List ℕ)) → room words ≡ words_weight one_each words + 3 * length words
+room_is : (words : List (List ℕ)) → room words ≡ words_weight one_each words + 4 * length words
 room_is [] = refl
 room_is (w ∷ rest) = omega only (room_is rest, weight_is_length w)
 
@@ -89,7 +89,7 @@ drop_more (suc n) (suc m) (w ∷ rest) less = drop_more n m rest (omega only les
 
 abbrev room_of : List Argument → ℕ
 room_of [] = 0
-room_of (a ∷ rest) = length a.value.now + 3 + room_of rest
+room_of (a ∷ rest) = length a.value.now + 4 + room_of rest
 
 -- The arguments stand in different words, one after the other.
 args_fit : (arguments : List Argument) (stage : List (List ℕ)) (n : ℕ)
@@ -98,26 +98,36 @@ args_fit : (arguments : List Argument) (stage : List (List ℕ)) (n : ℕ)
 args_fit [] _ _ _ _ _ = omega
 args_fit (a ∷ rest) stage n (least, _) (above, ascending) ((w, (at, value)), ends) =
     let later = args_fit rest stage (a.word + 1) (each_so rest (λ b more. omega only more) above) ascending ends in
-    let here : room (drop a.word stage) ≡ length w + 3 + room (drop (a.word + 1) stage) = ap room (drop_next stage a.word at) in
+    let here : room (drop a.word stage) ≡ length w + 4 + room (drop (a.word + 1) stage) = ap room (drop_next stage a.word at) in
     let short : length a.value.now ≤ length w = omega only (ap length value, length-drop a.start w) in
     omega only (later, here, short, drop_more n a.word stage least)
 
-checks_room : (arguments : List Argument) → length (each_check (checks_in arguments)) ≤ room_of arguments
-checks_room [] = omega
-checks_room (a ∷ rest) = go (has a.flags WRITE) refl (checks_room rest)
+checks_room : (disk_check : Bool) (arguments : List Argument) → length (each_check (checks_in disk_check arguments)) ≤ room_of arguments
+checks_room _ [] = omega
+checks_room disk_check (a ∷ rest) =
+    go (a.operand && (eqb a.kind DISK && disk_check)) refl (has a.flags WRITE) refl (checks_room disk_check rest)
   where
-    go : (test : Bool) → has a.flags WRITE ≡ test → length (each_check (checks_in rest)) ≤ room_of rest
-        → length (each_check (checks_in (a ∷ rest))) ≤ length a.value.now + 3 + room_of rest
-    go false flag later =
-        let same : checks_in (a ∷ rest) ≡ checks_in rest = grind_qf only flag in omega only (ap (λ c. length (each_check c)) same, later)
-    go true flag later =
-        let one : Check = record { path = a.value.now; folder = has a.flags FOLDER } in
-        let same : checks_in (a ∷ rest) ≡ one ∷ checks_in rest = grind_qf only flag in
-        omega only (ap (λ c. length (each_check c)) same, later, length-append (string a.value.now ++ [ flag_of one ]) (each_check (checks_in rest)),
+    go : (is_dc : Bool) → (a.operand && (eqb a.kind DISK && disk_check)) ≡ is_dc
+        → (is_w : Bool) → has a.flags WRITE ≡ is_w
+        → length (each_check (checks_in disk_check rest)) ≤ room_of rest
+        → length (each_check (checks_in disk_check (a ∷ rest))) ≤ length a.value.now + 4 + room_of rest
+    go true dc _ _ later =
+        let one : Check = record { disk = true; path = a.value.now; folder = false } in
+        let same : checks_in disk_check (a ∷ rest) ≡ one ∷ checks_in disk_check rest = grind_qf only dc in
+        omega only (ap (λ c. length (each_check c)) same, later,
+          length-append (1 ∷ string a.value.now) (each_check (checks_in disk_check rest)))
+    go false dc true flag later =
+        let one : Check = record { disk = false; path = a.value.now; folder = has a.flags FOLDER } in
+        let same : checks_in disk_check (a ∷ rest) ≡ one ∷ checks_in disk_check rest = grind_qf only (dc, flag) in
+        omega only (ap (λ c. length (each_check c)) same, later,
+          length-append (0 ∷ string a.value.now ++ [ flag_of one ]) (each_check (checks_in disk_check rest)),
           length-append (string a.value.now) [ flag_of one ])
       where
         flag_of : Check → ℕ
         flag_of check = cond check.folder 1 0
+    go false dc false flag later =
+        let same : checks_in disk_check (a ∷ rest) ≡ checks_in disk_check rest = grind_qf only (dc, flag) in
+        omega only (ap (λ c. length (each_check c)) same, later)
 
 -- ---- The words of a stage are bytes of the command.
 
@@ -198,21 +208,34 @@ limits_of question within = let short : leb (length question.command) 8192 ≡ t
 
 -- The bytes of `checks`, and how many there are
 abbrev Small : List Check → Type 0
-Small list = (length (each_check list) ≤ 8960) × (length list ≤ 8960) × Each (λ (check : Check). length check.path < 65536) list
+Small list = (length (each_check list) ≤ 9216) × (length list ≤ 9216) × Each (λ (check : Check). length check.path < 65536) list
 
-small_of : (list : List Check) → length (each_check list) ≤ 8960 → Small list
+check_bytes_len : (check : Check) → (1 ≤ length (check_bytes check)) × (length check.path < length (check_bytes check))
+check_bytes_len check = go check.disk refl
+  where
+    go : (d : Bool) → check.disk ≡ d → (1 ≤ length (check_bytes check)) × (length check.path < length (check_bytes check))
+    go true is =
+        let eq : check_bytes check ≡ 1 ∷ string check.path = grind_qf only is in
+        (omega only (ap length eq), omega only (ap length eq))
+    go false is =
+        let eq : check_bytes check ≡ 0 ∷ string check.path ++ [ flag check.folder ] = grind_qf only is in
+        let app_l = length-append (string check.path) [ flag check.folder ] in
+        (omega only (ap length eq, app_l), omega only (ap length eq, app_l))
+
+small_of : (list : List Check) → length (each_check list) ≤ 9216 → Small list
 small_of list all = (all, omega only (all, count list), paths list (omega only all))
   where
     count : (list : List Check) → length list ≤ length (each_check list)
     count [] = omega
     count (check ∷ rest) =
-        omega only (count rest, length-append (check_bytes check) (each_check rest), length-append (string check.path) [ flag check.folder ])
+        let (ge1, _) = check_bytes_len check in
+        omega only (count rest, length-append (check_bytes check) (each_check rest), ge1)
     paths : (list : List Check) → length (each_check list) < 65536 → Each (λ (check : Check). length check.path < 65536) list
     paths [] _ = tt
     paths (check ∷ rest) all =
         let size = length-append (check_bytes check) (each_check rest) in
-        let size' = length-append (string check.path) [ flag check.folder ] in
-        (omega only (all, size, size'), paths rest (omega only (all, size)))
+        let (_, lt) = check_bytes_len check in
+        (omega only (all, size, lt), paths rest (omega only (all, size)))
 
 pub checks_small : (question : Question) → Accepted question → Small (checks question)
 checks_small question accepted = go (eqb (reply question).decision DENY) refl
@@ -232,15 +255,15 @@ checks_small question accepted = go (eqb (reply question).decision DENY) refl
             let (stage, in_stages, is_stage) =
               stage_of question.table question.policy question.server question.directory (length stages) stages (Ok reading) in_judged in
             let passed = passes question.table question.policy question.server question.directory (length stages) stage reading (sym is_stage) in
-            let it = kept question.table stage.words stage.pos (units_of question.server question.policy) reading passed.is_read in
+            let it = kept question.table stage.words stage.pos (units_of question.server question.policy) passed.deferred reading passed.is_read in
             let whole = text_of question.command question.directory stages staged in
             let (part, in_parts, bytes) = stage_fits (cut question.command).0 stages whole.read stage in_stages in
             let short = part_fits (cut question.command).0 [] question.command (parts_stand question.command) part in_parts in
             let few : word_count stages ≤ 256 = let test : ltb 256 (word_count stages) ≡ false = grind_qf only whole.size in grind only test in
             let args = args_fit reading.arguments stage.words 0 (each_from reading.arguments λ _ _. omega) it.ascending it.ends in
-            subst Small (sym is_checks) (small_of (checks_in reading.arguments)
-              (omega only (checks_room reading.arguments, args, room_is stage.words, bytes, short, words_of_stage stages stage in_stages, few,
-                limits_of question accepted.within)))
+            subst Small (sym is_checks) (small_of (checks_in (stage_disk_check reading) reading.arguments)
+              (omega only (checks_room (stage_disk_check reading) reading.arguments, args, room_is stage.words, bytes, short,
+                words_of_stage stages stage in_stages, few, limits_of question accepted.within)))
         ]
 
 pub checks_fit : ChecksFit
@@ -453,7 +476,7 @@ good_hello : (payload : Rest) → Good (answer_hello payload)
 unfolding answer_hello replicate
 good_hello payload = 
     respond_good request.hello no_limit has_none has_none has_none
-      (λ _. u16 3 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144 ++ u16 5 ++ [ 0x20, 0x21, 0x22, 0x23, 0x24 ])
+      (λ _. u16 4 ++ string name ++ string version ++ replicate 32 0 ++ u32 262144 ++ u16 5 ++ [ 0x30, 0x31, 0x32, 0x33, 0x34 ])
       payload λ _ _ _ _ _ _. omega
 
 good_table : (payload : Rest) → Good (answer_table payload)
@@ -504,14 +527,14 @@ good_decide payload =
 pub every_answer_fits : EveryAnswerFits
 every_answer_fits [] = (omega, omega)
 every_answer_fits (op ∷ payload) =
-    go (eqb op 0x10) refl (eqb op 0x20) refl (eqb op 0x21) refl (eqb op 0x22) refl (eqb op 0x23) refl (eqb op 0x24) refl
+    go (eqb op 0x10) refl (eqb op 0x30) refl (eqb op 0x31) refl (eqb op 0x32) refl (eqb op 0x33) refl (eqb op 0x34) refl
   where
     rest : Rest
     rest = record { now = payload }
     out : List ℕ
     out = operation op rest
-    go : (a : Bool) → eqb op 0x10 ≡ a → (b : Bool) → eqb op 0x20 ≡ b → (c : Bool) → eqb op 0x21 ≡ c → (d : Bool) → eqb op 0x22 ≡ d
-        → (e : Bool) → eqb op 0x23 ≡ e → (f : Bool) → eqb op 0x24 ≡ f → Good out
+    go : (a : Bool) → eqb op 0x10 ≡ a → (b : Bool) → eqb op 0x30 ≡ b → (c : Bool) → eqb op 0x31 ≡ c → (d : Bool) → eqb op 0x32 ≡ d
+        → (e : Bool) → eqb op 0x33 ≡ e → (f : Bool) → eqb op 0x34 ≡ f → Good out
     go true a _ _ _ _ _ _ _ _ _ _ = let same : answer_hello rest ≡ out = grind_qf only a in subst Good same (good_hello rest)
     go false a true b _ _ _ _ _ _ _ _ = let same : answer_table rest ≡ out = grind_qf only (a, b) in subst Good same (good_table rest)
     go false a false b true c _ _ _ _ _ _ = let same : answer_decide rest ≡ out = grind_qf only (a, b, c) in subst Good same (good_decide rest)

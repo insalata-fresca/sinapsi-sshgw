@@ -59,10 +59,10 @@ func TestCoreRefusalEvent(t *testing.T) {
 				f := &fakeTransport{}
 				fail := true
 				d := core.NewDecider(testEngine(func(ctx context.Context, b []byte) ([]byte, error) {
-					if fail && b[0] == tc.op {
+					if fail && p.Operation4(b[0]) == tc.op {
 						return (failedCore{tc.crash}).Exchange(ctx, b)
 					}
-					return p.Core(b), nil
+					return p.Core4(b), nil
 				}))
 				tools, err := NewToolsWithDecider(reg, f, config.Defaults(), server.shadow, func(e DecisionEvent) { events = append(events, e) }, d)
 				if err != nil {
@@ -164,10 +164,10 @@ func TestParentCoreRefusalEvent(t *testing.T) {
 	f := &fakeTransport{}
 	tools := writeTools(t, f, nil)
 	tools.decider = core.NewDecider(testEngine(func(ctx context.Context, b []byte) ([]byte, error) {
-		if b[0] == p.Parent {
+		if p.Operation4(b[0]) == p.Parent {
 			return nil, nil
 		}
-		return p.Core(b), nil
+		return p.Core4(b), nil
 	}))
 	var events []DecisionEvent
 	tools.emit = func(e DecisionEvent) { events = append(events, e) }

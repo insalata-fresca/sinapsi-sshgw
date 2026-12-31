@@ -97,7 +97,7 @@ func TestCoreOperatorNotes(t *testing.T) {
 	for name, phrases := range map[string][]string{
 		"config.env.example": {"SSHGW_CORE=external", "exam cannot find every mistake"},
 		"docs/upgrading.md":  {"SSHGW_CORE=external", "exam cannot find every mistake"},
-		"README.md":          {"child in its own process group or session can survive", "decision core busy", "question_sha256", "SSHGW_CORE=external", "exam cannot find every mistake"},
+		"docs/reference.md":  {"child in its own process group or session can survive", "decision core busy", "question_sha256", "SSHGW_CORE=external", "exam cannot find every mistake"},
 	} {
 		data, err := os.ReadFile("../../" + name)
 		if err != nil {

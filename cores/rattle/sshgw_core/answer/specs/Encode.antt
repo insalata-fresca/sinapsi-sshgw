@@ -22,7 +22,8 @@ answer_bytes answer =
     ++ u16 answer.stage ++ u16 answer.word ++ u16 answer.ticket
 
 abbrev pub check_bytes : Check → List ℕ
-check_bytes check = string check.path ++ [ flag check.folder ]
+check_bytes check =
+    cond check.disk (1 ∷ string check.path) (0 ∷ string check.path ++ [ flag check.folder ])
 
 abbrev pub each_check : List Check → List ℕ
 each_check [] = []

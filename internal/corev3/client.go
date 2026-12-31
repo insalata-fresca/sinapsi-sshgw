@@ -132,9 +132,14 @@ func (d *codec) server(s *Server) {
 		d.strings(&r.Args, 32, 256)
 	})
 	d.strings(&s.Uploads, 256, 256)
+	if d.v4 {
+		d.strings(&s.Disks, 256, 256)
+	} else {
+		d.only4(len(s.Disks) > 0)
+	}
 }
 func (d *codec) request(q *Request) byte {
-	d.u8(&q.Op, 255)
+	d.op(&q.Op)
 	if d.malformed {
 		return Malformed
 	}
@@ -203,18 +208,19 @@ func (d *codec) request(q *Request) byte {
 	}
 	return OK
 }
-func EncodeRequest(q Request) ([]byte, error) {
-	var d codec
+func EncodeRequest(q Request) ([]byte, error) { return encodeRequest(codec{}, q) }
+func encodeRequest(d codec, q Request) ([]byte, error) {
 	if status := d.request(&q); status != OK {
 		return nil, fmt.Errorf("request status %d", status)
 	}
 	return d.buf, nil
 }
-func DecodeRequest(body []byte) (Request, byte) {
+func DecodeRequest(body []byte) (Request, byte) { return decodeRequest(codec{}, body) }
+func decodeRequest(d codec, body []byte) (Request, byte) {
 	if len(body) > MaxFrame {
 		return Request{}, LimitExceeded
 	}
-	d := codec{read: true, buf: body}
+	d.read, d.buf = true, body
 	var q Request
 	status := d.request(&q)
 	return q, status
@@ -245,7 +251,8 @@ func (d *codec) response(op byte, r *Response) error {
 				r.MaxFrame = binary.BigEndian.Uint32(size[:])
 			}
 			sequence(d, &r.Ops, 5, func(b *byte) { d.u8(b, 255) })
-			if r.Protocol != 3 || !label(r.Name) || !label(r.Version) || r.TableID != [32]byte{} || r.MaxFrame != MaxFrame || !slices.Equal(r.Ops, []byte{TableOp, Decide, File, Upload, Parent}) {
+			protocol, ops := d.version()
+			if r.Protocol != protocol || !label(r.Name) || !label(r.Version) || r.TableID != [32]byte{} || r.MaxFrame != MaxFrame || !slices.Equal(r.Ops, ops) {
 				d.malformed = true
 			}
 		} else {
@@ -263,12 +270,12 @@ func (d *codec) response(op byte, r *Response) error {
 				d.u16(&r.Stage)
 				d.u16(&r.Word)
 				d.u16(&r.Ticket)
-				if CodeName(r.Code) == "" || r.Stage != Absent && r.Stage >= 16 || r.Word != Absent && r.Word >= 256 || r.Ticket != Absent && r.Ticket >= 64 {
+				if CodeName(r.Code) == "" || !d.v4 && (r.Code == ValuesDiffer || r.Code == ExcludedOption) || r.Stage != Absent && r.Stage >= 16 || r.Word != Absent && r.Word >= 256 || r.Ticket != Absent && r.Ticket >= 64 {
 					d.malformed = true
 				}
 				switch op {
 				case Decide:
-					sequence(d, &r.Checks, 256, func(k *Check) { d.str(&k.Path, 4096); d.flag(&k.Folder) })
+					sequence(d, &r.Checks, 256, d.check)
 				case File:
 					d.str(&r.Canonical, 4096)
 				case Upload, Parent:
@@ -286,36 +293,43 @@ func (d *codec) response(op byte, r *Response) error {
 	}
 	return nil
 }
-func EncodeResponse(op byte, r Response) ([]byte, error) {
-	var d codec
+func EncodeResponse(op byte, r Response) ([]byte, error) { return encodeResponse(codec{}, op, r) }
+func encodeResponse(d codec, op byte, r Response) ([]byte, error) {
 	if err := d.response(op, &r); err != nil {
 		return nil, err
 	}
 	return d.buf, nil
 }
 func DecodeResponse(op byte, body []byte) (Response, error) {
-	d := codec{read: true, buf: body}
+	return decodeResponse(codec{}, op, body)
+}
+func decodeResponse(d codec, op byte, body []byte) (Response, error) {
+	d.read, d.buf = true, body
 	var r Response
 	if err := d.response(op, &r); err != nil {
 		return Response{}, err
 	}
 	return r, nil
 }
-func Core(body []byte) []byte {
-	q, status := DecodeRequest(body)
+
+// Core answers a question of protocol 3.
+func Core(body []byte) []byte { return respond(codec{}, body) }
+func respond(d codec, body []byte) []byte {
+	q, status := decodeRequest(d, body)
 	if status != OK {
 		return []byte{status}
 	}
 	r := Response{TableID: q.TableID}
 	switch q.Op {
 	case Hello:
-		r = Response{Protocol: 3, Name: "go", Version: "3.0", MaxFrame: MaxFrame, Ops: []byte{TableOp, Decide, File, Upload, Parent}}
+		protocol, ops := d.version()
+		r = Response{Protocol: protocol, Name: "go", Version: fmt.Sprintf("%d.0", protocol), MaxFrame: MaxFrame, Ops: ops}
 	case TableOp:
 		r.Nodes = uint16(len(q.Table.Nodes))
 	default:
 		r.Answer, _ = Explain(q)
 	}
-	b, err := EncodeResponse(q.Op, r)
+	b, err := encodeResponse(d, q.Op, r)
 	if err != nil {
 		return []byte{Malformed}
 	}

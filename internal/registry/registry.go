@@ -34,6 +34,7 @@ type ServerEntry struct {
 	SiteDeniedWords        []string
 	excludedAddresses      map[netip.Addr]bool
 	writePolicySet         bool
+	Disks                  []string
 	UploadPaths            []string
 	UploadEventTarget      string
 	Name                   string
@@ -220,7 +221,7 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 			var err error
 			entry.WriteRuns, err = parseRuns(value)
 			return err
-		case "writeAllow", "writeDenyTokens", "writeUnits", "writeRoots":
+		case "disks", "writeAllow", "writeDenyTokens", "writeUnits", "writeRoots":
 			values, err := parseStringList(value)
 			if err != nil {
 				return err
@@ -234,6 +235,8 @@ func parseEntry(raw json.RawMessage) (ServerEntry, error) {
 				}
 			}
 			switch name {
+			case "disks":
+				entry.Disks = values
 			case "writeAllow":
 				entry.WriteAllow = values
 			case "writeDenyTokens":

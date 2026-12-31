@@ -10,7 +10,6 @@ import (
 
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/config"
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
-	"golang.org/x/crypto/ssh"
 )
 
 func fixtureEntry(t *testing.T, addresses []string) registry.ServerEntry {
@@ -46,7 +45,7 @@ func TestDialExclusions(t *testing.T) {
 		entry.Host = "127.0.0.1"
 		entry.Port = listener.Addr().(*net.TCPAddr).Port
 		entry.PrivateKey = keyPath
-		_, err := withSSH(t.Context(), c, entry, 500, func(*ssh.Client) (bool, error) { return true, nil })
+		_, err := withSSH(t.Context(), c, entry, 500, func(*connection) (bool, error) { return true, nil })
 		if err == nil || !strings.Contains(err.Error(), "blocked SSH address") {
 			t.Errorf("unexpected dial result: %v", err)
 		}

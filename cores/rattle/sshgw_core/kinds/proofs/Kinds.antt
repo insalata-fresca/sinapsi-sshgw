@@ -4,7 +4,34 @@ mod Kinds ⦃this_target : ThisTarget⦄ where
 
 use Rattle.core_kinds.crate.needs as needs
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core_kinds.specs.Kinds use fits, is_host, is_number, is_unit, is_url
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core_kinds.specs.Kinds use canonical, fits, fits_kind, is_host, is_number, is_range, is_unit, is_url, suffix_of
+
+pub pow10_bound : (k : ℕ) → k ≤ 14 → 10 ^ k ≤ 100000000000000
+pow10_bound zero _ = omega
+pow10_bound (suc zero) _ = omega
+pow10_bound (suc (suc zero)) _ = omega
+pow10_bound (suc (suc (suc zero))) _ = omega
+pow10_bound (suc (suc (suc (suc zero)))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc zero))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc zero)))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = omega
+pow10_bound (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))))))))) h = absurd omega
+
+pub pow10_pos : (k : ℕ) → 0 < 10 ^ k
+pow10_pos zero = omega
+pow10_pos (suc k) = let h = pow10_pos k in omega
+
+pub pow10_step : (n d k : ℕ) → n < 10 ^ k → d ≤ 9 → n * 10 + d < 10 ^ (suc k)
+pow10_step n d k small dig = omega
 
 pub kinds-is_number {𝓁} : needs.kinds-is_number-needs {𝓁}
 unfolding is_number
@@ -21,6 +48,22 @@ kinds-is_url = grind auto
 pub kinds-is_unit {𝓁} : needs.kinds-is_unit-needs {𝓁}
 unfolding is_unit
 kinds-is_unit = grind auto
+
+pub kinds-canonical {𝓁} : needs.kinds-canonical-needs {𝓁}
+unfolding canonical
+kinds-canonical = grind auto
+
+pub kinds-is_range {𝓁} : needs.kinds-is_range-needs {𝓁}
+unfolding is_range
+kinds-is_range = grind auto
+
+pub kinds-suffix_of {𝓁} : needs.kinds-suffix_of-needs {𝓁}
+unfolding suffix_of
+kinds-suffix_of = grind auto
+
+pub kinds-fits_kind {𝓁} : needs.kinds-fits_kind-needs {𝓁}
+unfolding fits_kind
+kinds-fits_kind = grind auto
 
 pub kinds-fits {𝓁} : needs.kinds-fits-needs {𝓁}
 unfolding fits

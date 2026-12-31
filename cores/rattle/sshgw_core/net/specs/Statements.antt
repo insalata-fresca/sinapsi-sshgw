@@ -6,19 +6,28 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from Rattle.gate_path.types use Policy
-from Rattle.gate_path.specs use In, Stricter
+from Rattle.gate_path.specs use In, Stricter, Within
 from Rattle.gate_net.specs.Net use is_place, is_refused, net
 
 abbrev pub IsCandidate : (c w : List ℕ) → Type 0
 IsCandidate c w = (at : ℕ) × (at < length w) × (is_place w at ≡ true) × (c ≡ drop at w)
 
--- Statement 4 (Q1 for one stage): if the net lets a stage pass, no candidate of a word other than word 0 is refused.
+-- Statement 4 (Q1 for one stage): if the net lets a stage pass with `deferred`, then for every word `i` (> 0)
+-- and every candidate `c` of that word, either `c` is not refused, or `c` is the whole word, equals a listed disk,
+-- and `i` is in `deferred`.
 abbrev pub NothingRefusedPasses : Type 0
-NothingRefusedPasses = (verb : List ℕ) (words : List (List ℕ)) (directory : List ℕ) (policy : Policy) →
-  net (verb ∷ words) directory policy ≡ None →
-  (w c : List ℕ) → In w words → IsCandidate c w → is_refused c directory policy ≡ false
+NothingRefusedPasses = (verb : List ℕ) (words : List (List ℕ)) (directory : List ℕ) (policy : Policy)
+  (disks : List (List ℕ)) (deferred : List ℕ) →
+  net (verb ∷ words) directory policy disks ≡ Ok deferred →
+  (i : ℕ) (w c : List ℕ) → 0 < i → get_elem? (verb ∷ words) i ≡ Some w → IsCandidate c w →
+  (is_refused c directory policy ≡ false) ⊎ ((c ≡ w) × In w disks × In i deferred)
 
--- Statement 5 for the net: what a stricter policy lets pass, the old one lets pass too.
+-- Statement 5 for the net: with a narrower policy and fewer disks, if the new net passes with `deferred_new`,
+-- the old net also passes with some `deferred_old` that is a subset of `deferred_new`.
 abbrev pub NetNarrows : Type 0
-NetNarrows = (old new : Policy) → Stricter old new → (stage : List (List ℕ)) (directory : List ℕ) →
-  net stage directory new ≡ None → net stage directory old ≡ None
+NetNarrows = (old new : Policy) → Stricter old new →
+  (old_disks new_disks : List (List ℕ)) → Within new_disks old_disks →
+  (stage : List (List ℕ)) (directory : List ℕ) (deferred_new : List ℕ) →
+  net stage directory new new_disks ≡ Ok deferred_new →
+  (deferred_old : List ℕ) × (net stage directory old old_disks ≡ Ok deferred_old)
+    × ((i : ℕ) → In i deferred_old → In i deferred_new)

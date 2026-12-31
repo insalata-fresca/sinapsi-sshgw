@@ -166,7 +166,7 @@ func TestWriteVerdict(t *testing.T) {
 		if (tc.code == SeveralWrites || tc.code == SendsBeforeWrite) && (a.Class != Forbidden || a.Decision != Deny || a.Word != Absent || a.Detail != 0 || len(a.Checks) != 0) {
 			t.Fatal(a)
 		}
-		if tc.code == RunsUnasked && (a.Class != Reversible || !reflect.DeepEqual(a.Checks, []Check{{"/srv/demo/x", true}})) {
+		if tc.code == RunsUnasked && (a.Class != Reversible || !reflect.DeepEqual(a.Checks, []Check{{Path: "/srv/demo/x", Folder: true}})) {
 			t.Fatal(a)
 		}
 	}

@@ -41,7 +41,7 @@ func TestTargets(t *testing.T) {
 	q.Policy.WriteWalk = []string{"/srv/demo/**"}
 	q.Command = "copy -ro/srv/demo/d /read/f /srv/demo/f"
 	r := round(t, q)
-	if r.Class != 2 || !reflect.DeepEqual(r.Checks, []Check{{"/srv/demo/d", true}, {"/srv/demo/f", false}}) {
+	if r.Class != 2 || !reflect.DeepEqual(r.Checks, []Check{{Path: "/srv/demo/d", Folder: true}, {Path: "/srv/demo/f"}}) {
 		t.Fatal(r)
 	}
 	q.Policy.Walk = []string{"**"}

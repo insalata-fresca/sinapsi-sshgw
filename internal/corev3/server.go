@@ -13,6 +13,7 @@ type Server struct {
 	Writes              [][]string
 	Runs                []RunEntry
 	Uploads             []string
+	Disks               []string // protocol 4
 }
 
 type RunEntry struct {
@@ -50,7 +51,7 @@ func (s Server) valid() bool {
 			return false
 		}
 	}
-	return true
+	return !slices.ContainsFunc(s.Disks, func(d string) bool { return !validDisk(d) })
 }
 func (x *evaluation) denies(v string) bool {
 	s := x.q.Server
@@ -98,6 +99,9 @@ func (x *evaluation) directory() Answer {
 func (r *reading) server() {
 	d, s := r.q.Directory, r.q.Server
 	for i, a := range r.args {
+		if a.operand && a.kind.Kind == Disk && r.node.Flags&DiskCheck != 0 && r.effect > 0 {
+			r.Checks = append(r.Checks, Check{Path: a.v, Disk: true})
+		}
 		if a.kind.Kind != Path || a.v == "-" {
 			continue
 		}
@@ -143,7 +147,7 @@ func (r *reading) server() {
 				r.stop(Forbidden, WriteRefused, i)
 				return
 			}
-			r.Checks = append(r.Checks, Check{v, a.kind.Flags&Folder != 0})
+			r.Checks = append(r.Checks, Check{Path: v, Folder: a.kind.Flags&Folder != 0})
 		}
 	}
 	r.Row = r.node.Row

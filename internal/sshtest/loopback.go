@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,6 +105,10 @@ func Loopback(t *testing.T, entry registry.ServerEntry, connections int, handleG
 				handleGlobal(req)
 			}
 		}()
+		// A guarded write holds its channel open while the fixed reads
+		// use other channels on this connection.
+		var sessions sync.WaitGroup
+		defer sessions.Wait()
 		for request := range chans {
 			if request.ChannelType() != "session" {
 				_ = request.Reject(ssh.UnknownChannelType, "test fixture supports session channels")
@@ -111,13 +116,13 @@ func Loopback(t *testing.T, entry registry.ServerEntry, connections int, handleG
 			}
 			channel, requests, err := request.Accept()
 			if err == nil {
-				handle(conn, channel, requests)
-				_ = channel.Close()
-				// A normal SSH session channel close leaves the connection
-				// alive for global requests until the client disconnects.
-				_ = conn.Wait()
+				sessions.Add(1)
+				go func() {
+					defer sessions.Done()
+					defer channel.Close()
+					handle(conn, channel, requests)
+				}()
 			}
-			return
 		}
 	}
 	go func() {

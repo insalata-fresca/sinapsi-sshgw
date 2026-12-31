@@ -2,9 +2,9 @@
 from RattleGenerated.Prelude use
     Bool, List, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌
 from Rattle.core_types.specs use
-    BARE, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, PATH, PATTERN, STDIN, TARGET, TEXT, URL, WORD, WORD_STYLE,
-    WRITE, after_first, all, any, between, contains, has, is_alnum, is_empty, is_name_byte, is_visible, listed, same,
-    same_path, starts_with
+    BARE, DISK, DISK_CHECK, FILLS_FIRST, FOLDER, GROUP, HOST, LEAF, LITERAL, NONE, NUMBER, PATH, PATTERN, RANGE, STDIN,
+    TARGET, TEXT, URL, WORD, WORD_STYLE, WRITE, after_first, all, any, between, contains, has, is_alnum, is_empty,
+    is_name_byte, is_punctuation, is_visible, listed, same, same_path, starts_with
 from Rattle.core_types.types use Arg, Node, Opt, Part, Table
 from Rattle.core_bad.specs.Shell use is_shell_word
 
@@ -129,7 +129,14 @@ wrong_arg arg =
     || ((not (eqb (length arg.words) 0) && (not (eqb arg.kind WORD) && (not (eqb arg.kind HOST) && not (eqb arg.kind URL))))
     || (listed [] arg.words
     || ((not (eqb (length arg.parts) 0) && not (eqb arg.kind PATTERN))
-    || (eqb arg.kind PATTERN && eqb (length arg.parts) 0)))))
+    || ((eqb arg.kind PATTERN && eqb (length arg.parts) 0)
+    || ((eqb arg.key_sep 0 && not (eqb arg.key_max 0))
+    || ((not (eqb arg.key_sep 0)
+      && (not (is_punctuation arg.key_sep)
+      || (not (eqb arg.kind NUMBER) && (not (eqb arg.kind WORD) && (not (eqb arg.kind TEXT)
+      && (not (eqb arg.kind PATTERN) && not (eqb arg.kind RANGE)))))))
+    || ((not (eqb arg.kind RANGE) && (not (eqb arg.range_sep 0) || not (eqb arg.step 0)))
+    || (eqb arg.kind RANGE && (not (is_punctuation arg.range_sep) || (ltb arg.step 1 || ltb 999999999999999 arg.step)))))))))))
 
 abbrev pub wrong_option_arg : Opt → Bool
 wrong_option_arg o = wrong_arg o.arg
@@ -163,7 +170,8 @@ rule_8 node = any wrong_parts node.slots || any wrong_option_parts node.options
 unfoldable pub wrong_needs : List Opt → Opt → Bool
 wrong_needs options o =
     (not (eqb (length o.needs) 0) && (same o.needs o.name || not (has_name o.needs options)))
-    || (not (eqb (length o.plain) 0) && (eqb (length o.needs) 0 || eqb o.mode NONE))
+    || ((not (eqb (length o.plain) 0) && (eqb (length o.needs) 0 || eqb o.mode NONE))
+    || (not (eqb (length o.excludes) 0) && (same o.excludes o.name || not (has_name o.excludes options))))
 
 unfoldable pub rule_9 : Node → Bool
 rule_9 node = any (wrong_needs node.options) node.options
@@ -191,6 +199,18 @@ rule_11 node =
 unfoldable pub rule_12 : Node → Bool
 rule_12 node = elim node.path [ [] ↦ false | first ∷ _ ↦ is_shell_word first ]
 
+-- ---- 13. `DISK_CHECK`
+
+abbrev pub one_disk_slot : List Arg → Bool
+one_disk_slot [] = false
+one_disk_slot (first ∷ []) = eqb first.kind DISK
+one_disk_slot (_ ∷ _ ∷ _) = false
+
+unfoldable pub rule_13 : Node → Bool
+rule_13 node =
+    has node.flags DISK_CHECK
+    && not (eqb node.kind LEAF && (eqb node.min 1 && (eqb node.max 1 && one_disk_slot node.slots)))
+
 -- ---- The whole table
 
 unfoldable pub is_bad : Table → Bool
@@ -207,4 +227,5 @@ is_bad table =
     || (any rule_9 nodes
     || (any rule_10 nodes
     || (any rule_11 nodes
-    || any rule_12 nodes)))))))))))
+    || (any rule_12 nodes
+    || any rule_13 nodes))))))))))))

@@ -13,9 +13,9 @@ import (
 	"github.com/insalata-fresca/sinapsi-sshgw/internal/registry"
 )
 
-// Supply a trusted protocol 3 executable to repeat ordinary gateway tests
+// Supply a trusted protocol 4 executable to repeat ordinary gateway tests
 // in compare mode. Fault injection tests still use their own engines.
-var compareCore = flag.String("compare-core", "", "absolute path of a trusted protocol 3 core")
+var compareCore = flag.String("compare-core", "", "absolute path of a trusted protocol 4 core")
 
 func testGateway(t *testing.T, reg *registry.Registry, ssh Transport, opts config.Options, shadow bool, emit func(DecisionEvent)) (*Tools, error) {
 	t.Helper()
@@ -56,7 +56,7 @@ func suiteDecider(t *testing.T) *core.Decider {
 
 func TestCompareCore(t *testing.T) {
 	if *compareCore == "" {
-		t.Skip("pass -compare-core with a trusted protocol 3 program")
+		t.Skip("pass -compare-core with a trusted protocol 4 program")
 	}
 	d := testTools(t).decider
 	if h := d.Health(); h == nil || !h.Compare || h.Agreements != 4 || h.Disagreements != 0 {

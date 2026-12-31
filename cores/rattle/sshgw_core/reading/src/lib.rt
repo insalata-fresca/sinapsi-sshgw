@@ -13,6 +13,7 @@ use core_types::{Link, Node, Opt, Stop, Used};
 pub const NO_WORD: usize = 0xFFFF;
 
 const UNKNOWN: u8 = 4;
+const SECRET: u8 = 5;
 
 const UNKNOWN_VERB: u8 = 0x01;
 const VERB_DIRECTORY: u8 = 0x02;
@@ -30,12 +31,15 @@ const BAD_ARGUMENT: u8 = 0x0D;
 const TOO_FEW_OPERANDS: u8 = 0x0E;
 const TOO_MANY_OPERANDS: u8 = 0x0F;
 const NEEDS_OPTION: u8 = 0x16;
+const EXCLUDED_OPTION: u8 = 0x18;
+const NET_REFUSED: u8 = 0x31;
 
-/// The kind and the flags of the `Arg` of an option.
+/// The kind, flags and key separator of the `Arg` of an option.
 #[derive(Drop, Clone, Copy)]
 pub struct Role {
     pub kind: u8,
     pub flags: u16,
+    pub key_sep: u8,
 }
 
 /// The value of an option, or an operand. An operand has no `role` until all options are known.
@@ -93,6 +97,7 @@ fn add_use<'a>(mut walk: Walk<'a>, i: usize, o: &'a Opt, value: Option<&'a [u8]>
         flags: o.flags,
         needs: &o.needs,
         plain: &o.plain,
+        excludes: &o.excludes,
         value,
     });
     walk

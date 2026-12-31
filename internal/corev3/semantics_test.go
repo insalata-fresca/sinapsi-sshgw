@@ -15,7 +15,7 @@ func TestNetPositions(t *testing.T) {
 		{"-abcdefhidden/a", NetRefused}, {"-abcdefghidden/a", Understood}, {"x=../hidden/f", NetRefused}, {"x:./hidden/f", NetRefused}, {"x@hidden/f", NetRefused},
 	} {
 
-		if code := (&paths{Policy: q.Policy}).net(tc.s, ""); code != tc.code {
+		if code, _ := (&paths{Policy: q.Policy}).net(tc.s, "", false); code != tc.code {
 			t.Fatalf("%q code %d", tc.s, code)
 		}
 	}

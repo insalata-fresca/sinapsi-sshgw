@@ -183,15 +183,16 @@ options_of (an_option number word o value ∷ rest) =
       flags = o.flags;
       needs = record { now = o.needs };
       plain = record { now = o.plain };
+      excludes = record { now = o.excludes };
       value = value;
     }
     ∷ options_of rest
 options_of (a_value _ _ _ _ ∷ rest) = options_of rest
 options_of (an_operand _ _ ∷ rest) = options_of rest
 
-abbrev pub argument_of : (word start : ℕ) → List ℕ → Arg → Argument
-argument_of word start v arg =
-    record { word = word; start = start; value = record { now = v }; kind = arg.kind; flags = arg.flags }
+abbrev pub argument_of : (word start : ℕ) → List ℕ → (is_op : Bool) → Arg → Argument
+argument_of word start v is_op arg =
+    record { word = word; start = start; value = record { now = v }; kind = arg.kind; flags = arg.flags; operand = is_op; key_sep = arg.key_sep }
 
 -- All operands and values in word order, if each operand fits its slot. The next operand is number `x`.
 pub data Settles (leaf : Node) (units : Units)
@@ -204,11 +205,11 @@ pub data Settles (leaf : Node) (units : Units)
       → Settles leaf units x (an_option number word o value ∷ uses) arguments
   one_value : {x word start : ℕ} {v : List ℕ} {arg : Arg} {uses : List Use} {arguments : List Argument}
       → Settles leaf units x uses arguments
-      → Settles leaf units x (a_value word start v arg ∷ uses) (argument_of word start v arg ∷ arguments)
+      → Settles leaf units x (a_value word start v arg ∷ uses) (argument_of word start v false arg ∷ arguments)
   one_operand : {x word : ℕ} {v : List ℕ} {uses : List Use} {arguments : List Argument} (slot : Arg)
       → slot_at leaf.slots x ≡ Some (record { now = slot }) → Fits v slot leaf units
       → Settles leaf units (x + 1) uses arguments
-      → Settles leaf units x (an_operand word v ∷ uses) (argument_of word 0 v slot ∷ arguments)
+      → Settles leaf units x (an_operand word v ∷ uses) (argument_of word 0 v true slot ∷ arguments)
 
 abbrev pub operands_in : List Use → ℕ
 operands_in [] = 0
@@ -269,12 +270,12 @@ pub record Kept (table : Table) (units : Units) (stage : List (List ℕ)) (pos :
         ⊎ ((uses_have FOLLOWS reading.uses ≡ false) × HasTarget reading.arguments)
 
 abbrev pub Promised :
-    (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (result : Result Reading Stop) → Type 0
-Promised table stage pos units result = (reading : Reading) → result ≡ Ok reading → Kept table units stage pos reading
+    (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ) (result : Result Reading Stop) → Type 0
+Promised table stage pos units deferred result = (reading : Reading) → result ≡ Ok reading → Kept table units stage pos reading
 
 -- ---- P4: a bigger table never changes an answer
 
--- The stage isn't `UNKNOWN`: it is understood, or a check of section 7.6 refuses it.
+-- The stage isn't `UNKNOWN`: it is understood, or a check of section 7.6 (or deferred net) refuses it.
 abbrev pub IsKnown : Result Reading Stop → Type 0
 IsKnown (Ok _) = ⊤
 IsKnown (Err stop) = stop.class ≢ UNKNOWN
@@ -282,7 +283,7 @@ IsKnown (Err stop) = stop.class ≢ UNKNOWN
 -- If the stage isn't `UNKNOWN` with a smaller table, that table gives the same result. Only the larger one has to be
 -- no bad table.
 abbrev pub SameIfSmaller :
-    (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (result : Result Reading Stop) → Type 0
-SameIfSmaller table stage pos units result =
+    (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ) (result : Result Reading Stop) → Type 0
+SameIfSmaller table stage pos units deferred result =
     is_bad table ≡ false → (small : Table) → SmallerTable small table
-    → IsKnown (read_stage small stage pos units) → result ≡ read_stage small stage pos units
+    → IsKnown (read_stage small stage pos units deferred) → result ≡ read_stage small stage pos units deferred

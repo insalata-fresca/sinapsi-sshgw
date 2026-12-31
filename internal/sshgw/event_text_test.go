@@ -62,6 +62,9 @@ func (p *eventProbe) send(t *testing.T, server, command string) object {
 			case writeIntent:
 				p.intents = append(p.intents, e.data)
 				e.ready <- p.acked
+			case writeCompletion:
+				p.writes = append(p.writes, maps.Clone(e.data))
+				e.ready <- true
 			case writeEvent:
 				p.writes = append(p.writes, maps.Clone(e.data))
 			}
@@ -311,9 +314,9 @@ func TestEventWriteAuditFields(t *testing.T) {
 		intent, final   object
 	}{
 		{"echo hunter2 | tee /srv/app/files/x", "echo | tee /srv/app/files/x", object{"phase": "intent", "decision": "allow"},
-			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7}},
+			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7, "outcome": "exited"}},
 		{"touch /srv/app/files/x", "touch /srv/app/files/x", object{"phase": "intent", "decision": "allow"},
-			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7}},
+			object{"phase": "completion", "decision": "allow", "exit_code": 3, "bytes_out": 7, "outcome": "exited"}},
 		{"touch /srv/other/note", "touch /srv/other/note", nil,
 			object{"decision": "deny", "bytes_out": 0, "reason": "The file cannot be written. (stage 0, word 1)"}},
 	} {

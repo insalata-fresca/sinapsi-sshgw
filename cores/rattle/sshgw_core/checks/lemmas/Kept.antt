@@ -18,7 +18,7 @@ from Rattle.core_checks.specs.Promises use
 use Rattle.core_checks.specs.Promises as grammar
 from Rattle.core_kinds.specs use fits
 from Rattle.core_reading.specs.Operands use argument, count_operands, fills_first, operands, settle, slot_at
-from Rattle.core_reading.specs.Reading use lacks_one, partners, read
+from Rattle.core_reading.specs.Reading use check_deferred, check_deferred_list, excluded_one, is_disk_arg, lacks_one, partners, read
 from Rattle.core_reading.specs.Walk use and_then
 from Rattle.core_reading.specs.Words use walk_stage
 from Rattle.core_reading.types use Role, Value, Walk
@@ -49,7 +49,7 @@ settle_reads leaf units (an_option _ _ _ _ ∷ rest) before x after e =
 settle_reads leaf units (a_value word start v arg ∷ rest) before x after e =
     let more = settle_reads leaf units rest _ x after e in
     record {
-      arguments = argument_of word start v arg ∷ more.arguments;
+      arguments = argument_of word start v false arg ∷ more.arguments;
       settles = grammar.Settles.one_value more.settles;
       adds = more.adds ∙ append_assoc before _ _;
     }
@@ -63,9 +63,9 @@ settle_reads leaf units (an_operand word v ∷ rest) before x after e =
         → SettleRead leaf units before x (an_operand word v ∷ rest) after
     by_fit _ slot found false fitting = absurd (grind_qf only (e, found, fitting))
     by_fit later slot found true fitting =
-        let more = later (before ++ [ argument_of word 0 v slot.now ]) (grind_qf only (e, found, fitting)) in
+        let more = later (before ++ [ argument_of word 0 v true slot.now ]) (grind_qf only (e, found, fitting)) in
         record {
-          arguments = argument_of word 0 v slot.now ∷ more.arguments;
+          arguments = argument_of word 0 v true slot.now ∷ more.arguments;
           settles = grammar.Settles.one_operand slot.now found fitting more.settles;
           adds = more.adds ∙ append_assoc before _ _;
         }
@@ -131,39 +131,86 @@ operands_counted walk units arguments uses e same_values no_group =
 
 -- ---- The parts of a reading
 
-pub record ReadParts (table : Table) (stage : List (List ℕ)) (units : Units) (reading : Reading) : Type 0 where
+pub record ReadParts (table : Table) (stage : List (List ℕ)) (units : Units) (deferred : List ℕ) (reading : Reading) : Type 0 where
   pub walk : Walk
   pub arguments : List Argument
   pub walked : walk_stage table stage units ≡ Ok walk
   pub settled : operands walk units ≡ Ok arguments
+  pub deferred_ok : check_deferred (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred
+      ≡ Ok (record { chain = walk.chain; uses = walk.uses; arguments = arguments })
   pub partnered : any (lacks_one walk.uses) walk.uses ≡ false
+  pub unexcluded : any (excluded_one walk.uses) walk.uses ≡ false
   pub is : reading ≡ record { chain = walk.chain; uses = walk.uses; arguments = arguments }
 
-pub read_parts : (table : Table) (stage : List (List ℕ)) (units : Units) (reading : Reading)
-    → read table stage units ≡ Ok reading → ReadParts table stage units reading
-unfolding read partners
-read_parts table stage units reading e = by_walk (walk_stage table stage units) refl
+pub check_deferred_id : (r r' : Reading) (deferred : List ℕ) → check_deferred_list r deferred ≡ Ok r' → r' ≡ r
+check_deferred_id r r' [] e = sym (cc only e)
+check_deferred_id r r' (w ∷ rest) e = go (check_deferred_id r r' rest) (is_disk_arg w r.arguments) refl
+  where
+    go : (check_deferred_list r rest ≡ Ok r' → r' ≡ r) → (b : Bool) → is_disk_arg w r.arguments ≡ b → r' ≡ r
+    go rec true eq = rec (grind_qf only (e, eq))
+    go _ false eq = absurd (grind_qf only (e, eq))
+
+pub check_deferred_bound : (r : Reading) (deferred : List ℕ) → check_deferred_list r deferred ≡ Ok r
+    → (w : ℕ) → In w deferred → is_disk_arg w r.arguments ≡ true
+check_deferred_bound _ [] _ _ there = absurd there
+check_deferred_bound r (x ∷ rest) e w there = go (λ e' l. check_deferred_bound r rest e' w l) (is_disk_arg x r.arguments) refl
+  where
+    go : (check_deferred_list r rest ≡ Ok r → In w rest → is_disk_arg w r.arguments ≡ true)
+        → (b : Bool) → is_disk_arg x r.arguments ≡ b → is_disk_arg w r.arguments ≡ true
+    go _ false eq = absurd (grind_qf only (e, eq))
+    go rec true eq = elim there [
+      | inl same ↦ subst (λ n. is_disk_arg n r.arguments ≡ true) (sym same) eq
+      | inr later ↦ rec (grind_qf only (e, eq)) later
+      ]
+
+pub read_parts : (table : Table) (stage : List (List ℕ)) (units : Units) (deferred : List ℕ) (reading : Reading)
+    → read table stage units deferred ≡ Ok reading → ReadParts table stage units deferred reading
+unfolding read partners check_deferred
+read_parts table stage units deferred reading e = by_walk (walk_stage table stage units) refl
   where
     by_partners : (walk : Walk) (arguments : List Argument)
         → walk_stage table stage units ≡ Ok walk → operands walk units ≡ Ok arguments
-        → (test : Bool) → any (lacks_one walk.uses) walk.uses ≡ test → ReadParts table stage units reading
-    by_partners walk arguments walked settled true lacks = absurd (grind_qf only (e, walked, settled, lacks))
-    by_partners walk arguments walked settled false lacks = record {
+        → check_deferred_list (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred
+            ≡ Ok (record { chain = walk.chain; uses = walk.uses; arguments = arguments })
+        → (lacks excl : Bool) → any (lacks_one walk.uses) walk.uses ≡ lacks → any (excluded_one walk.uses) walk.uses ≡ excl
+        → ReadParts table stage units deferred reading
+    by_partners _ _ walked settled def true _ lacks _ = absurd (grind_qf only (e, walked, settled, def, lacks))
+    by_partners _ _ walked settled def false true lacks excl = absurd (grind_qf only (e, walked, settled, def, lacks, excl))
+    by_partners walk arguments walked settled def false false lacks excl = record {
       walk = walk;
       arguments = arguments;
       walked = walked;
       settled = settled;
+      deferred_ok = def;
       partnered = lacks;
-      is = grind_qf only (e, walked, settled, lacks);
+      unexcluded = excl;
+      is = grind_qf only (e, walked, settled, def, lacks, excl);
     }
 
+    by_deferred : (walk : Walk) (arguments : List Argument)
+        → walk_stage table stage units ≡ Ok walk → operands walk units ≡ Ok arguments
+        → (checked : Result Reading Stop)
+        → check_deferred_list (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred ≡ checked
+        → ReadParts table stage units deferred reading
+    by_deferred _ _ walked settled (Err _) def = absurd (grind_qf only (e, walked, settled, def))
+    by_deferred walk arguments walked settled (Ok r') def =
+        let eq : r' ≡ record { chain = walk.chain; uses = walk.uses; arguments = arguments } =
+          check_deferred_id _ r' deferred def in
+        let def' : check_deferred_list (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) deferred
+            ≡ Ok (record { chain = walk.chain; uses = walk.uses; arguments = arguments }) =
+          def ∙ ap Ok eq in
+        by_partners walk arguments walked settled def'
+          (any (lacks_one walk.uses) walk.uses) (any (excluded_one walk.uses) walk.uses) refl refl
+
     by_operands : (walk : Walk) → walk_stage table stage units ≡ Ok walk
-        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled → ReadParts table stage units reading
+        → (settled : Result (List Argument) Stop) → operands walk units ≡ settled
+        → ReadParts table stage units deferred reading
     by_operands walk walked (Err _) settled = absurd (grind_qf only (e, walked, settled))
     by_operands walk walked (Ok arguments) settled =
-        by_partners walk arguments walked settled (any (lacks_one walk.uses) walk.uses) refl
+        by_deferred walk arguments walked settled _ refl
 
-    by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked → ReadParts table stage units reading
+    by_walk : (walked : Result Walk Stop) → walk_stage table stage units ≡ walked
+        → ReadParts table stage units deferred reading
     by_walk (Err _) walked = absurd (grind_qf only (e, walked))
     by_walk (Ok walk) walked = by_operands walk walked (operands walk units) refl
 
@@ -244,11 +291,13 @@ pub record Passed (pos : ℕ) (reading : Reading) : Type 0 where
 
 pub passes : (pos : ℕ) (reading : Reading) → problem pos reading ≡ None → Passed pos reading
 unfolding problem
-passes pos reading e = go (forbidden_word reading) refl
+passes pos reading e = go (forbidden_word reading) (walk_problem pos reading) refl refl
   where
-    go : (found : Option ℕ) → forbidden_word reading ≡ found → Passed pos reading
-    go (Some _) found = absurd (grind_qf only (e, found))
-    go None found = record { never = found; piped = grind_qf only (e, found); walked = grind_qf only (e, found) }
+    go : (found : Option ℕ) (walked : Option Stop) → forbidden_word reading ≡ found → walk_problem pos reading ≡ walked
+        → Passed pos reading
+    go (Some _) _ found _ = absurd (grind_qf only (e, found))
+    go None (Some _) found walked = absurd (grind_qf only (e, found, walked))
+    go None None found walked = record { never = found; piped = grind_qf only (e, found, walked); walked = walked }
 
 bounded : (pos : ℕ) (reading : Reading) → walk_problem pos reading ≡ None → recurses reading ≡ true
     → ((0 < pos) × ((reads_pipe reading.chain ≡ true) × ¬ HasTarget reading.arguments))
@@ -310,29 +359,40 @@ kept_by table stage pos units walk arguments walked settled passed =
     }
 
 -- What `read_stage` says when it succeeds
-pub understood_parts : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (reading : Reading)
-    → read_stage table stage pos units ≡ Ok reading → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+pub understood_parts : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ) (reading : Reading)
+    → read_stage table stage pos units deferred ≡ Ok reading
+    → (read table stage units deferred ≡ Ok reading) × (problem pos reading ≡ None)
 unfolding read_stage
-understood_parts table stage pos units reading e = by_read (read table stage units) refl
+understood_parts table stage pos units deferred reading e = by_read (read table stage units deferred) refl
   where
-    by_problem : (other : Reading) → read table stage units ≡ Ok other
+    by_problem : (other : Reading) → read table stage units deferred ≡ Ok other
         → (found : Option Stop) → problem pos other ≡ found
-        → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+        → (read table stage units deferred ≡ Ok reading) × (problem pos reading ≡ None)
     by_problem other is (Some _) found = absurd (grind_qf only (e, is, found))
     by_problem other is None found =
         let same_one : other ≡ reading = grind_qf only (e, is, found) in
         (is ∙ ap Ok same_one, ap (problem pos) (sym same_one) ∙ found)
 
-    by_read : (result : Result Reading Stop) → read table stage units ≡ result
-        → (read table stage units ≡ Ok reading) × (problem pos reading ≡ None)
+    by_read : (result : Result Reading Stop) → read table stage units deferred ≡ result
+        → (read table stage units deferred ≡ Ok reading) × (problem pos reading ≡ None)
     by_read (Err _) is = absurd (grind_qf only (e, is))
     by_read (Ok other) is = by_problem other is (problem pos other) refl
 
-pub kept : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units)
-    → Promised table stage pos units (read_stage table stage pos units)
-kept table stage pos units reading e =
-    let (is_read, passed) = understood_parts table stage pos units reading e in
-    let parts = read_parts table stage units reading is_read in
+pub deferred_bound : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ) (reading : Reading)
+    → read_stage table stage pos units deferred ≡ Ok reading
+    → (w : ℕ) → In w deferred → is_disk_arg w reading.arguments ≡ true
+unfolding check_deferred
+deferred_bound table stage pos units deferred reading e w there =
+    let (is_read, _) = understood_parts table stage pos units deferred reading e in
+    let parts = read_parts table stage units deferred reading is_read in
+    let bound = check_deferred_bound _ deferred parts.deferred_ok w there in
+    ap (λ (r : Reading). is_disk_arg w r.arguments) parts.is ∙ bound
+
+pub kept : (table : Table) (stage : List (List ℕ)) (pos : ℕ) (units : Units) (deferred : List ℕ)
+    → Promised table stage pos units deferred (read_stage table stage pos units deferred)
+kept table stage pos units deferred reading e =
+    let (is_read, passed) = understood_parts table stage pos units deferred reading e in
+    let parts = read_parts table stage units deferred reading is_read in
     subst (Kept table units stage pos) (sym parts.is)
       (kept_by table stage pos units parts.walk parts.arguments parts.walked parts.settled
         (passes pos _ (ap (problem pos) (sym parts.is) ∙ passed)))

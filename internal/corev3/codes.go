@@ -23,6 +23,8 @@ const (
 	FollowsLinks       = 0x14
 	NoTarget           = 0x15
 	NeedsOption        = 0x16
+	ValuesDiffer       = 0x17 // protocol 4
+	ExcludedOption     = 0x18 // protocol 4
 	InvalidUTF8        = 0x20
 	Blank              = 0x21
 	ControlCharacter   = 0x22
@@ -72,6 +74,8 @@ func CodeName(code byte) string {
 		0x14: "FOLLOWS_LINKS",
 		0x15: "NO_TARGET",
 		0x16: "NEEDS_OPTION",
+		0x17: "VALUES_DIFFER",
+		0x18: "EXCLUDED_OPTION",
 		0x20: "INVALID_UTF8",
 		0x21: "BLANK",
 		0x22: "CONTROL_CHARACTER",

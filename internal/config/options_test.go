@@ -7,10 +7,10 @@ import (
 )
 
 func TestFromEnvironment(t *testing.T) {
-	for _, key := range []string{configFileEnv, connectEnv, commandEnv, commandOutputEnv, defaultCapEnv, hardCapEnv, requirePinEnv} {
+	for _, key := range []string{configFileEnv, connectEnv, commandEnv, commandOutputEnv, defaultCapEnv, hardCapEnv, requirePinEnv, startWindowEnv} {
 		t.Setenv(key, "")
 	}
-	defaults := Options{"/etc/sshgw/servers.json", 10000, 30000, 8 << 20, 16, 262144, 2097152, false}
+	defaults := Options{"/etc/sshgw/servers.json", 10000, 30000, 8 << 20, 16, 262144, 2097152, false, 20000}
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -19,19 +19,21 @@ func TestFromEnvironment(t *testing.T) {
 		{"defaults_apply_when_unset", nil, defaults},
 		{"env_overrides_are_honoured", map[string]string{
 			configFileEnv: "/custom/servers.json", connectEnv: "5000", hardCapEnv: "1048576",
-		}, Options{"/custom/servers.json", 5000, 30000, 8 << 20, 16, 262144, 1048576, false}},
+		}, Options{"/custom/servers.json", 5000, 30000, 8 << 20, 16, 262144, 1048576, false, 20000}},
 		{"every_numeric_var_is_bound_from_env", map[string]string{
 			connectEnv: "1111", commandEnv: "2222", defaultCapEnv: "3333", hardCapEnv: "44444",
-		}, Options{defaults.ServerRegistryPath, 1111, 2222, 8 << 20, 16, 3333, 44444, false}},
+		}, Options{defaults.ServerRegistryPath, 1111, 2222, 8 << 20, 16, 3333, 44444, false, 20000}},
 		{"at_exact_connect_ceiling", map[string]string{connectEnv: strconv.Itoa(MaxConnectTimeoutMs)},
-			Options{defaults.ServerRegistryPath, MaxConnectTimeoutMs, 30000, 8 << 20, 16, 262144, 2097152, false}},
+			Options{defaults.ServerRegistryPath, MaxConnectTimeoutMs, 30000, 8 << 20, 16, 262144, 2097152, false, 20000}},
 		{"at_exact_command_ceiling", map[string]string{commandEnv: strconv.Itoa(MaxCommandTimeoutMs)},
-			Options{defaults.ServerRegistryPath, 10000, MaxCommandTimeoutMs, 8 << 20, 16, 262144, 2097152, false}},
+			Options{defaults.ServerRegistryPath, 10000, MaxCommandTimeoutMs, 8 << 20, 16, 262144, 2097152, false, 20000}},
 		{"default_cap_equal_to_hard_cap_is_accepted", map[string]string{defaultCapEnv: "524288", hardCapEnv: "524288"},
-			Options{defaults.ServerRegistryPath, 10000, 30000, 8 << 20, 16, 524288, 524288, false}},
+			Options{defaults.ServerRegistryPath, 10000, 30000, 8 << 20, 16, 524288, 524288, false, 20000}},
 		{"require_host_key_pin_defaults_off", nil, defaults},
+		{"start_window_is_bound_from_env", map[string]string{startWindowEnv: "5000"},
+			Options{defaults.ServerRegistryPath, 10000, 30000, 8 << 20, 16, 262144, 2097152, false, 5000}},
 		{"at_exact_output_ceiling", map[string]string{commandOutputEnv: "67108864"},
-			Options{defaults.ServerRegistryPath, 10000, 30000, 64 << 20, 16, 262144, 2097152, false}},
+			Options{defaults.ServerRegistryPath, 10000, 30000, 64 << 20, 16, 262144, 2097152, false, 20000}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -55,6 +57,7 @@ func TestFromEnvironment(t *testing.T) {
 		{commandOutputEnv, "-1", MaxCommandMaxOutputBytes},
 		{defaultCapEnv, "-100", MaxReadFileDefaultMaxBytes},
 		{hardCapEnv, "-1", MaxReadFileHardMaxBytes},
+		{startWindowEnv, "-1", MaxApprovedStartWindowMs},
 	}
 	for _, tt := range numeric {
 		for _, bad := range []string{"not-a-number", "0", tt.negative, strconv.Itoa(tt.ceiling + 1)} {

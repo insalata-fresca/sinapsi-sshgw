@@ -48,10 +48,12 @@ func textLoad(stages [][]string, dir string) int {
 	return total
 }
 
-func (p *paths) net(w, dir string) byte {
+// net judges the candidates of a word. For a listed disk (protocol 4), a refusal
+// of the whole word is deferred: the reading has to show that it is a DISK argument.
+func (p *paths) net(w, dir string, listed bool) (code byte, deferred bool) {
 	list := candidates(w)
 	if len(list) > 64 {
-		return NetLimit
+		return NetLimit, false
 	}
 	// Starts are ordered byte offsets in the original spelling. Each is
 	// on a rune boundary. Lowercase preserves rune count, not byte count.
@@ -66,7 +68,10 @@ func (p *paths) net(w, dir string) byte {
 		p.folded[s] = lower
 		if s[0] == '/' {
 			if v, _ := p.eval(s); v != 0 {
-				return NetRefused
+				if !listed || len(s) != len(w) {
+					return NetRefused, false
+				}
+				deferred = true
 			}
 			continue
 		}
@@ -78,8 +83,8 @@ func (p *paths) net(w, dir string) byte {
 			r = "~/" + lower // a name in an unknown folder
 		}
 		if p.hiddenFolded("/"+r) || dir != "" && p.hiddenFolded(folder+"/"+lower) {
-			return NetRefused
+			return NetRefused, false
 		}
 	}
-	return 0
+	return 0, deferred
 }

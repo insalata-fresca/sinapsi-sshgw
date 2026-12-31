@@ -95,7 +95,7 @@ func checkUpgradeExamples(t *testing.T, run func(string, bool, []string, ...stri
 		t.Fatal(err)
 	}
 	env = strings.NewReplacer("./site.json.example", site, "./servers.json", settings, "/etc/sshgw/keys/publisher.seed", path, "PUBLIC_USER_KEY", public).Replace(env)
-	run(servers[4], true, strings.Split(env, "\n"), `uploadPaths[0] "/srv/demo/note": runs without asking`)
+	run(servers[4], true, strings.Split(env, "\n"), "audit: nats (jetstream)", `uploadPaths[0] "/srv/demo/note": runs without asking`)
 	if line, err := checkLine(t, servers[4]); err != nil || strings.Contains(line, "no host key pin") || !strings.Contains(line, "runs without asking") {
 		t.Fatal(line, err)
 	}
